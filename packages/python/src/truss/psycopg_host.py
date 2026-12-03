@@ -128,7 +128,7 @@ def _fuse_admission(query):
 
 @dataclass(frozen=True)
 class PsycopgProfile:
-    psycopg: str = '3.3.6'
+    psycopg: str = '3.3.7'
     implementation: str = 'binary'
     libpq: int = 180006
     server: int = SERVER_VERSION_NUM
