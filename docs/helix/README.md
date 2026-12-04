@@ -1,5 +1,13 @@
 # truss project documentation
 
+**Direction, 2026-12-03:** Truss is a design (contracts, installed routines and
+a conformance corpus) realized by thin Rust CLI, Python, TypeScript and Go hosts
+over Weft. Shared computation belongs to Weft, not to a Truss library. See
+[ADR-010](02-design/adr/ADR-010-thin-hosts-over-weft.md),
+[CONTRACT-015](02-design/contracts/CONTRACT-015-host-interface.md) and the
+[multi-host build plan](04-build/multi-host-plan.md). Release statements below
+describe the Python package only.
+
 Truss 0.0.55 adds a bounded install-only operation timeout for
 fresh catalog installation. Its model scope is UMF model 0.10.0; the selected
 integration cohort is UMF SDK 0.10.2/Core 0.10.6, Weft 0.4.56, and Access

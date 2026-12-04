@@ -1,0 +1,25 @@
+[package]
+name = "truss"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.90"
+license = "MIT OR Apache-2.0"
+description = "Truss Rust host: CLI and library over Weft (ADR-010, CONTRACT-015)"
+publish = false
+
+[lib]
+name = "truss"
+path = "src/lib.rs"
+
+[[bin]]
+name = "truss"
+path = "src/main.rs"
+
+[dependencies]
+# Weft is linked from the checkout at /.weft (see hosts/README.md for the pin).
+weft-runtime = { path = "../../.weft/crates/weft-runtime" }
+serde_json = { version = "=1.0.145", features = ["arbitrary_precision", "raw_value"] }
+tokio = { version = "1", features = ["rt", "macros"] }
+tokio-postgres = "0.7.13"
+
+[workspace]

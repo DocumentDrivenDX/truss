@@ -47,6 +47,7 @@ The table also owns feature-level traceability; exact per-criterion tests belong
 | HST-04 | Same layout on qualified embedded/server engines | Identical catalog/behavior corpus; adapter qualification remains distinct |
 | HST-05 | Optional module policy layer over catalog and all dependent tables | Direct SELECT/write matrix including keys, history and provenance |
 | HST-06 | Edge policy tests relationship and both endpoint modules | One/two/three-module roles and inverse reads cannot elevate visibility |
+| HST-11–HST-14 | Four thin hosts (Rust CLI, Python, TypeScript, Go) run Weft compile/check pairs on native drivers (ADR-010, CONTRACT-015) | Per-host integration, cross-host parity and thinness checks per story test plan (first: STP-050) |
 
 ## Solution Approaches
 
@@ -57,6 +58,12 @@ Explicit extension and execution contracts are selected over modifying Truss col
 Host schema objects coexist with Truss objects. Module grants map actual roles to visibility. Cross-module edges require the relationship module and both endpoint modules.
 
 ## System Decomposition
+
+Under ADR-010, the host layer is split by platform. Weft supplies every
+operation as a compile/check pair. Each of the four hosts (Rust CLI, Python,
+TypeScript, Go) supplies only a driver adapter, custody and its public API, as
+CONTRACT-015 defines. The custody rules below apply to every host, not only the
+Python reference assembly.
 
 CONTRACT-007 now governs reference assembly lifetime: construction is inert configuration, capability verification is explicit and independent, and disposal releases only owned resources. Administrative installation and background feed/index workers require explicit host invocation. The reference application supplies connection, authentication and shutdown policies through the same public package surfaces available to another consumer; it has no privileged internal mutation path. Package-consumer qualification must omit Weft registration and still exercise direct read/write/import/history capabilities, then separately register Weft for compiled execution.
 

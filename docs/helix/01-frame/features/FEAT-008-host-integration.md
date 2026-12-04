@@ -15,6 +15,28 @@ ddx:
 
 # Feature Specification: FEAT-008 — Host Integration
 
+## Four thin hosts over Weft — owner decision 2026-12-03
+
+HST-11 (FR-57). Truss ships four hosts: a Rust CLI and embeddable Python,
+TypeScript (Bun, Node 22+) and Go modules. They use `tokio-postgres`, psycopg 3,
+`Bun.sql`/`pg` and `pgx` v5 respectively, and implement the CONTRACT-015
+protocol and driver adapter.
+
+HST-12 (FR-57). Every host exposes the same CONTRACT-015 operation set, named in
+its platform's idiom. A host advertises an operation only after it passes that
+operation's corpus slice.
+
+HST-13 (FR-57). A host contains no UMF interpretation, SQL composition, planning
+or value decoding. It loads the Weft binding (crate, wheel, WASM or C ABI), runs
+the statements Weft emits in an operation savepoint, and passes text results to
+Weft's check. Logic needed by more than one host is added to Weft (ADR-010 D2).
+
+HST-14. Every host ships a command-line program with the identical CONTRACT-015
+host CLI interface (`truss`, `truss-py`, `truss-ts`, `truss-go`). Each runs one
+operation per invocation in its own transaction through the host's public API,
+prints the outcome envelope as JSON, uses fixed exit codes and never prints
+credentials. One end-to-end suite runs the same cases against all four CLIs.
+
 ## Baseline host requirements — owner decision 2026-10-11
 
 Owner clarification, 2026-10-18: HST-10 (RES-05/06). The trusted host/engine retains efficient immutable application-memory schema indexes once per revision, reusing them across records and operations. Database persistence or native caching is not a substitute. Publish measured cache size, cold/warm cost and invalidation behavior. Additional database validation requires a concrete value/cost justification; preserve the actual enforcement-layer distinction in support reports.
@@ -29,7 +51,7 @@ HST-09 (RES-03/04). Strict transport accounting is optional and cannot block bas
 **Status**: Draft
 **Priority**: P1
 **Covered PRD Subsystem(s)**: Host integration
-**Covered PRD Requirements**: FR-41 to FR-44, FR-48, FR-49
+**Covered PRD Requirements**: FR-41 to FR-44, FR-48, FR-49, FR-57
 **Cross-Subsystem Rationale**: None; single subsystem.
 
 ## Overview
@@ -106,6 +128,8 @@ HST-06. A relationship may name a type in another module; the edge is visible on
 
 - 0 host extensions in the test host that require changing a truss table definition.
 - The corpus passes on an embedded PostgreSQL.
+- Each of the four hosts passes the corpus slice for every operation it advertises, with a receipt naming host, driver, Weft version, PostgreSQL version and platform.
+- An import audit of each host finds no UMF, SQL-composition or decoding logic outside Weft (ADR-010 V2).
 
 ## Constraints and Assumptions
 

@@ -67,6 +67,22 @@ with no UI or hosted service. Not active yet: a Rust core with Python and Node
 bindings (`rust-cargo`), which becomes a candidate only when an ADR-001 (D6) trigger
 fires; SQL Server as a second backing engine.
 
+### Multi-host language concerns — ADR-010, 2026-12-03
+
+ADR-010 makes Truss a design realized by thin hosts over Weft. The language
+concerns apply per host, not to a Truss core:
+
+| Concern | Source | Areas | Why Active | Key Practices |
+| --- | --- | --- | --- | --- |
+| `rust-cargo` | library; activated by ADR-010 | `hosts/rust`, Truss operations in Weft | Rust CLI host; Truss planning and decoding added to Weft | Locked dependencies; Weft pinned by revision; no SQL composition or UMF logic in the CLI host |
+| `typescript-bun` | library (existing row) | `hosts/typescript` | TypeScript host only | Host-neutral package with injected driver adapter; Bun and Node 22+ |
+| `python` | existing Python delivery practice (ADR-003) | `packages/python` | Python host | psycopg 3 baseline; internals migrate to Weft (ADR-010 D5) |
+| `go` | project-local | `hosts/go` | Go host | Go modules; cgo to Weft's C ABI; `pgx` v5 text results; `go vet` and `go test` |
+
+The earlier statement that `rust-cargo` stays inactive until an ADR-001 D6
+trigger fires is superseded. The `typescript-bun` row above no longer selects the
+Truss implementation language.
+
 ## Project Overrides
 
 | Concern | Practice | Override | Authority |

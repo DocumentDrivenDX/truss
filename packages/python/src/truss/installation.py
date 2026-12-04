@@ -1,26 +1,26 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 """Public installation footprint observation, without readiness authority.
 
+The statement and its decoding belong to Weft (ADR-010, CONTRACT-015
+``installation.inspect``). This host module only runs Weft's statement inside
+an operation savepoint on the caller's transaction and returns Weft's outcome.
 Only PostgreSQL system catalogs are read. No Truss relation body, report,
 revision, lifecycle control or installer is invoked. A present namespace is not
 proof of an installed runtime. The observation belongs to the caller's current
 snapshot and is not a stable installation marker.
 """
 from dataclasses import dataclass
+import json
 from typing import Literal
 from .host import HostConnection
 from .execution import Ok, Error, Outcome, ExecutionFailure, TransactionHandle
 from .psycopg_host import PsycopgHost
 
-_RELATIONS=('schema_head','schema_rev','schema_doc','catalog_acceptance_report',
-            'installation_marker','object')
-_QUERY="""SELECT
- EXISTS(SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname OPERATOR(pg_catalog.=) 'truss')::pg_catalog.text,
-"""+',\n'.join(
-    "(SELECT c.relkind::pg_catalog.text FROM pg_catalog.pg_class c "
-    "JOIN pg_catalog.pg_namespace n ON n.oid OPERATOR(pg_catalog.=) c.relnamespace "
-    "WHERE n.nspname OPERATOR(pg_catalog.=) 'truss' AND c.relname OPERATOR(pg_catalog.=) '"+name+"')"
-    for name in _RELATIONS)
+_OPERATION = 'installation.inspect'
+_PROTOCOL = 'truss-host/0.1'
+_KNOWN_OBLIGATIONS = frozenset({'text_results', 'operation_savepoint'})
+_TEXT_OID = 25
+
 
 @dataclass(frozen=True,slots=True)
 class InstallationRelationObservation:
@@ -36,6 +36,65 @@ class InstallationObservation:
     scope: Literal['current_snapshot_catalog_footprint'] = 'current_snapshot_catalog_footprint'
 
 
+def _failure(message: str) -> Error:
+    return Error(ExecutionFailure('execution_obligation', message))
+
+
+def _weft():
+    """The Weft binding providing the truss-host operation pair, or None."""
+    try:
+        import weft
+    except ImportError:
+        return None
+    if not all(callable(getattr(weft, name, None)) for name in (
+            'compile_truss_installation_inspect_json', 'check_truss_installation_inspect_json')):
+        return None
+    return weft
+
+
+def _compile(weft) -> dict:
+    request = json.dumps({'protocol': _PROTOCOL, 'operation': _OPERATION, 'input': {}})
+    return json.loads(weft.compile_truss_installation_inspect_json(request))
+
+
+def _statement(program: dict) -> tuple[str, list[str], int] | None:
+    """The program's single statement, after the host's obligation check."""
+    if not set(program.get('obligations', ())) <= _KNOWN_OBLIGATIONS:
+        return None
+    statements = program.get('statements')
+    if type(statements) is not list or len(statements) != 1:
+        return None
+    statement = statements[0]
+    return statement['sql'], [p['value'] for p in statement['params']], statement['columns']
+
+
+def _outcome(weft, program: dict, rows: list) -> Outcome[InstallationObservation]:
+    results = json.dumps({'statements': [{'rows': rows}]})
+    outcome = json.loads(weft.check_truss_installation_inspect_json(json.dumps(program), results))
+    if outcome.get('outcome') != 'ok':
+        return _failure(outcome.get('message') or outcome.get('code') or 'Installation observation refused')
+    value = outcome['value']
+    return Ok(InstallationObservation(
+        namespace_present=value['namespace_present'],
+        relations=tuple(InstallationRelationObservation(r['name'], r['kind']) for r in value['relations'])))
+
+
+def _text_rows(rows: object, columns: int) -> list | None:
+    """Host-side shape guard: Weft's check owns validation of the values."""
+    if type(rows) is not list:
+        return None
+    out = []
+    for row in rows:
+        if type(row) not in (list, tuple) or len(row) != columns:
+            return None
+        out.append([cell if cell is None or type(cell) is str else _NOT_TEXT for cell in row])
+    return out
+
+
+# Any non-text cell is passed on as a non-string so Weft's check rejects it.
+_NOT_TEXT = 0
+
+
 def inspect_installation(connection: HostConnection) -> Outcome[InstallationObservation]:
     """Observe the fixed Truss namespace through the public host mediator.
 
@@ -45,23 +104,28 @@ def inspect_installation(connection: HostConnection) -> Outcome[InstallationObse
     never an absent-installation claim. No application data is disclosed.
     """
     if type(connection) is not HostConnection:
-        return Error(ExecutionFailure('execution_obligation','Public HostConnection required'))
-    rows=connection.run_non_lifecycle(_QUERY)
-    return _decode_observation(rows)
-
-
-def _decode_observation(rows: object) -> Outcome[InstallationObservation]:
-    if (type(rows) is not list or len(rows)!=1 or type(rows[0]) not in (list,tuple)
-            or len(rows[0])!=1+len(_RELATIONS)
-            or type(rows[0][0]) is not str or rows[0][0] not in ('true','false')
-            or any(value is not None and (type(value) is not str or len(value)!=1)
-                   for value in rows[0][1:])):
-        return Error(ExecutionFailure('execution_obligation','Invalid installation footprint response'))
-    present=rows[0][0]=='true'
-    if not present and any(value is not None for value in rows[0][1:]):
-        return Error(ExecutionFailure('execution_obligation','Inconsistent installation footprint response'))
-    return Ok(InstallationObservation(namespace_present=present,relations=tuple(
-        InstallationRelationObservation(name,kind) for name,kind in zip(_RELATIONS,rows[0][1:],strict=True))))
+        return _failure('Public HostConnection required')
+    weft = _weft()
+    if weft is None:
+        return _failure('Weft binding with truss-host/0.1 installation.inspect required')
+    compiled = _compile(weft)
+    if 'program' not in compiled:
+        return _failure(compiled.get('message') or 'Installation observation refused')
+    program = compiled['program']
+    statement = _statement(program)
+    if statement is None:
+        return _failure('Unsupported Weft program')
+    sql, params, columns = statement
+    if params:
+        return _failure('Unsupported Weft program')
+    # The pg8000 boundary refuses raw savepoint SQL, and this path's contract
+    # predates CONTRACT-015: Weft's single read statement runs directly and a
+    # native failure propagates for the host to roll back, as before.
+    rows = connection.run_non_lifecycle(sql)
+    checked = _text_rows(rows, columns)
+    if checked is None:
+        return _failure('Invalid installation footprint response')
+    return _outcome(weft, program, checked)
 
 
 def inspect_installation_in_transaction(
@@ -69,18 +133,31 @@ def inspect_installation_in_transaction(
 ) -> Outcome[InstallationObservation]:
     """Observe the footprint inside the caller's adopted psycopg transaction.
 
-    Uses the host's guarded operation boundary. The host retains connection and
-    transaction ownership. This snapshot observation never establishes readiness,
-    validates installation definitions, or reads Truss application records.
+    Uses the host's guarded operation boundary (its operation savepoint). The
+    host retains connection and transaction ownership. This snapshot observation
+    never establishes readiness, validates installation definitions, or reads
+    Truss application records.
     """
     if type(host) is not PsycopgHost:
-        return Error(ExecutionFailure('execution_obligation', 'Public PsycopgHost required'))
+        return _failure('Public PsycopgHost required')
+    weft = _weft()
+    if weft is None:
+        return _failure('Weft binding with truss-host/0.1 installation.inspect required')
+    compiled = _compile(weft)
+    if 'program' not in compiled:
+        return _failure(compiled.get('message') or 'Installation observation refused')
+    program = compiled['program']
+    statement = _statement(program)
+    if statement is None:
+        return _failure('Unsupported Weft program')
+    sql, params, columns = statement
 
     def observe(cursor, observed):
-        cursor.execute(_QUERY, prepare=False, binary=False)
-        if tuple(column.type_code for column in cursor.description) != (25,) * (1 + len(_RELATIONS)):
+        cursor.execute(sql, params or None, prepare=False, binary=False)
+        if tuple(column.type_code for column in cursor.description) != (_TEXT_OID,) * columns:
             raise ValueError('Installation observation requires text columns')
-        return _decode_observation(cursor.fetchmany(2))
+        rows = cursor.fetchmany(2)
+        return _outcome(weft, program, [list(row) for row in rows])
 
     result = host._run_operation(transaction, observe)
     if isinstance(result, Error):

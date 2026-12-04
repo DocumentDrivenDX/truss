@@ -22,6 +22,22 @@ kind: product
 
 # Product Requirements Document
 
+## Owner decision — a design realized by thin hosts over Weft, 2026-12-03
+
+Truss is a design: contracts, installed database routines and a conformance
+corpus. Thin per-platform hosts realize it over Weft. Truss ships four hosts:
+
+- a Rust command-line interface;
+- embeddable Python, TypeScript (Bun and Node) and Go modules.
+
+Each host uses its platform's native PostgreSQL driver. Shared computation
+(UMF admission, planning, SQL, verification and decoding) belongs to Weft. Logic
+that Weft lacks is added to Weft, not to a shared Truss library. A host owns only
+its driver adapter, transaction custody and public API shape. [ADR-010](../02-design/adr/ADR-010-thin-hosts-over-weft.md)
+records the decision; [CONTRACT-015](../02-design/contracts/CONTRACT-015-host-interface.md)
+defines the shared host interface. Python remains the first-release host. The
+other hosts follow operation by operation, each with its own evidence.
+
 ## Owner decision — validation placement and schema reuse, 2026-10-18
 
 Truss is a trusted application engine under ADR-008. It owns semantic validation; PostgreSQL does not have to independently revalidate every semantic detail of an engine write. Keep database enforcement where it provides high integrity, concurrency or isolation value at low justified resource cost. Requiring all validation, schema interpretation or effect reconstruction to run in PostgreSQL regardless of cost or complexity is not an accepted product requirement.
@@ -63,7 +79,7 @@ Truss exposes the full query surface exposed by Weft. Weft owns SQL language cov
 
 truss stores connected data, typed by UMF (DocumentDrivenDX's machine-readable metamodel and schema interchange fabric) schemas, in a fixed set of PostgreSQL tables. A team adds an entity type, property or relationship by publishing a UMF schema revision, never by migrating tables. Every value is kept exactly, every change is journaled in the transaction that made it, nothing the schema does not define is dropped, and for every rule truss reports whether PostgreSQL enforces it, truss enforces it, or nothing does.
 
-The users are data platform engineers who run PostgreSQL and keep evolving, connected domain data in it, and the engineers who embed or reimplement truss in another language or host. Truss is an embeddable storage toolkit with a TypeScript reference implementation; Weft supplies logical SQL compilation through a registered Truss backend. The problem is that the usual options hide integrity (JSONB), churn migrations (per-type tables), or need a second database. The approach is a fixed table layout, written down as contracts and verified by a language-neutral conformance corpus, so that more than one implementation can share one database.
+The users are data platform engineers who run PostgreSQL and keep evolving, connected domain data in it, and the engineers who embed or reimplement truss in another language or host. Truss is an embeddable storage design with thin Rust CLI, Python, TypeScript and Go hosts; Weft supplies the shared compilation, planning and decoding through a registered Truss backend. The problem is that the usual options hide integrity (JSONB), churn migrations (per-type tables), or need a second database. The approach is a fixed table layout, written down as contracts and verified by a language-neutral conformance corpus, so that more than one implementation can share one database.
 
 The three measures that matter first: every UMF assertion in the corpus carries a verified enforcement status; no value is dropped on import; and single-object reads, single writes and one-to-three hop traversals meet stated latency targets on the supported PostgreSQL versions.
 
@@ -221,6 +237,7 @@ The direct read and traversal requirements below are convenience operations and 
 
 - **FR-36** — The storage layout, the journal, the catalog revision steps and the mutation protocol are specified as contracts that do not depend on a programming language.
 - **FR-37** — A conformance corpus, held as data, gives the expected results, state, journal and report for each case; expected SQL is informative only.
+- **FR-57** — Truss is available as a Rust command-line interface and as embeddable Python, TypeScript and Go modules. Each host uses its platform's native PostgreSQL driver and exposes the CONTRACT-015 operation set. Each host ships a command-line program with one identical interface, and the same end-to-end corpus cases run against all four for every operation a host advertises. A host contains no UMF interpretation, SQL composition or value decoding of its own; that computation is consumed from Weft (ADR-010).
 - **FR-38** — The first-release Python implementation verifies its required behavioral corpus on a named PostgreSQL version against independent expected results and native state/journal/transaction observations. TypeScript maintenance and bidirectional interchange are deferred correctness work; an eventual interchange claim must show each real implementation reads the other's writes in both directions against independent expectations.
 - **FR-39** — The layout declares a version, and an implementation refuses a database of a different major version.
 - **FR-40** — The layout DDL and its check pass on every supported PostgreSQL version.
@@ -289,8 +306,8 @@ This section retains initial spike context; it is not the current release checkl
 The current Python runtime and installation profile are documented in
 [the Python package](../../../packages/python/README.md).
 
-- **Language/Runtime**: Python is the first-release public interface under accepted ADR-003 (2026-10-09). Weft supplies the Rust compiler and UMF supplies its owner TypeScript APIs. Truss TypeScript implementation maintenance/interchange is deferred.
-- **Key Libraries**: UMF's TypeScript library, version 0.7.0 at the time of the spikes (ADR-001 D4).
+- **Language/Runtime**: Python is the first-release public interface under accepted ADR-003 (2026-10-09). ADR-010 (2026-12-03) adds thin Rust CLI, TypeScript and Go hosts over Weft. Weft supplies all shared computation in Rust and consumes UMF's Rust core (UMF ADR-006). The current Python package still embeds UMF JavaScript in V8 until those operations reach it through Weft.
+- **Key Libraries**: Weft (Rust, with Python, WASM and C ABI bindings), which consumes UMF's Rust core (ADR-010). At the time of the spikes Truss used UMF's TypeScript library 0.7.0 (ADR-001 D4, superseded).
 - **Data/Storage**: PostgreSQL. The adopted layout is one object table with a key table and no per-type DDL (ADR-002). Tested on PostgreSQL 16.2 and 17.9; 18 and managed PostgreSQL services are unverified. The minimum supported version of 16 is proposed.
 - **APIs**: none yet. The contracts (`02-design/contracts/`) define the tables and protocols; the query and mutation engines are later.
 - **Platform Targets**: Linux and macOS; Bun first, Node support provisional (ADR-001).

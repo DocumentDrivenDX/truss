@@ -20,3 +20,10 @@ packages/python/src/*.egg-info/
 
 # Local build-signing material; never commit
 .innsigle/private/
+
+# Local link to the Weft checkout the hosts build against (see hosts/README.md)
+/.weft
+# Host build output
+hosts/rust/target/
+hosts/typescript/weft/
+hosts/go/lib/

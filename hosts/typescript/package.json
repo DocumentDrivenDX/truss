@@ -1,0 +1,26 @@
+{
+  "name": "@documentdrivendx/truss",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Truss TypeScript host over Weft (ADR-010, CONTRACT-015)",
+  "license": "MIT OR Apache-2.0",
+  "exports": {
+    ".": "./src/index.ts",
+    "./pg": "./src/pg.ts"
+  },
+  "scripts": {
+    "build:weft": "sh scripts/build-weft.sh",
+    "test": "bun test"
+  },
+  "peerDependencies": {
+    "pg": "^8.13.0"
+  },
+  "devDependencies": {
+    "pg": "8.16.3",
+    "@types/pg": "8.15.5"
+  },
+  "bin": {
+    "truss-ts": "./bin/truss-ts.ts"
+  }
+}
