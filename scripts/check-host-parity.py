@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""End-to-end parity across the host CLIs (STP-050 US-050-AC3, AC6).
+"""End-to-end parity across the host CLIs (CONTRACT-015-AC3, AC6).
 
 Usage, under scripts/with-host-test-cluster.py:
 

@@ -42,11 +42,24 @@ by `WEFT_REF` in `.github/workflows/hosts.yml`.
 
 ## Tests
 
+`scripts/with-host-test-cluster.py -- CMD` starts an owned PostgreSQL cluster on
+a Unix socket only, exports `TRUSS_TEST_DATABASE_URL`, runs CMD and removes the
+cluster. It uses pgserver when importable, otherwise `initdb`/`pg_ctl` from
+`TRUSS_PG_BIN`. Host integration tests fail rather than skip without the URL.
+Acceptance IDs are CONTRACT-015-AC1 to AC7.
+
 ```bash
-python3 scripts/with-host-test-cluster.py -- sh -c '...'
+cargo test -p weft-runtime truss_host        # in the Weft checkout
+python3 scripts/check-host-thinness.py
+python3 scripts/with-host-test-cluster.py -- sh -c '
+  cargo test --release --manifest-path hosts/rust/Cargo.toml
+  (cd hosts/go && go test -count=1 ./...)
+  (cd hosts/typescript && bun test)
+  (cd packages/python/tests && python -m unittest test_installation_weft)
+  python scripts/check-host-parity.py --cli truss=hosts/rust/target/release/truss \
+    --cli truss-py=truss-py --cli "truss-ts=bun hosts/typescript/bin/truss-ts.ts" --cli truss-go=truss-go'
 ```
 
-starts an owned PostgreSQL cluster on a Unix socket only and exports
-`TRUSS_TEST_DATABASE_URL`. See STP-050 for the full command set, including
-`scripts/check-host-parity.py`, which drives all four CLIs and compares their
-outcomes and exit codes.
+`check-host-parity.py` drives all four CLIs over empty, partial,
+namespace-only and decoy databases and the CLI error cases, and requires
+identical canonical outcomes and exit codes.

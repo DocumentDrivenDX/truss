@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 /** Source repair experiment: ordinary digest plus complete CHECK, never mislabeled IMMUTABLE code. */
-import {backend} from '/Users/erik/Projects/umf/native/postgresql/runtime';
-import {readDocument} from '/Users/erik/Projects/umf/src/model/document';
-import {getPostgresqlNode,proposePostgresqlNodeEdit,importPostgresqlSql,exportPostgresqlSql} from '/Users/erik/Projects/umf/src/adapters/postgresql';
-import {renderTree} from '/Users/erik/Projects/umf/src/model/native-json';
+import {backend} from '../../umf/native/postgresql/runtime';
+import {readDocument} from '../../umf/src/model/document';
+import {getPostgresqlNode,proposePostgresqlNodeEdit,importPostgresqlSql,exportPostgresqlSql} from '../../umf/src/adapters/postgresql';
+import {renderTree} from '../../umf/src/model/native-json';
 const source='docs/helix/02-design/models/truss-layout-reference-history-0.12.proposal.umf.json';
 const original=readDocument(await Bun.file(source).text(),'json');
 const nodes=JSON.parse(renderTree(getPostgresqlNode(original,'/stmts')));
@@ -20,6 +20,6 @@ const result=proposePostgresqlNodeEdit(original,'/stmts',JSON.stringify(nodes)).
 result.id='truss-layout-weft-integration-0.13-review';
 const ddl=await exportPostgresqlSql(result,backend);
 const modelPath='docs/helix/02-design/models/truss-layout-weft-integration-0.13.proposal.umf.json';
-const ddlPath='docs/helix/04-build/evidence/weft-integration-layout-0.13.owner-export.sql';
+const ddlPath='packages/postgresql/generated/weft-integration-layout-0.13.owner-export.sql';
 await Bun.write(modelPath,JSON.stringify(result)+'\n');await Bun.write(ddlPath,ddl);
 console.log(JSON.stringify({source,modelPath,ddlPath,change:'artifact_identity_sha256 ordinary NOT NULL with exact native digest CHECK; writers must supply original digest',qualified:false}));

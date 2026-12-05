@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! STP-050 integration tests for the Rust host. Requires TRUSS_TEST_DATABASE_URL
+//! CONTRACT-015 integration tests for the Rust host. Requires TRUSS_TEST_DATABASE_URL
 //! (see scripts/with-host-test-cluster.py).
 
 use serde_json::Value;
@@ -54,7 +54,7 @@ fn kinds(outcome: &Value) -> Vec<Value> {
     outcome["value"]["relations"].as_array().unwrap().iter().map(|r| r["kind"].clone()).collect()
 }
 
-// @covers US-050-AC1
+// @covers CONTRACT-015-AC1
 #[tokio::test]
 async fn inspect_empty_database() {
     for (name, setup) in [
@@ -70,7 +70,7 @@ async fn inspect_empty_database() {
     }
 }
 
-// @covers US-050-AC2
+// @covers CONTRACT-015-AC2
 #[tokio::test]
 async fn inspect_partial_installation() {
     let url = fresh_database(
@@ -87,7 +87,7 @@ async fn inspect_partial_installation() {
     assert!(kinds[1..5].iter().all(Value::is_null));
 }
 
-// @covers US-050-AC6
+// @covers CONTRACT-015-AC6
 #[tokio::test]
 async fn cli_exit_codes() {
     let url = fresh_database("rust_cli", "").await;
@@ -108,7 +108,7 @@ async fn cli_exit_codes() {
     assert_eq!(code, 3);
 }
 
-// @covers US-050-AC5
+// @covers CONTRACT-015-AC5
 #[tokio::test]
 async fn library_preserves_caller_transaction() {
     let url = fresh_database("rust_custody", "").await;

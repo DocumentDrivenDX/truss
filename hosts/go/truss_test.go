@@ -2,7 +2,7 @@
 
 package truss
 
-// STP-050 integration tests. Requires TRUSS_TEST_DATABASE_URL
+// CONTRACT-015 integration tests. Requires TRUSS_TEST_DATABASE_URL
 // (see scripts/with-host-test-cluster.py).
 
 import (
@@ -67,7 +67,7 @@ func inspect(t *testing.T, url string) *InstallationObservation {
 	return observation
 }
 
-// @covers US-050-AC1
+// @covers CONTRACT-015-AC1
 func TestInspectEmptyDatabase(t *testing.T) {
 	for name, setup := range map[string]string{
 		"go_empty": "",
@@ -85,7 +85,7 @@ func TestInspectEmptyDatabase(t *testing.T) {
 	}
 }
 
-// @covers US-050-AC2
+// @covers CONTRACT-015-AC2
 func TestInspectPartialInstallation(t *testing.T) {
 	url := databaseURL(t, "go_partial",
 		"CREATE SCHEMA truss; CREATE TABLE truss.schema_head (); CREATE VIEW truss.object AS SELECT 1 AS x")
@@ -104,7 +104,7 @@ func TestInspectPartialInstallation(t *testing.T) {
 	}
 }
 
-// @covers US-050-AC5
+// @covers CONTRACT-015-AC5
 func TestInspectPreservesCallerTransaction(t *testing.T) {
 	ctx := context.Background()
 	conn, err := pgx.Connect(ctx, databaseURL(t, "go_custody", ""))

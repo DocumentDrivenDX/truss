@@ -8,7 +8,6 @@
   "scripts": {
     "test": "bun test",
     "typecheck": "bun scripts/typecheck-weft.ts",
-    "typecheck:security": "bun scripts/typecheck-security.ts",
     "build": "bun scripts/build.ts",
     "build:weft": "bun scripts/build-weft.ts",
     "build:host": "bun scripts/build-pg-runtime.ts"
@@ -18,6 +17,7 @@
     "@documentdrivendx/truss-postgresql": "workspace:*",
     "@noble/hashes": "2.4.0",
     "@ungap/structured-clone": "1.4.0",
+    "ajv": "8.20.0",
     "buffer": "6.0.3",
     "typescript": "7.0.2",
     "typescript-compiler": "npm:typescript@5.9.3",

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 /** Bounded authored structural delta; native semantics remain retained. */
-import {readDocument} from '/Users/erik/Projects/umf/src/model/document';
-import {getPostgresqlNode} from '/Users/erik/Projects/umf/src/adapters/postgresql';
-import {renderTree} from '/Users/erik/Projects/umf/src/model/native-json';
-import {validateDocument} from '/Users/erik/Projects/umf/src/validation/document';
+import {readDocument} from '../../umf/src/model/document';
+import {getPostgresqlNode} from '../../umf/src/adapters/postgresql';
+import {renderTree} from '../../umf/src/model/native-json';
+import {validateDocument} from '../../umf/src/validation/document';
 const source='docs/helix/02-design/models/truss-layout-source-epoch-0.16.proposal.umf.json';
 const prior='docs/helix/02-design/models/truss-layout-core-structural-0.3.proposal.umf.json';
 const model:any=readDocument(await Bun.file(source).text(),'json');
@@ -45,5 +45,5 @@ model.extensions={'truss.layout.native':{sourceModel:source,sourceSha256:hash(aw
 const output='docs/helix/02-design/models/truss-layout-core-structural-0.4.proposal.umf.json';
 const serialized=JSON.stringify(model)+'\n';const validation=validateDocument(model);const errors=validation.diagnostics.filter(d=>d.severity==='error');if(errors.length)throw Error(JSON.stringify(errors));
 await Bun.write(output,serialized);
-await Bun.write('docs/helix/04-build/evidence/design-audit/source-epoch-core.json',JSON.stringify({source,prior,output,outputSha256:hash(serialized),records:module.elements.filter((e:any)=>e.kind==='record').length,fields:module.elements.filter((e:any)=>e.kind==='field').length,relationships:module.relationships.length,valid:validation.valid,complete:validation.complete,errors,scope:model.extensions['truss.layout.native'].scope},null,2)+'\n');
+await Bun.write('packages/postgresql/generated/source-epoch-core.json',JSON.stringify({source,prior,output,outputSha256:hash(serialized),records:module.elements.filter((e:any)=>e.kind==='record').length,fields:module.elements.filter((e:any)=>e.kind==='field').length,relationships:module.relationships.length,valid:validation.valid,complete:validation.complete,errors,scope:model.extensions['truss.layout.native'].scope},null,2)+'\n');
 console.log(JSON.stringify({valid:validation.valid,complete:validation.complete,errors:errors.length}));

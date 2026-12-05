@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Python host over Weft: CONTRACT-015 installation.inspect (STP-050).
+"""Python host over Weft: CONTRACT-015 installation.inspect.
 
 Needs a Weft binding with the truss-host operation pair, psycopg 3 and
 TRUSS_TEST_DATABASE_URL (scripts/with-host-test-cluster.py). Skipped otherwise.
@@ -41,7 +41,7 @@ class InstallationOverWeftTests(unittest.TestCase):
     def kinds(self, outcome):
         return {r['name']: r['kind'] for r in outcome['value']['relations']}
 
-    # @covers US-050-AC1
+    # @covers CONTRACT-015-AC1
     def test_inspect_empty_database(self):
         outcome = self.inspect()
         self.assertEqual(outcome['outcome'], 'ok')
@@ -49,14 +49,14 @@ class InstallationOverWeftTests(unittest.TestCase):
         self.assertEqual(set(self.kinds(outcome).values()), {None})
         self.assertEqual(len(outcome['value']['relations']), 6)
 
-    # @covers US-050-AC1
+    # @covers CONTRACT-015-AC1
     def test_decoy_schema_is_not_reported(self):
         self.connection.execute('CREATE SCHEMA other')
         self.connection.execute('CREATE TABLE other.schema_head(rev text)')
         outcome = self.inspect()
         self.assertFalse(outcome['value']['namespace_present'])
 
-    # @covers US-050-AC2
+    # @covers CONTRACT-015-AC2
     def test_inspect_partial_installation(self):
         self.connection.execute('CREATE SCHEMA truss')
         self.connection.execute('CREATE TABLE truss.schema_head(rev text)')
@@ -67,7 +67,7 @@ class InstallationOverWeftTests(unittest.TestCase):
         self.assertEqual((kinds['schema_head'], kinds['object']), ('r', 'v'))
         self.assertIsNone(kinds['schema_rev'])
 
-    # @covers US-050-AC5
+    # @covers CONTRACT-015-AC5
     def test_inspect_preserves_caller_transaction(self):
         self.connection.execute('CREATE TEMP TABLE host_work(value text)')
         self.connection.execute("INSERT INTO host_work VALUES ('preserve')")

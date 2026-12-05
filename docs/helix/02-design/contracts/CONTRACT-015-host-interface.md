@@ -252,6 +252,31 @@ Host-native tests additionally cover what a CLI cannot show, such as custody of
 a caller-supplied transaction. A host's receipt names the
 host, driver version, Weft version, PostgreSQL version and platform.
 
+#### Slice 1 acceptance (`installation.inspect`)
+
+Tests cite these IDs with `@covers`.
+
+- **CONTRACT-015-AC1**: with no `truss` schema, each host returns `ok` with
+  `namespace_present` false and all six kinds null. A same-named relation in
+  another schema is not reported.
+- **CONTRACT-015-AC2**: with `truss.schema_head` a table and `truss.object` a
+  view, each host reports kinds `r` and `v`, the others null.
+- **CONTRACT-015-AC3**: for the same database state, the four host CLIs print
+  identical outcome JSON after key-order canonicalization and exit with the
+  same code (`scripts/check-host-parity.py`).
+- **CONTRACT-015-AC4**: Weft's check turns a wrong column count, a flag other
+  than `true`/`false`, a kind longer than one character, relations without the
+  namespace, or a changed digest into `error` / `execution_obligation`.
+- **CONTRACT-015-AC5**: inside an open caller transaction with prior
+  uncommitted work, the work stays visible and the transaction stays open.
+- **CONTRACT-015-AC6**: every host CLI exits 0 with the envelope, 1 when the
+  database is unreachable, 3 when nothing is configured, and never prints the
+  password.
+- **CONTRACT-015-AC7**: host sources hold no SQL text or result decoding
+  (`scripts/check-host-thinness.py`).
+
+The commands are in `hosts/README.md`; CI is `.github/workflows/hosts.yml`.
+
 ## Precedence and Compatibility
 
 - CONTRACT-007 and ADR-008 govern custody. Where this contract and CONTRACT-007

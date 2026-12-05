@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// STP-050 integration tests. Requires TRUSS_TEST_DATABASE_URL
+// CONTRACT-015 integration tests. Requires TRUSS_TEST_DATABASE_URL
 // (see scripts/with-host-test-cluster.py).
 import { expect, test } from "bun:test";
 import pg from "pg";
@@ -38,7 +38,7 @@ async function inTransaction<T>(url: string, body: (client: pg.Client) => Promis
   }
 }
 
-// @covers US-050-AC1
+// @covers CONTRACT-015-AC1
 test("inspect empty and decoy databases", async () => {
   for (const [name, setup] of [
     ["ts_empty", ""],
@@ -52,7 +52,7 @@ test("inspect empty and decoy databases", async () => {
   }
 });
 
-// @covers US-050-AC2
+// @covers CONTRACT-015-AC2
 test("inspect partial installation", async () => {
   const url = await freshDatabase(
     "ts_partial",
@@ -68,7 +68,7 @@ test("inspect partial installation", async () => {
   });
 });
 
-// @covers US-050-AC5
+// @covers CONTRACT-015-AC5
 test("inspect preserves the caller's transaction", async () => {
   const url = await freshDatabase("ts_custody");
   const client = new pg.Client(url);

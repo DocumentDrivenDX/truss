@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Hosts stay thin (ADR-010 D3, STP-050 US-050-AC7).
+"""Hosts stay thin (ADR-010 D3, CONTRACT-015-AC7).
 
 Host sources may run Weft's statements and control their own transactions and
 savepoints. They must not contain data or catalog SQL or catalog decoding of

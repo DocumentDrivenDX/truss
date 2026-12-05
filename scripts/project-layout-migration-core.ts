@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 /** Core structural projection of one original adjunct; no installed identity allocation. */
-import {readDocument} from '/Users/erik/Projects/umf/src/model/document';
-import {getPostgresqlNode} from '/Users/erik/Projects/umf/src/adapters/postgresql';
-import {renderTree} from '/Users/erik/Projects/umf/src/model/native-json';
-import {validateDocument} from '/Users/erik/Projects/umf/src/validation/document';
+import {readDocument} from '../../umf/src/model/document';
+import {getPostgresqlNode} from '../../umf/src/adapters/postgresql';
+import {renderTree} from '../../umf/src/model/native-json';
+import {validateDocument} from '../../umf/src/validation/document';
 const source='docs/helix/02-design/contracts/layout-migration-storage-v0.1.proposal.umf.json';
 const prior='docs/helix/02-design/models/truss-layout-core-structural-0.5.proposal.umf.json';
 const old=await Bun.file(prior).json(),model=structuredClone(old),module=model.modules.find((m:any)=>m.id==='truss-layout');
@@ -54,5 +54,5 @@ const validation=validateDocument(model),errors=validation.diagnostics.filter(d=
 const output='docs/helix/02-design/models/truss-layout-core-structural-0.6.proposal.umf.json',bytes=JSON.stringify(model)+'\n';
 const receipt={source,prior,output,outputSha256:hash(bytes),producerSha256:hash(await Bun.file('scripts/project-layout-migration-core.ts').text()),records:module.elements.filter((e:any)=>e.kind==='record').length,fields:module.elements.filter((e:any)=>e.kind==='field').length,addedRelationships:module.relationships.filter((r:any)=>r.id.startsWith('migration-fk-')).length,addedPhysicalReferenceAssociations:record.extensions['truss.layout.native'].physicalForeignKeys.length,valid:validation.valid,complete:validation.complete,errors,scope:model.extensions['truss.layout.native'].scope};
 if(receipt.records!==50||receipt.fields!==481||receipt.addedRelationships!==0||receipt.addedPhysicalReferenceAssociations!==1)throw Error('Incomplete structural delta');
-for(const [p,b] of [[output,bytes],['docs/helix/04-build/evidence/design-audit/layout-migration-core.json',JSON.stringify(receipt,null,2)+'\n']])if(process.argv.includes('--check')){if(await Bun.file(p).text()!==b)throw Error('Stale core capture projection')}else await Bun.write(p,b);
+for(const [p,b] of [[output,bytes],['packages/postgresql/generated/layout-migration-core.json',JSON.stringify(receipt,null,2)+'\n']])if(process.argv.includes('--check')){if(await Bun.file(p).text()!==b)throw Error('Stale core capture projection')}else await Bun.write(p,b);
 console.log(JSON.stringify({records:receipt.records,fields:receipt.fields,addedRelationships:receipt.addedRelationships,valid:validation.valid,complete:validation.complete}));

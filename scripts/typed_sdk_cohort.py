@@ -1,4 +1,9 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
+import unittest
+try:
+    import umf_access  # noqa: F401
+except ImportError:
+    raise unittest.SkipTest('needs umf-access 0.10.11, which is not published yet (typed-sdk extra)')
 """Optional installed-wheel correspondence for the two native SDK runners."""
 import hashlib
 import importlib
@@ -52,7 +57,7 @@ def verify_cohort(args):
     if any(value is None for value in selected):raise ValueError('Select both wheels and both SHA256 pins together')
     records={name:_installed_wheel(path,digest,package,distribution) for name,path,digest,package,distribution in (
         ('sdk',args.sdk_wheel,args.sdk_wheel_sha256,'umf_access','umf_access'),
-        ('weft',args.weft_wheel,args.weft_wheel_sha256,'weft','weft-sql'))}
+        ('weft',args.weft_wheel,args.weft_wheel_sha256,'weft','umf-weft'))}
     # CLI subprocesses use this interpreter/environment too; reject a cwd or
     # PYTHONPATH shadow instead of installing packages or rewriting lookup paths.
     probe=subprocess.run([sys.executable,'-c',

@@ -1,902 +1,141 @@
-name: Release Python package
+name: release
+
+# Tag-driven. Pushing a tag `vX.Y.Z` tests, builds, smoke-tests and publishes `umf-truss` to PyPI
+# (trusted publishing, environment `pypi`) and creates the GitHub Release.
+# `workflow_dispatch` is a dry run: it builds and smoke-tests, and never publishes.
 on:
+  push:
+    tags: ['v*']
   workflow_dispatch:
     inputs:
-      capacity_statistics:
-        description: Collect test-only PostgreSQL completed-call statistics for capacity diagnosis
+      dry_run:
+        description: 'Build and smoke-test only. Publishing happens only for a pushed version tag.'
         type: boolean
-        default: false
-      public_workflows:
-        description: Run the original installed 1000-node/1000-edge public workload on Linux
-        type: boolean
-        default: false
-      stress_case:
-        description: Run exact stress cases on Linux alongside native qualification
-        type: choice
-        default: none
-        options: [none, all, small, nominal, type-heavy, many-types, wide, complex, dense-edges, index-heavy, skewed, node-heavy, large]
+        default: true
+
 permissions:
   contents: read
-concurrency:
-  group: python-release-${{ github.ref }}-${{ inputs.stress_case || 'publish' }}
-  cancel-in-progress: false
+
+env:
+  TZ: UTC
+  # pgserver-pg18 is published as GitHub release assets until it reaches PyPI.
+  PIP_FIND_LINKS: https://github.com/DocumentDrivenDX/pgserver/releases/expanded_assets/pg18.6-pgv0.8.6-r2
+
 jobs:
-  package:
+  test:
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    needs: test
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - name: Check active HF release cohort bindings
-        env:
-          PYTHONPATH: packages/python/tests
-          PYTHONDONTWRITEBYTECODE: '1'
-        run: python -m unittest test_release_cohort_binding -v
-      - name: Check large-workload runner capacity controls
-        env:
-          PYTHONPATH: packages/python/tests
-        run: python -m unittest test_large_runner_capacity_helper
-      - name: Test frozen Weft wheel archive verification controls
-        env:
-          PYTHONPATH: packages/python/tests
-        run: python -m unittest test_verify_weft_release_wheel -v
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: '1.4.3'
-      - name: Verify reproducible embedded owner delivery assets
+      - name: Dispatch runs never publish
+        if: github.event_name == 'workflow_dispatch' && !inputs.dry_run
         run: |
-          bun install --frozen-lockfile
-          bun scripts/build-python-embedded.ts
-          git diff --exit-code -- packages/python/src/truss/_embedded_js packages/python/src/truss/_embedded_release.py
-      - name: Check version and build package
+          echo "Publishing happens only for a pushed version tag; run this dispatch with dry_run=true." >&2
+          exit 1
+      - name: Tag must equal the package version
+        if: github.ref_type == 'tag'
         run: |
-          python - <<'PYTHON'
-          import os,sys,tomllib
-          sys.path.insert(0,'scripts')
-          from publish_pypi_release import distribution_for_version,wheel_prefix_for_version
-          project=tomllib.load(open('packages/python/pyproject.toml','rb'))['project']
-          version=project['version']
-          distribution=distribution_for_version(version)
-          assert project['name']==distribution
-          if os.environ['GITHUB_REF_TYPE']=='tag':assert os.environ['GITHUB_REF_NAME']=='v'+version
-          with open(os.environ['GITHUB_ENV'],'a') as output:
-              output.write(f'DISTRIBUTION={distribution}\nWHEEL_PREFIX={wheel_prefix_for_version(version)}\n')
-          PYTHON
+          version=$(python -c 'import tomllib;print(tomllib.load(open("packages/python/pyproject.toml","rb"))["project"]["version"])')
+          test "${GITHUB_REF_NAME}" = "v${version}" || { echo "tag ${GITHUB_REF_NAME} != v${version}" >&2; exit 1; }
+          python scripts/changelog_section.py "${version}" > /dev/null
+      - name: Build wheel and sdist
+        run: |
           python -m pip install build==1.3.0
-          python -m build --outdir dist packages/python
-      - name: Verify complete source payload in wheel and sdist
-        run: |
-          python - <<'PYTHON'
-          import os,pathlib,tarfile,zipfile
-          source=pathlib.Path('packages/python/src/truss')
-          expected={p.relative_to(source).as_posix():p.read_bytes() for p in source.rglob('*') if p.is_file() and '__pycache__' not in p.parts and p.suffix!='.pyc'}
-          wheel_path=next(pathlib.Path('dist').glob(os.environ['WHEEL_PREFIX']+'*.whl'))
-          with zipfile.ZipFile(wheel_path) as wheel:
-              actual={n.removeprefix('truss/'):wheel.read(n) for n in wheel.namelist() if n.startswith('truss/') and not n.endswith('/')}
-              assert actual==expected, 'Wheel runtime payload differs from source'
-          with tarfile.open(next(pathlib.Path('dist').glob('*.tar.gz'))) as sdist:
-              actual={m.name.split('/src/truss/',1)[1]:sdist.extractfile(m).read() for m in sdist.getmembers() if m.isfile() and '/src/truss/' in m.name}
-              assert actual==expected, 'Sdist runtime payload differs from source'
-          print(f'Verified {len(expected)} exact source payloads in wheel and sdist')
-          PYTHON
-      - name: Build the independent HF corpus archive
-        run: |
-          version=$(python -c "import tomllib;print(tomllib.load(open('packages/python/pyproject.toml','rb'))['project']['version'])")
-          python scripts/build-hf-conformance-archive.py --output "dist/truss-hf-conformance-${version}.zip"
-      - name: Stage package-only local runtime constraints asset
-        run: |
-          python - <<'PYTHON'
-          import pathlib
-          source=pathlib.Path('packages/python/isolated-runtime-constraints.txt')
-          target=pathlib.Path('dist/isolated-runtime-constraints.txt')
-          target.write_bytes(source.read_bytes())
-          assert target.read_bytes()==source.read_bytes()
-          PYTHON
+          python -m build packages/python --outdir dist
+          (cd dist && sha256sum * > SHA256SUMS)
+      - uses: actions/attest-build-provenance@v2
+        if: github.ref_type == 'tag'
+        with:
+          subject-path: |
+            dist/*.whl
+            dist/*.tar.gz
       - uses: actions/upload-artifact@v4
         with:
-          name: python-package
-          path: dist/*
-          if-no-files-found: error
-  native:
-    needs: package
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-      - uses: actions/download-artifact@v4
-        with:
-          name: python-package
-          path: dist
-      - name: Install exact released compiler and verify its checksum
-        run: |
-          python - <<'PYTHON'
-          import hashlib,pathlib,subprocess,sys,tomllib,urllib.request
-          requirement=tomllib.load(open('packages/python/pyproject.toml','rb'))['project']['optional-dependencies']['query'][0]
-          assert requirement.startswith('weft-sql==')
-          version=requirement.removeprefix('weft-sql==')
-          assert version and all(part.isdecimal() for part in version.split('.'))
-          subprocess.run([sys.executable,'-m','pip','download','--only-binary=:all:','--no-deps','--no-index','--find-links',f'https://github.com/DocumentDrivenDX/weft/releases/expanded_assets/v{version}','--dest','/tmp/weft-wheels',requirement],check=True)
-          root=pathlib.Path('/tmp/weft-wheels');wheels=list(root.glob('*.whl'));assert len(wheels)==1
-          text=urllib.request.urlopen(f'https://github.com/DocumentDrivenDX/weft/releases/download/v{version}/SHA256SUMS',timeout=30).read().decode()
-          entries={line.split()[1]:line.split()[0] for line in text.splitlines()}
-          assert hashlib.sha256(wheels[0].read_bytes()).hexdigest()==entries[wheels[0].name]
-          PYTHON
-          python scripts/verify-weft-release-wheel.py /tmp/weft-wheels/*.whl
-          python -m pip install --no-deps /tmp/weft-wheels/*.whl
-      - name: Install checksum-verified PG18 and this exact Truss wheel
-        run: python scripts/install-local-runtime.py --wheelhouse /tmp/runtime-wheels --truss-wheel "$(find dist -maxdepth 1 -name '*.whl' -print -quit)"
-      - name: Qualify the installed standalone local carrier and retained refusals
-        env:
-          PYTHONPATH: packages/python/tests
-          PYTHONDONTWRITEBYTECODE: '1'
-        run: |
-          python - <<'PYTHON'
-          import hashlib,importlib.metadata,json,os,pathlib,tomllib,unittest,truss
-          project=tomllib.load(open('packages/python/pyproject.toml','rb'))['project']
-          origin=pathlib.Path(truss.__file__).resolve()
-          assert not origin.is_relative_to(pathlib.Path('packages/python/src').resolve())
-          assert importlib.metadata.version(project['name'])==project['version']
-          modules=['test_local_timestamp_value','test_public_contracts','test_record_schema','test_import_contracts']
-          result=unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromNames(modules))
-          wheel=next(pathlib.Path('dist').glob('*.whl'))
-          record={'profile':'truss-standalone-local-carrier/0.1','sourceCommit':os.environ['GITHUB_SHA'],
-              'distribution':project['name'],'version':project['version'],'installedOrigin':str(origin),
-              'wheelSha256':hashlib.sha256(wheel.read_bytes()).hexdigest(),
-              'installedContractsSha256':hashlib.sha256((origin.parent/'contracts.py').read_bytes()).hexdigest(),
-              'modules':modules,'tests':result.testsRun,'failures':len(result.failures),'errors':len(result.errors),'skipped':len(result.skipped),
-              'passed':result.wasSuccessful() and not result.skipped and result.testsRun>=31,
-              'nativeTemporalAcceptanceQualified':False,
-              'scope':'Standalone canonical local carrier; current ExactValue, container and import profiles still refuse local values; no native temporal acceptance claim'}
-          output=pathlib.Path(os.environ['RUNNER_TEMP'])/'standalone-carrier';output.mkdir()
-          (output/'qualification.json').write_text(json.dumps(record,indent=2)+'\n')
-          assert record['passed'], 'Installed standalone carrier/refusal qualification failed'
-          PYTHON
-      - name: Retain standalone carrier qualification
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: standalone-carrier-qualification-${{ matrix.os }}
-          path: ${{ runner.temp }}/standalone-carrier/qualification.json
-          if-no-files-found: error
-      - name: Qualify the installed fresh baseline and refusal controls
-        run: python scripts/qualify-runtime-migrations.py --installed-package --download --wheelhouse /tmp/truss-migration-wheels --output /tmp/truss-migration-evidence/qualification.json
-      - name: Retain migration qualification
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: runtime-migration-qualification-${{ matrix.os }}
-          path: /tmp/truss-migration-evidence/*
-          if-no-files-found: error
-      - name: Unpack the independent conformance archive outside the checkout
-        run: |
-          python - <<'PYTHON'
-          import os,pathlib,zipfile
-          archives=list(pathlib.Path('dist').glob('truss-hf-conformance-*.zip'));assert len(archives)==1
-          destination=pathlib.Path(os.environ['RUNNER_TEMP'])/'hf-conformance'
-          destination.mkdir()
-          zipfile.ZipFile(archives[0]).extractall(destination)
-          PYTHON
-      - name: Qualify the installed final package with independent HF assertions
-        working-directory: ${{ runner.temp }}/hf-conformance
-        run: python scripts/run-hf-conformance.py --installed-package --output "$RUNNER_TEMP/hf-conformance-qualification/qualification.json"
-      - name: Retain independent conformance qualification
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: hf-conformance-qualification-${{ matrix.os }}
-          path: ${{ runner.temp }}/hf-conformance-qualification/*
-          if-no-files-found: error
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: '1.4.3'
-      - name: Check out the independent strict protected test oracle
-        uses: actions/checkout@v6
-        with:
-          repository: DocumentDrivenDX/umf
-          ref: 5ba77cff91a121a44c82f6bce32a78d8842161b5
-          path: .qualification/umf-owner
-          persist-credentials: false
-      - name: Install pinned independent test oracle dependencies
-        working-directory: .qualification/umf-owner
-        run: bun install --frozen-lockfile
-      - name: Qualify installed managed platform grants and contained refusals
-        env:
-          UMF_OWNER_ROOT: ${{ github.workspace }}/.qualification/umf-owner
-          TRUSS_BUN_EXECUTABLE: bun
-        run: python scripts/qualify-managed-platform-grants.py --wheel "$(find dist -maxdepth 1 -name '*.whl' -print -quit)" --output "$RUNNER_TEMP/managed-grants"
-      - name: Compare public49 and 0.0.50 installer submissions
-        if: hashFiles('dist/truss_toolkit-0.0.50-py3-none-any.whl') != ''
-        run: |
-          set -euo pipefail
-          python - <<'PYTHON'
-          import hashlib,json,os,pathlib,subprocess,sys,tomllib,venv,zipfile
-          root=pathlib.Path.cwd()
-          project=tomllib.loads((root/'packages/python/pyproject.toml').read_text())['project']
-          assert project['version']=='0.0.50'
-          index=json.loads((root/'packages/python/src/truss/_migrations/manifest.json').read_bytes())
-          public49={'filename':'truss_toolkit-0.0.49-py3-none-any.whl','runtimeManifestSha256':'288801f7177338328441b5d3ce9328af31740ebf513f04ea45e30ae316a9f3a4','sha256':'7ea14b2787f02cbeec9ad99d835adbcc30c684fd5be8e0765a1d8198b50e7182','tag':'v0.0.49'}
-          assert index['sourceWheels']['source49']==public49
-          wheelhouse=pathlib.Path('/tmp/truss-migration-wheels')
-          baseline_wheel=wheelhouse/public49['filename']
-          sha=lambda raw:hashlib.sha256(raw).hexdigest()
-          assert sha(baseline_wheel.read_bytes())==public49['sha256']
-          with zipfile.ZipFile(baseline_wheel) as archive:
-              assert sha(archive.read('truss/_catalog_runtime/manifest.json'))==public49['runtimeManifestSha256']
-          weft_wheels=sorted(pathlib.Path('/tmp/weft-wheels').glob('*.whl'))
-          assert len(weft_wheels)==1
-          subprocess.run([sys.executable,'scripts/verify-weft-release-wheel.py',str(weft_wheels[0])],check=True)
-          venv_root=pathlib.Path(os.environ['RUNNER_TEMP'])/'truss-public49-measurement-venv'
-          assert not venv_root.exists()
-          venv.EnvBuilder(with_pip=True,system_site_packages=False).create(venv_root)
-          venv_python=venv_root/'bin/python'
-          venv_cfg=(venv_root/'pyvenv.cfg').read_text().lower()
-          assert 'include-system-site-packages = false' in venv_cfg
-          env=os.environ.copy();env.pop('PYTHONPATH',None);env.pop('TRUSS_NATIVE_WORKER',None)
-          env['PIP_CONSTRAINT']=str(root/'packages/python/isolated-runtime-constraints.txt')
-          subprocess.run([str(venv_python),'scripts/install-local-runtime.py','--wheelhouse',str(wheelhouse),'--truss-wheel',str(baseline_wheel)],env=env,check=True)
-          subprocess.run([str(venv_python),'-m','pip','install','--no-deps','--no-index',str(weft_wheels[0])],env=env,check=True)
-          evidence=pathlib.Path(os.environ['RUNNER_TEMP'])/'managed-grants'/'installer-comparison'
-          evidence.mkdir(parents=True,exist_ok=False)
-          report_path=evidence/'report.json'
-          driver=root/'scripts/measure-installer-submissions.py'
-          subprocess.run([str(venv_python),str(driver),'--output',str(report_path),'--baseline-wheel',str(baseline_wheel)],cwd=root,env=env,check=True)
-          report_bytes=report_path.read_bytes()
-          report=json.loads(report_bytes)
-          wheels=sorted(pathlib.Path('dist').glob('truss_toolkit-*.whl'))
-          assert len(wheels)==1
-          candidate_wheel=wheels[0]
-          binding={'schemaVersion':1,'sourceCommit':os.environ['GITHUB_SHA'],'candidateWheelName':candidate_wheel.name,'candidateWheelSha256':sha(candidate_wheel.read_bytes()),'driverSha256':sha(driver.read_bytes()),'baselineWheelName':baseline_wheel.name,'baselineWheelSha256':public49['sha256'],'baselineRuntimeManifestSha256':public49['runtimeManifestSha256'],'reportName':report_path.name,'reportSha256':sha(report_bytes),'scope':'One-time 0.0.50 release gate; exact public49 installed package versus source candidate on one script-owned fresh PostgreSQL18.6 worker. Client submissions/process CPU only; no server or wire timing.'}
-          (evidence/'binding.json').write_text(json.dumps(binding,indent=2)+'\n')
-          PYTHON
-      - name: Retain managed platform grants qualification
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: managed-grants-qualification-${{ matrix.os }}
-          path: ${{ runner.temp }}/managed-grants/*
-          if-no-files-found: error
-      - name: Verify installed local runtime lifecycle and isolation
-        env:
-          PYTHONPATH: packages/python/tests
-        run: python -m unittest test_local_runtime test_local_runtime_native_isolation test_local_install_cli_native -v
-      - name: Verify installed embedded owners with every subprocess forbidden
-        env:
-          PYTHONPATH: packages/python/tests
-        run: python -m unittest test_embedded_owner -v
-      - name: Run combined typed-host and strict native result controls
-        env:
-          PYTHONPATH: packages/python/tests
-        run: python -m unittest test_group_result_wire test_group_result_wire_native test_action_transport -v
-      - name: Run installed E1 group and admission regressions
-        env:
-          PYTHONPATH: packages/python/tests
-          TRUSS_BUN_EXECUTABLE: bun
-        run: python -m unittest -v test_group_runtime_bounds test_catalog_admission_outcomes test_group_preconditions_native.GroupPreconditionTests test_group_create_native.PublicCreateGroupTests test_key_lookup_native.KeyLookupTests test_object_read_native.PublicObjectReadTests test_object_pages_native.ObjectPageTests test_typed_query_pages_native.TypedQueryPagesTests test_typed_query_pages_native.StringQueryPagesTests test_read_only_public_native.ReadOnlyPublicTests
-      - name: Verify source-only preparation, real schemas, and capacity regressions
-        env:
-          PYTHONPATH: packages/python/tests
-        run: python -m unittest test_embedder_schemas_native test_stress_registration_native test_catalog_view_capacity_native test_condition_precedence_native test_group_source_admission_native test_create_metadata_cache_native test_import_chunk_closure_native test_key_footprint_capacity_native test_endpoint_capacity_native test_history_projection_native test_schema_cache_native test_embedder_workflows_native test_bulk_update_transition_guard_native test_schema_memory_cache test_record_schema test_record_schema_oracle_native test_record_preparation_native test_record_schema_selection_native test_reader_catalog_native test_compiled_query_native.CompiledQueryTests.test_wide_complete_entity_preserves_fields_with_explicit_byte_budget
-      - name: Run the installed public adopter workflow
-        run: |
-          python - <<'PYTHON'
-          import importlib.metadata,pathlib,tomllib,truss,weft
-          project=tomllib.load(open('packages/python/pyproject.toml','rb'))['project']
-          assert importlib.metadata.version(project['name'])==project['version']
-          expected_compiler=project['optional-dependencies']['query'][0].removeprefix('weft-sql==')
-          assert importlib.metadata.version('weft-sql')==weft.__version__==expected_compiler
-          assert not pathlib.Path(truss.__file__).resolve().is_relative_to(pathlib.Path('packages/python/src').resolve())
-          PYTHON
-          python packages/python/examples/adopter_workflow.py "$RUNNER_TEMP/truss-release-demo" --bun /missing/bun
-      - name: Run installed original atomic capacity workflows
-        env:
-          PYTHONPATH: packages/python/tests
-          TRUSS_BUN_EXECUTABLE: bun
-          TRUSS_CAPACITY_FUNCTION_STATS: ${{ inputs.capacity_statistics && format('{0}/capacity-function-statistics', runner.temp) || '' }}
-        run: python -m unittest test_group_capacity_native.GroupCapacityTests test_bulk_create_sql_native test_journal_batches_native
+          name: release-dist
+          path: dist/
+          retention-days: 14
 
-      - name: Run installed original public workload
-        id: public_workflows
-        if: github.ref_type == 'tag' || inputs.public_workflows || (github.event_name == 'workflow_dispatch' && inputs.stress_case != '' && inputs.stress_case != 'none')
-        env:
-          PYTHONPATH: packages/python/tests
-          TRUSS_BUN_EXECUTABLE: bun
-        shell: bash
-        run: |
-          mkdir -p "$RUNNER_TEMP/public-workflows"
-          python scripts/benchmark-public-workflows.py --truss-root "$GITHUB_WORKSPACE" --installed-package --count-sql-submissions --matrix-case small --bulk-size 1000 --read-samples 1000 --write-samples 200 --output "$RUNNER_TEMP/public-workflows/report.json" 2>&1 | tee "$RUNNER_TEMP/public-workflows/run.log"
-
-      - name: Record original public workload status
-        if: always() && (github.ref_type == 'tag' || inputs.public_workflows || (github.event_name == 'workflow_dispatch' && inputs.stress_case != '' && inputs.stress_case != 'none'))
-        env:
-          REPORT_DIRECTORY: ${{ runner.temp }}/public-workflows
-          WORKLOAD_OUTCOME: ${{ steps.public_workflows.outcome }}
-        run: |
-          python - <<'PYTHON'
-          import json,os,pathlib
-          root=pathlib.Path(os.environ['REPORT_DIRECTORY']);root.mkdir(parents=True,exist_ok=True)
-          report=root/'report.json'
-          status={'source':os.environ['GITHUB_SHA'],'outcome':os.environ['WORKLOAD_OUTCOME'],
-              'reportPresent':report.is_file(),'scope':'Original small public workload; SQL 10s / operation 30s; no stress qualification'}
-          if report.is_file():
-              result=json.loads(report.read_bytes())
-              status.update(functionalPassed=result['functionalPassed'],runtimePackage=result['runtimePackage'])
-          (root/'status.json').write_text(json.dumps(status,indent=2)+'\n')
-          PYTHON
-      - name: Retain original public workload report and log
-        if: always() && (github.ref_type == 'tag' || inputs.public_workflows || (github.event_name == 'workflow_dispatch' && inputs.stress_case != '' && inputs.stress_case != 'none'))
-        uses: actions/upload-artifact@v4
-        with:
-          name: original-public-workflow-${{ matrix.os }}
-          path: ${{ runner.temp }}/public-workflows/*
-          if-no-files-found: error
-
-      - name: Record capacity statistics collection status
-        if: always() && inputs.capacity_statistics
-        env:
-          STATISTICS_DIRECTORY: ${{ runner.temp }}/capacity-function-statistics
-        run: |
-          python - <<'PYTHON'
-          import json,os,pathlib,platform
-          root=pathlib.Path(os.environ['STATISTICS_DIRECTORY']);root.mkdir(parents=True,exist_ok=True)
-          records=[]
-          for path in sorted(root.glob('*.json')):
-              if path.name=='collection-status.json':continue
-              record=json.loads(path.read_bytes())
-              records.append({'file':path.name,'phase':record.get('phase','cumulative-after-close'),'status':record['status'],'reason':record.get('reason')})
-          expected={'create','following','update','replay','late-fault'}
-          status={'source':os.environ['GITHUB_SHA'],'platform':platform.system().lower()+'-'+platform.machine(),
-              'scope':'Instrumented phase observations, not clean timing qualification; cancelled calls and later COMMIT work may be absent',
-              'records':records,'missingPhases':sorted(expected-{r['phase'] for r in records})}
-          (root/'collection-status.json').write_text(json.dumps(status,indent=2)+'\n')
-          PYTHON
-      - name: Retain capacity function statistics
-        if: always() && inputs.capacity_statistics
-        uses: actions/upload-artifact@v4
-        with:
-          name: capacity-function-statistics-${{ matrix.os }}
-          path: ${{ runner.temp }}/capacity-function-statistics/*.json
-          if-no-files-found: error
-
-      - name: Run installed current-policy query and activation workflows
-        env:
-          TRUSS_BUN_EXECUTABLE: bun
-          PYTHONPATH: packages/python/tests
-        run: python -m unittest test_current_query_runtime_native test_current_query_subject_cut_native -v
-      - name: Run exact installed compiler cohort and asset-cache unit module
-        env:
-          PYTHONPATH: packages/python/tests
-          TRUSS_DISCLOSURE_NATIVE_QUALIFICATION: '1'
-          TRUSS_BUN_EXECUTABLE: bun
-        run: python -m unittest test_current_disclosure_cohort -v
-      - name: Run installed disclosure source correspondence regressions
-        env:
-          PYTHONPATH: packages/python/tests
-          TRUSS_DISCLOSURE_NATIVE_QUALIFICATION: '1'
-          TRUSS_BUN_EXECUTABLE: bun
-        run: python -m unittest test_current_disclosure_originals test_current_disclosure_runtime_native.CurrentDisclosureRuntimeNativeTests -v
-      - name: Run the public-only policy query reference example
-        run: python packages/python/examples/current_query_workflow.py "$RUNNER_TEMP/truss-policy-example" --bun /missing/bun
-      - name: Register original UMF domain-pack catalogs through the installed API
-        env:
-          TRUSS_BUN_EXECUTABLE: bun
-          PYTHONPATH: packages/python/tests
-        run: python -m unittest test_domain_pack_catalog_native.DomainPackCatalogTests -v
-      - name: Run installed owned graph and descendant query workflows
-        env:
-          TRUSS_BUN_EXECUTABLE: bun
-          PYTHONPATH: packages/python/tests
-        run: python -m unittest test_feed_runtime_native.FeedRuntimeTests test_history_runtime_native.HistoryRuntimeTests test_owned_scope_native.OwnedScopeTests test_owned_objects_native.OwnedObjectTests test_owned_group_batch_native.OwnedGroupBatchTests test_journal_row_guard_native.JournalRowGuardTests test_prepared_plan_capture_native.PreparedPlanCaptureTests test_query_export_sources_native.QueryExportSourceTests test_rootless_preparation_native.RootlessPreparationTests test_operation_result_slots_native.OperationResultSlotTests test_edge_authority_native.EdgeAuthorityTests test_final_edge_inventory_native.FinalEdgeInventoryTests
-      - name: Run installed owned catalog evolution and key backfill workflows
-        env:
-          TRUSS_BUN_EXECUTABLE: bun
-          PYTHONPATH: packages/python/tests
-        run: python -m unittest test_catalog_key_backfill_native -v
-      - name: Run installed numeric facet workflows
-        env:
-          TRUSS_BUN_EXECUTABLE: bun
-          PYTHONPATH: packages/python/tests
-        run: python -m unittest test_numeric_facets_native.NumericFacetTests.test_public_accept_create_update_import_read_and_query test_numeric_facets_native.NumericFacet12_2Tests.test_public_accept_create_update_import_read_and_query
-      - name: Run Hohfeld performance correctness and live-authority controls
-        env:
-          PYTHONPATH: packages/python/tests
-        run: python -m unittest test_runtime_release_cache test_query_compile_cache test_schema_cache_native test_hohfeld_statement_budgets_native test_compiled_query_native -v
-      - name: Run installed unnamed-field and original registration retry workflows
-        env:
-          TRUSS_BUN_EXECUTABLE: bun
-          PYTHONPATH: packages/python/tests
-        run: python -m unittest test_object_mutations_native.ObjectMutationTests.test_unnamed_fields_refuse_registration_with_element_diagnostics test_catalog_unchanged_native.CatalogUnchangedTests test_graph_commit_practical_native.GraphCommitPracticalTests test_atomic_group_surface_native.AtomicGroupSurfaceTests test_import_rejection_practical_native.ImportRejectionPracticalTests
-      - name: Run basic current scalar and consumer workflows
-        env:
-          TRUSS_BUN_EXECUTABLE: bun
-          PYTHONPATH: packages/python/tests
-        run: python -m unittest test_date_decimal_native.DateDecimalTests test_date_decimal_native.LargeScaleDecimalTests test_date_decimal_native.DateQueryTests test_consumer_northwind_numeric_native.ConsumerNorthwindNumericTests.test_named_revision_exact_numeric_workflow test_consumer_northwind_numeric_native.UnnamedSqlTests.test_default_registration_refuses_missing_record_and_field_names test_object_mutations_native.ObjectMutationTests.test_writer_revoked_after_attempt_constraint_flush_still_aborts test_group_create_native.PublicCreateGroupTests.test_reader_and_asserted_actor_cannot_authorize_first_create
-      - name: Run public offline preparation and unchanged commerce workflow
-        env:
-          TRUSS_BUN_EXECUTABLE: bun
-          PYTHONPATH: packages/python/tests
-        run: python -m unittest test_catalog_preparation_public test_core10_catalog_native test_commerce_source_native test_catalog_declarative test_catalog_declarative_native test_catalog_enforcement_native test_text_limit_evolution_native
-      - name: Run installed current decimal scale2 workflows
-        env:
-          TRUSS_BUN_EXECUTABLE: bun
-          PYTHONPATH: packages/python/tests
-        run: python -m unittest test_decimal_scale2_native.DecimalScale2Tests
-      - name: Run public registration-owned rebinding workflows
-        run: PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=packages/python/tests python -m unittest test_catalog_rebind_native test_required_catalog_rebind_native
-      - name: Qualify remaining embedder batch catalog preview lifecycle and audit APIs
-        env:
-          PYTHONPATH: packages/python/tests
-        run: python -m unittest test_batched_import_native test_batched_import_parity_native test_catalog_additions_native test_catalog_continuation_native test_catalog_compatible_acceptance_native test_group_preview_native test_lifecycle_native test_install_preflight_native test_module_access_batch_native test_load_audit_native test_mutation_group_audit_native test_audit_disclosure_native test_owned_group_audit_native test_group_preview_wire test_load_audit_wire test_lifecycle_wire test_catalog_continuation_types test_ddd_owner_preparation -v
-      - name: Run pending receipt visibility and bundled group preparation
-        run: PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=packages/python/tests python -m unittest test_receipt_visibility_native.ReceiptVisibilityTests
-      - name: Verify managed-function statement budget and host fault containment
-        env:
-          PYTHONPATH: packages/python/tests
-        run: |
-          TRUSS_CENSUS_POSTGRES_BIN="$(python -c 'from pgserver._commands import POSTGRES_BIN_PATH; print(POSTGRES_BIN_PATH)')"
-          test -x "$TRUSS_CENSUS_POSTGRES_BIN/initdb"
-          test -x "$TRUSS_CENSUS_POSTGRES_BIN/pg_ctl"
-          export TRUSS_CENSUS_POSTGRES_BIN
-          PYTHONDONTWRITEBYTECODE=1 python -m unittest test_managed_function_guard test_managed_function_guard_native.ManagedFunctionGuardTests test_managed_function_guard_native.ManagedTableFunctionGuardTests test_managed_function_guard_native.CatalogTableFunctionGuardTests test_psycopg_host_native.PsycopgHostNativeTests
-      - name: Run public recursive-container workflows
-        run: PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=packages/python/tests python -m unittest test_recursive_containers_native
-      - name: Run installed current exact timestamp workflows
-        run: PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=packages/python/tests python -m unittest test_timestamp_query_native
-      - name: Run installed current binary equality workflows
-        env:
-          TRUSS_BUN_EXECUTABLE: bun
-          PYTHONPATH: packages/python/tests
-        run: python -m unittest test_binary_query_native.BinaryQueryTests
-      - name: Run installed current optional binary workflows
-        env:
-          TRUSS_BUN_EXECUTABLE: bun
-          PYTHONPATH: packages/python/tests
-        run: python -m unittest test_optional_binary_query_native.OptionalBinaryTests
-      - name: Run installed current typed business-key workflows
-        env:
-          TRUSS_BUN_EXECUTABLE: bun
-          PYTHONPATH: packages/python/tests
-        run: python -m unittest test_typed_keys_native.TypedKeyTests.test_public_typed_composite_workflow test_database_key_derivation_native.DatabaseKeyDerivationTests test_string_key_bucket_native.StringKeyBucketNativeTests
-      - name: Run installed bounded traversal and module-owner workflows
-        env:
-          PYTHONPATH: packages/python/tests
-          TRUSS_BUN_EXECUTABLE: bun
-        run: python -m unittest test_traversal_native.PublicTraversalTests
-      - name: Run installed current numeric facet evolution workflows
-        env:
-          PYTHONPATH: packages/python/tests
-          TRUSS_BUN_EXECUTABLE: bun
-        run: python -m unittest test_facet_evolution_native.FacetEvolutionTests
-
-      - name: Run installed current scalar container workflows
-        env:
-          PYTHONPATH: packages/python/tests
-          TRUSS_BUN_EXECUTABLE: bun
-        run: python -m unittest test_scalar_containers_native.ScalarContainerTests
-
-      - name: Run installed current typed relationship key workflows
-        env:
-          PYTHONPATH: packages/python/tests
-          TRUSS_BUN_EXECUTABLE: bun
-        run: python -m unittest test_typed_relationship_keys_native
-
-      - name: Run installed typed and string SQL page workflows
-        env:
-          PYTHONPATH: packages/python/tests
-          TRUSS_BUN_EXECUTABLE: bun
-        run: python -m unittest test_typed_query_pages_native
-
-      - name: Run installed field-name evolution workflows
-        env:
-          PYTHONPATH: packages/python/tests
-          TRUSS_BUN_EXECUTABLE: bun
-        run: python -m unittest test_field_name_evolution_native
-
-      - name: Run installed Record rename and member-order workflows
-        env:
-          PYTHONPATH: packages/python/tests
-          TRUSS_BUN_EXECUTABLE: bun
-        run: python -m unittest test_record_label_evolution_native
-
-      - name: Run installed required-field evolution workflows
-        env:
-          PYTHONPATH: packages/python/tests
-          TRUSS_BUN_EXECUTABLE: bun
-        run: python -m unittest test_required_evolution_native
-
-      - name: Run installed relationship-bound evolution workflows
-        env:
-          PYTHONPATH: packages/python/tests
-          TRUSS_BUN_EXECUTABLE: bun
-        run: python -m unittest test_relationship_evolution_native
-
-      - name: Run installed flat-container requiredness workflows
-        env:
-          PYTHONPATH: packages/python/tests
-          TRUSS_BUN_EXECUTABLE: bun
-        run: python -m unittest test_container_required_evolution_native
-
-      - name: Run installed engine import and original diagnostic workflows
-        env:
-          PYTHONPATH: packages/python/tests
-          TRUSS_BUN_EXECUTABLE: bun
-        run: python -m unittest test_replay_frame_native test_owned_import_native test_engine_import_native test_engine_action_session_native test_action_subject_installation_native test_catalog_diagnostics_native
-
-      - name: Run installed parallel-edge workflow
-        env:
-          PYTHONPATH: packages/python/tests
-          TRUSS_BUN_EXECUTABLE: bun
-        run: python -m unittest test_parallel_edges_native
-
-      - name: Run installed relationship-name evolution workflows
-        env:
-          PYTHONPATH: packages/python/tests
-          TRUSS_BUN_EXECUTABLE: bun
-        run: python -m unittest test_relationship_names_native
-
-      - name: Run explicit named revisions of the three frozen real schemas
-        if: github.event_name == 'workflow_dispatch' && inputs.stress_case == 'all' && matrix.os == 'ubuntu-24.04'
-        env:
-          PYTHONPATH: packages/python/tests
-        run: |
-          mkdir -p "$RUNNER_TEMP/real-schemas"
-          python scripts/benchmark-public-workflows.py --truss-root "$GITHUB_WORKSPACE" --installed-package --author-fixture-names --forbid-external-javascript --capture-failure-diagnostics --count-sql-submissions --bulk-size 1000 --read-samples 1000 --write-samples 200 --output "$RUNNER_TEMP/real-schemas/report.json" 2>&1 | tee "$RUNNER_TEMP/real-schemas/run.log"
-      - name: Retain original real-schema report and log
-        if: always() && github.event_name == 'workflow_dispatch' && inputs.stress_case == 'all' && matrix.os == 'ubuntu-24.04'
-        uses: actions/upload-artifact@v4
-        with:
-          name: original-real-schemas
-          path: ${{ runner.temp }}/real-schemas/*
-          if-no-files-found: warn
-
-  large-capacity:
-    if: "github.event_name == 'workflow_dispatch' && inputs.stress_case != '' && inputs.stress_case != 'none'"
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-      - name: Measure available large-workload storage
-        run: python scripts/prepare-large-stress-runner.py
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: large-runner-capacity-probe-${{ matrix.os }}
-          path: ${{ runner.temp }}/public-stress/runner-capacity.json
-          if-no-files-found: error
-  stress:
-    needs:
-      - "package"
-      - "native"
-    if: "github.event_name == 'workflow_dispatch' && inputs.stress_case != '' && inputs.stress_case != 'none'"
-    strategy:
-      fail-fast: false
-      matrix:
-        case: ${{ inputs.stress_case == 'all' && fromJSON('["large","dense-edges","wide","many-types","index-heavy","nominal","type-heavy","complex","skewed","node-heavy","small"]') || fromJSON(format('["{0}"]', inputs.stress_case)) }}
-        os:
-          - "ubuntu-24.04"
-    runs-on: "${{ matrix.os }}"
-    timeout-minutes: 360
-    steps:
-      - uses: "actions/checkout@v6"
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - uses: "actions/setup-python@v5"
-        with:
-          python-version: "3.11"
-      - name: "Prepare and verify storage for the exact large workload"
-        if: "matrix.case == 'large'"
-        run: "python scripts/prepare-large-stress-runner.py"
-      - name: "Retain large-workload disk capacity before loading"
-        if: "always() && matrix.case == 'large'"
-        uses: "actions/upload-artifact@v4"
-        with:
-          name: "large-runner-capacity-${{ matrix.os }}"
-          path: "${{ runner.temp }}/public-stress/runner-capacity.json"
-          if-no-files-found: "warn"
-      - uses: "actions/download-artifact@v4"
-        with:
-          name: "python-package"
-          path: "dist"
-      - name: "Install exact released compiler and verify its checksum"
-        run: |
-          python - <<'PYTHON'
-          import hashlib,pathlib,subprocess,sys,tomllib,urllib.request
-          requirement=tomllib.load(open('packages/python/pyproject.toml','rb'))['project']['optional-dependencies']['query'][0]
-          assert requirement.startswith('weft-sql==')
-          version=requirement.removeprefix('weft-sql==')
-          assert version and all(part.isdecimal() for part in version.split('.'))
-          subprocess.run([sys.executable,'-m','pip','download','--only-binary=:all:','--no-deps','--no-index','--find-links',f'https://github.com/DocumentDrivenDX/weft/releases/expanded_assets/v{version}','--dest','/tmp/weft-wheels',requirement],check=True)
-          root=pathlib.Path('/tmp/weft-wheels');wheels=list(root.glob('*.whl'));assert len(wheels)==1
-          text=urllib.request.urlopen(f'https://github.com/DocumentDrivenDX/weft/releases/download/v{version}/SHA256SUMS',timeout=30).read().decode()
-          entries={line.split()[1]:line.split()[0] for line in text.splitlines()}
-          assert hashlib.sha256(wheels[0].read_bytes()).hexdigest()==entries[wheels[0].name]
-          PYTHON
-          python scripts/verify-weft-release-wheel.py /tmp/weft-wheels/*.whl
-          python -m pip install --no-deps /tmp/weft-wheels/*.whl
-      - name: "Install checksum-verified PG18 and this exact Truss wheel"
-        run: "python scripts/install-local-runtime.py --wheelhouse /tmp/runtime-wheels --truss-wheel \"$(find dist -maxdepth 1 -name '*.whl' -print -quit)\""
-      - name: "Run selected installed public stress workload"
-        id: "stress"
-        env:
-          PYTHONPATH: "packages/python/tests"
-          STRESS_CASE: "${{ matrix.case }}"
-        shell: "bash"
-        run: |
-          mkdir -p "$RUNNER_TEMP/public-stress"
-          load_size=100
-          if [ "$STRESS_CASE" = large ]; then load_size=1000; fi
-          python scripts/benchmark-public-workflows.py --truss-root "$GITHUB_WORKSPACE" --installed-package --forbid-external-javascript --capture-failure-diagnostics --count-sql-submissions --matrix-case "$STRESS_CASE" --bulk-size "$load_size" --read-samples 1000 --write-samples 200 --output "$RUNNER_TEMP/public-stress/report.json" 2>&1 | tee "$RUNNER_TEMP/public-stress/run.log"
-      - name: "Record selected stress workload status"
-        if: "always()"
-        env:
-          REPORT_DIRECTORY: "${{ runner.temp }}/public-stress"
-          WORKLOAD_OUTCOME: "${{ steps.stress.outcome }}"
-          STRESS_CASE: "${{ matrix.case }}"
-        run: |
-          python - <<'PYTHON'
-          import json,os,pathlib
-          root=pathlib.Path(os.environ['REPORT_DIRECTORY']);root.mkdir(parents=True,exist_ok=True)
-          report=root/'report.json'
-          status={'source':os.environ['GITHUB_SHA'],'case':os.environ['STRESS_CASE'],'outcome':os.environ['WORKLOAD_OUTCOME'],
-              'reportPresent':report.is_file(),'loadBatchSize':1000 if os.environ['STRESS_CASE']=='large' else 100,'statementTimeoutMs':10000,'operationTimeoutMs':30000,
-              'scope':'Selected exact declared stress case; timeout or missing report is incomplete evidence'}
-          capacity=root/'runner-capacity.json'
-          status['runnerCapacityPresent']=capacity.is_file()
-          if capacity.is_file():
-              capacity_result=json.loads(capacity.read_bytes())
-              status['runnerCapacity']=capacity_result
-              status['capacityRefusal']=capacity_result.get('status')!='ready'
-              if status['capacityRefusal'] and os.environ['STRESS_CASE']=='large':
-                  status['performanceQualification']='incomplete'
-          if report.is_file():
-              result=json.loads(report.read_bytes())
-              status.update(functionalPassed=result['functionalPassed'],runtimePackage=result['runtimePackage'])
-          (root/'status.json').write_text(json.dumps(status,indent=2)+'\n')
-          PYTHON
-      - name: "Retain selected stress workload report and log"
-        if: "always()"
-        uses: "actions/upload-artifact@v4"
-        with:
-          name: "public-stress-${{ matrix.case }}-${{ matrix.os }}"
-          path: "${{ runner.temp }}/public-stress/*"
-          if-no-files-found: "error"
-  publish:
-    if: github.ref_type == 'tag'
-    needs: [package, native]
+  smoke:
+    needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.11', '3.13']
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: packages/python/examples
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-dist
+          path: dist
+      - name: Fresh-venv install of the built wheel and quickstart (no Bun, no source on the path)
+        run: |
+          python -m venv "$RUNNER_TEMP/q"
+          "$RUNNER_TEMP/q/bin/pip" install "$(ls "$PWD"/dist/*.whl)[local,native,query]"
+          cp -r packages/python/examples "$RUNNER_TEMP/examples"
+          cd "$RUNNER_TEMP"
+          "$RUNNER_TEMP/q/bin/python" examples/quickstart.py "$RUNNER_TEMP/demo" | tee out.json
+          "$RUNNER_TEMP/q/bin/python" -c 'import json;d=json.load(open("out.json"));assert d["catalog"]=="accepted" and d["ack"]=="committed" and d["query"]=="relationship",d'
+
+  publish:
+    needs: smoke
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-dist
+          path: dist
+      - run: rm -f dist/SHA256SUMS
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist/
+
+  github-release:
+    needs: publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
       - uses: actions/download-artifact@v4
         with:
-          name: python-package
+          name: release-dist
           path: dist
-      - uses: actions/download-artifact@v4
-        with:
-          name: runtime-migration-qualification-ubuntu-24.04
-          path: /tmp/published-migration-evidence
-      - uses: actions/download-artifact@v4
-        with:
-          name: hf-conformance-qualification-ubuntu-24.04
-          path: /tmp/published-hf-conformance
-      - uses: actions/download-artifact@v4
-        with:
-          name: managed-grants-qualification-ubuntu-24.04
-          path: /tmp/published-managed-grants
-      - uses: actions/download-artifact@v4
-        with:
-          name: standalone-carrier-qualification-ubuntu-24.04
-          path: /tmp/published-standalone-carrier
-      - name: Record exact assets and publish
+      - name: Create the GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          test "$(git rev-parse HEAD)" = "$(git rev-list -n 1 "$GITHUB_REF_NAME")"
-          python - <<'PYTHON'
-          import ast,hashlib,json,os,pathlib,subprocess,tarfile,tomllib
-          import importlib.util
-          project=tomllib.load(open('packages/python/pyproject.toml','rb'))['project']
-          backend=next(ast.literal_eval(n.value) for n in ast.parse(pathlib.Path('packages/python/src/truss/_query_runtime.py').read_text()).body if isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id=='BACKEND' for t in n.targets))
-          root=pathlib.Path('dist');assets=sorted(root.iterdir());assert len(assets)==4
-          assert len(list(root.glob('*.whl')))==len(list(root.glob('*.tar.gz')))==1
-          carrier_path=pathlib.Path('/tmp/published-standalone-carrier/qualification.json')
-          carrier=json.loads(carrier_path.read_bytes())
-          assert carrier['passed'] and carrier['tests']>=31 and carrier['failures']==carrier['errors']==carrier['skipped']==0
-          assert carrier['sourceCommit']==os.environ['GITHUB_SHA'] and carrier['distribution']==project['name'] and carrier['version']==project['version']
-          assert carrier['wheelSha256']==hashlib.sha256(next(root.glob('*.whl')).read_bytes()).hexdigest()
-          assert carrier['installedContractsSha256']==hashlib.sha256(pathlib.Path('packages/python/src/truss/contracts.py').read_bytes()).hexdigest()
-          assert carrier['nativeTemporalAcceptanceQualified'] is False
-          (root/'standalone-carrier-qualification.json').write_bytes(carrier_path.read_bytes())
-          evidence=pathlib.Path('/tmp/published-migration-evidence')
-          qualification=json.loads((evidence/'qualification.json').read_bytes())
-          migration_bytes=pathlib.Path('packages/python/src/truss/_migrations/manifest.json').read_bytes()
-          assert qualification['passed'] and qualification['skipped']==0
-          assert qualification['sourceCommit']==os.environ['GITHUB_SHA'] and qualification['platform']=='linux'
-          assert qualification['recipeSha256']==hashlib.sha256(migration_bytes).hexdigest()
-          (root/'migration-qualification.json').write_bytes((evidence/'qualification.json').read_bytes())
-          hf_path=pathlib.Path('/tmp/published-hf-conformance/qualification.json')
-          hf=json.loads(hf_path.read_bytes())
-          assert hf['passed'] and hf['skipped']==0 and hf['sourceCommit']==os.environ['GITHUB_SHA']
-          assert hf['nativeManifestSha256']==qualification['targetManifestSha256']
-          corpus_path=pathlib.Path('docs/helix/03-test/fixtures/hohfeld-followup-0.1.json')
-          corpus=json.loads(corpus_path.read_bytes())
-          assert hf['corpusSha256']==hashlib.sha256(corpus_path.read_bytes()).hexdigest()
-          assert hf['profile']==corpus['profile']
-          assert hf['toolkit']==corpus['toolkitVersion']==project['version']
-          assert hf['compiler']==corpus['compilerVersion']==project['optional-dependencies']['query'][0].removeprefix('weft-sql==')
-          assert hf['tests']==len(corpus['cases']) and hf['failures']==hf['errors']==0
-          compiler_cohorts=[c for c in corpus['compilerCohorts'] if c['nativeModuleSha256']==hf['compilerNativeModuleSha256'] and c['sourceRevision']==hf['compilerSourceRevision'] and c['platform']=='linux-x86_64']
-          assert len(compiler_cohorts)==1
-          (root/'hf-conformance-qualification.json').write_bytes(hf_path.read_bytes())
-          managed_path=pathlib.Path('/tmp/published-managed-grants/qualification.json')
-          managed=json.loads(managed_path.read_bytes())
-          assert managed['passed'] and managed['skipped']==0
-          assert managed['sourceCommit']==os.environ['GITHUB_SHA'] and managed['platform'].lower().startswith('linux')
-          assert managed['nativeManifestSha256']==qualification['targetManifestSha256']
-          assert managed['wheelSha256']==hashlib.sha256(next(root.glob('*.whl')).read_bytes()).hexdigest()
-          assert managed['workerStopped'] and managed['workerBaselineRestored'] and managed['inputsUnchanged'] and managed['payloadUnchanged']
-          assert managed['ownerOracle']['inputsUnchanged'] and managed['ownerOracle']['sourceClean']
-          assert managed['ownerOracle']['Bun']=='1.4.3'
-          gate_ast=ast.parse(pathlib.Path('scripts/qualify-managed-platform-grants.py').read_bytes())
-          gate_constants={n.targets[0].id:ast.literal_eval(n.value) for n in gate_ast.body if isinstance(n,ast.Assign) and len(n.targets)==1 and isinstance(n.targets[0],ast.Name) and n.targets[0].id in ('MODULES','UMF_OWNER_REVISION')}
-          assert managed['ownerOracle']['sourceCommit']==gate_constants['UMF_OWNER_REVISION']
-          assert [row['module'] for row in managed['outcomes']]==list(gate_constants['MODULES'])
-          assert managed['tests']==sum(row['tests'] for row in managed['outcomes'])
-          for row in managed['outcomes']:
-              assert row['passed'] and row['returncode']==0 and row['tests']>0 and row['baselineRestored'] and not row['timedOut']
-              assert pathlib.Path(row['log']).name==row['log']
-              assert hashlib.sha256((managed_path.parent/row['log']).read_bytes()).hexdigest()==row['logSha256']
-          (root/'managed-grants-qualification.json').write_bytes(managed_path.read_bytes())
-          managed_archive_paths=sorted(path for path in managed_path.parent.iterdir() if path.is_file())
-          with tarfile.open(root/'migration-qualification-evidence.tar.gz','w:gz') as archive:
-              for path in sorted(evidence.iterdir()):
-                  if path.is_file():archive.add(path,arcname=path.name)
-          constraints=root/'isolated-runtime-constraints.txt'
-          assert constraints.is_file()
-          assert constraints.read_bytes()==pathlib.Path('packages/python/isolated-runtime-constraints.txt').read_bytes()
-          for name in ('catalog-registration-summary-v0.1.md',):
-              (root/name).write_bytes(pathlib.Path('docs/helix/02-design/contracts',name).read_bytes())
-          (root/'catalog-rebind-report-v0.2.md').write_bytes(pathlib.Path('docs/helix/02-design/contracts/catalog-rebind-report-v0.2.md').read_bytes())
-          (root/'catalog-rebind-report-v0.4.md').write_bytes(pathlib.Path('docs/helix/02-design/contracts/catalog-rebind-report-v0.4.md').read_bytes())
-          (root/'catalog-source-reference-v0.1.md').write_bytes(pathlib.Path('docs/helix/02-design/contracts/catalog-source-reference-v0.1.md').read_bytes())
-          manifest=pathlib.Path('packages/python/src/truss/_catalog_runtime/manifest.json');runtime=json.loads(manifest.read_bytes())
-          assert qualification['targetManifestSha256']==hashlib.sha256(manifest.read_bytes()).hexdigest()
-          pins={'tag':os.environ['GITHUB_REF_NAME'],'commit':os.environ['GITHUB_SHA'],'distribution':project['name'],'version':project['version'],'runtime':runtime['releaseId'],'runtimeManifestSha256':hashlib.sha256(manifest.read_bytes()).hexdigest(),'layout':runtime['layoutProfile'],'weftRelease':'v'+project['optional-dependencies']['query'][0].removeprefix('weft-sql=='),'weftBackend':backend['backendVersion'],'pgserver':'pgserver-pg18==18.6.1','pgserverRelease':'pg18.6-pgv0.8.6-r2','psycopg':'3.3.6','deploymentJavaScript':'embedded-v8','embeddedEngine':'mini-racer==0.14.1','externalJavaScriptRuntimeRequired':False,'nativePlatforms':['linux-x86_64']}
-          pins.update(hfConformanceProfile=hf['profile'],hfConformanceCorpusSha256=hf['corpusSha256'],hfConformanceArchive=next(root.glob('truss-hf-conformance-*.zip')).name,hfConformanceTests=hf['tests'])
-          pins.update(weftSourceRevision=hf['compilerSourceRevision'],weftNativeModuleSha256=hf['compilerNativeModuleSha256'],weftWheelSha256=compiler_cohorts[0]['wheelSha256'])
-          pins.update(localRuntimeConstraintsAsset=constraints.name,localRuntimeConstraintsSha256=hashlib.sha256(constraints.read_bytes()).hexdigest())
-          profile=pathlib.Path('packages/python/src/truss/_profiles/fresh-catalog-support-current010.json')
-          policy=json.loads(profile.read_bytes())
-          pins.update(catalogRegistrationReportInterface='truss-catalog-registration-report/0.6',catalogPreparationInterface='truss-registration-preparation/2.0',catalogAcceptanceInputInterface='truss-acceptance-input/0.2.0',catalogViewInterface='truss-catalog-view/0.2.0',mandatoryPreparationTranscript=False,supportedUmfVersions=['0.10.0'],installationUpgradesSupported=False)
-          migration=pathlib.Path('packages/python/src/truss/_migrations/manifest.json')
-          lineage=json.loads(migration.read_bytes())
-          if project['version']=='0.0.50':
-              assert os.environ['GITHUB_REF_NAME']=='v0.0.50'
-              expected49={'filename':'truss_toolkit-0.0.49-py3-none-any.whl','runtimeManifestSha256':'288801f7177338328441b5d3ce9328af31740ebf513f04ea45e30ae316a9f3a4','sha256':'7ea14b2787f02cbeec9ad99d835adbcc30c684fd5be8e0765a1d8198b50e7182','tag':'v0.0.49'}
-              assert lineage['sourceWheels']['source49']==expected49
-              comparison_dir=managed_path.parent/'installer-comparison'
-              binding_path=comparison_dir/'binding.json';report_path=comparison_dir/'report.json'
-              binding=json.loads(binding_path.read_bytes());report_bytes=report_path.read_bytes();comparison_report=json.loads(report_bytes)
-              assert set(binding)=={'schemaVersion','sourceCommit','candidateWheelName','candidateWheelSha256','driverSha256','baselineWheelName','baselineWheelSha256','baselineRuntimeManifestSha256','reportName','reportSha256','scope'}
-              assert type(binding['schemaVersion']) is int and binding['schemaVersion']==1
-              release_wheel=next(root.glob('*.whl'))
-              assert binding['schemaVersion']==1 and binding['sourceCommit']==os.environ['GITHUB_SHA']==subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()
-              assert binding['scope']=='One-time 0.0.50 release gate; exact public49 installed package versus source candidate on one script-owned fresh PostgreSQL18.6 worker. Client submissions/process CPU only; no server or wire timing.'
-              assert binding['candidateWheelName']==release_wheel.name and binding['candidateWheelSha256']==hashlib.sha256(release_wheel.read_bytes()).hexdigest()
-              driver=pathlib.Path('scripts/measure-installer-submissions.py')
-              assert binding['driverSha256']==hashlib.sha256(driver.read_bytes()).hexdigest()
-              spec=importlib.util.spec_from_file_location('installer_measurement',driver)
-              assert spec is not None and spec.loader is not None
-              installer_measurement=importlib.util.module_from_spec(spec)
-              spec.loader.exec_module(installer_measurement)
-              assert binding['baselineWheelName']==expected49['filename'] and binding['baselineWheelSha256']==expected49['sha256'] and binding['baselineRuntimeManifestSha256']==expected49['runtimeManifestSha256']
-              assert binding['reportName']==report_path.name and binding['reportSha256']==hashlib.sha256(report_bytes).hexdigest()
-              assert comparison_report['diagnostic']=='truss-installer-client-submissions/0.1' and comparison_report['status']=='passed'
-              assert comparison_report['workerScope']=='script_owned_WorkerCluster' and comparison_report['workerCleanup']=='confirmed' and comparison_report['workerShutdown']=='confirmed' and comparison_report['workerBaselineRestored'] is True
-              baseline_run=comparison_report['measurements']['baseline'];candidate_run=comparison_report['measurements']['candidate']
-              for measured in (baseline_run,candidate_run):
-                  assert measured['childExitCode']==0 and measured['status']=='measured'
-                  assert measured['budgetsMs']=={'statement':60000,'operation':60000}
-                  assert measured['installation']['status']=='success' and measured['installation']['resultVariant']=='PendingCatalogInstallation'
-                  assert measured['caller']['rollbackConfirmed'] is True and measured['fixtureCleanup']=='confirmed'
-                  assert measured['instrumentationHooksRestored'] is True and measured['package']['unchanged'] is True
-                  assert measured['snapshot'] is not None
-                  counters=measured['measurement']
-                  for counter in ('cursorExecuteSubmissionCount','cursorNextsetCallCount','cursorExecuteElapsedNs','cursorNextsetElapsedNs','cursorNextsetFailureCount','installerProcessCpuElapsedNs'):
-                      assert type(counters[counter]) is int and counters[counter]>=0
-                  assert counters['cursorNextsetFailureCount']==0
-              assert baseline_run['baselineWheel']['wheelSha256']==expected49['sha256'] and baseline_run['baselineWheel']['distributionVersion']=='0.0.49' and baseline_run['baselineWheel']['payloadMembersEqual'] is True
-              baseline_package=baseline_run['package']['before']
-              assert baseline_package['sourceFreeze'] is None and baseline_package['environmentDistributionVersion']=='0.0.49' and baseline_package['releaseSha256']==expected49['runtimeManifestSha256']
-              candidate_package=candidate_run['package']['before']
-              assert candidate_package['sourceFreeze']['gitCommit']==os.environ['GITHUB_SHA']
-              assert candidate_package['releaseSha256']==qualification['targetManifestSha256']
-              release_wheel=next(root.glob('*.whl'))
-              installer_measurement._validate_published_comparison(
-                  comparison_report,
-                  source_root=pathlib.Path('packages/python/src/truss'),
-                  candidate_wheel=release_wheel,
-                  source_commit=os.environ['GITHUB_SHA'],
-                  project_version=project['version'],
-                  target_manifest_sha256=qualification['targetManifestSha256'],
-              )
-              baseline_count=baseline_run['measurement']['cursorExecuteSubmissionCount'];candidate_count=candidate_run['measurement']['cursorExecuteSubmissionCount']
-              assert type(baseline_count) is int and type(candidate_count) is int and 0<candidate_count<baseline_count
-              managed_archive_paths.extend((binding_path,report_path))
-          with tarfile.open(root/'managed-grants-qualification-evidence.tar.gz','w:gz') as archive:
-              for path in managed_archive_paths:
-                  archive.add(path,arcname=path.relative_to(managed_path.parent).as_posix())
-          pins.update(runtimeSupport='fresh-baseline-only',migrationInterface=lineage['interfaceVersion'],migrationManifestSha256=hashlib.sha256(migration.read_bytes()).hexdigest(),migrationSources=lineage['sources'],migrationTarget=lineage['target'],migrationProfile='fresh-install-baseline-20261102',pre010MigrationSupported=False,installationBaseline=lineage['baseline'],historicalReceiptRecoverySupported=False)
-          pins.update(managedGrantsInterface='truss-managed-grants/0.1',managedGrantsSelection='fresh-install-only',managedGrantsProtectedActivation=False,actualLakebaseAcceptance=False)
-          pins.update(timestampComparisonProfile='umf-rfc3339-exact-instant/1.0.0',umfExactInstantCommit='cbb6fb87',umf010CatalogSupport={'identity':policy['identity'],'version':policy['version'],'sha256':hashlib.sha256(profile.read_bytes()).hexdigest()},umf010CatalogReportInterface='truss-catalog-registration-report/0.2',catalogSourceReferenceFormat='truss-catalog-source-reference/0.1',catalogRebindReportInterface='truss-catalog-registration-report/0.3',catalogRebindProfile='truss-native-catalog-rebind/0.4',catalogRebindSupportedProfiles=['truss-native-catalog-rebind/0.1','truss-native-catalog-rebind/0.2','truss-native-catalog-rebind/0.3','truss-native-catalog-rebind/0.4'])
-          (root/'catalog-key-backfill-report-v0.1.md').write_bytes(pathlib.Path('docs/helix/02-design/contracts/catalog-key-backfill-report-v0.1.md').read_bytes())
-          pins.update(catalogKeyBackfillReportInterface='truss-catalog-registration-report/0.4',catalogKeyBackfillProfile='truss-catalog-key-backfill/0.2',catalogKeyBackfillSupportedProfiles=['truss-catalog-key-backfill/0.1','truss-catalog-key-backfill/0.2'])
-          compiler_source=next(ast.literal_eval(n.value) for n in ast.parse(pathlib.Path('scripts/build-weft-runtime-python.py').read_text()).body if isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id=='REVISION' for t in n.targets))
-          assert compiler_source==hf['compilerSourceRevision']
-          pins.update(currentQueryProfile='truss-current-query-protection/0.1-candidate',currentQueryResultAbi='weft.postgresql.current-values/0.2-candidate',currentQueryMode='explicitly-activated-read-only',currentQueryPlatforms=['linux-x86_64'],currentQueryWeftSource=compiler_source)
-          group_profiles=json.loads(pathlib.Path('packages/python/src/truss/_catalog_runtime/group-profiles.json').read_bytes())['profiles']
-          query_abi_bytes=pathlib.Path('packages/python/src/truss/_catalog_runtime/query-abi.json').read_bytes()
-          query_abi=json.loads(query_abi_bytes)
-          (root/'logical-query-abi.json').write_bytes(query_abi_bytes)
-          pins.update(mutationProfile=next(p['pin'] for p in group_profiles if p['name']=='mutationProfile'),valueProfile=next(p['pin'] for p in group_profiles if p['name']=='valueProfile'),objectReadProfiles=['truss-python-scalar-object/0.4','truss-python-logical-object/0.1'],logicalQueryAbi={'identity':query_abi['identity'],'version':query_abi['version'],'sha256':hashlib.sha256(query_abi_bytes).hexdigest()})
-          pins.update(compiledQueryCapability=next(p['pin'] for p in json.loads(pathlib.Path('packages/python/src/truss/_catalog_runtime/capability-profiles.json').read_bytes())['profiles'] if p['name']=='weft_execution'))
-          assert query_abi['version']=='1.2', 'Standalone-carrier release must retain the existing native query ABI'
-          pins.update(standaloneLocalTimestampCarrier='truss.local-timestamp/0.1',standaloneLocalTimestampQualification='standalone-carrier-qualification.json',localTimestampNativeAcceptanceQualified=False)
-          summary=pathlib.Path('docs/helix/02-design/contracts/catalog-registration-summary-v0.1.md')
-          if summary.exists():
-              (root/summary.name).write_bytes(summary.read_bytes())
-              pins.update(catalogRegistrationReportInterface='truss-catalog-registration-report/0.6',umf010CatalogReportInterface='truss-catalog-registration-report/0.6',catalogRebindReportInterface='truss-catalog-registration-report/0.6',catalogKeyBackfillReportInterface='truss-catalog-registration-report/0.6',catalogRegistrationSourceFormat='truss-registration-summary/2.0',catalogPreparationSummaryInterface='truss-registration-preparation/2.0')
-          (root/'release-pins.json').write_text(json.dumps(pins,indent=2)+'\n')
-          assets=sorted(root.iterdir())
-          (root/'SHA256SUMS').write_text(''.join(hashlib.sha256(p.read_bytes()).hexdigest()+'  '+p.name+'\n' for p in assets))
-          PYTHON
-          python - <<'PYTHON'
-          import os,pathlib,sys,tomllib
-          sys.path.insert(0,'scripts')
-          from publish_pypi_release import distribution_for_version
-          project=tomllib.load(open('packages/python/pyproject.toml','rb'))['project']
-          activity='05-deploy' if distribution_for_version(project['version'])=='umf-truss' else '04-build'
-          notes=pathlib.Path('docs/helix',activity,'releases')/(os.environ['GITHUB_REF_NAME']+'.md')
-          text=notes.read_text()
-          if text.startswith('---\n'):
-              end=text.find('\n---\n',4)
-              assert end>=0, 'Malformed HELIX release-note frontmatter'
-              text=text[end+5:]
-          pathlib.Path('/tmp/truss-release-notes.md').write_text(text)
-          PYTHON
-          if gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft > /tmp/release-draft; then
-            test "$(cat /tmp/release-draft)" = true
-          else
-            gh release create "$GITHUB_REF_NAME" --verify-tag --draft --title "Truss ${GITHUB_REF_NAME}" --notes-file /tmp/truss-release-notes.md
-          fi
-          gh release upload "$GITHUB_REF_NAME" dist/* --clobber
-          gh release edit "$GITHUB_REF_NAME" --draft=false --latest
+          version="${GITHUB_REF_NAME#v}"
+          python scripts/changelog_section.py "${version}" > notes.md
+          gh release create "${GITHUB_REF_NAME}" dist/* --title "Truss ${version}" --notes-file notes.md --verify-tag

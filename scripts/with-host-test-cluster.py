@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Run a command against a fresh, owned PostgreSQL cluster (STP-050).
+"""Run a command against a fresh, owned PostgreSQL cluster (CONTRACT-015).
 
 Usage: with-host-test-cluster.py -- CMD...
 
