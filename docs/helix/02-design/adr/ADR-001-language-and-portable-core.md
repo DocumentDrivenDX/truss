@@ -21,6 +21,15 @@ ddx:
 
 # ADR-001: TypeScript first, with a portable core and measurable triggers for a Rust core
 
+## Partially superseded by ADR-010 — 2026-12-03
+
+[ADR-010](ADR-010-thin-hosts-over-weft.md) supersedes D1, D2 and D4 as the
+Truss implementation-language decision and closes the D6/D7 Rust-core route.
+Truss is a design realized by thin Rust CLI, Python, TypeScript and Go hosts
+over Weft. Shared computation lives in Weft, which consumes UMF's Rust core.
+D3 (exact values, text results) and D5 (corpus as data) still apply to every
+host. TypeScript practices below apply to the TypeScript host only.
+
 | Field | Value |
 |-------|-------|
 | Status | **Accepted** with the drafted recommendations. Node support (D1) is provisional until check L1 (see §Owner decisions) |

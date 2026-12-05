@@ -13,3 +13,8 @@ Unbuilt work, in no committed order. Nothing here is supported today.
 - **Other PostgreSQL versions**: only 18.6 is supported.
 - **Packaging**: move `docs/helix/02-design/contracts/bindings` (TypeScript source) into a package.
 - **Managed services** (hosted PostgreSQL such as Lakebase) are not qualified.
+- **Thin hosts, later slices** (ADR-010): `object.read`, `catalog.view`, `catalog.accept`,
+  `group.apply`/`import.apply` (only after installed-closure qualification) and `feed.*`/`history.*`, each
+  as a Weft operation pair first and then on all four hosts. After `catalog.accept`, remove Python's
+  embedded V8 owners and `mini-racer`. Publishing channels for the Go, TypeScript and Rust hosts are
+  undecided.

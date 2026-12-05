@@ -17,7 +17,34 @@ ddx:
       kind: informed_by
     - id: ADR-003
       kind: informed_by
+    - id: ADR-010
+      kind: informed_by
 ---
+
+## Thin hosts over Weft — ADR-010, 2026-12-03
+
+This section governs over the TypeScript package map in "Level 2" and over any
+earlier text that places shared computation in a Truss package.
+
+| Layer | Owner | Contents |
+|---|---|---|
+| UMF | UMF (Rust core, UMF ADR-006) | Document admission, exact values, metamodel semantics |
+| Weft | Weft (Rust) | Query, mutation, bulk and security compilation; Truss operation planning, verification and decoding as `compile_truss_*` / `check_truss_*` pairs; consumes UMF |
+| Truss design | Truss | CONTRACT-001–015, installed SQL/PL/pgSQL routines, conformance corpus |
+| Hosts | Truss, one per platform | Driver adapter, custody, public API; no shared computation |
+
+Hosts and their dependencies:
+
+| Host | Location | May depend on |
+|---|---|---|
+| Rust CLI | `hosts/rust` | Weft crates, `tokio-postgres`, CLI/serialization crates |
+| Python | `packages/python` | `weft-sql` wheel, psycopg 3; existing internals migrate to Weft (ADR-010 D5) |
+| TypeScript | `hosts/typescript` | `weft-wasm`, `Bun.sql` or `pg` through an injected adapter |
+| Go | `hosts/go` | Weft C ABI (`weft-ffi`) through cgo, `pgx` v5 |
+
+Hosts never import each other, UMF directly, or a Truss shared library. Each
+host has a mechanical import check (ADR-010 V2). The installed routines remain
+the one database-side implementation for every host.
 
 ## Latest runtime and migration boundary — 2026-10-21
 
@@ -147,7 +174,7 @@ Apply the PRD's reproduced-deficiency and owner-approved ADR gate before custom 
 
 ## Scope
 
-Truss is an embeddable property-graph storage toolkit with Truss-owned Python and TypeScript implementations over one PostgreSQL storage contract. The immediate delivery priority is the tested Python 3.11 implementation selected in [ADR-003](adr/ADR-003-conforming-implementations-and-shared-contracts.md), using Weft's Rust Python bridge and the shared authorization boundary. Python does not wait for a Rust port or a complete TypeScript engine. It consumes UMF meaning and exposes a versioned storage contract to Weft. The host owns deployment, authentication, connections and transaction lifetime. Public requirements and contracts remain drafts; this architecture does not claim implemented support.
+Truss is an embeddable property-graph storage design realized by thin Rust CLI, Python, TypeScript and Go hosts over Weft and one PostgreSQL storage contract (ADR-010). The immediate delivery priority is the tested Python 3.11 implementation selected in [ADR-003](adr/ADR-003-conforming-implementations-and-shared-contracts.md), using Weft's Rust Python bridge and the shared authorization boundary. Python does not wait for a Rust port or a complete TypeScript engine. It consumes UMF meaning and exposes a versioned storage contract to Weft. The host owns deployment, authentication, connections and transaction lifetime. Public requirements and contracts remain drafts; this architecture does not claim implemented support.
 
 UMF is the machine-readable metamodel and schema interchange fabric. Weft owns source SQL semantics, logical query planning and compiler embedding. Truss owns the underlying table layout, query execution, actions and other executions, including physical graph storage, catalog acceptance, write enforcement, history and execution obligations. Truss exposes the full Weft query surface; Weft SQL coverage evolves with the dependency and is not restricted by a separate Truss feature list. SQL requirements for Truss-owned actions and execution guarantees remain explicit. A reference Truss implementation is a consumer of UMF, not UMF's semantic authority.
 
@@ -163,6 +190,8 @@ UMF is the machine-readable metamodel and schema interchange fabric. Weft owns s
 | Downstream consumer | Applies feed records and reports durable position | CONTRACT-006; transport is host-owned |
 
 ## Level 2: Containers and Packages
+
+Superseded by ADR-010 (see "Thin hosts over Weft" above): the core package's shared computation belongs to Weft, and the TypeScript host is one of four thin hosts. The map below is retained as history.
 
 These are in-process packages, not required services. ADR-001 governs the TypeScript package split and host-neutral core; accepted ADR-003 amends its Python restriction. The following TypeScript workspace map does not postpone the Python delivery path or require a JavaScript service in a Python host. Package names below are proposed workspace locations, not published package identifiers.
 
@@ -304,7 +333,7 @@ The reference example demonstrates metadata admission, explicit native mapping r
 
 ### PostgreSQL helper language versus portable-core language
 
-ADR-001 settles the TypeScript portable-core/runtime adapter split; ADR-003 selects a Truss-owned Python implementation against the same contracts and corpus. Its measurable triggers for a future Rust core are architectural decision criteria, not a choice of Rust-written PostgreSQL triggers. Weft's Rust compiler remains a separately owned capability. Native database verifier/parser/comparator/resource/helper declarations belong to the selected PostgreSQL deployment profile; exact language/build/type/security/grant/extension requirements remain unresolved and must be inventoried before adoption. A compiled helper, if proposed, requires explicit original source/build/deployment review and stays outside browser core/package imports. No missing native procedure may be replaced with a synchronous host-language/network callback at COMMIT.
+ADR-010 supersedes ADR-001's TypeScript portable core: shared computation lives in Weft and thin hosts realize the design. ADR-003 selects a Truss-owned Python implementation against the same contracts and corpus. ADR-001's measurable triggers for a future Rust core are architectural decision criteria, not a choice of Rust-written PostgreSQL triggers. Weft's Rust compiler remains a separately owned capability. Native database verifier/parser/comparator/resource/helper declarations belong to the selected PostgreSQL deployment profile; exact language/build/type/security/grant/extension requirements remain unresolved and must be inventoried before adoption. A compiled helper, if proposed, requires explicit original source/build/deployment review and stays outside browser core/package imports. No missing native procedure may be replaced with a synchronous host-language/network callback at COMMIT.
 
 ### Native PostgreSQL artifact distribution boundary
 
@@ -355,7 +384,7 @@ Owner deployment constraint, 2026-10-07: an extension dependency is permitted on
 
 ### Selected reference implementation languages
 
-The Python and TypeScript implementations share SQL plus PL/pgSQL for PostgreSQL fixed observations and protected orchestration. This is the implementation-language selection for CH-02, not acceptance of an installed native profile. Use SQL for fixed relational observations; PL/pgSQL for the five trigger handlers, two ordinary complete-scope validators, and mutation/catalog/receipt/lifecycle orchestration. The managed routine review supplies the availability basis and remaining exact provider checks. No Rust/C extension, alternative procedural language or telemetry extension is a required default correctness dependency.
+Every host (Rust CLI, Python, TypeScript and Go; ADR-010) shares SQL plus PL/pgSQL for PostgreSQL fixed observations and protected orchestration. This is the implementation-language selection for CH-02, not acceptance of an installed native profile. Use SQL for fixed relational observations; PL/pgSQL for the five trigger handlers, two ordinary complete-scope validators, and mutation/catalog/receipt/lifecycle orchestration. The managed routine review supplies the availability basis and remaining exact provider checks. No Rust/C extension, alternative procedural language or telemetry extension is a required default correctness dependency.
 
 Do not implement a second UMF semantic engine or a Truss SQL compiler in those routines. Portable metadata interpretation and value admission reuse pinned UMF APIs; compiler lowering remains Weft-owned. Native guards must still enforce their selected stored-domain/integrity responsibilities, using explicitly inventoried codec/comparator dependencies. Choosing PL/pgSQL for orchestration does not choose an unproved implementation language for every byte scanner, native codec or resource primitive. Register those dependencies separately and report a concrete unsupported boundary if the selected composition cannot supply them.
 

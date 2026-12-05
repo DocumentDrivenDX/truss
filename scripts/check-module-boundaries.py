@@ -219,7 +219,10 @@ ALLOWED = {
     'execution': {'dataclasses', 'typing'},
     '_installation_archive': {'dataclasses', 'hashlib'},
     '__init__': {'truss.contracts','truss.groups','truss.action_transport','truss.catalog_preparation','truss.catalog_report_sources','truss.engine_import','truss.traversal','truss.query','truss.import_source','truss.history','truss.capabilities','truss.feed','truss.import_runtime','truss.receipt_visibility','truss.edge_read','truss.reader_catalog','truss._group_runtime','truss.object_read','truss.catalog_view','truss.catalog_runtime','truss.psycopg_host','truss._borrowed_host','truss.installation', 'truss.host', 'truss.assembly', 'truss.assembly_contracts', 'truss.local_runtime', 'truss.execution', 'truss.preparation','truss.current_query','truss.current_disclosure','truss.preview','truss.lifecycle','truss.load_audit','truss.batched_import'},
-    'installation': {'dataclasses','typing','truss.host','truss.execution','truss.psycopg_host'},
+    # Thin host over Weft (ADR-010, CONTRACT-015): Weft owns statements and decoding.
+    'installation': {'dataclasses','json','typing','weft','truss.host','truss.execution','truss.psycopg_host'},
+    'host_operations': {'json','psycopg','weft'},
+    'host_cli': {'json','os','sys','psycopg','truss.host_operations'},
     'host': {'typing', 'truss.execution', 'truss._host_call_recovery', 'dataclasses', 'truss._native_bootstrap', 'truss._host_execution', 'truss._native_transactions', 'truss._native_arbitration', 'truss._host_control_custody', 'truss._host_session'},
     'assembly': {'truss.catalog_runtime','__future__', 'typing', 'dataclasses', 'threading', 'truss.contracts', 'truss.assembly_contracts', 'truss.execution', 'truss.psycopg_host', 'truss.installation'},
     'assembly_contracts': {'dataclasses', 'typing', 'truss.contracts'},

@@ -16,6 +16,11 @@ as `truss-toolkit`, which is retired.
 - Release process: tag-driven `release.yml` publishes `umf-truss` to PyPI with trusted publishing; CI runs
   the Python test suite and the README quickstart on Linux. Committed run evidence, receipts and the
   security prototype were removed from the repository.
+- Hosts (ADR-010, CONTRACT-015): Truss runs as thin hosts over Weft. `installation.inspect` is available
+  from a Rust CLI (`truss`), Go (`truss-go`), TypeScript (`truss-ts`) and Python (`truss-py`), each on
+  its native driver; `scripts/check-host-parity.py` requires identical outcomes from all four. Python's
+  `inspect_installation` now delegates to Weft and needs umf-weft 0.4.58 or later (it returns an
+  explicit `Error` on 0.4.57).
 
 ## 0.0.55
 
