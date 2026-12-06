@@ -19,7 +19,7 @@ ddx:
 **Status**: Draft
 **Priority**: P0
 **Covered PRD Subsystem(s)**: Conformance and portability
-**Covered PRD Requirements**: FR-36 to FR-40, FR-50, FR-56
+**Covered PRD Requirements**: FR-36 to FR-40, FR-50, FR-56, FR-57 (CNF-07)
 **Cross-Subsystem Rationale**: None; single subsystem.
 
 ## Overview
@@ -61,6 +61,8 @@ CNF-02. A conformance corpus held as data gives expected results, state, journal
 #### Interchange
 
 CNF-03. An implementation passes a corpus version on a named PostgreSQL version, and an interchange check shows two implementations read each other's writes (FR-38).
+
+CNF-07. Each host (Rust CLI, Python, TypeScript, Go; ADR-010) runs the same corpus cases through its public API. A case records the operation, input, database setup and expected CONTRACT-015 outcome. Agreement between hosts on one database is shown by running the same cases, not by comparing host code (FR-57).
 
 #### Versioning
 

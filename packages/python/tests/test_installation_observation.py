@@ -4,6 +4,11 @@ import unittest
 from test_native_pg8000 import NativeBoundaryFixture
 from truss import connect_pg8000_host,inspect_installation,Ok,Error
 from truss.host import HostConnection
+from truss.installation import _weft
+
+# Weft owns the statement and decoding (ADR-010); without a binding exporting the
+# truss-host pair the observation is an explicit Error, never a guess.
+WEFT_TRUSS_HOST=_weft() is not None
 
 class InstallationObservationTests(unittest.TestCase):
     def test_invalid_connection_does_not_invoke_raw_port(self):
@@ -18,7 +23,15 @@ class InstallationObservationTests(unittest.TestCase):
                        [['true','unsupported']+[None]*5]):
             with self.subTest(result=result):
                 self.assertIsInstance(inspect_installation(HostConnection(Boundary(result),None)),Error)
+    @unittest.skipIf(WEFT_TRUSS_HOST,'Weft binding exports the truss-host pair')
+    def test_missing_weft_pair_is_explicit_error_without_running_sql(self):
+        class Raw:
+            def run(self,sql,**parameters):raise AssertionError('statement run without Weft')
+        result=inspect_installation(HostConnection(Raw(),None))
+        self.assertIsInstance(result,Error)
+        self.assertIn('Weft binding',result.error.message)
 
+@unittest.skipUnless(WEFT_TRUSS_HOST,'needs a Weft binding exporting the truss-host pair (umf-weft 0.4.58+)')
 class NativeInstallationObservationTests(NativeBoundaryFixture,unittest.TestCase):
     def setUp(self):
         self.host=connect_pg8000_host(user='postgres',database='postgres',unix_sock=self.kwargs['unix_sock'])

@@ -19,6 +19,16 @@ ddx:
 
 # ADR-003: Other-language implementations conform to shared contracts and a corpus
 
+## Amended by ADR-010 — 2026-12-03
+
+[ADR-010](ADR-010-thin-hosts-over-weft.md) keeps this ADR's conformance
+model and extends it to four hosts: Rust CLI, Python, TypeScript and Go. Hosts
+are thin; shared computation moves to Weft instead of being reimplemented per
+host. Python remains the first-release host, and its internals migrate into Weft
+behind unchanged public names. The Bun-free deployment amendment is met through
+UMF's Rust core reached via Weft, which removes the embedded V8 dependency as
+operations migrate.
+
 ## Accepted owner amendment — Bun-free deployment, 2026-10-17
 
 Python embedders must install and execute Truss without Bun, Node or an external

@@ -1,0 +1,4 @@
+# The TypeScript host has its own package and integration tests that need a
+# database and a Weft build (hosts/README.md); the root suite skips them.
+[test]
+pathIgnorePatterns = ["hosts/**"]

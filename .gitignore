@@ -30,3 +30,10 @@ docs/**/evidence/
 **/native.json
 .ci/
 !packages/python/src/truss/_installation/sources.zip
+
+# Local link to the Weft checkout the hosts build against (see hosts/README.md)
+/.weft
+# Host build output
+hosts/rust/target/
+hosts/typescript/weft/
+hosts/go/lib/
