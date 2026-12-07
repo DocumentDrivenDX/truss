@@ -30,8 +30,8 @@ Hosts build against a Weft checkout linked at `.weft` in the repository root
 ln -s /path/to/weft .weft
 ```
 
-It must carry the `truss_host` operations and the `weft-ffi` crate (Weft branch
-`truss-host-ops` until merged and released). CI checks out the revision named
+It must carry the `truss_host` operations and the `weft-ffi` crate (Weft
+v0.4.58 or later). CI checks out the revision named
 by `WEFT_REF` in `.github/workflows/hosts.yml`.
 
 - Go: `(cd .weft && cargo build --release -p weft-ffi)` before `go build`.
