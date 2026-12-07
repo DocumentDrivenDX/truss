@@ -4,7 +4,7 @@ Versions of the Python package `umf-truss`. Detailed per-release notes before 0.
 (`docs/helix/05-deploy/releases/`, tag `v0.0.55` and earlier). Releases up to 0.0.50 were also published
 as `truss-toolkit`, which is retired.
 
-## 0.0.56 (unreleased)
+## 0.0.56 - 2026-12-07
 
 - Query: Weft relationship and scalar queries work again. The 0.76 runtime release id was
   `truss-catalog-runtime/0.76-temporal-candidate`, which umf-weft 0.4.57 refuses ("Selected runtime
