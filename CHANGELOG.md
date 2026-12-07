@@ -4,7 +4,7 @@ Versions of the Python package `umf-truss`. Detailed per-release notes before 0.
 (`docs/helix/05-deploy/releases/`, tag `v0.0.55` and earlier). Releases up to 0.0.50 were also published
 as `truss-toolkit`, which is retired.
 
-## 0.0.56 (unreleased)
+## 0.0.56 - 2026-12-07
 
 - Query: Weft relationship and scalar queries work again. The 0.76 runtime release id was
   `truss-catalog-runtime/0.76-temporal-candidate`, which umf-weft 0.4.57 refuses ("Selected runtime
@@ -19,8 +19,10 @@ as `truss-toolkit`, which is retired.
 - Hosts (ADR-010, CONTRACT-015): Truss runs as thin hosts over Weft. `installation.inspect` is available
   from a Rust CLI (`truss`), Go (`truss-go`), TypeScript (`truss-ts`) and Python (`truss-py`), each on
   its native driver; `scripts/check-host-parity.py` requires identical outcomes from all four. Python's
-  `inspect_installation` now delegates to Weft and needs umf-weft 0.4.58 or later (it returns an
-  explicit `Error` on 0.4.57).
+  `inspect_installation` now delegates to Weft.
+- The `query` extra requires umf-weft 0.4.58 (was 0.4.57), which adds the Truss host operations. The
+  temporal compiler binding is enrolled for the 0.4.58 Linux x86_64 wheel, and the migration baseline
+  was regenerated for the new runtime manifest.
 
 ## 0.0.55
 

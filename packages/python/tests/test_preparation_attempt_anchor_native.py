@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 """Original native identity anchor only; no program/authority/permit admission."""
 from importlib.resources import files
+import time
 import uuid
 import psycopg
 from psycopg import sql
@@ -14,6 +15,15 @@ from truss._action_store import register_action_store_in_transaction
 class PreparationAttemptAnchorNativeTests(base.PublicCreateGroupTests):
     for name in tuple(n for n in dir(base.PublicCreateGroupTests) if n.startswith('test_')):
         locals()[name] = None
+
+    def _await_backend_exit(self, pid, timeout=10.0):
+        """Wait until the closed backend has exited and released its locks."""
+        with psycopg.connect(self.info.connection_uri, autocommit=True) as observer:
+            deadline = time.monotonic() + timeout
+            while observer.execute('SELECT 1 FROM pg_catalog.pg_stat_activity WHERE pid=%s', (pid,)).fetchone():
+                if time.monotonic() > deadline:
+                    self.fail(f'backend {pid} still running {timeout}s after close')
+                time.sleep(0.02)
 
     def test_original_anchor_rejects_same_backend_new_transaction_remint(self):
         data, host, assembly, tx = self.ready(document_ids=('adoc',))
@@ -125,6 +135,7 @@ class PreparationAttemptAnchorNativeTests(base.PublicCreateGroupTests):
         mint();self.assertTrue(check(nonce))
         snapshot=data.execute('SELECT pg_current_snapshot()::text').fetchone()
         coordinator.close()
+        self._await_backend_exit(coordinator_pid)  # close() does not wait for the server backend to exit.
         self.assertFalse(check(nonce))
         self.assertEqual(data.execute('SELECT pg_current_snapshot()::text').fetchone(),snapshot)
         data.execute('ROLLBACK')

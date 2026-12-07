@@ -2,8 +2,6 @@
 
 Unbuilt work, in no committed order. Nothing here is supported today.
 
-- **Query**: Weft relationship queries work with umf-weft 0.4.57. Widen the accepted range to
-  umf-weft 0.4.58+ once it is published.
 - **Typed SDK**: `truss.access` needs umf-access 0.10.11 (not yet published); the `typed-sdk` extra
   stays out of the default install until then.
 - **PyPI-only install**: drop the pgserver `--find-links` line once `pgserver-pg18` is on PyPI.
