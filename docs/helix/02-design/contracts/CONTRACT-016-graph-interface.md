@@ -137,6 +137,28 @@ All reads run in the caller's transaction and see its uncommitted writes.
 - This read registers nothing and acknowledges nothing; retention is the
   installation's (FEAT-009 open question 6).
 
+## Implementation notes (Python host, 2026-12-08)
+
+- `truss.graph.GraphInterface` composes the operations from the engine's
+  key read, group, history and journal routines; it adds two installed routines
+  in `_catalog_runtime/graph.sql`: `graph_original_request` (a writer reads its
+  own retained request by request id) and `graph_read_after` (the feed read).
+- Keys are resolved before the group runs, so a retry can translate to different
+  group input. The graph request's digest is carried in the asserted origin
+  (`truss.graph.request`); a request id with a retained receipt is replayed
+  through `recover_group_request` when the digests match and refused
+  `request_conflict` otherwise.
+- A position is `truss-graph-feed/0.1:<next xid>`, never above the reader's
+  snapshot xmin. The group result's `revision` is its writer transaction id: it
+  identifies the group, but only a `next` from `feed.read_after` is a resume
+  position.
+- Values are checked against the reader catalog before the group runs so a
+  refusal names the operation and field; undeclared fields are refused
+  (FEAT-009 open question 5, recommended answer).
+- Not yet implemented: association edges, `put_edge`/`delete_edge`,
+  `edge.read_by_key`, `edges.neighborhood` and the scoped closure check. History
+  of a deleted entity is read by the identity returned when it was written.
+
 ## Precedence and Compatibility
 
 - CONTRACT-007 governs custody, CONTRACT-010 value transport, ADR-005 request
@@ -159,11 +181,16 @@ All reads run in the caller's transaction and see its uncommitted writes.
 | Catalog changed during the write | `refused` / `catalog_changed` (FR-17) | yes |
 | Role lacks access (SQLSTATE `P1403`) | `refused` / `authorization_denied` | no |
 | Transport lost, commit unknown | `error` / `transport_lost` | yes, same request id |
+| Another group writer holds the installation writer lock (SQLSTATE `55P03`) | `refused` / `busy` | yes |
+| Relationship multiplicity violated | `refused` / `multiplicity`, with the index when known | after re-read |
+| Receipt for the request id has expired | `refused` / `request_expired` | no |
 | History not retained | `history_unavailable` | no |
 
-The codes are FR-20 kinds. Batten maps `version_conflict`, `key_conflict`,
+The codes are FR-20 kinds. Group writers are serialized per installation and a
+second concurrent writer is refused `busy` at once, never queued (ADR-002
+admission without internal retries). Batten maps `version_conflict`, `key_conflict`,
 `not_found`, `has_edges`, `endpoint_violation` and `request_conflict` to its
-`precondition_failed`, `invalid` to `invalid_value`, and `catalog_changed` and
+`precondition_failed`, `invalid` to `invalid_value`, and `catalog_changed`, `busy` and
 `transport_lost` to `unavailable`.
 
 ## Mapping for Batten's `graph.Backend` (non-normative)

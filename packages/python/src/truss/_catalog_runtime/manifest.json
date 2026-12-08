@@ -58,7 +58,7 @@
     "import-batches.sql": "97cf1f1b1012864df0a95c12ba693c5a935a515047ca4533041ee4c8fc3e80a1",
     "group-audit-reader.sql": "1b80d10290645cdc3d2e12c0f5dd2b3fa76c7ad51cd0effb6fa2d097bd468660",
     "person-entrypoints.sql": "2c99d9894bf5ae278feb227419851107567e5ee0f2a1583e95113f68e29b5164",
-    "person-entrypoints.json": "13be01c73c4812cd2b5f3a8273db4ce8265ed91ae78e577b25d53ea9825ad26a",
+    "person-entrypoints.json": "9e3b360c8d9e62f9d69a2b8fcb2617065327a1477a8234b3c18fd8a23496c2af",
     "group-recovery.sql": "c9d821913c44243e555215f62fd04f77d61575d98088d07afb8a34ec4a53a2f3",
     "query-selective.sql": "81dab5e4cbbfaf21db7638ca8f389465f8a472e771167836b211a4b572ddfd5e",
     "managed-grants.sql": "0c14b6a10c896ca207604e0391fc5f3be8ba202705f77e42f69ab531626ca2ed",
@@ -83,7 +83,8 @@
     "initialization-custody.schema.json": "4e5cd88be2eff7152f744053323103dc758f9e3922cee780e5653ae64fc112c4",
     "../_initialization_custody.py": "9ac77d25a625f2d07df873029e0431470375958c69323b6d5c47f2cac57a1995",
     "../_temporal_owner/manifest.json": "dae529aaf65eb0550ed05687814a3466f1797d93e9078810028d2a233522ca2c",
-    "../_temporal_owner/compiler.json": "15b4a7a8760fdb4516978ce196bd83dae7ded69dae4831a2fa015d18810cd557"
+    "../_temporal_owner/compiler.json": "15b4a7a8760fdb4516978ce196bd83dae7ded69dae4831a2fa015d18810cd557",
+    "graph.sql": "e00263df2d5852f30139115c9067fe1a7f20186e8f382d9ace821185a3385a16"
   },
   "version": "0.76"
 }

@@ -551,6 +551,26 @@
       "result": "bytea",
       "set": false,
       "volatility": "v"
+    },
+    {
+      "name": "graph_original_request",
+      "publicName": "person_graph_original_request",
+      "signature": "truss.graph_original_request(text,text,text)",
+      "arguments": "selected_request text, expected_release text, expected_digest text",
+      "mode": "write",
+      "result": "bytea",
+      "set": false,
+      "volatility": "v"
+    },
+    {
+      "name": "graph_read_after",
+      "publicName": "person_graph_read_after",
+      "signature": "truss.graph_read_after(text,integer,jsonb,integer,text,text)",
+      "arguments": "after_position text, maximum_transactions integer, selected_documents jsonb, maximum_bytes integer, expected_release text, expected_digest text",
+      "mode": "read",
+      "result": "bytea",
+      "set": false,
+      "volatility": "v"
     }
   ]
 }
