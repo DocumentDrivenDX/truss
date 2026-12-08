@@ -3,7 +3,7 @@ ddx:
   id: ADR-011
   type: adr
   activity: design
-  status: proposed
+  status: accepted
   authoring:
     home: repo
   links:
@@ -31,7 +31,7 @@ ddx:
 
 | Field | Value |
 |-------|-------|
-| Status | **Proposed**; the owner decisions below are open |
+| Status | **Accepted — owner decision 2026-12-08**; D6 to D9 record the selected options |
 | Date | 2026-12-08 |
 | Decider | Project owner |
 | Drafted by | Claude Code agent, from Batten's `graph.Backend` (DocumentDrivenDX/batten PR 26, branch `claude/wb-graph-3a9bc7`) |
@@ -140,26 +140,51 @@ Each new operation is a CONTRACT-015 operation with a Weft compile/check pair
 and installed routines (ADR-010). Python ships first; the other hosts follow
 operation by operation with their own receipts.
 
-## Owner decisions
+### D6. Feed positions are opaque strings
 
-1. **Feed position.** (a) Batten's `feed` takes an opaque string position that
-   Truss issues (recommended: no writer serialization, matches CONTRACT-006);
-   or (b) Truss adds a dense per-installation commit counter, which serializes
-   all writers on one row.
-2. **Schema name.** (a) 0.0.57 keeps the fixed `truss` schema, one per
-   application database, with Batten-named owner and writer roles
-   (recommended: Batten ADR-021 already gives each app its own database); or
-   (b) make the schema name an installation parameter across every installed
-   routine first.
-3. **Mutation qualification.** Which evidence qualifies the module-writer write
-   path for an ordinary application role (AGENTS.md)? (a) A closure check
-   scoped to the routines the graph interface calls: ownership, `SECURITY
-   DEFINER`, pinned `search_path`, grants and body digests against the release
-   manifest (recommended); (b) the complete protected-admission profile; or
-   (c) ship as experimental and unqualified.
-4. **Release scope.** 0.0.57 carries D2 to D4 for Python on PostgreSQL 18.6, on
-   the Weft release that adds the operation pairs (expected `umf-weft` 0.4.59).
-   Lakebase is a probe, not a claim.
+`feed.read_after` positions, and the feed position a group result reports, are
+opaque strings that Truss issues and compares. They follow CONTRACT-006
+ordering. No dense commit counter is added, so writers do not serialize on a
+shared row. Batten's `feed(after)` and `Receipt.revision` become strings.
+
+### D7. The schema stays `truss` for 0.0.57
+
+The graph interface uses the fixed `truss` schema, one installation per
+application database (Batten ADR-021 gives each application its own database).
+The application names the owner role at installation and the module reader and
+writer roles through module access. A configurable schema name is later work,
+not a 0.0.57 requirement.
+
+### D8. The module-writer write path is qualified by a scoped closure check
+
+The AGENTS.md rule (installed call, role, ACL and dependency closure before
+exposing mutation) is met for the graph interface by a closure check scoped to
+the installed routines that its operations call, for a module writer and reader
+role:
+
+- each routine's owner, `SECURITY DEFINER` setting and pinned `search_path`;
+- `EXECUTE` grants: only the installation's owner and the configured module
+  roles, nothing for `PUBLIC`;
+- no direct table, sequence or schema `CREATE` privilege for the module roles;
+- each routine body and its dependencies against the release manifest digests.
+
+The check ships as a test and as an inspection a host can run. It qualifies the
+graph interface's write path only; it does not qualify the full
+protected-admission profile, other mutation entry points or accepted
+publication. Until the check passes in CI, the new write operations stay
+unexposed.
+
+### D9. 0.0.57 scope
+
+0.0.57 carries D2 to D8 for the Python host on PostgreSQL 18.6 (pgserver), on
+the Weft release that adds the operation pairs (expected `umf-weft` 0.4.59).
+Lakebase is probed and reported, not claimed. The Rust, TypeScript and Go hosts
+follow operation by operation.
+
+Rejected options: a dense commit counter (serializes all writers); a
+configurable schema first (blocks 0.0.57 on about 70 installed SQL files);
+waiting for the complete protected-admission profile, or shipping the write
+path as experimental.
 
 ## Why We Chose This
 
@@ -190,7 +215,7 @@ general engine features, not Batten-specific code.
 
 **Trade-offs**: Batten must supply UMF documents and accept a catalog revision
 when its types change. Association support touches catalog acceptance, groups,
-history and reads. With decision 1(a), Batten's `feed(after: int)` and
+history and reads. With D6, Batten's `feed(after: int)` and
 `Receipt.revision: int` become strings.
 
 **Drift signals to watch**: graph semantics in a host; Batten-only tables or

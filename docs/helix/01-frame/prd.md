@@ -38,7 +38,7 @@ records the decision; [CONTRACT-015](../02-design/contracts/CONTRACT-015-host-in
 defines the shared host interface. Python remains the first-release host. The
 other hosts follow operation by operation, each with its own evidence.
 
-## Consumer direction — a graph interface over UMF, 2026-12-07 (proposed)
+## Owner decision — a graph interface over UMF, 2026-12-08
 
 UMF plus Truss is meant to be a complete, usable graph interface. Batten's graph
 capability (`batten.data.graph/1`) is its first consumer: an application declares
@@ -46,8 +46,10 @@ UMF node and edge types, then writes and reads nodes and edges by their own ids,
 with atomic idempotent changes, history and a commit feed, on its own database.
 FR-58 to FR-64 and FEAT-009 frame the missing parts;
 [ADR-011](../02-design/adr/ADR-011-graph-interface-over-umf.md) proposes the
-design and lists the open owner decisions. Until they are made, these
-requirements are proposed.
+design. The owner accepted it on 2026-12-08: opaque feed positions, the fixed
+`truss` schema for 0.0.57, a closure check scoped to the graph interface's
+routines before its write path is exposed, and a Python-first 0.0.57 on
+PostgreSQL 18.6.
 
 ## Owner decision — validation placement and schema reuse, 2026-10-18
 
@@ -170,7 +172,7 @@ Deferred items are tracked in `docs/helix/parking-lot.md` when it exists.
 2. Reads and listings that stay fast as the number of types grows.
 3. Extension points for a host: its own tables, row-level security, triggers and role grants.
 4. A pgserver-based default PostgreSQL runtime for quick local development and testing, plus embedding on a host-supplied PostgreSQL connection.
-5. A graph interface over UMF records and relationships: edges with ids, key-addressed writes, neighborhood reads, decoded history and a feed read after a position (FR-58 to FR-64; proposed).
+5. A graph interface over UMF records and relationships: edges with ids, key-addressed writes, neighborhood reads, decoded history and a feed read after a position (FR-58 to FR-64).
 
 ### Nice to Have (P2)
 
@@ -266,7 +268,7 @@ The direct read and traversal requirements below are convenience operations and 
 - **FR-48** — A deployment can give database roles read or write access per UMF module, enforced by the database, without changing the layout's tables or constraints; with the layer unused, truss behaves as without it. *(P1)*
 - **FR-49** — A relationship may name a type in another module. Such an edge is visible only to a role that can read the relationship's module and both endpoints' modules. *(P1)*
 
-### Subsystem: Graph interface (proposed)
+### Subsystem: Graph interface
 
 These requirements add graph-shaped forms of the existing catalog, mutation, read
 and journal behavior (ADR-011). Every other requirement applies unchanged.
@@ -377,7 +379,7 @@ The current Python runtime and installation profile are documented in
 - [ ] Which PostgreSQL versions are supported: minimum 16, and 18? — blocks FR-40, ask the owner.
 - [ ] Is the unexplained read tail on the edge-limit table at 1,000 relationships a defect? — blocks the multiplicity design in FR-14 being final; re-run SPIKE-003 E1b.
 - [ ] How are `json`-like properties represented in UMF core? — blocks FR-10 for that value family, ask the UMF maintainers.
-- [ ] Decide ADR-011's open points (feed position form, schema name, mutation qualification, 0.0.57 scope) and FEAT-009's open questions. — blocks FR-58 to FR-64, ask the owner.
+- [ ] Agree FEAT-009's Batten questions (node type on endpoints, undeclared properties, key reuse, revision fields). — blocks Batten's adoption, ask the Batten maintainers.
 
 ## Success Criteria
 

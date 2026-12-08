@@ -47,7 +47,7 @@ operations are general engine features; nothing here is specific to Batten.
 - Out of scope: catalog acceptance (CONTRACT-003), the registered feed with
   acknowledgement (CONTRACT-006), multi-hop traversal and Weft queries (they
   work unchanged on the same data), a configurable schema name (ADR-011
-  decision 2).
+  D7).
 - Owners: UMF owns the meaning of records, keys and association records. Weft
   owns planning, SQL and decoding. Truss owns the layout, the installed routines
   and this contract. Hosts own custody (CONTRACT-007).
@@ -132,8 +132,8 @@ All reads run in the caller's transaction and see its uncommitted writes.
   from. A transaction is never split.
 - Ordering and completeness follow CONTRACT-006: a reader resuming from a
   position never skips a transaction that committed late.
-- A position is an opaque string; positions compare only through Truss.
-  Whether Batten accepts an opaque position is ADR-011 decision 1.
+- A position is an opaque string; positions compare only through Truss
+  (ADR-011 D6).
 - This read registers nothing and acknowledges nothing; retention is the
   installation's (FEAT-009 open question 6).
 

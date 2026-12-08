@@ -16,7 +16,7 @@ ddx:
 # Feature Specification: FEAT-009 — Graph interface over UMF
 
 **Feature ID**: FEAT-009
-**Status**: Draft; ADR-011 owner decisions pending
+**Status**: Draft; ADR-011 accepted 2026-12-08
 **Priority**: P1
 **Owner**: Truss maintainers; first consumer Batten (`batten.data.graph/1`)
 **Covered PRD Subsystem(s)**: Graph interface
@@ -114,8 +114,8 @@ application writes as a module writer role and reads as a module reader role.
 
 - **Performance**: no target set (PRD success criteria). Neighborhood listing
   must not scan edges of other nodes; the technical design names its index.
-- **Security**: the module-writer write path is exposed only after the
-  qualification the owner selects (ADR-011 decision 3).
+- **Security**: the module-writer write path is exposed only after the scoped
+  closure check passes (ADR-011 D8).
 - **Resource limits** (RES-01): page sizes 1 to 1,000; group size and value
   bounds as for existing groups.
 - **Support claims**: PostgreSQL 18.6, host, driver, Weft version and corpus
@@ -124,7 +124,7 @@ application writes as a module writer role and reads as a module reader role.
 ## User Stories
 
 Not yet written. One per area above, plus "Batten's graph suite passes on a
-Truss-backed backend", once ADR-011's decisions are made.
+Truss-backed backend".
 
 ## Edge Cases and Error Handling
 
@@ -155,20 +155,19 @@ Truss-backed backend", once ADR-011's decisions are made.
 
 - Untyped or undeclared property maps (open question 5).
 - Feed consumer registration and acknowledgement (unchanged, FR-52, FR-53).
-- A configurable schema name, unless the owner chooses ADR-011 decision 2(b).
+- A configurable schema name (ADR-011 D7).
 - Multi-hop traversal and queries: already available through traversal and Weft.
 
 ## Open Questions
 
-Owner decisions (ADR-011):
+Resolved by the owner, 2026-12-08 (ADR-011 D6 to D9):
 
-1. Feed position: opaque string (recommended) or dense commit counter?
-2. Schema name: fixed `truss` per application database for 0.0.57
-   (recommended) or configurable first?
-3. Mutation qualification for the module-writer path: scoped closure check
-   (recommended), full protected admission, or experimental?
+1. Feed positions are opaque strings.
+2. The schema stays `truss` for 0.0.57.
+3. The write path is qualified by a closure check scoped to the graph
+   interface's routines.
 
-Behavior and Batten (recommended answer in brackets):
+Open with Batten (recommended answer in brackets):
 
 4. Batten node ids are unique across the whole graph and `PutEdge` names
    endpoints by id only; UMF keys are unique per record type. [Endpoints name
