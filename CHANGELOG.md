@@ -4,6 +4,27 @@ Versions of the Python package `umf-truss`. Detailed per-release notes before 0.
 (`docs/helix/05-deploy/releases/`, tag `v0.0.55` and earlier). Releases up to 0.0.50 were also published
 as `truss-toolkit`, which is retired.
 
+## 0.0.57 - 2026-12-08
+
+- Graph interface (ADR-011, FEAT-009, CONTRACT-016): `truss.graph.GraphInterface` treats association
+  relationships as edges with ids. It puts and deletes objects and edges by key in groups, with an
+  expected version (any, absent or a number); reads them by key; lists an object's incident edges in a
+  fixed order with a cursor and a byte budget; returns decoded history per object or edge; and reads the
+  feed after an opaque position. An unchanged put reports `unchanged` and does not bump the version.
+  Receipt revisions are writer transaction ids, not feed positions.
+- The graph operations are Weft compile/check pairs (`truss-host/0.2`, Weft CONTRACT-020): Weft plans
+  every statement and decodes every result; the Python host only builds the input, runs Weft's
+  statements under its transaction custody and decodes the outcome. Requires the `query` extra
+  (umf-weft 0.4.59, was 0.4.58). `scripts/check-host-thinness.py` now covers `graph.py` and
+  `graph_closure.py`.
+- Scoped closure check (ADR-011 D8): `truss.graph_closure.inspect_graph_closure` qualifies the installed
+  graph routines, also as a Weft pair.
+- New installed routines in `graph.sql`, including `graph_entity_events`, which returns an entity's
+  retained events in one bounded call. The migration baseline was regenerated; databases from earlier
+  Truss versions are not migrated.
+- Python host only, qualified on pgserver PostgreSQL 18.6 in schema `truss`; Lakebase and other managed
+  services are not claimed. Known gaps are listed in CONTRACT-016.
+
 ## 0.0.56 - 2026-12-07
 
 - Query: Weft relationship and scalar queries work again. The 0.76 runtime release id was

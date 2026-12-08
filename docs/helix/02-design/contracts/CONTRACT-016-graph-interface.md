@@ -146,10 +146,18 @@ entities it changes.
 - This read registers nothing and acknowledges nothing; retention is the
   installation's (FEAT-009 open question 6).
 
-## Implementation notes (Python host, 2026-12-08)
+## Implementation notes (2026-12-08)
 
-- `truss.graph.GraphInterface` composes the operations from the engine's
-  key read, group, history and journal routines; it adds two installed routines
+- Every operation is a Weft compile/check pair (`truss-host/0.2`, Weft
+  CONTRACT-020, umf-weft 0.4.59): Weft plans the statements over the installed
+  routines below and decodes their results; `truss.graph.GraphInterface` and
+  `truss.graph_closure` only build the input, run Weft's statements under the
+  host's custody (`host_operations.run_operation_in_transaction`) and decode
+  the outcome. History and feed read an entity's retained events in one call
+  (`graph_entity_events`). The notes below describe the behaviour Weft
+  implements.
+- The operations use the engine's key read, group, history and journal
+  routines, plus installed routines
   in `_catalog_runtime/graph.sql`: `graph_original_request` (a writer reads its
   own retained request by request id), `graph_read_after` (the feed read),
   `graph_edge_by_key`, `graph_incident_edges` and `graph_association_partner`
