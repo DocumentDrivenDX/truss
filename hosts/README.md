@@ -31,7 +31,7 @@ ln -s /path/to/weft .weft
 ```
 
 It must carry the `truss_host` operations and the `weft-ffi` crate (Weft
-v0.4.58 or later). CI checks out the revision named
+v0.4.59 or later). CI checks out the revision named
 by `WEFT_REF` in `.github/workflows/hosts.yml`.
 
 - Go: `(cd .weft && cargo build --release -p weft-ffi)` before `go build`.

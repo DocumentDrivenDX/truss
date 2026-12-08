@@ -1350,7 +1350,7 @@ dependencies = [
 
 [[package]]
 name = "weft-backend"
-version = "0.4.58"
+version = "0.4.59"
 dependencies = [
  "serde",
  "serde_json",
@@ -1359,7 +1359,7 @@ dependencies = [
 
 [[package]]
 name = "weft-core"
-version = "0.4.58"
+version = "0.4.59"
 dependencies = [
  "base64 0.22.1",
  "jsonschema",
@@ -1375,7 +1375,7 @@ dependencies = [
 
 [[package]]
 name = "weft-expr"
-version = "0.4.58"
+version = "0.4.59"
 dependencies = [
  "serde",
  "serde_json",
@@ -1384,7 +1384,7 @@ dependencies = [
 
 [[package]]
 name = "weft-model"
-version = "0.4.58"
+version = "0.4.59"
 dependencies = [
  "base64 0.22.1",
  "jsonschema",
@@ -1396,8 +1396,9 @@ dependencies = [
 
 [[package]]
 name = "weft-runtime"
-version = "0.4.58"
+version = "0.4.59"
 dependencies = [
+ "base64 0.22.1",
  "serde",
  "serde_json",
  "weft-core",
