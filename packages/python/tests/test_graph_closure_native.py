@@ -4,8 +4,30 @@ import time
 
 from truss.contracts import TextValue
 from truss.graph import DeleteEdge, DeleteObject, ExpectAbsent, GraphApplied
-from truss.graph_closure import GRAPH_ENTRY_ROUTINES, inspect_graph_closure, release_closure
+from truss.graph_closure import GRAPH_ENTRY_ROUTINES, _REFERENCE, _baseline, _implicit, inspect_graph_closure
 import test_graph_interface_native as graph_tests
+
+
+def release_closure(entries=GRAPH_ENTRY_ROUTINES, profile=None):
+    """Independent oracle for Weft's closure: routine signatures reachable from the entry names in the packaged release's definitions."""
+    profile = _baseline() if profile is None else profile
+    by_name = {}
+    for name, arguments, definition in profile['inventory']['routines']:
+        by_name.setdefault(name, []).append((name, arguments, definition))
+    # Writes also run trigger functions and the expressions of indexes, constraints and
+    # column defaults; every routine those name is reachable from any write.
+    implicit = _implicit(profile)
+    seen, pending = {}, [r for name in (*entries, *implicit) for r in by_name.get(name, ())]
+    missing = tuple(sorted(name for name in entries if name not in by_name))
+    while pending:
+        name, arguments, definition = pending.pop()
+        if (name, arguments) in seen:
+            continue
+        seen[(name, arguments)] = definition
+        for referenced in set(_REFERENCE.findall(definition)):
+            pending.extend(by_name.get(referenced, ()))
+    return seen, missing
+
 
 
 class GraphClosureTests(graph_tests.GraphInterfaceTests):
@@ -60,7 +82,7 @@ class GraphClosureTests(graph_tests.GraphInterfaceTests):
         names = {name for name, _ in closure}
         self.assertEqual(sorted(observed - names), [])
         self.assertLessEqual({n for n in observed if n.startswith('person_')} | {'read_history'}, set(GRAPH_ENTRY_ROUTINES))
-        self.assertIn('read_history', observed)
+        self.assertIn('person_graph_entity_events', observed)  # CONTRACT-020 D-4: history reads one routine call per entity, not read_history pages
         report = self.inspect(reader_roles=('group_reader',), writer_roles=('group_writer',), caller_roles=('consumer',))
         self.assertEqual(report.problems, ())
         self.assertTrue(report.passed)

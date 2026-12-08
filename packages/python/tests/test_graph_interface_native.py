@@ -741,30 +741,37 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
         host.detach(); connection.rollback()
 
     def test_concurrent_identical_request_replays_after_interleaved_commit(self):
-        """@covers CONTRACT-016-AC5"""
+        """@covers CONTRACT-016-AC5
+
+        Two connections race one request id (CONTRACT-020 OQ-4). Writer A applies it and holds its transaction open,
+        so Writer B's original-request read finds no receipt. Writer A commits between Writer B's rounds, as soon as
+        B's original-request read has run; B's native apply then reports a request conflict, the retried
+        original-request read finds A's receipt and B replays A's result.
+        """
         connection, host, assembly, tx = self.ready(add_node, document_ids=('adoc',))
         graph = self.graph(assembly)
-        # Simulate Writer B seeing no prior receipt, then Writer A committing the identical request_id
-        # before Writer B reaches apply_group (translating to UpdateObject vs Writer A's CreateObject).
         ops = (self.put('race-1', ExpectAny(), name='first'),)
+        other_connection, other_host, other_assembly, other_tx = self.consumer()
+        other_graph = self.graph(other_assembly)
         first = self.apply(graph, tx, *ops, request_id='req-race')
         self.assertFalse(first.replayed)
-        connection, host, assembly, tx, graph = self.committed(host, connection)
-        original_lookup = graph._original
-        calls = {'n': 0}
+        rounds = []
+        run_round = other_host._run_operation
 
-        def stale_once(inner_tx, req_id):
-            calls['n'] += 1
-            if calls['n'] == 1:
-                return Ok(None)
-            return original_lookup(inner_tx, req_id)
-        graph._original = stale_once
-        replayed = self.apply(graph, tx, *ops, request_id='req-race')
+        def between_rounds(transaction, work, **options):
+            result = run_round(transaction, work, **options)
+            rounds.append(None)
+            if len(rounds) == 1:  # Writer B's original-request read has seen no receipt: Writer A commits now
+                host.detach(); connection.commit()
+            return result
+        other_host._run_operation = between_rounds
+        replayed = self.apply(other_graph, other_tx, *ops, request_id='req-race')
         self.assertIsInstance(replayed, GraphApplied, repr(replayed))
         self.assertTrue(replayed.replayed)
+        self.assertGreater(len(rounds), 3)
         self.assertEqual([(r.outcome, r.version, r.identity) for r in replayed.results],
                          [(r.outcome, r.version, r.identity) for r in first.results])
-        host.detach(); connection.rollback()
+        other_host.detach(); other_connection.rollback()
 
     def test_edge_partner_with_property_events_and_same_tx_edge_revisions(self):
         """@covers CONTRACT-016-AC7 CONTRACT-016-AC8"""

@@ -140,8 +140,8 @@ ALLOWED = {
     'import_source': {'dataclasses','typing'},
     'history': {'dataclasses','typing'},
     'feed': {'dataclasses','typing'},
-    'graph': {'__future__','base64','dataclasses','hashlib','json','typing','truss.contracts','truss.execution','truss.groups','truss.history','truss.object_read','truss.catalog_runtime','truss._group_runtime'},
-    'graph_closure': {'__future__','json','re','dataclasses','truss._migration_recipe'},
+    'graph': {'__future__','base64','dataclasses','typing','truss.contracts','truss.execution','truss.catalog_runtime','truss._group_runtime','truss.host_operations'},
+    'graph_closure': {'__future__','json','re','dataclasses','hashlib','truss._migration_recipe','truss.host_operations','truss.graph'},
     'receipt_visibility': {'truss.contracts','dataclasses','typing'},
     'traversal': {'dataclasses','typing','truss.catalog_view','truss.object_read'},
     'edge_read': {'truss.contracts','dataclasses','typing'},
@@ -168,7 +168,7 @@ ALLOWED = {
     '_installation_sql_batch': {'collections.abc','psycopg'},
     '_runtime_profile': {'json', 'importlib.resources'},
     # Native host owns random session-liveness markers; secrets never grants ACK authority.
-    'psycopg_host': {'secrets', 'inspect', 'truss._operation_ordinal', 'truss._runtime_profile', 'dataclasses', 'threading', 'time', 'uuid', 'weakref', 're', 'psycopg', 'psycopg.rows', 'psycopg.types.string', 'truss.execution'},
+    'psycopg_host': {'secrets', 'inspect', 'truss._operation_ordinal', 'truss._runtime_profile', 'dataclasses', 'threading', 'time', 'uuid', 'weakref', 're', 'psycopg', 'psycopg.rows', 'psycopg.types.string', 'truss.execution', 'truss.host_operations'},
     '_psycopg_census_cut': {'inspect','truss._psycopg_epoch_cut','truss._psycopg_source_census'},
     '_psycopg_source_census': {'dataclasses','hashlib','importlib.resources','re','truss.execution','truss.psycopg_host','truss.catalog_runtime'},
     '_psycopg_epoch_cut': {'dataclasses', 'hashlib', 'truss.psycopg_host', 'psycopg.types.string'},
@@ -223,7 +223,7 @@ ALLOWED = {
     '__init__': {'truss.contracts','truss.groups','truss.action_transport','truss.catalog_preparation','truss.catalog_report_sources','truss.engine_import','truss.traversal','truss.query','truss.import_source','truss.history','truss.capabilities','truss.feed','truss.import_runtime','truss.receipt_visibility','truss.edge_read','truss.reader_catalog','truss._group_runtime','truss.object_read','truss.catalog_view','truss.catalog_runtime','truss.psycopg_host','truss._borrowed_host','truss.installation', 'truss.host', 'truss.assembly', 'truss.assembly_contracts', 'truss.local_runtime', 'truss.execution', 'truss.preparation','truss.current_query','truss.current_disclosure','truss.preview','truss.lifecycle','truss.load_audit','truss.batched_import'},
     # Thin host over Weft (ADR-010, CONTRACT-015): Weft owns statements and decoding.
     'installation': {'dataclasses','json','typing','weft','truss.host','truss.execution','truss.psycopg_host'},
-    'host_operations': {'json','psycopg','weft'},
+    'host_operations': {'json','psycopg','weft','truss.execution'},
     'host_cli': {'json','os','sys','psycopg','truss.host_operations'},
     'host': {'typing', 'truss.execution', 'truss._host_call_recovery', 'dataclasses', 'truss._native_bootstrap', 'truss._host_execution', 'truss._native_transactions', 'truss._native_arbitration', 'truss._host_control_custody', 'truss._host_session'},
     'assembly': {'truss.catalog_runtime','__future__', 'typing', 'dataclasses', 'threading', 'truss.contracts', 'truss.assembly_contracts', 'truss.execution', 'truss.psycopg_host', 'truss.installation'},
