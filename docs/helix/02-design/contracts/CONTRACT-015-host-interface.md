@@ -189,6 +189,9 @@ different `truss-host` protocol major version.
 | `import.apply` | `import_objects` | Planned; mutation, gated as above |
 | `feed.read`, `feed.ack` | `read_feed`, `ack_feed` | Planned |
 | `history.read` | `read_history` | Planned |
+| `graph.install`, `graph.inspect` | `install_graph_schema`, `inspect_graph_schema` | Proposed (CONTRACT-016, ADR-011) |
+| `graph.apply` | `apply_graph_changes` | Proposed; mutation, gated by ADR-011 D5 |
+| `graph.get_node`, `graph.get_edge`, `graph.edges`, `graph.history`, `graph.feed` | `get_graph_node`, `get_graph_edge`, `list_graph_edges`, `graph_history`, `graph_feed` | Proposed (CONTRACT-016) |
 
 Names are snake_case in Python and the Rust CLI, camelCase in TypeScript, and
 PascalCase in Go (`InspectInstallation`). The CLI subcommand is the kebab-case
