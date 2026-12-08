@@ -140,6 +140,7 @@ ALLOWED = {
     'import_source': {'dataclasses','typing'},
     'history': {'dataclasses','typing'},
     'feed': {'dataclasses','typing'},
+    'graph': {'__future__','base64','dataclasses','hashlib','json','typing','truss.contracts','truss.execution','truss.groups','truss.history','truss.object_read','truss.catalog_runtime','truss._group_runtime'},
     'receipt_visibility': {'truss.contracts','dataclasses','typing'},
     'traversal': {'dataclasses','typing','truss.catalog_view','truss.object_read'},
     'edge_read': {'truss.contracts','dataclasses','typing'},
