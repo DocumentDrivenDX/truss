@@ -149,9 +149,9 @@ All reads run in the caller's transaction and see its uncommitted writes.
   through `recover_group_request` when the digests match and refused
   `request_conflict` otherwise.
 - A position is `truss-graph-feed/0.1:<next xid>`, never above the reader's
-  snapshot xmin. The group result's `revision` is its writer transaction id: it
-  identifies the group, but only a `next` from `feed.read_after` is a resume
-  position.
+  snapshot xmin. The group result's `revision` is its writer transaction id
+  (empty when every operation in the group was unchanged): it identifies the
+  group, but only a `next` from `feed.read_after` is a resume position.
 - Values are checked against the reader catalog before the group runs so a
   refusal names the operation and field; undeclared fields are refused
   (FEAT-009 open question 5, recommended answer).
@@ -161,16 +161,18 @@ All reads run in the caller's transaction and see its uncommitted writes.
   that relationship only and is no relationship's endpoint. The edge row stores
   the association object's key in `order_key`; the indexed pair
   (`rel_type_id`, `order_key`) is the edge key. At group finish
-  `runtime_association_validate` requires each touched edge to have exactly one
-  live association object with its key, and each touched association object to
-  have exactly one edge (none once deleted); otherwise the group fails
+  `runtime_association_validate` checks every touched `(rel_type_id, key)` pair
+  across before and after edge and association-object transitions and requires
+  0 edges + 0 objects or 1 edge + 1 object; otherwise the group fails
   `invalid`. The catalog enforcement report lists this as engine-enforced rule
   `relationship.association_record`.
 - `put_edge` becomes two group operations (the association object, then the
   edge row; on an existing edge an update of each, with an endpoint change only
   when an endpoint moves); `delete_edge` deletes the edge row, then the object.
   An edge's version is the object version plus the edge row version minus one,
-  so it starts at 1 and an unchanged put keeps it.
+  so it starts at 1 and an unchanged put keeps it. `put_edge`, `delete_edge`,
+  `edge.read_by_key` and `edges.neighborhood` all report the edge row's
+  identity.
 - `delete_object` on a node with live association edges, counting edges added
   or removed earlier in the same group, is refused `has_edges` before the group
   runs. The engine refuses the same delete without an operation index, and for
@@ -178,8 +180,9 @@ All reads run in the caller's transaction and see its uncommitted writes.
   `invalid`.
 - `edge.read_by_key` and `edges.neighborhood` use the installed routines
   `graph_edge_by_key` and `graph_incident_edges`; the neighborhood is ordered by
-  relationship id, then edge key in byte order, a self-loop appears once, and the
-  continuation is an opaque token over the last (relationship id, key).
+  relationship id, document id, module id, then edge key in byte order, a
+  self-loop appears once, unreadable edges are omitted, and the continuation is
+  an opaque token over the last `(documentId, moduleId, relationshipId, key)`.
 - An edge's result identity is its edge row; `record_identity` is its
   association object. `entity_revisions(edge_type=…, key=…)` (or the identity
   returned when it was written) gives one history: the object's and edge row's
@@ -192,38 +195,38 @@ All reads run in the caller's transaction and see its uncommitted writes.
 - Every read returns exact values (CONTRACT-010): strings as `TextValue`
   `string`, never a host `str`, so a node read, an edge read, history and the
   feed compare equal. Decimals and timestamps keep their exact text and offset.
-- Acceptance coverage: `test_graph_interface_native.py` (AC2–AC4, AC6–AC9),
+- Acceptance coverage: `test_graph_interface_native.py` (AC1–AC10 including
+  catalog evolution, orphan prevention, chained operations, multi-module
+  isolation and AC6 omission of unreadable relationships),
   `test_graph_acceptance_native.py` (AC1 enforcement report for a bounded
-  association, AC5 a concurrent identical request is refused `busy` while the
-  first is open and replays after it commits, AC6 across two relationships, AC9
-  rollback, AC10 decimal, timestamp with offset and integer beyond 2^53) and
-  `test_graph_closure_native.py` (AC11). Not covered: AC6's omission of
-  relationships the role cannot read. Edge endpoints are in the edge's own
-  document, and the listing checks `runtime_can_read` per relationship, but no
-  test denies one relationship while allowing its node.
+  association, AC5 concurrent identical requests, AC6 across two relationships,
+  AC9 rollback, AC10 decimal, timestamp with offset and integer beyond 2^53) and
+  `test_graph_closure_native.py` (AC11).
 - Known gaps: relationship multiplicity counts edge rows, not distinct
   endpoints; the import path, traversal and query still refuse association
-  relationships. History of a deleted entity is read by the identity returned
+  relationships; `history.revisions` reads retained committed history below
+  `pg_snapshot_xmin` and does not include uncommitted writes in the caller's
+  open transaction. History of a deleted entity is read by the identity returned
   when it was written.
 - Scoped closure check (ADR-011 D8): `truss.graph_closure.inspect_graph_closure`
   takes the static call closure of the packaged release's routine definitions
   from the graph entry routines (`GRAPH_ENTRY_ROUTINES`: the person wrappers the
   operations call, plus `read_history`, which the history read calls directly)
   and from every routine the release's triggers, indexes, constraints, column
-  defaults, policies and rules name. That is 215 routines in this release. For
-  each routine it checks that the installed definition equals the release
-  baseline, that the routine is owned by the installation owner with a pinned
-  `search_path`, and that EXECUTE is held only by the owner, by PUBLIC where the
-  release grants the person wrapper to PUBLIC, and by module roles where the
-  release grants their class; each given module role must hold every grant its
-  class has. The given roles must have no CREATE on `truss` and no table or
-  sequence privilege there. A native test records the routines the operations
-  actually run (`track_functions`) and requires them to lie inside the closure.
-  The person wrappers are PUBLIC-executable by design and admit a caller only
-  through `require_person_invocation`; the check does not re-derive that
-  admission, nor does it qualify the full protected-admission profile, other
-  mutation entry points or accepted publication. `truss.graph` stays
-  unexported from the `truss` package.
+  defaults, policies and rules name. For each routine it checks that the
+  installed definition equals the release baseline, that the routine is owned by
+  the installation owner with a pinned `search_path`, and that EXECUTE is held
+  only by the owner, by PUBLIC where the release grants the person wrapper to
+  PUBLIC, and by module roles where the release grants their class; each given
+  module role must hold every grant its class has. The given roles must have no
+  CREATE on `truss` and no table or sequence privilege there. A native test
+  records the routines the operations actually run (`track_functions`) and
+  requires them to lie inside the closure. The person wrappers are
+  PUBLIC-executable by design and admit a caller only through
+  `require_person_invocation`; the check does not re-derive that admission, nor
+  does it qualify the full protected-admission profile, other mutation entry
+  points or accepted publication. `truss.graph` stays unexported from the
+  `truss` package.
 
 ## Precedence and Compatibility
 

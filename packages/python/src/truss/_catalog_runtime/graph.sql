@@ -50,7 +50,7 @@ CREATE FUNCTION truss.graph_read_after(after_position text,maximum_transactions 
  expected_release text,expected_digest text) RETURNS bytea
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET row_security=off SET TimeZone='UTC' SET bytea_output=hex AS $$
 DECLARE installation truss.catalog_runtime_installation%ROWTYPE;lower_xid numeric:=0;frontier numeric;next_xid numeric;writer xid8;
- documents text[];selected record;transactions jsonb:='[]';facts jsonb;found_count int:=0;result bytea;captured_revision int;
+ documents text[];selected record;transactions jsonb:='[]';candidate_transactions jsonb;facts jsonb;found_count int:=0;result bytea;captured_revision int;
 BEGIN
  PERFORM truss.runtime_person(false);
  SELECT * INTO STRICT installation FROM truss.runtime_current_installation();
@@ -69,8 +69,8 @@ BEGIN
  captured_revision:=(SELECT rev FROM truss.schema_head WHERE id=1);
  frontier:=pg_snapshot_xmin(pg_current_snapshot())::text::numeric;
  IF lower_xid>frontier THEN RAISE EXCEPTION 'issued feed position required' USING ERRCODE='22023';END IF;
- FOR selected IN SELECT document_id,module FROM truss.type_def WHERE document_id=ANY(documents) AND retired_rev IS NULL
-  UNION SELECT document_id,module FROM truss.rel_def WHERE document_id=ANY(documents) AND retired_rev IS NULL LOOP
+ FOR selected IN SELECT document_id,module FROM truss.type_def WHERE document_id=ANY(documents)
+  UNION SELECT document_id,module FROM truss.rel_def WHERE document_id=ANY(documents) LOOP
   IF NOT truss.runtime_can_read(selected.document_id,selected.module) THEN
    RAISE EXCEPTION 'current feed module reader required' USING ERRCODE='P1403';END IF;
  END LOOP;
@@ -88,9 +88,14 @@ BEGIN
    FROM truss.journal j WHERE j.xid=writer
     AND (j.entity_kind='o' AND EXISTS(SELECT 1 FROM truss.type_def t WHERE t.type_id=j.entity_type AND t.document_id=ANY(documents))
      OR j.entity_kind='e' AND EXISTS(SELECT 1 FROM truss.rel_def r WHERE r.rel_type_id=j.entity_type AND r.document_id=ANY(documents)));
-  transactions:=transactions||jsonb_build_array(jsonb_build_object('writerXid',writer::text,
+  candidate_transactions:=transactions||jsonb_build_array(jsonb_build_object('writerXid',writer::text,
    'position','truss-graph-feed/0.1:'||(writer::text::numeric+1)::text,'facts',facts));
-  IF octet_length(transactions::text)>maximum_bytes THEN RAISE EXCEPTION 'whole feed transaction exceeds byte limit' USING ERRCODE='54000';END IF;
+  IF octet_length(convert_to(jsonb_build_object('transactions',candidate_transactions,
+   'next','truss-graph-feed/0.1:'||(writer::text::numeric+1)::text)::text,'UTF8'))>maximum_bytes THEN
+   IF found_count=1 THEN RAISE EXCEPTION 'whole feed transaction exceeds byte limit' USING ERRCODE='54000';END IF;
+   next_xid:=writer::text::numeric;EXIT;
+  END IF;
+  transactions:=candidate_transactions;
  END LOOP;
  IF captured_revision IS DISTINCT FROM (SELECT rev FROM truss.schema_head WHERE id=1) THEN RAISE EXCEPTION 'feed context changed' USING ERRCODE='55P03';END IF;
  result:=convert_to(jsonb_build_object('transactions',transactions,'next','truss-graph-feed/0.1:'||next_xid::text)::text,'UTF8');
@@ -144,55 +149,108 @@ REVOKE ALL ON FUNCTION truss.runtime_association_key(int,jsonb) FROM PUBLIC;
 
 CREATE FUNCTION truss.runtime_association_validate(selected_attempt uuid) RETURNS void
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
-DECLARE selected record;relation truss.rel_def%ROWTYPE;live truss.edge%ROWTYPE;item truss.object%ROWTYPE;key_text text;paired bigint;present boolean;
+DECLARE selected record;edge_count bigint;object_count bigint;
 BEGIN
- -- Every touched edge of an association relationship has its paired object.
- FOR selected IN SELECT DISTINCT t.edge_id,t.rel_type_id FROM truss.runtime_edge_transition t JOIN truss.rel_def r USING(rel_type_id)
-  WHERE t.attempt_id=selected_attempt AND r.assoc_type_id IS NOT NULL LOOP
-  SELECT * INTO relation FROM truss.rel_def WHERE rel_type_id=selected.rel_type_id;
-  SELECT * INTO live FROM truss.edge WHERE id=selected.edge_id;
-  IF NOT FOUND THEN CONTINUE;END IF;
-  IF live.order_key IS NULL OR truss.runtime_association_object(relation.assoc_type_id,live.order_key) IS NULL
-   OR (SELECT count(*) FROM truss.edge e WHERE e.rel_type_id=live.rel_type_id AND e.order_key=live.order_key)<>1 THEN
+ -- Every live touched edge of an association relationship must carry a non-null order_key.
+ IF EXISTS(SELECT 1 FROM truss.runtime_edge_transition t JOIN truss.rel_def r USING(rel_type_id)
+  JOIN truss.edge e ON e.id=t.edge_id
+  WHERE t.attempt_id=selected_attempt AND r.assoc_type_id IS NOT NULL AND e.order_key IS NULL) THEN
+  RAISE EXCEPTION 'association edge requires non-null key' USING ERRCODE='22023';END IF;
+ -- Every touched (relationship, key) across before and after images of edge and
+ -- association-object transitions must end with 0 edges + 0 objects or 1 edge + 1 object.
+ FOR selected IN
+  SELECT DISTINCT rel_type_id,assoc_type_id,key_text FROM (
+   SELECT r.rel_type_id,r.assoc_type_id,t.before_edge->>'order_key' key_text
+    FROM truss.runtime_edge_transition t JOIN truss.rel_def r USING(rel_type_id)
+    WHERE t.attempt_id=selected_attempt AND r.assoc_type_id IS NOT NULL AND t.before_edge IS NOT NULL
+   UNION ALL
+   SELECT r.rel_type_id,r.assoc_type_id,t.after_edge->>'order_key' key_text
+    FROM truss.runtime_edge_transition t JOIN truss.rel_def r USING(rel_type_id)
+    WHERE t.attempt_id=selected_attempt AND r.assoc_type_id IS NOT NULL AND t.after_edge IS NOT NULL
+   UNION ALL
+   SELECT r.rel_type_id,r.assoc_type_id,truss.runtime_association_key(t.type_id,t.before_object->'props') key_text
+    FROM truss.runtime_object_transition t JOIN truss.rel_def r ON r.assoc_type_id=t.type_id
+    WHERE t.attempt_id=selected_attempt AND t.before_object IS NOT NULL
+   UNION ALL
+   SELECT r.rel_type_id,r.assoc_type_id,truss.runtime_association_key(t.type_id,t.after_object->'props') key_text
+    FROM truss.runtime_object_transition t JOIN truss.rel_def r ON r.assoc_type_id=t.type_id
+    WHERE t.attempt_id=selected_attempt AND t.after_object IS NOT NULL
+  ) touched WHERE key_text IS NOT NULL LOOP
+  SELECT count(*) INTO edge_count FROM truss.edge e WHERE e.rel_type_id=selected.rel_type_id AND e.order_key=selected.key_text;
+  object_count:=CASE WHEN truss.runtime_association_object(selected.assoc_type_id,selected.key_text) IS NULL THEN 0 ELSE 1 END;
+  IF edge_count NOT IN (0,1) OR edge_count<>object_count THEN
    RAISE EXCEPTION 'association edge requires exactly one association object with its key' USING ERRCODE='22023';END IF;
- END LOOP;
- -- Every touched association object has exactly one live edge, and none once deleted.
- FOR selected IN SELECT DISTINCT t.object_id,t.type_id,coalesce(t.after_object,t.before_object) image,t.after_object IS NULL deleted
-  FROM truss.runtime_object_transition t WHERE t.attempt_id=selected_attempt
-   AND EXISTS(SELECT 1 FROM truss.rel_def r WHERE r.assoc_type_id=t.type_id) LOOP
-  SELECT * INTO item FROM truss.object WHERE id=selected.object_id AND type_id=selected.type_id;
-  present:=FOUND;
-  IF present THEN key_text:=truss.runtime_association_key(item.type_id,item.props);
-  ELSE key_text:=truss.runtime_association_key(selected.type_id,selected.image->'props');END IF;
-  SELECT count(*) INTO paired FROM truss.edge e JOIN truss.rel_def r ON r.rel_type_id=e.rel_type_id
-   WHERE r.assoc_type_id=selected.type_id AND e.order_key=key_text;
-  IF paired<>(CASE WHEN present THEN 1 ELSE 0 END) THEN
-   RAISE EXCEPTION 'association object requires exactly one edge with its key' USING ERRCODE='22023';END IF;
  END LOOP;
 END;
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_association_validate(uuid) FROM PUBLIC;
 
+-- Return true only when the current caller may read the relationship, its
+-- association record, both endpoint records and their primary-key fields.
+CREATE FUNCTION truss.runtime_can_read_graph_edge(selected truss.edge) RETURNS boolean
+LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE relation truss.rel_def%ROWTYPE;owner record;
+BEGIN
+ SELECT * INTO relation FROM truss.rel_def WHERE rel_type_id=selected.rel_type_id AND retired_rev IS NULL;
+ IF NOT FOUND OR relation.assoc_type_id IS NULL THEN RETURN false;END IF;
+ FOR owner IN
+  SELECT relation.document_id AS document_id,relation.module AS module
+  UNION SELECT t.document_id,t.module FROM truss.type_def t WHERE t.type_id IN (relation.assoc_type_id,selected.source_type,selected.target_type)
+  UNION SELECT t.document_id,p.declaration_module FROM truss.key_def k JOIN truss.type_def t ON t.type_id=k.type_id
+   JOIN truss.prop_def p ON p.prop_id=ANY(k.prop_ids)
+   WHERE k.type_id IN (relation.assoc_type_id,selected.source_type,selected.target_type) AND k.is_primary AND k.retired_rev IS NULL LOOP
+  IF NOT truss.runtime_can_read(owner.document_id,owner.module) THEN RETURN false;END IF;
+ END LOOP;
+ RETURN true;
+END;
+$$;
+REVOKE ALL ON FUNCTION truss.runtime_can_read_graph_edge(truss.edge) FROM PUBLIC;
+
+-- Project only primary-key properties of an endpoint object, after checking
+-- read authority on each key property's declaration module.
+CREATE FUNCTION truss.runtime_graph_key_props(selected_object truss.object) RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE selected_key truss.key_def%ROWTYPE;props jsonb:='{}';pid int;prop truss.prop_def%ROWTYPE;owner_doc text;
+BEGIN
+ SELECT document_id INTO STRICT owner_doc FROM truss.type_def WHERE type_id=selected_object.type_id;
+ SELECT * INTO selected_key FROM truss.key_def WHERE type_id=selected_object.type_id AND is_primary AND retired_rev IS NULL;
+ IF NOT FOUND THEN RETURN '{}'::jsonb;END IF;
+ FOREACH pid IN ARRAY selected_key.prop_ids LOOP
+  SELECT * INTO STRICT prop FROM truss.prop_def WHERE prop_id=pid;
+  IF NOT truss.runtime_can_read(owner_doc,prop.declaration_module) THEN
+   RAISE EXCEPTION 'current graph reader required' USING ERRCODE='P1403';END IF;
+  IF selected_object.props ? pid::text THEN
+   props:=props||jsonb_build_object(pid::text,selected_object.props->pid::text);
+  END IF;
+ END LOOP;
+ RETURN props;
+END;
+$$;
+REVOKE ALL ON FUNCTION truss.runtime_graph_key_props(truss.object) FROM PUBLIC;
+
 -- One association edge as returned by the graph reads: the edge row, its paired
--- object's values and both endpoints' values (for their keys), by catalog ids.
+-- object's readable values and both endpoints' primary-key values, by catalog ids.
 CREATE FUNCTION truss.runtime_graph_edge_row(selected truss.edge) RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
-DECLARE relation truss.rel_def%ROWTYPE;item truss.object%ROWTYPE;source_row truss.object%ROWTYPE;target_row truss.object%ROWTYPE;owner record;object_id bigint;
+DECLARE relation truss.rel_def%ROWTYPE;item truss.object%ROWTYPE;source_row truss.object%ROWTYPE;target_row truss.object%ROWTYPE;
+ item_props jsonb;object_id bigint;
 BEGIN
+ IF NOT truss.runtime_can_read_graph_edge(selected) THEN RAISE EXCEPTION 'current graph reader required' USING ERRCODE='P1403';END IF;
  SELECT * INTO STRICT relation FROM truss.rel_def WHERE rel_type_id=selected.rel_type_id;
  object_id:=truss.runtime_association_object(relation.assoc_type_id,selected.order_key);
  SELECT * INTO STRICT item FROM truss.object WHERE id=object_id AND type_id=relation.assoc_type_id;
  SELECT * INTO STRICT source_row FROM truss.object WHERE id=selected.source_id AND type_id=selected.source_type;
  SELECT * INTO STRICT target_row FROM truss.object WHERE id=selected.target_id AND type_id=selected.target_type;
- FOR owner IN SELECT document_id,module FROM truss.rel_def WHERE rel_type_id=relation.rel_type_id
-  UNION SELECT document_id,module FROM truss.type_def WHERE type_id IN (relation.assoc_type_id,selected.source_type,selected.target_type) LOOP
-  IF NOT truss.runtime_can_read(owner.document_id,owner.module) THEN RAISE EXCEPTION 'current graph reader required' USING ERRCODE='P1403';END IF;
- END LOOP;
+ SELECT coalesce(jsonb_object_agg(p.prop_id::text,item.props->p.prop_id::text),'{}'::jsonb) INTO item_props
+  FROM truss.prop_def p JOIN truss.type_def t ON t.type_id=p.type_id
+  WHERE p.type_id=item.type_id AND p.retired_rev IS NULL AND item.props ? p.prop_id::text
+   AND truss.runtime_can_read(t.document_id,p.declaration_module)
+   AND (p.cardinality NOT IN ('array','map') OR truss.runtime_item_chain_readable(p.item));
  RETURN jsonb_build_object('relTypeId',relation.rel_type_id::text,'relationshipId',relation.rel_id,'documentId',relation.document_id,'moduleId',relation.module,
   'edgeId',selected.id::text,'edgeVersion',selected.ver::text,'key',selected.order_key,
-  'object',jsonb_build_object('id',item.id::text,'typeId',item.type_id::text,'version',item.ver::text,'props',item.props),
-  'source',jsonb_build_object('id',source_row.id::text,'typeId',source_row.type_id::text,'props',source_row.props),
-  'target',jsonb_build_object('id',target_row.id::text,'typeId',target_row.type_id::text,'props',target_row.props));
+  'object',jsonb_build_object('id',item.id::text,'typeId',item.type_id::text,'version',item.ver::text,'props',item_props),
+  'source',jsonb_build_object('id',source_row.id::text,'typeId',source_row.type_id::text,'props',truss.runtime_graph_key_props(source_row)),
+  'target',jsonb_build_object('id',target_row.id::text,'typeId',target_row.type_id::text,'props',truss.runtime_graph_key_props(target_row)));
 END;
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_graph_edge_row(truss.edge) FROM PUBLIC;
@@ -216,40 +274,61 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.graph_edge_by_key(text,text,text,text,text,text) FROM PUBLIC;
 
--- Association edges incident to one node, out/in/both, one or all association
--- relationships of the node's document, ordered by relationship id then key in
--- byte order, after an optional (relationship id, key) continuation. Uses the
--- edge_out/edge_in indexes; a self-loop appears once.
-CREATE FUNCTION truss.graph_incident_edges(node_id bigint,node_type int,direction text,selected_relationship text,after_relationship text,after_key text,
- maximum_edges int,expected_release text,expected_digest text) RETURNS bytea
+-- Association edges incident to one node, out/in/both, one or all readable
+-- association relationships, ordered by relationship id, document, module then
+-- key in byte order, after an optional continuation cursor. Self-loop once.
+CREATE FUNCTION truss.graph_incident_edges(node_id bigint,node_type int,direction text,selected_rel_type int,after_cursor jsonb,
+ maximum_edges int,maximum_bytes int,expected_release text,expected_digest text) RETURNS bytea
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET row_security=off SET TimeZone='UTC' SET bytea_output=hex AS $$
-DECLARE installation truss.catalog_runtime_installation%ROWTYPE;node_owner truss.type_def%ROWTYPE;selected truss.edge%ROWTYPE;rows jsonb:='[]';counted int:=0;more boolean:=false;
+DECLARE installation truss.catalog_runtime_installation%ROWTYPE;node_owner truss.type_def%ROWTYPE;selected truss.edge%ROWTYPE;
+ rows jsonb:='[]';candidate_rows jsonb;counted int:=0;more boolean:=false;
+ after_doc text;after_mod text;after_rel text;after_key text;result bytea;
 BEGIN
  PERFORM truss.runtime_person(false);
  SELECT * INTO STRICT installation FROM truss.runtime_current_installation();
  IF installation.release_id IS DISTINCT FROM expected_release OR installation.release_sha256 IS DISTINCT FROM expected_digest THEN
   RAISE EXCEPTION 'selected installed runtime required' USING ERRCODE='0A000';END IF;
- IF direction NOT IN ('out','in','both') OR direction IS NULL OR maximum_edges IS NULL OR maximum_edges NOT BETWEEN 1 AND 1000
-  OR (after_relationship IS NULL)<>(after_key IS NULL) THEN RAISE EXCEPTION 'bounded neighborhood request required' USING ERRCODE='22023';END IF;
+ IF direction NOT IN ('out','in','both') OR direction IS NULL
+  OR maximum_edges IS NULL OR maximum_edges NOT BETWEEN 1 AND 1000
+  OR maximum_bytes IS NULL OR maximum_bytes NOT BETWEEN 1 AND 16777216 THEN
+  RAISE EXCEPTION 'bounded neighborhood request required' USING ERRCODE='22023';END IF;
+ IF after_cursor IS NOT NULL THEN
+  IF jsonb_typeof(after_cursor) IS DISTINCT FROM 'object'
+   OR after_cursor-ARRAY['documentId','moduleId','relationshipId','key']<>'{}'::jsonb
+   OR NOT after_cursor ?& ARRAY['documentId','moduleId','relationshipId','key']
+   OR EXISTS(SELECT 1 FROM jsonb_each(after_cursor) c WHERE jsonb_typeof(c.value) IS DISTINCT FROM 'string' OR octet_length(c.value#>>'{}') NOT BETWEEN 1 AND 4096) THEN
+   RAISE EXCEPTION 'exact neighborhood continuation required' USING ERRCODE='22023';END IF;
+  after_doc:=after_cursor->>'documentId';after_mod:=after_cursor->>'moduleId';
+  after_rel:=after_cursor->>'relationshipId';after_key:=after_cursor->>'key';
+ END IF;
  SELECT * INTO node_owner FROM truss.type_def WHERE type_id=node_type AND retired_rev IS NULL;
  IF NOT FOUND OR NOT truss.runtime_can_read(node_owner.document_id,node_owner.module) THEN RAISE EXCEPTION 'current graph reader required' USING ERRCODE='P1403';END IF;
  FOR selected IN
   SELECT e.* FROM truss.edge e JOIN truss.rel_def r ON r.rel_type_id=e.rel_type_id
   WHERE r.assoc_type_id IS NOT NULL AND r.retired_rev IS NULL AND e.order_key IS NOT NULL
-   AND (selected_relationship IS NULL OR r.rel_id=selected_relationship AND r.document_id=node_owner.document_id)
-   AND truss.runtime_can_read(r.document_id,r.module)
+   AND (selected_rel_type IS NULL OR e.rel_type_id=selected_rel_type)
+   AND truss.runtime_can_read_graph_edge(e)
    AND (direction IN ('out','both') AND e.source_id=node_id AND e.source_type=node_type
     OR direction IN ('in','both') AND e.target_id=node_id AND e.target_type=node_type)
-   AND (after_relationship IS NULL OR (r.rel_id COLLATE "C",e.order_key COLLATE "C")>(after_relationship COLLATE "C",after_key COLLATE "C"))
-  ORDER BY r.rel_id COLLATE "C",e.order_key COLLATE "C" LIMIT maximum_edges+1 LOOP
+   AND (after_cursor IS NULL
+    OR (r.rel_id COLLATE "C",r.document_id COLLATE "C",r.module COLLATE "C",e.order_key COLLATE "C")
+     >(after_rel COLLATE "C",after_doc COLLATE "C",after_mod COLLATE "C",after_key COLLATE "C"))
+  ORDER BY r.rel_id COLLATE "C",r.document_id COLLATE "C",r.module COLLATE "C",e.order_key COLLATE "C" LIMIT maximum_edges+1 LOOP
   counted:=counted+1;
   IF counted>maximum_edges THEN more:=true;EXIT;END IF;
-  rows:=rows||jsonb_build_array(truss.runtime_graph_edge_row(selected));
+  candidate_rows:=rows||jsonb_build_array(truss.runtime_graph_edge_row(selected));
+  IF octet_length(convert_to(jsonb_build_object('edges',candidate_rows,'more',true)::text,'UTF8'))>maximum_bytes THEN
+   IF counted=1 THEN RAISE EXCEPTION 'neighborhood edge exceeds byte limit' USING ERRCODE='54000';END IF;
+   more:=true;EXIT;
+  END IF;
+  rows:=candidate_rows;
  END LOOP;
- RETURN convert_to(jsonb_build_object('edges',rows,'more',more)::text,'UTF8');
+ result:=convert_to(jsonb_build_object('edges',rows,'more',more)::text,'UTF8');
+ IF octet_length(result)>maximum_bytes THEN RAISE EXCEPTION 'neighborhood page exceeds byte limit' USING ERRCODE='54000';END IF;
+ RETURN result;
 END;
 $$;
-REVOKE ALL ON FUNCTION truss.graph_incident_edges(bigint,int,text,text,text,text,int,text,text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION truss.graph_incident_edges(bigint,int,text,int,jsonb,int,int,text,text) FROM PUBLIC;
 
 CREATE FUNCTION truss.person_graph_edge_by_key(selected_document text, selected_module text, selected_relationship text, key_text text, expected_release text, expected_digest text) RETURNS bytea
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET row_security=off SET TimeZone='UTC' SET bytea_output=hex AS $$
@@ -260,11 +339,11 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.person_graph_edge_by_key(selected_document text, selected_module text, selected_relationship text, key_text text, expected_release text, expected_digest text) FROM PUBLIC;
 
-CREATE FUNCTION truss.person_graph_incident_edges(node_id bigint, node_type integer, direction text, selected_relationship text, after_relationship text, after_key text, maximum_edges integer, expected_release text, expected_digest text) RETURNS bytea
+CREATE FUNCTION truss.person_graph_incident_edges(node_id bigint, node_type integer, direction text, selected_rel_type integer, after_cursor jsonb, maximum_edges integer, maximum_bytes integer, expected_release text, expected_digest text) RETURNS bytea
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET row_security=off SET TimeZone='UTC' SET bytea_output=hex AS $$
 BEGIN
- PERFORM truss.require_person_invocation('truss.graph_incident_edges(bigint,integer,text,text,text,text,integer,text,text)'::regprocedure,'read');
- RETURN truss.graph_incident_edges("node_id","node_type","direction","selected_relationship","after_relationship","after_key","maximum_edges","expected_release","expected_digest");
+ PERFORM truss.require_person_invocation('truss.graph_incident_edges(bigint,integer,text,integer,jsonb,integer,integer,text,text)'::regprocedure,'read');
+ RETURN truss.graph_incident_edges("node_id","node_type","direction","selected_rel_type","after_cursor","maximum_edges","maximum_bytes","expected_release","expected_digest");
 END;
 $$;
-REVOKE ALL ON FUNCTION truss.person_graph_incident_edges(node_id bigint, node_type integer, direction text, selected_relationship text, after_relationship text, after_key text, maximum_edges integer, expected_release text, expected_digest text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION truss.person_graph_incident_edges(node_id bigint, node_type integer, direction text, selected_rel_type integer, after_cursor jsonb, maximum_edges integer, maximum_bytes integer, expected_release text, expected_digest text) FROM PUBLIC;

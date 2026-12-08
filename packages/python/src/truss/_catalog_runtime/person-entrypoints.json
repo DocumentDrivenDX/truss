@@ -585,8 +585,8 @@
     {
       "name": "graph_incident_edges",
       "publicName": "person_graph_incident_edges",
-      "signature": "truss.graph_incident_edges(bigint,integer,text,text,text,text,integer,text,text)",
-      "arguments": "node_id bigint, node_type integer, direction text, selected_relationship text, after_relationship text, after_key text, maximum_edges integer, expected_release text, expected_digest text",
+      "signature": "truss.graph_incident_edges(bigint,integer,text,integer,jsonb,integer,integer,text,text)",
+      "arguments": "node_id bigint, node_type integer, direction text, selected_rel_type integer, after_cursor jsonb, maximum_edges integer, maximum_bytes integer, expected_release text, expected_digest text",
       "mode": "read",
       "result": "bytea",
       "set": false,

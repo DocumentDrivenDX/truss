@@ -950,7 +950,7 @@ class CatalogReferenceAssembly:
                                       'lookup_string_key(text,text,text,text,bytea,bytea,bytea,int,text,text)',
                                       'page_objects(text,text,text,int,int,bytea,text,text)','read_history(jsonb,bytea,bigint,int,int,text,text)','lookup_import_source(jsonb,int,text,text)',
                                       'graph_read_after(text,int,jsonb,int,text,text)','graph_edge_by_key(text,text,text,text,text,text)',
-                                      'graph_incident_edges(bigint,int,text,text,text,text,int,text,text)'):
+                                      'graph_incident_edges(bigint,int,text,int,jsonb,int,int,text,text)'):
                         cursor.execute(sql.SQL('GRANT EXECUTE ON FUNCTION truss.{} TO {}').format(sql.SQL(signature),sql.Identifier(role)),prepare=False)
             for grant in grants:
                 for role in (grant.reader_role,grant.writer_role):

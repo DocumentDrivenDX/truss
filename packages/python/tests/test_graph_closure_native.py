@@ -72,11 +72,11 @@ class GraphClosureTests(graph_tests.GraphInterfaceTests):
         self.admin.execute('GRANT EXECUTE ON FUNCTION truss.graph_read_after(text,int,jsonb,int,text,text) TO PUBLIC')
         self.admin.execute('GRANT SELECT ON truss.edge TO group_writer')
         self.admin.execute('REVOKE EXECUTE ON FUNCTION truss.graph_edge_by_key(text,text,text,text,text,text) FROM group_reader')
-        self.admin.execute('ALTER FUNCTION truss.graph_incident_edges(bigint,int,text,text,text,text,int,text,text) RESET search_path')
+        self.admin.execute('ALTER FUNCTION truss.graph_incident_edges(bigint,int,text,int,jsonb,int,int,text,text) RESET search_path')
         report = self.inspect(reader_roles=('group_reader',), writer_roles=('group_writer',), caller_roles=('consumer',))
         problems = '\n'.join(report.problems)
-        self.assertIn('graph_incident_edges(node_id bigint, node_type integer, direction text, selected_relationship text, after_relationship text, '
-                      'after_key text, maximum_edges integer, expected_release text, expected_digest text): search_path not pinned', problems)
+        self.assertIn('graph_incident_edges(node_id bigint, node_type integer, direction text, selected_rel_type integer, after_cursor jsonb, '
+                      'maximum_edges integer, maximum_bytes integer, expected_release text, expected_digest text): search_path not pinned', problems)
         self.assertIn('definition differs from the release', problems)
         self.assertIn('graph_read_after(', problems)
         self.assertIn('EXECUTE granted to PUBLIC', problems)
