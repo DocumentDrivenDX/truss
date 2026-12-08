@@ -4,11 +4,12 @@ import os
 
 from truss import Ok
 from truss.contracts import TextValue
-from truss.graph import (DeleteObject, ExpectAbsent, ExpectAny, ExpectVersion, GraphApplied, GraphInterface, GraphNotFound,
-                         GraphObject, GraphRefused, NodeType, PutObject, RevisionPage)
+from truss.graph import (DeleteEdge, DeleteObject, EdgePageResult, EdgeType, ExpectAbsent, ExpectAny, ExpectVersion, GraphApplied, GraphEdge,
+                         GraphInterface, GraphNotFound, GraphObject, GraphRefused, NodeRef, NodeType, PutEdge, PutObject, RevisionPage)
 import test_object_mutations_native as object_tests
 
 NODE = NodeType('adoc', 'm', 'N')
+LINK = EdgeType('adoc', 'm', 'L')
 
 
 def add_node(source):
@@ -21,6 +22,22 @@ def add_node(source):
         {'id': 'N-name', 'name': 'name', 'kind': 'field', 'scalarType': 'string', 'nullability': 'absent-allowed', 'cardinality': 'one', 'extensions': {}},
         {'id': 'N-size', 'name': 'size', 'kind': 'field', 'scalarType': 'integer', 'nullability': 'absent-allowed', 'cardinality': 'one', 'extensions': {}},
     ]
+
+
+def add_graph(source):
+    """Node record N keyed id and association relationship L (N -> N) whose edges are records E keyed id."""
+    add_node(source)
+    module = source['modules'][0]
+    module['elements'] += [
+        {'id': 'E', 'name': 'E', 'kind': 'record', 'members': [{'module': 'm', 'element': 'E-id'}, {'module': 'm', 'element': 'E-weight'}],
+         'keys': [{'id': 'e-primary', 'name': 'primary', 'primary': True, 'fields': [{'module': 'm', 'element': 'E-id'}]}], 'extensions': {}},
+        {'id': 'E-id', 'name': 'id', 'kind': 'field', 'scalarType': 'string', 'nullability': 'required', 'cardinality': 'one', 'extensions': {}},
+        {'id': 'E-weight', 'name': 'weight', 'kind': 'field', 'scalarType': 'integer', 'nullability': 'absent-allowed', 'cardinality': 'one', 'extensions': {}},
+    ]
+    module['relationships'].append({'id': 'L', 'name': 'links', 'source': [{'module': 'm', 'element': 'N'}],
+        'target': [{'module': 'm', 'element': 'N', 'key': 'n-primary'}], 'sourceMultiplicity': {'min': 0, 'max': '*'},
+        'targetMultiplicity': {'min': 0, 'max': '*'}, 'targetLifecycle': 'independent', 'directed': True,
+        'associationRecord': {'module': 'm', 'element': 'E'}})
 
 
 class GraphInterfaceTests(object_tests.ObjectMutationTests):
@@ -182,4 +199,89 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
         self.assertEqual(graph.read_feed_after(tx, after=tail.next).value.transactions, ())
         refused = graph.read_feed_after(tx, after='not-a-position').value
         self.assertEqual(refused.kind, 'invalid')
+        host.detach(); connection.rollback()
+
+    def test_association_relationship_is_accepted(self):
+        """@covers CONTRACT-016-AC1"""
+        connection, host, assembly, tx = self.ready(add_graph, document_ids=('adoc',))
+        host.detach(); connection.rollback()
+        rows = self.admin.execute("SELECT r.rel_id,t.element FROM truss.rel_def r LEFT JOIN truss.type_def t ON t.type_id=r.assoc_type_id ORDER BY r.rel_id").fetchall()
+        self.assertEqual(rows, [('A-B', None), ('L', 'E')])
+
+    def link(self, key, source, target, expected=ExpectAny(), **values):
+        return PutEdge(type=LINK, key=(key,), source=NodeRef(NODE, (source,)), target=NodeRef(NODE, (target,)),
+                       values=tuple(values.items()), expected=expected)
+
+    def test_edges_put_read_move_and_delete_by_key(self):
+        """@covers CONTRACT-016-AC3 CONTRACT-016-AC4"""
+        connection, host, assembly, tx = self.ready(add_graph, document_ids=('adoc',))
+        graph = self.graph(assembly)
+        created = self.apply(graph, tx, self.put('a', ExpectAbsent()), self.put('b', ExpectAbsent()),
+                             self.link('e1', 'a', 'b', ExpectAbsent(), weight=TextValue(kind='integer', text='3')))
+        self.assertIsInstance(created, GraphApplied, repr(created))
+        self.assertEqual([(r.outcome, r.version) for r in created.results], [('created', 1)] * 3)
+        edge = graph.read_edge_by_key(tx, edge_type=LINK, key=('e1',)).value
+        self.assertIsInstance(edge, GraphEdge, repr(edge))
+        self.assertEqual((edge.source, edge.target, edge.version), (NodeRef(NODE, (TextValue(kind='string', text='a'),)),
+                                                                    NodeRef(NODE, (TextValue(kind='string', text='b'),)), 1))
+        self.assertEqual(dict(edge.values), {'id': TextValue(kind='string', text='e1'), 'weight': TextValue(kind='integer', text='3')})
+        connection, host, assembly, tx, graph = self.committed(host, connection)
+        unchanged = self.apply(graph, tx, self.link('e1', 'a', 'b', ExpectVersion(1), weight=TextValue(kind='integer', text='3')))
+        self.assertEqual([(r.outcome, r.version) for r in unchanged.results], [('unchanged', 1)])
+        moved = self.apply(graph, tx, self.put('c', ExpectAbsent()), self.link('e1', 'a', 'c', ExpectVersion(1)))
+        self.assertEqual([(r.outcome, r.version) for r in moved.results], [('created', 1), ('changed', 3)])
+        edge = graph.read_edge_by_key(tx, edge_type=LINK, key=('e1',)).value
+        self.assertEqual((edge.target.key, edge.version, dict(edge.values).get('weight')), ((TextValue(kind='string', text='c'),), 3, None))
+        self.assertEqual(self.apply(graph, tx, self.link('e1', 'a', 'b', ExpectAbsent())).kind, 'key_conflict')
+        stale = self.apply(graph, tx, self.link('e1', 'a', 'b', ExpectVersion(1)))
+        self.assertEqual((stale.kind, stale.index), ('version_conflict', 0))
+        dangling = self.apply(graph, tx, self.put('d', ExpectAbsent()), self.link('e2', 'd', 'zz'))
+        self.assertEqual((dangling.kind, dangling.index), ('endpoint_violation', 1))
+        blocked = self.apply(graph, tx, DeleteObject(type=NODE, key=('c',)))
+        self.assertEqual((blocked.kind, blocked.index), ('has_edges', 0), repr(blocked))
+        deleted = self.apply(graph, tx, DeleteEdge(type=LINK, key=('e1',), expected=ExpectVersion(3)))
+        self.assertEqual([r.outcome for r in deleted.results], ['deleted'])
+        self.assertIsInstance(graph.read_edge_by_key(tx, edge_type=LINK, key=('e1',)).value, GraphNotFound)
+        self.assertIsInstance(graph.read_object_by_key(tx, node_type=NodeType('adoc', 'm', 'E'), key=('e1',)).value, GraphNotFound)
+        freed = self.apply(graph, tx, DeleteObject(type=NODE, key=('c',)))
+        self.assertEqual([r.outcome for r in freed.results], ['deleted'])
+        missing = self.apply(graph, tx, DeleteEdge(type=LINK, key=('e1',)))
+        self.assertEqual((missing.kind, missing.index), ('not_found', 0))
+        host.detach(); connection.rollback()
+
+    def test_incident_edges_by_direction_in_key_order_with_continuation(self):
+        """@covers CONTRACT-016-AC6"""
+        connection, host, assembly, tx = self.ready(add_graph, document_ids=('adoc',))
+        graph = self.graph(assembly)
+        applied = self.apply(graph, tx, self.put('a'), self.put('b'), self.put('c'),
+                             self.link('k3', 'a', 'b'), self.link('k1', 'a', 'c'), self.link('k2', 'b', 'a'), self.link('k0', 'a', 'a'))
+        self.assertIsInstance(applied, GraphApplied, repr(applied))
+
+        def keys(direction, limit=100, continuation=None):
+            page = graph.list_incident_edges(tx, node_type=NODE, key=('a',), direction=direction, edge_type=LINK, limit=limit,
+                                             continuation=continuation).value
+            self.assertIsInstance(page, EdgePageResult, repr(page))
+            return [e.key[0].text for e in page.edges], page.continuation
+        self.assertEqual(keys('out'), (['k0', 'k1', 'k3'], None))
+        self.assertEqual(keys('in'), (['k0', 'k2'], None))
+        self.assertEqual(keys('both'), (['k0', 'k1', 'k2', 'k3'], None))
+        first, token = keys('both', limit=3)
+        self.assertEqual(first, ['k0', 'k1', 'k2'])
+        self.assertEqual(keys('both', limit=3, continuation=token), (['k3'], None))
+        everything = graph.list_incident_edges(tx, node_type=NODE, key=('a',)).value
+        self.assertEqual([e.key[0].text for e in everything.edges], ['k0', 'k1', 'k2', 'k3'])
+        self.assertIsInstance(graph.list_incident_edges(tx, node_type=NODE, key=('zz',)).value, GraphNotFound)
+        self.assertEqual(graph.list_incident_edges(tx, node_type=NODE, key=('a',), continuation='%%').value.kind, 'invalid')
+        host.detach(); connection.rollback()
+
+    def test_edge_request_replay(self):
+        """@covers CONTRACT-016-AC9"""
+        connection, host, assembly, tx = self.ready(add_graph, document_ids=('adoc',))
+        graph = self.graph(assembly)
+        operations = (self.put('a'), self.put('b'), self.link('e1', 'a', 'b'))
+        first = self.apply(graph, tx, *operations, request_id='r-edge')
+        connection, host, assembly, tx, graph = self.committed(host, connection)
+        again = self.apply(graph, tx, *operations, request_id='r-edge')
+        self.assertTrue(again.replayed)
+        self.assertEqual([(r.index, r.outcome, r.version) for r in again.results], [(r.index, r.outcome, r.version) for r in first.results])
         host.detach(); connection.rollback()

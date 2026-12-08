@@ -518,7 +518,10 @@ BEGIN
    'source_min',(r.value->'declaration'->'sourceMultiplicity'->>'min')::int,'source_max',nullif(r.value->'declaration'->'sourceMultiplicity'->>'max','*')::int,
    'target_min',(r.value->'declaration'->'targetMultiplicity'->>'min')::int,'target_max',nullif(r.value->'declaration'->'targetMultiplicity'->>'max','*')::int,
    'lifecycle',r.value->'declaration'->>'targetLifecycle','directed',(r.value->'declaration'->>'directed')::boolean,
-   'target_key',(r.value->'declaration'->'target'->-1)->>'key','composition',false,'since_rev',selected_revision,'doc_ord',r.ord,
+   'target_key',(r.value->'declaration'->'target'->-1)->>'key','composition',false,
+   'assoc_type_id',(SELECT x.type_id FROM records x WHERE r.value->'declaration' ? 'associationRecord' AND x.value->>'documentId'=r.value->>'documentId'
+    AND x.value->>'moduleId'=r.value->'declaration'->'associationRecord'->>'module' AND x.value->>'elementId'=r.value->'declaration'->'associationRecord'->>'element'),
+   'since_rev',selected_revision,'doc_ord',r.ord,
    'definition_source_kind','accepted_document','definition_rev',selected_revision,'definition_doc_ord',r.ord,'definition_document_id',r.value->>'documentId') value
   FROM rel_input r),
  lineage_rows AS (

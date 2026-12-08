@@ -110,6 +110,12 @@ existing key buckets. The edge's version is the association object's version.
 This uses the layout's existing `rel_def.assoc_type_id` and object keys; whether
 it needs further layout columns is a technical-design question.
 
+Implementation (2026-12-08): no new columns. The edge row's `order_key` holds the
+association object's key, indexed with `rel_type_id`, and the pairing is checked
+at group finish. Because an endpoint move changes only the edge row, the edge's
+version is the association object's version plus the edge row's version minus
+one (CONTRACT-016 implementation notes).
+
 ### D3. Writes addressed by key
 
 Group input gains key-addressed operations: put a node or edge by type and key

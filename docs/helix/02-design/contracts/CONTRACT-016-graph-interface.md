@@ -155,9 +155,37 @@ All reads run in the caller's transaction and see its uncommitted writes.
 - Values are checked against the reader catalog before the group runs so a
   refusal names the operation and field; undeclared fields are refused
   (FEAT-009 open question 5, recommended answer).
-- Not yet implemented: association edges, `put_edge`/`delete_edge`,
-  `edge.read_by_key`, `edges.neighborhood` and the scoped closure check. History
-  of a deleted entity is read by the identity returned when it was written.
+- Association edges: catalog acceptance admits a relationship with an
+  `associationRecord` when the record's primary key is one required string
+  field, the relationship is independent and directed, and the record is used by
+  that relationship only and is no relationship's endpoint. The edge row stores
+  the association object's key in `order_key`; the indexed pair
+  (`rel_type_id`, `order_key`) is the edge key. At group finish
+  `runtime_association_validate` requires each touched edge to have exactly one
+  live association object with its key, and each touched association object to
+  have exactly one edge (none once deleted); otherwise the group fails
+  `invalid`. The catalog enforcement report lists this as engine-enforced rule
+  `relationship.association_record`.
+- `put_edge` becomes two group operations (the association object, then the
+  edge row; on an existing edge an update of each, with an endpoint change only
+  when an endpoint moves); `delete_edge` deletes the edge row, then the object.
+  An edge's version is the object version plus the edge row version minus one,
+  so it starts at 1 and an unchanged put keeps it.
+- `delete_object` on a node with live association edges, counting edges added
+  or removed earlier in the same group, is refused `has_edges` before the group
+  runs. The engine refuses the same delete without an operation index, and for
+  plain (non-association) independent edges the graph layer reports that as
+  `invalid`.
+- `edge.read_by_key` and `edges.neighborhood` use the installed routines
+  `graph_edge_by_key` and `graph_incident_edges`; the neighborhood is ordered by
+  relationship id, then edge key in byte order, a self-loop appears once, and the
+  continuation is an opaque token over the last (relationship id, key).
+- Known gaps: relationship multiplicity counts edge rows, not distinct
+  endpoints; the import path, traversal and query still refuse association
+  relationships; an edge's history is two streams (the association object's
+  values and the edge row's endpoints). The scoped closure check is not yet
+  implemented. History of a deleted entity is read by the identity returned when
+  it was written.
 
 ## Precedence and Compatibility
 

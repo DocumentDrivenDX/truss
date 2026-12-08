@@ -571,6 +571,26 @@
       "result": "bytea",
       "set": false,
       "volatility": "v"
+    },
+    {
+      "name": "graph_edge_by_key",
+      "publicName": "person_graph_edge_by_key",
+      "signature": "truss.graph_edge_by_key(text,text,text,text,text,text)",
+      "arguments": "selected_document text, selected_module text, selected_relationship text, key_text text, expected_release text, expected_digest text",
+      "mode": "read",
+      "result": "bytea",
+      "set": false,
+      "volatility": "v"
+    },
+    {
+      "name": "graph_incident_edges",
+      "publicName": "person_graph_incident_edges",
+      "signature": "truss.graph_incident_edges(bigint,integer,text,text,text,text,integer,text,text)",
+      "arguments": "node_id bigint, node_type integer, direction text, selected_relationship text, after_relationship text, after_key text, maximum_edges integer, expected_release text, expected_digest text",
+      "mode": "read",
+      "result": "bytea",
+      "set": false,
+      "volatility": "v"
     }
   ]
 }

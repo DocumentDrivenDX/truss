@@ -23,7 +23,8 @@ from .execution import Error, Ok, Outcome, TransactionHandle
 __all__ = (
     'ExpectAny', 'ExpectAbsent', 'ExpectVersion', 'Expectation', 'NodeType', 'PutObject', 'DeleteObject', 'GraphOperation',
     'GraphOperationResult', 'GraphApplied', 'GraphRefused', 'GraphObject', 'GraphNotFound', 'Revision', 'RevisionPage',
-    'GraphInterface', 'FeedChange', 'FeedTransaction', 'FeedPage',
+    'GraphInterface', 'FeedChange', 'FeedTransaction', 'FeedPage', 'EdgeType', 'NodeRef', 'PutEdge', 'DeleteEdge',
+    'GraphEdge', 'EdgePageResult',
 )
 
 GRAPH_ORIGIN_KEY = 'truss.graph.request'
@@ -73,13 +74,64 @@ class DeleteObject:
     operation: Literal['delete_object'] = field(default='delete_object', init=False)
 
 
-GraphOperation: TypeAlias = PutObject | DeleteObject
+@dataclass(frozen=True, slots=True)
+class EdgeType:
+    document_id: str
+    module_id: str
+    relationship_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class NodeRef:
+    type: NodeType
+    key: tuple
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class PutEdge:
+    type: EdgeType
+    key: tuple[ExactValue | str, ...]
+    source: NodeRef
+    target: NodeRef
+    values: tuple[tuple[str, ExactValue | str], ...] = ()
+    expected: Expectation = ExpectAny()
+    operation: Literal['put_edge'] = field(default='put_edge', init=False)
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class DeleteEdge:
+    type: EdgeType
+    key: tuple[ExactValue | str, ...]
+    expected: Expectation = ExpectAny()
+    operation: Literal['delete_edge'] = field(default='delete_edge', init=False)
+
+
+GraphOperation: TypeAlias = PutObject | DeleteObject | PutEdge | DeleteEdge
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class GraphEdge:
+    type: EdgeType
+    key: tuple[ExactValue, ...]
+    identity: TypedIdentity
+    source: NodeRef
+    target: NodeRef
+    values: tuple[tuple[str, ExactValue], ...]
+    version: int
+    outcome: Literal['found'] = field(default='found', init=False)
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class EdgePageResult:
+    edges: tuple[GraphEdge, ...]
+    continuation: str | None
+    outcome: Literal['page'] = field(default='page', init=False)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class GraphOperationResult:
     index: int
-    type: NodeType
+    type: NodeType | EdgeType
     key: tuple[ExactValue, ...]
     identity: TypedIdentity
     version: int
@@ -97,6 +149,8 @@ class GraphApplied:
 RefusalKind: TypeAlias = Literal['version_conflict', 'key_conflict', 'not_found', 'has_edges', 'endpoint_violation',
                                  'multiplicity', 'invalid', 'request_conflict', 'request_expired', 'catalog_changed',
                                  'authorization_denied', 'busy', 'unsupported']
+# Association pairing and endpoint refusals from the engine arrive as invalid input;
+# the graph layer checks endpoints first so they are reported as endpoint_violation.
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -343,17 +397,24 @@ class GraphInterface:
         return Ok(self._outcome(result.value, plan, operations))
 
     def _operation_wire(self, operation):
-        if type(operation) not in (PutObject, DeleteObject) or type(operation.type) is not NodeType:
+        if not (type(operation) in (PutObject, DeleteObject) and type(operation.type) is NodeType
+                or type(operation) in (PutEdge, DeleteEdge) and type(operation.type) is EdgeType):
             raise ValueError('Graph operation required')
-        wire = {'operation': operation.operation, 'type': [operation.type.document_id, operation.type.module_id, operation.type.record_id],
+        wire = {'operation': operation.operation, 'type': list(operation.type.__getattribute__(f) for f in operation.type.__slots__),
                 'key': [_exact(v) for v in operation.key], 'expected': {'state': operation.expected.state}}
+        if type(operation) is PutEdge:
+            for side in ('source', 'target'):
+                ref = getattr(operation, side)
+                if type(ref) is not NodeRef or type(ref.type) is not NodeType:
+                    raise ValueError('Endpoint node required')
+                wire[side] = [[ref.type.document_id, ref.type.module_id, ref.type.record_id], [_exact(v) for v in ref.key]]
         if type(operation.expected) is ExpectVersion:
             if type(operation.expected.version) is not int or operation.expected.version < 1:
                 raise ValueError('Positive expected version required')
             wire['expected']['version'] = str(operation.expected.version)
         elif type(operation.expected) not in (ExpectAny, ExpectAbsent):
             raise ValueError('Expectation required')
-        if type(operation) is PutObject:
+        if type(operation) in (PutObject, PutEdge):
             names = [name for name, _ in operation.values]
             if len(set(names)) != len(names) or not all(type(n) is str and n for n in names):
                 raise ValueError('Unique field names required')
@@ -361,65 +422,259 @@ class GraphInterface:
         return wire
 
     def _translate(self, tx, catalog, operations):
-        from .groups import AliasObjectReference, AuthoredValue, CreateObject, Delete, RootlessOwnership, StoredObjectReference, UpdateObject
-        local = {}  # (type, canonical key) -> [reference, version or None if deleted, identity or None]
+        from .groups import (AliasObjectReference, AuthoredValue, CreateEdge, CreateObject, Delete, EndpointChange, RootlessOwnership,
+                             StoredObjectReference, TextOrderKey, UpdateEdge, UpdateObject)
+        nodes = {}  # (NodeType, canonical key) -> (reference or None, version or None)
+        edges = {}  # (EdgeType, key text) -> state dict or None when absent
         group = []
         plan = []
-        for index, operation in enumerate(operations):
-            record = self._record(catalog, operation.type)
-            if record is None:
-                return Ok(GraphRefused(kind='invalid', index=index, detail='unknown node type'))
-            _, properties, primary = record
-            key = tuple(_exact(v) for v in operation.key)
-            slot = (operation.type, _canonical(list(key)))
-            if slot in local:
-                reference, version, identity = local[slot]
-            else:
-                found = self._read(tx, catalog, operation.type, operation.key)
+
+        def versioned(reference, version):
+            return str(version) if type(reference) is StoredObjectReference else ABSENT
+
+        def node_state(index, node_type, key):
+            slot = (node_type, _canonical([_exact(v) for v in key]))
+            if slot not in nodes:
+                found = self._read(tx, catalog, node_type, key)
                 if not isinstance(found, Ok):
                     return found
                 if type(found.value) is GraphRefused:
                     return Ok(GraphRefused(kind=found.value.kind, index=index, detail=found.value.detail))
-                if type(found.value) is GraphObject:
-                    reference, version, identity = StoredObjectReference(identity=found.value.identity), found.value.version, found.value.identity
-                else:
-                    reference, version, identity = None, None, None
+                nodes[slot] = (StoredObjectReference(identity=found.value.identity), found.value.version) if type(found.value) is GraphObject else (None, None)
+            return slot
+
+        for index, operation in enumerate(operations):
+            key = tuple(_exact(v) for v in operation.key)
             expected = operation.expected
+            if type(operation) in (PutObject, DeleteObject):
+                record = self._record(catalog, operation.type)
+                if record is None:
+                    return Ok(GraphRefused(kind='invalid', index=index, detail='unknown node type'))
+                _, properties, _ = record
+                slot = node_state(index, operation.type, operation.key)
+                if type(slot) is not tuple:
+                    return slot
+                reference, version = nodes[slot]
+            else:
+                association = self._association(tx, catalog, operation.type)
+                if association is None:
+                    return Ok(GraphRefused(kind='invalid', index=index, detail='unknown association relationship'))
+                if len(key) != 1 or type(key[0]) is not TextValue or key[0].kind != 'string':
+                    return Ok(GraphRefused(kind='invalid', index=index, detail='edge key is one string'))
+                properties = association['properties']
+                slot = (operation.type, key[0].text)
+                if slot not in edges:
+                    found = self._edge_row(tx, operation.type, key[0].text)
+                    if not isinstance(found, Ok):
+                        return found
+                    if type(found.value) is GraphRefused:
+                        return Ok(GraphRefused(kind=found.value.kind, index=index, detail=found.value.detail))
+                    edges[slot] = None if found.value is None else self._edge_state(tx, catalog, found.value)
+                state = edges[slot]
+                reference = None if state is None else state['edge']
+                version = None if state is None else state['version']
             if type(expected) is ExpectAbsent and version is not None:
                 return Ok(GraphRefused(kind='key_conflict', index=index))
             if type(expected) is ExpectVersion and version is None:
                 return Ok(GraphRefused(kind='not_found', index=index))
             if type(expected) is ExpectVersion and expected.version != version:
                 return Ok(GraphRefused(kind='version_conflict', index=index, detail=f'live version {version}'))
+            if type(operation) in (DeleteObject, DeleteEdge) and version is None:
+                return Ok(GraphRefused(kind='not_found', index=index))
             if type(operation) is DeleteObject:
-                if version is None:
-                    return Ok(GraphRefused(kind='not_found', index=index))
-                group.append(Delete(operation='delete_object', target=reference,
-                                    expected_version=str(version) if type(reference) is StoredObjectReference else ABSENT))
-                plan.append((index, operation, key, identity))
-                local[slot] = (None, None, None)
+                blocking = self._live_incident(tx, reference, edges)
+                if not isinstance(blocking, Ok):
+                    return blocking
+                if type(blocking.value) is GraphRefused:
+                    return Ok(GraphRefused(kind=blocking.value.kind, index=index, detail=blocking.value.detail))
+                if blocking.value:
+                    return Ok(GraphRefused(kind='has_edges', index=index, detail=f'{blocking.value} association edges'))
+                group.append(Delete(operation='delete_object', target=reference, expected_version=versioned(reference, version)))
+                plan.append((index, operation, key, 1))
+                nodes[slot] = (None, None)
+                continue
+            if type(operation) is DeleteEdge:
+                group.append(Delete(operation='delete_edge', target=state['edge'], expected_version=versioned(state['edge'], state['edgeVersion'])))
+                group.append(Delete(operation='delete_object', target=state['object'], expected_version=versioned(state['object'], state['objectVersion'])))
+                plan.append((index, operation, key, 2))
+                edges[slot] = None
                 continue
             declared = {p['name']: p for p in properties.values()}
-            for name, value in operation.values:
+            values = tuple(operation.values)
+            if type(operation) is PutEdge:
+                key_name = association['keyName']
+                if any(name == key_name for name, _ in values):
+                    if _exact(dict(values)[key_name]) != key[0]:
+                        return Ok(GraphRefused(kind='invalid', index=index, detail='key field differs from edge key'))
+                else:
+                    values = ((key_name, key[0]),) + values
+            for name, value in values:
                 problem = _value_problem(declared.get(name), _exact(value))
                 if problem:
                     return Ok(GraphRefused(kind='invalid', index=index, detail=f'{name}: {problem}'))
-            authored = tuple(AuthoredValue(name=name, value=_exact(value)) for name, value in operation.values)
-            if version is None:
-                pin = next((t for t in self._type_pins(tx, operation.type)), None)
-                if pin is None:
-                    return Ok(GraphRefused(kind='authorization_denied', index=index))
+            authored = tuple(AuthoredValue(name=name, value=_exact(value)) for name, value in values)
+            given = {name for name, _ in values}
+            unset = tuple(sorted(p['name'] for p in properties.values() if p['name'] not in given))
+            if type(operation) is PutObject:
+                if version is None:
+                    pin = next(iter(self._type_pins(tx, operation.type)), None)
+                    if pin is None:
+                        return Ok(GraphRefused(kind='authorization_denied', index=index))
+                    alias = f'graph-{index}'
+                    group.append(CreateObject(type_definition_pin=pin, values=authored, ownership=RootlessOwnership(), alias=alias))
+                    nodes[slot] = (AliasObjectReference(alias=alias), 1)
+                else:
+                    group.append(UpdateObject(target=reference, set=authored, unset=unset, expected_version=versioned(reference, version)))
+                    nodes[slot] = (reference, version + 1)
+                plan.append((index, operation, key, 1))
+                continue
+            # put_edge: resolve endpoints (earlier operations in this group included)
+            endpoints = []
+            for side in ('source', 'target'):
+                ref = getattr(operation, side)
+                if self._record(catalog, ref.type) is None:
+                    return Ok(GraphRefused(kind='endpoint_violation', index=index, detail=f'{side} type'))
+                endpoint_slot = node_state(index, ref.type, ref.key)
+                if type(endpoint_slot) is not tuple:
+                    return endpoint_slot
+                if nodes[endpoint_slot][0] is None:
+                    return Ok(GraphRefused(kind='endpoint_violation', index=index, detail=f'{side} not found'))
+                endpoints.append(nodes[endpoint_slot][0])
+            if state is None:
                 alias = f'graph-{index}'
-                group.append(CreateObject(type_definition_pin=pin, values=authored, ownership=RootlessOwnership(), alias=alias))
-                local[slot] = (AliasObjectReference(alias=alias), 1, None)
+                group.append(CreateObject(type_definition_pin=association['recordPin'], values=authored, ownership=RootlessOwnership(), alias=alias + '-record'))
+                group.append(CreateEdge(relationship_definition_pin=association['relationshipPin'], source=endpoints[0], target=endpoints[1],
+                                        values=(), order_key=TextOrderKey(text=key[0].text), alias=alias))
+                edges[slot] = {'edge': AliasObjectReference(alias=alias), 'object': AliasObjectReference(alias=alias + '-record'),
+                               'edgeVersion': 1, 'objectVersion': 1, 'version': 1, 'endpoints': tuple(endpoints)}
             else:
-                given = {name for name, _ in operation.values}
-                unset = tuple(sorted(p['name'] for p in properties.values() if p['name'] not in given))
-                group.append(UpdateObject(target=reference, set=authored, unset=unset,
-                                          expected_version=str(version) if type(reference) is StoredObjectReference else ABSENT))
-                local[slot] = (reference, version + 1, identity)
-            plan.append((index, operation, key, identity))
+                group.append(UpdateObject(target=state['object'], set=authored, unset=unset, expected_version=versioned(state['object'], state['objectVersion'])))
+                same = all(getattr(a, 'identity', None) is not None and getattr(b, 'identity', None) is not None
+                           and (a.identity.id, a.identity.type_id) == (b.identity.id, b.identity.type_id) for a, b in zip(endpoints, state['endpoints']))
+                change = ABSENT if same else EndpointChange(source=endpoints[0], target=endpoints[1])
+                group.append(UpdateEdge(target=state['edge'], set=(), unset=(), endpoint_change=change,
+                                        expected_version=versioned(state['edge'], state['edgeVersion'])))
+                # Later operations on the same edge in this group compare against a version known only after execution.
+                edges[slot] = dict(state, version=None if type(expected) is not ExpectAny else state['version'], endpoints=tuple(endpoints))
+            plan.append((index, operation, key, 2))
         return tuple(group), plan
+
+    def _live_incident(self, tx, reference, edges):
+        """Association edges still incident to a node once earlier operations of this group apply."""
+        from .groups import StoredObjectReference
+
+        def same(a, b):
+            if type(a) is StoredObjectReference and type(b) is StoredObjectReference:
+                return (a.identity.id, a.identity.type_id) == (b.identity.id, b.identity.type_id)
+            return a == b
+        live = {slot for slot, state in edges.items() if state is not None and any(same(reference, e) for e in state['endpoints'])}
+        if type(reference) is StoredObjectReference:
+            from .catalog_runtime import _pin_cursor, _release
+            manifest, digest, _ = _release()
+            after = (None, None)
+            while True:
+                def observe(cursor, observed, after=after):
+                    _pin_cursor(cursor)
+                    cursor.execute('SELECT truss.person_graph_incident_edges(%s,%s,%s,%s,%s,%s,%s,%s,%s)',
+                                   (int(reference.identity.id), int(reference.identity.type_id), 'both', None, after[0], after[1], 1000,
+                                    manifest['releaseId'], digest), prepare=False)
+                    return json.loads(bytes(cursor.fetchone()[0]))
+                page = self._refusal(self._assembly._host._run_operation(tx, observe, function_call=True))
+                if not isinstance(page, Ok) or type(page.value) is GraphRefused:
+                    return page
+                for row in page.value['edges']:
+                    slot = (EdgeType(row['documentId'], row['moduleId'], row['relationshipId']), row['key'])
+                    if slot not in edges:
+                        live.add(slot)
+                if not page.value['more']:
+                    break
+                after = (page.value['edges'][-1]['relationshipId'], page.value['edges'][-1]['key'])
+        return Ok(len(live))
+
+    def _association(self, tx, catalog, edge_type):
+        """The association record behind an edge type: its properties, key field and definition pins."""
+        if type(edge_type) is not EdgeType:
+            return None
+        for module in catalog.modules:
+            if module['documentId'] != edge_type.document_id or module['moduleId'] != edge_type.module_id:
+                continue
+            relation = next((r for r in module['relationships'] if r['authoredId'] == edge_type.relationship_id), None)
+            if relation is None or relation.get('associationTypeId') is None:
+                return None
+            record_type, primary, names = self._types(catalog).get(relation['associationTypeId'], (None, None, None))
+            if record_type is None or primary is None or len(primary['propertyIds']) != 1:
+                return None
+            record = self._record(catalog, record_type)
+            record_pin = next(iter(self._type_pins(tx, record_type)), None)
+            relationship_pin = self._relationship_pin(tx, edge_type)
+            if record is None or record_pin is None or relationship_pin is None:
+                return None
+            return {'relationTypeId': relation['relationshipId'], 'recordType': record_type, 'properties': record[1],
+                    'keyName': names[primary['propertyIds'][0]], 'recordPin': record_pin, 'relationshipPin': relationship_pin,
+                    'endpoints': relation['endpoints']}
+        return None
+
+    def _edge_row(self, tx, edge_type, key_text):
+        from .catalog_runtime import _pin_cursor, _release
+        manifest, digest, _ = _release()
+
+        def observe(cursor, observed):
+            _pin_cursor(cursor)
+            cursor.execute('SELECT truss.person_graph_edge_by_key(%s,%s,%s,%s,%s,%s)', (edge_type.document_id, edge_type.module_id,
+                           edge_type.relationship_id, key_text, manifest['releaseId'], digest), prepare=False)
+            raw = cursor.fetchone()[0]
+            return None if raw is None else json.loads(bytes(raw))
+        return self._refusal(self._assembly._host._run_operation(tx, observe, function_call=True))
+
+    @staticmethod
+    def _refusal(result):
+        if isinstance(result, Error) and result.error.code == 'execution_obligation':
+            kind = {'P1403': 'authorization_denied', '22023': 'invalid', '55P03': 'busy', '0A000': 'unsupported'}.get(result.error.sql_state)
+            if kind:
+                return Ok(GraphRefused(kind=kind, detail=result.error.sql_state))
+        return result
+
+    def _edge_state(self, tx, catalog, row):
+        from .contracts import QualifiedOwner
+        from .groups import StoredObjectReference
+        types = self._types(catalog)
+        edge_pin = self._relationship_pin(tx, EdgeType(row['documentId'], row['moduleId'], row['relationshipId']))
+        record_type, _, _ = types[int(row['object']['typeId'])]
+        record_pin = next(iter(self._type_pins(tx, record_type)), None)
+
+        def identity(entity_id, type_id, pin, owner):
+            return TypedIdentity(id=entity_id, type_id=type_id, definition_pin=pin, owner=QualifiedOwner(document_id=owner[0], module_id=owner[1]))
+
+        endpoints = []
+        for side in ('source', 'target'):
+            node_type, _, _ = types[int(row[side]['typeId'])]
+            pin = next(iter(self._type_pins(tx, node_type)), None)
+            endpoints.append(StoredObjectReference(identity=identity(row[side]['id'], row[side]['typeId'], pin, (node_type.document_id, node_type.module_id))))
+        edge_version, object_version = int(row['edgeVersion']), int(row['object']['version'])
+        return {'edge': StoredObjectReference(identity=identity(row['edgeId'], row['relTypeId'], edge_pin, (row['documentId'], row['moduleId']))),
+                'object': StoredObjectReference(identity=identity(row['object']['id'], row['object']['typeId'], record_pin,
+                                                                  (record_type.document_id, record_type.module_id))),
+                'edgeVersion': edge_version, 'objectVersion': object_version, 'version': edge_version + object_version - 1,
+                'endpoints': tuple(endpoints)}
+
+    def _relationship_pin(self, tx, edge_type):
+        result = self._assembly.get_relationship_reference_in_transaction(tx, document_id=edge_type.document_id, module_id=edge_type.module_id,
+                                                                          relationship_id=edge_type.relationship_id)
+        if isinstance(result, Ok) and result.value is not None and hasattr(result.value, 'definition_pin'):
+            return result.value.definition_pin
+        return None
+
+    @staticmethod
+    def _types(catalog):
+        types = {}
+        for module in catalog.modules:
+            for selected in module['types']:
+                if selected['kind'] == 'record':
+                    type_id = selected['typeId']
+                    primary = next((k for k in module['keys'] if k['typeId'] == type_id and k['primary']), None)
+                    names = {p['propertyId']: p['name'] for p in module['properties'] if p['typeId'] == type_id}
+                    types[type_id] = (NodeType(module['documentId'], module['moduleId'], selected['recordId']), primary, names)
+        return types
 
     def _type_pins(self, tx, node_type):
         result = self._assembly.get_type_reference_in_transaction(tx, document_id=node_type.document_id,
@@ -428,27 +683,32 @@ class GraphInterface:
             yield result.value.definition_pin
 
     def _outcome(self, value, plan, operations):
-        from .groups import GroupFailed, GroupOperationFailure, GroupSuccess, GroupUnavailable, PreconditionFailed, RequestConflict, UnauthorizedPerson
+        from .groups import GroupFailed, GroupOperationFailure, GroupSuccess, GroupUnavailable, InvalidGroupInput, PreconditionFailed, RequestConflict, UnauthorizedPerson
         if type(value) is GroupSuccess:
             semantic = value.response.semantic
             results = []
             revision = ''
-            for (index, operation, key, _), result in zip(plan, semantic.results):
-                if result.outcome == 'deleted':
-                    version = int(result.deletion_version)
-                else:
-                    version = int(result.version)
-                for event in result.events:
-                    revision = event.xid
-                results.append(GraphOperationResult(index=index, type=operation.type, key=key, identity=result.identity,
-                                                    version=version, outcome=result.outcome))
+            position = 0
+            for index, operation, key, count in plan:
+                group_results = semantic.results[position:position + count]
+                position += count
+                versions = [int(r.deletion_version) if r.outcome == 'deleted' else int(r.version) for r in group_results]
+                for result in group_results:
+                    for event in result.events:
+                        revision = event.xid
+                # An edge is its row plus its association object; its version counts both (CONTRACT-016).
+                primary = group_results[0]
+                outcomes = {r.outcome for r in group_results}
+                outcome = primary.outcome if len(outcomes) == 1 else next(o for o in ('created', 'deleted', 'changed') if o in outcomes)
+                results.append(GraphOperationResult(index=index, type=operation.type, key=key, identity=primary.identity,
+                                                    version=sum(versions) - (count - 1), outcome=outcome))
             return GraphApplied(results=tuple(results), replayed=value.response.disposition == 'replayed', revision=revision)
         if type(value) is GroupFailed:
             failure = value.failure
             if type(failure) is GroupOperationFailure:
                 kind = {'invalid_input': 'invalid', 'key_conflict': 'key_conflict', 'expected_version': 'version_conflict',
                         'not_found': 'not_found', 'dependencies': 'has_edges', 'multiplicity': 'multiplicity'}[failure.operation_code]
-                index = None if failure.operation_index is ABSENT else plan[int(failure.operation_index)][0]
+                index = None if failure.operation_index is ABSENT else self._graph_index(plan, int(failure.operation_index))
                 return GraphRefused(kind=kind, index=index)
             if type(failure) is RequestConflict:
                 return GraphRefused(kind='request_conflict')
@@ -456,11 +716,22 @@ class GraphInterface:
                 return GraphRefused(kind='authorization_denied')
             if type(failure) is PreconditionFailed:
                 return GraphRefused(kind='version_conflict')
+            if type(failure) is InvalidGroupInput:
+                return GraphRefused(kind='invalid', detail=base64.b64decode(failure.diagnostic.bytes_base64).decode('utf8', 'replace'))
             return GraphRefused(kind='invalid', detail=type(failure).__name__)
         if type(value) is GroupUnavailable:
             kind = {'receipt_expired': 'request_expired', 'observation': 'busy', 'resource': 'invalid'}.get(value.reason, 'catalog_changed')
             return GraphRefused(kind=kind, detail=value.reason)
         return GraphRefused(kind='invalid', detail=type(value).__name__)
+
+    @staticmethod
+    def _graph_index(plan, group_index):
+        position = 0
+        for index, _, _, count in plan:
+            if group_index < position + count:
+                return index
+            position += count
+        return None
 
     # -- replay ----------------------------------------------------------------------------
     def _original(self, tx, request_id):
@@ -497,8 +768,95 @@ class GraphInterface:
             return result
         plan = []
         for index, operation in enumerate(operations):
-            plan.append((index, operation, tuple(_exact(v) for v in operation.key), None))
+            plan.append((index, operation, tuple(_exact(v) for v in operation.key), 2 if type(operation) in (PutEdge, DeleteEdge) else 1))
         return Ok(self._outcome(result.value, plan, operations))
+
+    # -- edges -----------------------------------------------------------------------------
+    def read_edge_by_key(self, tx: TransactionHandle, *, edge_type: EdgeType, key: tuple) -> Outcome[GraphEdge | GraphNotFound | GraphRefused]:
+        """One association edge by its key, with both endpoints by node type and key."""
+        catalog = self._catalog(tx)
+        if catalog is None:
+            return Ok(GraphRefused(kind='authorization_denied'))
+        if self._association(tx, catalog, edge_type) is None:
+            return Ok(GraphRefused(kind='invalid', detail='unknown association relationship'))
+        try:
+            exact = tuple(_exact(v) for v in key)
+        except ValueError:
+            return Ok(GraphRefused(kind='invalid', detail='key values'))
+        if len(exact) != 1 or type(exact[0]) is not TextValue or exact[0].kind != 'string':
+            return Ok(GraphRefused(kind='invalid', detail='edge key is one string'))
+        found = self._edge_row(tx, edge_type, exact[0].text)
+        if not isinstance(found, Ok) or type(found.value) is GraphRefused:
+            return found
+        if found.value is None:
+            return Ok(GraphNotFound())
+        return Ok(self._edge(tx, catalog, found.value, {}))
+
+    def list_incident_edges(self, tx: TransactionHandle, *, node_type: NodeType, key: tuple, direction: Literal['out', 'in', 'both'] = 'both',
+                            edge_type: EdgeType | None = None, limit: int = 100,
+                            continuation: str | None = None) -> Outcome[EdgePageResult | GraphNotFound | GraphRefused]:
+        """Association edges at one node, ordered by relationship id then edge key in byte order; a self-loop appears once."""
+        if direction not in ('out', 'in', 'both') or type(limit) is not int or not 1 <= limit <= 1000:
+            return Ok(GraphRefused(kind='invalid', detail='direction or limit'))
+        after = (None, None)
+        if continuation is not None:
+            try:
+                after = tuple(json.loads(base64.urlsafe_b64decode(continuation.encode('ascii'))))
+                if len(after) != 2 or not all(type(v) is str for v in after):
+                    raise ValueError
+            except (ValueError, TypeError, UnicodeError):
+                return Ok(GraphRefused(kind='invalid', detail='continuation'))
+        catalog = self._catalog(tx)
+        if catalog is None:
+            return Ok(GraphRefused(kind='authorization_denied'))
+        if edge_type is not None and (type(edge_type) is not EdgeType or edge_type.document_id != node_type.document_id
+                                      or self._association(tx, catalog, edge_type) is None):
+            return Ok(GraphRefused(kind='invalid', detail='unknown association relationship'))
+        node = self._read(tx, catalog, node_type, key)
+        if not isinstance(node, Ok) or type(node.value) is not GraphObject:
+            return node
+        from .catalog_runtime import _pin_cursor, _release
+        manifest, digest, _ = _release()
+
+        def observe(cursor, observed):
+            _pin_cursor(cursor)
+            cursor.execute('SELECT truss.person_graph_incident_edges(%s,%s,%s,%s,%s,%s,%s,%s,%s)',
+                           (int(node.value.identity.id), int(node.value.identity.type_id), direction,
+                            None if edge_type is None else edge_type.relationship_id, after[0], after[1], limit,
+                            manifest['releaseId'], digest), prepare=False)
+            return json.loads(bytes(cursor.fetchone()[0]))
+        page = self._refusal(self._assembly._host._run_operation(tx, observe, function_call=True))
+        if not isinstance(page, Ok) or type(page.value) is GraphRefused:
+            return page
+        pins = {}
+        edges = tuple(self._edge(tx, catalog, row, pins) for row in page.value['edges'])
+        token = None
+        if page.value['more'] and edges:
+            last = page.value['edges'][-1]
+            token = base64.urlsafe_b64encode(json.dumps([last['relationshipId'], last['key']]).encode('utf8')).decode('ascii')
+        return Ok(EdgePageResult(edges=edges, continuation=token))
+
+    def _edge(self, tx, catalog, row, pins):
+        from .contracts import QualifiedOwner
+        types = self._types(catalog)
+
+        def decoded(type_id, props):
+            _, _, names = types[int(type_id)]
+            return tuple(sorted(((names[int(p)], _cell(cell)) for p, cell in props.items() if int(p) in names), key=lambda e: e[0]))
+
+        def endpoint(side):
+            node_type, primary, names = types[int(row[side]['typeId'])]
+            props = row[side]['props']
+            return NodeRef(type=node_type, key=tuple(_cell(props[str(p)]) for p in primary['propertyIds']))
+        edge_type = EdgeType(row['documentId'], row['moduleId'], row['relationshipId'])
+        if edge_type not in pins:
+            pins[edge_type] = self._relationship_pin(tx, edge_type)
+        identity = TypedIdentity(id=row['edgeId'], type_id=row['relTypeId'], definition_pin=pins[edge_type],
+                                 owner=QualifiedOwner(document_id=row['documentId'], module_id=row['moduleId']))
+        return GraphEdge(type=edge_type, key=(TextValue(kind='string', text=row['key']),), identity=identity,
+                         source=endpoint('source'), target=endpoint('target'),
+                         values=decoded(row['object']['typeId'], row['object']['props']),
+                         version=int(row['edgeVersion']) + int(row['object']['version']) - 1)
 
     # -- history ---------------------------------------------------------------------------
     def entity_revisions(self, tx: TransactionHandle, *, node_type: NodeType, key: tuple | None = None, identity: TypedIdentity | None = None,
