@@ -75,7 +75,7 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
         replaced = self.apply(graph, tx, self.put('n1', ExpectVersion(1), name='second'))
         self.assertEqual([(r.outcome, r.version) for r in replaced.results], [('changed', 2)])
         read = graph.read_object_by_key(tx, node_type=NODE, key=('n1',)).value
-        self.assertEqual(dict(read.values).get('name'), 'second')
+        self.assertEqual(dict(read.values).get('name'), TextValue(kind='string', text='second'))
         self.assertNotIn('size', dict(read.values))
         unchanged = self.apply(graph, tx, self.put('n1', ExpectAny(), name='second'))
         self.assertEqual([(r.outcome, r.version) for r in unchanged.results], [('unchanged', 2)])

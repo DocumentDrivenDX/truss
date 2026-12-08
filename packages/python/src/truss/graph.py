@@ -357,7 +357,8 @@ class GraphInterface:
         from .contracts import QualifiedOwner
         identity = TypedIdentity(id=str(found.id), type_id=str(found.type_id), definition_pin=found.definition_pin,
                                  owner=QualifiedOwner(document_id=found.document_id, module_id=found.module_id))
-        return Ok(GraphObject(type=node_type, key=exact, identity=identity, values=found.values, version=found.version,
+        values = tuple((name, _exact(value)) for name, value in found.values)
+        return Ok(GraphObject(type=node_type, key=exact, identity=identity, values=values, version=found.version,
                               catalog_revision=found.catalog_revision))
 
     # -- writes ----------------------------------------------------------------------------

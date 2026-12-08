@@ -189,6 +189,18 @@ All reads run in the caller's transaction and see its uncommitted writes.
   transaction as an edge change with the same version, values and endpoints, and
   never reports its record object or edge row separately. The journal still
   holds two physical streams.
+- Every read returns exact values (CONTRACT-010): strings as `TextValue`
+  `string`, never a host `str`, so a node read, an edge read, history and the
+  feed compare equal. Decimals and timestamps keep their exact text and offset.
+- Acceptance coverage: `test_graph_interface_native.py` (AC2–AC4, AC6–AC9),
+  `test_graph_acceptance_native.py` (AC1 enforcement report for a bounded
+  association, AC5 a concurrent identical request is refused `busy` while the
+  first is open and replays after it commits, AC6 across two relationships, AC9
+  rollback, AC10 decimal, timestamp with offset and integer beyond 2^53) and
+  `test_graph_closure_native.py` (AC11). Not covered: AC6's omission of
+  relationships the role cannot read. Edge endpoints are in the edge's own
+  document, and the listing checks `runtime_can_read` per relationship, but no
+  test denies one relationship while allowing its node.
 - Known gaps: relationship multiplicity counts edge rows, not distinct
   endpoints; the import path, traversal and query still refuse association
   relationships. History of a deleted entity is read by the identity returned
