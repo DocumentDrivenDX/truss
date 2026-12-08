@@ -266,6 +266,14 @@ _SCALAR_KINDS = {'string': ('string',), 'integer': ('integer',), 'decimal': ('de
                  'timestamp': ('timestamp',), 'date': ('date',), 'binary': ('binary',)}
 
 
+def _declared_kind(declared, value):
+    """An integer given for a decimal field is sent as the same exact decimal, the kind the engine stores."""
+    if declared is not None and declared.get('scalarType') == 'decimal' and declared.get('cardinality') == 'one' \
+            and type(value) is TextValue and value.kind == 'integer':
+        return TextValue(kind='decimal', text=value.text)
+    return value
+
+
 def _value_problem(declared, value):
     """Local check that names the field; the engine still validates every value."""
     if declared is None:
@@ -555,7 +563,7 @@ class GraphInterface:
                     values = ((key_name, key[0]),) + values
             exact_values = []
             for name, value in values:
-                exact_val = _exact(value)
+                exact_val = _declared_kind(declared.get(name), _exact(value))
                 problem = _value_problem(declared.get(name), exact_val)
                 if problem:
                     return Ok(GraphRefused(kind='invalid', index=index, detail=f'{name}: {problem}'))
@@ -1137,6 +1145,8 @@ class GraphInterface:
                 edge_events = self._events(tx, 'edge', edge_type.document_id, edge_type.module_id, relationship_id, edge_id)
                 if type(edge_events) is not list:
                     return edge_events
+        if not edge_events and not object_events:
+            return []  # nothing retained yet (history reads committed events below the snapshot xmin), as for a node
         if not edge_events or not object_events:
             return Ok(HistoryNotAvailable(reason='association pair'))
         cache[('edge-of', record_type, object_id)] = edge_id
@@ -1148,6 +1158,10 @@ class GraphInterface:
                 semantic.append((side, retained, ev))
         semantic.sort(key=lambda item: (int(item[1].writer_xid), int(item[1].seq)))
         revisions, state = [], {'o': None, 'e': None, 'oVersion': 0, 'eVersion': 0}
+        # The journal does not record which graph operation wrote an event, so adjacency cannot tell one
+        # put_edge that changed both halves from two put_edges that each changed one. Within one transaction
+        # a create (object then edge row) and a delete (edge row then object) are always written as a pair;
+        # every update between them is merged into one revision with the state after the last of them.
         index = 0
         while index < len(semantic):
             side, retained, event = semantic[index]
@@ -1157,13 +1171,18 @@ class GraphInterface:
             state[side + 'Version'] = int(event['eventVersion'])
             origin = event.get('origin', {})
             index += 1
-            if index < len(semantic):
+            while index < len(semantic):
                 next_side, next_retained, next_event = semantic[index]
-                if next_retained.writer_xid == xid and next_side != side and next_event['operation'] == raw_op:
-                    state[next_side] = self._image(next_event)
-                    state[next_side + 'Version'] = int(next_event['eventVersion'])
-                    origin = next_event.get('origin', origin)
-                    index += 1
+                if next_retained.writer_xid != xid or next_event['operation'] != raw_op:
+                    break
+                if raw_op != 'metadata' and next_side == side:
+                    break
+                state[next_side] = self._image(next_event)
+                state[next_side + 'Version'] = int(next_event['eventVersion'])
+                origin = next_event.get('origin', origin)
+                index += 1
+                if raw_op != 'metadata':
+                    break
             if state['o'] is None or state['e'] is None:
                 continue
             source_ref = self._node_key(tx, catalog, state['e']['source'], cache)

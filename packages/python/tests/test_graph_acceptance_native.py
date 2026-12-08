@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 """CONTRACT-016 acceptance cases not covered by the operation tests."""
 from truss.contracts import TextValue
-from truss.graph import (EdgeType, ExpectAbsent, NodeRef, PutEdge, _exact, GraphApplied, GraphObject, GraphRefused, NodeType, PutObject, RevisionPage)
+from truss.graph import (EdgeType, ExpectAbsent, ExpectVersion, NodeRef, PutEdge, _exact, GraphApplied, GraphObject, GraphRefused, NodeType, PutObject, RevisionPage)
 import test_graph_interface_native as graph_tests
 
 EXACT = NodeType('adoc', 'm', 'X')
@@ -78,6 +78,22 @@ class GraphAcceptanceTests(graph_tests.GraphInterfaceTests):
         feed = graph.read_feed_after(tx, after=start).value
         changes = [c for t in feed.transactions for c in t.changes if c.type == EXACT]
         self.assertEqual([dict(c.values) for c in changes], [expected])
+        host.detach(); connection.rollback()
+
+    def test_integer_given_for_a_decimal_field_keeps_chained_versions_exact(self):
+        """@covers CONTRACT-016-AC3 CONTRACT-016-AC10"""
+        connection, host, assembly, tx = self.ready(add_exact, document_ids=('adoc',))
+        graph = self.graph(assembly)
+        applied = self.apply(graph, tx, PutObject(type=EXACT, key=('x1',), values=(('amount', TextValue(kind='integer', text='5')),),
+                                                  expected=ExpectAbsent()))
+        self.assertIsInstance(applied, GraphApplied, repr(applied))
+        stored = dict(graph.read_object_by_key(tx, node_type=EXACT, key=('x1',)).value.values)['amount']
+        connection, host, assembly, tx, graph = self.committed(host, connection)
+        # The same value again is unchanged, so a later operation on the node in the group still expects version 1.
+        chained = self.apply(graph, tx, PutObject(type=EXACT, key=('x1',), values=(('amount', TextValue(kind='integer', text='5')),)),
+                             PutObject(type=EXACT, key=('x1',), values=(('amount', stored),), expected=ExpectVersion(1)))
+        self.assertIsInstance(chained, GraphApplied, repr(chained))
+        self.assertEqual([(r.outcome, r.version) for r in chained.results], [('unchanged', 1), ('unchanged', 1)])
         host.detach(); connection.rollback()
 
     def test_rollback_leaves_no_journal_row_receipt_or_key(self):

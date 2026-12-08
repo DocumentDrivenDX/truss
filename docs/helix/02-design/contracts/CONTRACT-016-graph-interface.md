@@ -96,7 +96,10 @@ Group requests keep ADR-005 semantics: a `RequestIdentity` with the same
 `request_id` and identical input returns the complete original result and
 changes nothing; a different input is refused `request_conflict`. The result
 reports, per operation, the entity's identity, key, new version and outcome
-(`created`, `changed`, `deleted`), and the group's feed position.
+(`created`, `changed`, `unchanged`, `deleted`; a put whose values and
+endpoints equal the live ones is `unchanged` and keeps the version), and the
+group's revision, which identifies the writing transaction but is not a feed
+position (see the implementation notes).
 
 ### Reads
 
@@ -106,10 +109,16 @@ All reads run in the caller's transaction and see its uncommitted writes.
 |---|---|---|
 | `object.read_by_key` (`read_object_by_key`) | type, key | `found` with key, values, version and catalog revision; or `not_found` |
 | `edge.read_by_key` (`read_edge_by_key`) | relationship, key | `found` with key, source and target (type and key), values and version; or `not_found` |
-| `edges.neighborhood` (`list_incident_edges`) | node (type and key), `direction` (`out`, `in`, `both`), optional relationship, `limit` 1 to 1,000, optional continuation | Association edges incident to the node, ordered by the edge key's canonical text in byte order (by relationship id first when listing every relationship), each with relationship, key, endpoints, values and version; a self-loop appears once; a continuation when more remain |
+| `edges.neighborhood` (`list_incident_edges`) | node (type and key), `direction` (`out`, `in`, `both`), optional relationship, `limit` 1 to 1,000, optional continuation | Association edges incident to the node, ordered by relationship id, document id, module id, then the edge key's canonical text in byte order, each with relationship, key, endpoints, values and version; a self-loop appears once; a continuation when more remain. An optional byte budget (default 8 MiB) ends a page early with a continuation; a budget too small for one edge is refused `invalid` |
 
 `edges.neighborhood` lists only relationships the caller's role may read
 (FR-48, FR-49).
+
+Values in every read are the caller's readable projection, as for the engine's
+other reads: a field declared in a module the caller cannot read is left out of
+`values`, and is never altered or lost in storage. Version tracking across
+chained operations in one group assumes the writer can read every field of the
+entities it changes.
 
 ### Decoded history (`history.revisions`, `entity_revisions`)
 
@@ -142,7 +151,14 @@ All reads run in the caller's transaction and see its uncommitted writes.
 - `truss.graph.GraphInterface` composes the operations from the engine's
   key read, group, history and journal routines; it adds two installed routines
   in `_catalog_runtime/graph.sql`: `graph_original_request` (a writer reads its
-  own retained request by request id) and `graph_read_after` (the feed read).
+  own retained request by request id), `graph_read_after` (the feed read),
+  `graph_edge_by_key`, `graph_incident_edges` and `graph_association_partner`
+  (finds an edge's association object, or the reverse, from the transaction
+  that created it), each with a `person_` wrapper that admits callers through
+  `require_person_invocation`.
+- An integer given for a decimal field is sent as the same exact decimal, the
+  kind the engine stores, so the planner's comparison with the live values
+  matches the engine's and chained versions stay exact.
 - Keys are resolved before the group runs, so a retry can translate to different
   group input. The graph request's digest is carried in the asserted origin
   (`truss.graph.request`); a request id with a retained receipt is replayed
@@ -187,11 +203,19 @@ All reads run in the caller's transaction and see its uncommitted writes.
 - An edge's result identity is its edge row; `record_identity` is its
   association object. `entity_revisions(edge_type=…, key=…)` (or the identity
   returned when it was written) gives one history: the object's and edge row's
-  journal events merged per transaction, each revision with the object's values
-  and both endpoints by node key. An edge delete advances both, so its version
-  is two above the last update. The feed reports an association edge once per
-  transaction as an edge change with the same version, values and endpoints, and
-  never reports its record object or edge row separately. The journal still
+  journal events merged per transaction: within one transaction an edge has at
+  most a create, one update and a delete revision, in that order. The journal
+  does not record which graph operation wrote an event, so every update between
+  a create and a delete in one transaction is one revision with the state after
+  the last of them, and its version can be more than one above the previous
+  revision (a put that moves an endpoint and changes values advances both
+  halves). Each revision carries the object's values and both endpoints by node
+  key. An edge delete advances both, so its version is two above the last update.
+  An edge with no retained events yet (for example, written in the caller's open
+  transaction) has an empty history, as a node does. The feed reports an
+  association edge with the same revisions, as edge changes with the same
+  version, values and endpoints, and never reports its record object or edge row
+  separately. The journal still
   holds two physical streams.
 - Every read returns exact values (CONTRACT-010): strings as `TextValue`
   `string`, never a host `str`, so a node read, an edge read, history and the
@@ -208,7 +232,15 @@ All reads run in the caller's transaction and see its uncommitted writes.
   relationships; `history.revisions` reads retained committed history below
   `pg_snapshot_xmin` and does not include uncommitted writes in the caller's
   open transaction. History of a deleted entity is read by the identity returned
-  when it was written.
+  when it was written. An edge's history pairs its two journal streams through
+  the transaction that created the edge; if retention has trimmed that
+  transaction, the edge's history is `history_unavailable`, and a feed page
+  containing a later change to that edge is refused `invalid`
+  (`history_unavailable:association pair`) rather than reported without its
+  values or endpoints. `feed.read_after` checks read access to every module of
+  the selected documents, retired modules included, because retained facts of
+  retired modules are still reported; a reader without access to a retired
+  module is refused `authorization_denied`.
 - Scoped closure check (ADR-011 D8): `truss.graph_closure.inspect_graph_closure`
   takes the static call closure of the packaged release's routine definitions
   from the graph entry routines (`GRAPH_ENTRY_ROUTINES`: the person wrappers the

@@ -465,6 +465,70 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
         self.assertEqual(dict(edge.values)['weight'], TextValue(kind='integer', text='7'))
         host.detach(); connection.rollback()
 
+    def test_catalog_evolution_refuses_an_existing_record_as_a_new_association_record(self):
+        """@covers CONTRACT-016-AC1"""
+        import copy, json, psycopg
+        from truss import CatalogDocument, CatalogRegistration
+        def add_node_and_record(source):
+            add_graph(source)
+            source['modules'][0]['relationships'] = [r for r in source['modules'][0]['relationships'] if r['id'] != 'L']
+        connection, host, assembly, tx = self.ready(add_node_and_record, document_ids=('adoc',))
+        host.detach(); connection.rollback()
+        self.admin.execute(psycopg.sql.SQL('GRANT {} TO consumer WITH SET FALSE').format(psycopg.sql.Identifier(self.installation.registrar_role)))
+        # Revision 2 makes the existing record E the association record of a new relationship L.
+        rev2_source = copy.deepcopy(json.loads(self.documents[0].content.decode('utf8')))
+        rev2_source['modules'][0]['relationships'].append({'id': 'L', 'name': 'links', 'source': [{'module': 'm', 'element': 'N'}],
+            'target': [{'module': 'm', 'element': 'N', 'key': 'n-primary'}], 'sourceMultiplicity': {'min': 0, 'max': '*'},
+            'targetMultiplicity': {'min': 0, 'max': '*'}, 'targetLifecycle': 'independent', 'directed': True,
+            'associationRecord': {'module': 'm', 'element': 'E'}})
+        rev2_docs = (CatalogDocument('adoc', 'r2', json.dumps(rev2_source, indent=2, ensure_ascii=False).encode()),)
+        reg_conn, reg_host, reg_assembly, reg_tx = self.consumer()
+        prepared2 = reg_assembly.prepare_catalog(rev2_docs, source_version='0.10.0', bun_executable=os.environ.get('TRUSS_BUN_EXECUTABLE', 'bun'))
+        accepted = reg_assembly.accept_in_transaction(reg_tx, prepared2, request_key='rev2')
+        self.assertFalse(isinstance(accepted, Ok) and type(accepted.value) is CatalogRegistration, repr(accepted))
+        reg_host.detach(); reg_conn.rollback()
+        self.admin.execute(psycopg.sql.SQL('REVOKE {} FROM consumer').format(psycopg.sql.Identifier(self.installation.registrar_role)))
+        self.assertEqual(self.admin.execute("SELECT count(*) FROM truss.rel_def WHERE rel_id='L'").fetchone()[0], 0)
+
+    def test_group_over_1024_engine_operations_is_refused_before_it_runs(self):
+        """@covers CONTRACT-016-AC2"""
+        connection, host, assembly, tx = self.ready(add_graph, document_ids=('adoc',))
+        graph = self.graph(assembly)
+        self.apply(graph, tx, self.put('a'), self.put('b'))
+        # Each new edge is two engine operations: 513 edges plan 1026.
+        refused = self.apply(graph, tx, *(self.link(f'e{i}', 'a', 'b') for i in range(513)))
+        self.assertIsInstance(refused, GraphRefused, repr(refused))
+        self.assertEqual(refused.kind, 'invalid')
+        self.assertIn('1024', refused.detail)
+        host.detach(); connection.rollback()
+
+    def test_neighborhood_pages_stop_at_the_byte_limit(self):
+        """@covers CONTRACT-016-AC6"""
+        connection, host, assembly, tx = self.ready(add_graph, document_ids=('adoc',))
+        graph = self.graph(assembly)
+        self.apply(graph, tx, self.put('a'), self.put('b'), *(self.link(f'e{i}', 'a', 'b') for i in range(5)))
+        whole = graph.list_incident_edges(tx, node_type=NODE, key=('a',), direction='out').value
+        self.assertIsInstance(whole, EdgePageResult, repr(whole))
+        self.assertEqual(len(whole.edges), 5)
+        # A budget below the whole page returns a shorter page with a continuation, then the rest.
+        keys, after, pages = [], None, 0
+        while True:
+            page = graph.list_incident_edges(tx, node_type=NODE, key=('a',), direction='out', continuation=after, maximum_bytes=1200).value
+            self.assertIsInstance(page, EdgePageResult, repr(page))
+            self.assertGreater(len(page.edges), 0)
+            keys += [e.key[0].text for e in page.edges]
+            pages += 1
+            after = page.continuation
+            if after is None:
+                break
+        self.assertGreater(pages, 1)
+        self.assertEqual(keys, [e.key[0].text for e in whole.edges])
+        # A budget too small for one edge is refused, never an empty page.
+        tiny = graph.list_incident_edges(tx, node_type=NODE, key=('a',), direction='out', maximum_bytes=10).value
+        self.assertIsInstance(tiny, GraphRefused, repr(tiny))
+        self.assertEqual(tiny.kind, 'invalid')
+        host.detach(); connection.rollback()
+
     def test_incident_edges_multi_module_isolation_and_unauthorized_omission(self):
         """@covers CONTRACT-016-AC6"""
         import psycopg
@@ -651,4 +715,31 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
         self.assertIsInstance(feed, FeedPage, repr(feed))
         e3_feed = [(c.version, c.operation) for t in feed.transactions for c in t.changes if c.type == LINK and c.key[0].text == 'e3']
         self.assertEqual(e3_feed, [(1, 'create'), (2, 'update'), (4, 'delete')])
+        host.detach(); connection.rollback()
+
+    def test_updates_to_one_edge_in_one_transaction_merge_into_one_revision(self):
+        """@covers CONTRACT-016-AC7 CONTRACT-016-AC8"""
+        from truss.graph import FeedPage
+        connection, host, assembly, tx = self.ready(add_graph, document_ids=('adoc',))
+        graph = self.graph(assembly)
+        self.apply(graph, tx, self.put('a'), self.put('b'), self.put('c'), self.link('e1', 'a', 'b', weight=TextValue(kind='integer', text='1')))
+        connection, host, assembly, tx, graph = self.committed(host, connection)
+        start = graph.read_feed_after(tx).value.next
+        # Values only, then endpoints only: two journal events of different halves. Adjacency alone would
+        # pair the second operation's edge-row event with the first operation's object event.
+        applied = self.apply(graph, tx, self.link('e1', 'a', 'b', ExpectVersion(1), weight=TextValue(kind='integer', text='2')),
+                             self.link('e1', 'a', 'c', ExpectVersion(2), weight=TextValue(kind='integer', text='2')))
+        self.assertEqual([(r.outcome, r.version) for r in applied.results], [('changed', 2), ('changed', 3)])
+        # Endpoints only, then values only: the edge-row event precedes the object event.
+        applied = self.apply(graph, tx, self.link('e1', 'a', 'b', ExpectVersion(3), weight=TextValue(kind='integer', text='2')),
+                             self.link('e1', 'a', 'b', ExpectVersion(4), weight=TextValue(kind='integer', text='3')))
+        self.assertEqual([(r.outcome, r.version) for r in applied.results], [('changed', 4), ('changed', 5)])
+        connection, host, assembly, tx, graph = self.committed(host, connection)
+        history = graph.entity_revisions(tx, edge_type=LINK, key=('e1',)).value
+        self.assertIsInstance(history, RevisionPage, repr(history))
+        self.assertEqual([(r.version, r.operation, dict(r.values)['weight'].text, r.target.key[0].text) for r in history.revisions],
+                         [(5, 'update', '3', 'b'), (1, 'create', '1', 'b')])
+        feed = graph.read_feed_after(tx, after=start).value
+        self.assertIsInstance(feed, FeedPage, repr(feed))
+        self.assertEqual([(c.version, c.operation) for t in feed.transactions for c in t.changes if c.type == LINK], [(5, 'update')])
         host.detach(); connection.rollback()
