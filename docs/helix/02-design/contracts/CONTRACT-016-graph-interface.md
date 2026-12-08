@@ -183,9 +183,27 @@ All reads run in the caller's transaction and see its uncommitted writes.
 - Known gaps: relationship multiplicity counts edge rows, not distinct
   endpoints; the import path, traversal and query still refuse association
   relationships; an edge's history is two streams (the association object's
-  values and the edge row's endpoints). The scoped closure check is not yet
-  implemented. History of a deleted entity is read by the identity returned when
-  it was written.
+  values and the edge row's endpoints). History of a deleted entity is read by
+  the identity returned when it was written.
+- Scoped closure check (ADR-011 D8): `truss.graph_closure.inspect_graph_closure`
+  takes the static call closure of the packaged release's routine definitions
+  from the graph entry routines (`GRAPH_ENTRY_ROUTINES`: the person wrappers the
+  operations call, plus `read_history`, which the history read calls directly)
+  and from every routine the release's triggers, indexes, constraints, column
+  defaults, policies and rules name. That is 215 routines in this release. For
+  each routine it checks that the installed definition equals the release
+  baseline, that the routine is owned by the installation owner with a pinned
+  `search_path`, and that EXECUTE is held only by the owner, by PUBLIC where the
+  release grants the person wrapper to PUBLIC, and by module roles where the
+  release grants their class; each given module role must hold every grant its
+  class has. The given roles must have no CREATE on `truss` and no table or
+  sequence privilege there. A native test records the routines the operations
+  actually run (`track_functions`) and requires them to lie inside the closure.
+  The person wrappers are PUBLIC-executable by design and admit a caller only
+  through `require_person_invocation`; the check does not re-derive that
+  admission, nor does it qualify the full protected-admission profile, other
+  mutation entry points or accepted publication. `truss.graph` stays
+  unexported from the `truss` package.
 
 ## Precedence and Compatibility
 
@@ -264,3 +282,7 @@ Tests cite these IDs with `@covers`.
   and rollback removes them with no journal row, receipt or key left.
 - **AC10** Exact values (integers beyond 2^53, decimals, timestamps with offset)
   round-trip through put, read, history and feed.
+- **AC11** The scoped closure check (ADR-011 D8) passes on a fresh installation
+  for the module reader and writer roles and their caller, every routine the
+  graph operations run lies inside the closure it inspects, and a widened grant,
+  a table privilege, a missing module grant or an altered routine is reported.
