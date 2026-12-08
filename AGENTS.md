@@ -32,6 +32,10 @@ with `--find-links` until they are on PyPI) or a host-supplied connection. The h
   (`FOR NO KEY UPDATE`) or run SERIALIZABLE.
 - ADR-004 to ADR-008: document-qualified catalog identity, complete group receipts, exact numeric
   carriers, complete historical envelopes, trusted embedding host.
+- ADR-011: the graph interface (CONTRACT-016) runs on the UMF engine. Edges with ids are UMF
+  association relationships; writes are key-addressed group operations; feed positions are opaque
+  strings; the schema stays `truss` for 0.0.57. Its write path is exposed only after a closure check
+  scoped to its installed routines passes in CI.
 
 ## Boundaries
 - Truss consumes UMF and never defines UMF semantics; carry missing concepts in a truss-owned UMF

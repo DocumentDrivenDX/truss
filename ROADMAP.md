@@ -16,3 +16,9 @@ Unbuilt work, in no committed order. Nothing here is supported today.
   as a Weft operation pair first and then on all four hosts. After `catalog.accept`, remove Python's
   embedded V8 owners and `mini-racer`. Publishing channels for the Go, TypeScript and Rust hosts are
   undecided.
+- **Graph interface over UMF, target 0.0.57** (ADR-011 accepted, FEAT-009, CONTRACT-016): association
+  relationships as edges with ids, key-addressed put and delete in groups, reads by key, incident-edge
+  listing, decoded history and a feed read after a position, for Batten's `graph.Backend`. Needs the
+  Weft operation pairs (expected umf-weft 0.4.59) and the scoped closure check before the write path is
+  exposed. Python host first,
+  qualified on pgserver 18.6; Lakebase not claimed.
