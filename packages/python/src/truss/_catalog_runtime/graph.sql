@@ -405,3 +405,64 @@ BEGIN
 END;
 $$;
 REVOKE ALL ON FUNCTION truss.person_graph_association_partner(writer_xid text, selected_document text, selected_module text, selected_relationship text, partner_kind text, key_text text, expected_release text, expected_digest text) FROM PUBLIC;
+
+-- Every retained event of one entity below the snapshot frontier, oldest first
+-- by (writer xid, seq), in one call (CONTRACT-020 OQ-2). It is read_history
+-- paged to its end inside one statement snapshot: the entity selection, reader
+-- authorization, retained-module rules and complete-group checks are those of
+-- read_history (runtime_history_entity and runtime_history_group). Bounded by
+-- maximum_events and maximum_bytes: exceeding either raises 54000, never a
+-- truncated result.
+--
+-- Output (UTF-8 JSON, as bytea):
+--   {"outcome":"events","safeWatermarkXid":"<frontier>",
+--    "events":[{"contentBase64","sha256","writerXid","seq","version"},...]}
+-- Each event is the member read_history returns in a page: contentBase64 is the
+-- original retained event bytes (truss-history-event), sha256 its lowercase hex
+-- digest, writerXid/seq/version decimal strings. Events are ordered by
+-- (writerXid, seq) as integers. An entity with no retained events yields an
+-- empty array. There is no cursor: the result is complete or refused.
+-- The selection is the read_history E8 object {kind,documentId,moduleId,definitionId,id}.
+-- Refusals: 22023 bounds or selection, P1403 unauthorized reader, 0A000 wrong
+-- release or profile, 54000 exceeds maximum_events or maximum_bytes, 55P03
+-- catalog changed during the read, P1010 or 55000 retained history unavailable.
+CREATE FUNCTION truss.graph_entity_events(selection jsonb,maximum_events int,maximum_bytes int,expected_release text,expected_digest text) RETURNS bytea
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET row_security=off SET TimeZone='UTC' SET bytea_output=hex AS $$
+DECLARE entity jsonb;frontier xid8;captured_revision int;after_xid xid8:='0';after_seq bigint:=0;first_event truss.journal%ROWTYPE;
+ items jsonb;collected jsonb[]:='{}';total_events int:=0;total_bytes int:=0;result bytea;
+BEGIN
+ IF maximum_events IS NULL OR maximum_events NOT BETWEEN 1 AND 65536 OR maximum_bytes IS NULL OR maximum_bytes NOT BETWEEN 1 AND 16777216 THEN
+  RAISE EXCEPTION 'bounded entity events request required' USING ERRCODE='22023';END IF;
+ entity:=truss.runtime_history_entity(selection,expected_release,expected_digest);
+ captured_revision:=(SELECT rev FROM truss.schema_head WHERE id=1);frontier:=pg_snapshot_xmin(pg_current_snapshot());
+ LOOP
+  SELECT * INTO first_event FROM truss.journal j WHERE j.entity_kind=(CASE entity->>'kind' WHEN 'object' THEN 'o' ELSE 'e' END)::char(1)
+   AND j.entity_id=(entity->>'id')::bigint AND j.entity_type=(entity->>'typeId')::int AND j.xid<frontier
+   AND (j.xid,j.seq)>(after_xid,after_seq) ORDER BY j.xid,j.seq LIMIT 1;
+  EXIT WHEN NOT FOUND;
+  -- The group routine refuses at the remaining event and byte allowance.
+  items:=truss.runtime_history_group(entity,first_event.xid,first_event.ver,maximum_events-total_events,greatest(maximum_bytes-total_bytes,0));
+  IF (first_event.xid,(items->0->>'seq')::bigint)<=(after_xid,after_seq) THEN RAISE EXCEPTION 'complete group cursor required' USING ERRCODE='22023';END IF;
+  total_events:=total_events+jsonb_array_length(items);
+  total_bytes:=total_bytes+octet_length(items::text);
+  IF total_events>maximum_events OR total_bytes>maximum_bytes THEN RAISE EXCEPTION 'entity events exceed bound' USING ERRCODE='54000';END IF;
+  collected:=collected||ARRAY(SELECT value FROM jsonb_array_elements(items));
+  after_xid:=first_event.xid;after_seq:=(items->-1->>'seq')::bigint;
+ END LOOP;
+ PERFORM truss.runtime_history_entity(selection,expected_release,expected_digest);
+ IF captured_revision IS DISTINCT FROM (SELECT rev FROM truss.schema_head WHERE id=1) THEN RAISE EXCEPTION 'history catalog changed' USING ERRCODE='55P03';END IF;
+ result:=convert_to(jsonb_build_object('outcome','events','safeWatermarkXid',frontier::text,'events',to_jsonb(collected))::text,'UTF8');
+ IF octet_length(result)>maximum_bytes THEN RAISE EXCEPTION 'entity events exceed bound' USING ERRCODE='54000';END IF;
+ RETURN result;
+END;
+$$;
+REVOKE ALL ON FUNCTION truss.graph_entity_events(jsonb,int,int,text,text) FROM PUBLIC;
+
+CREATE FUNCTION truss.person_graph_entity_events(selection jsonb, maximum_events integer, maximum_bytes integer, expected_release text, expected_digest text) RETURNS bytea
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET row_security=off SET TimeZone='UTC' SET bytea_output=hex AS $$
+BEGIN
+ PERFORM truss.require_person_invocation('truss.graph_entity_events(jsonb,integer,integer,text,text)'::regprocedure,'read');
+ RETURN truss.graph_entity_events("selection","maximum_events","maximum_bytes","expected_release","expected_digest");
+END;
+$$;
+REVOKE ALL ON FUNCTION truss.person_graph_entity_events(selection jsonb, maximum_events integer, maximum_bytes integer, expected_release text, expected_digest text) FROM PUBLIC;

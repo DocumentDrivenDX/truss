@@ -37,7 +37,7 @@ GRAPH_ENTRY_ROUTINES = (
     'person_group_context', 'person_group_type_reference', 'person_group_relationship_reference', 'person_catalog_revision',
     'person_reader_catalog', 'person_lookup_string_key', 'read_history',
     'person_graph_original_request', 'person_graph_read_after', 'person_graph_edge_by_key', 'person_graph_incident_edges',
-    'person_graph_association_partner',
+    'person_graph_association_partner', 'person_graph_entity_events',
 )
 
 _REFERENCE = re.compile(r'truss\.([A-Za-z_][A-Za-z0-9_]*)\s*\(')

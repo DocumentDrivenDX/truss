@@ -601,6 +601,16 @@
       "result": "bigint",
       "set": false,
       "volatility": "v"
+    },
+    {
+      "name": "graph_entity_events",
+      "publicName": "person_graph_entity_events",
+      "signature": "truss.graph_entity_events(jsonb,integer,integer,text,text)",
+      "arguments": "selection jsonb, maximum_events integer, maximum_bytes integer, expected_release text, expected_digest text",
+      "mode": "read",
+      "result": "bytea",
+      "set": false,
+      "volatility": "v"
     }
   ]
 }

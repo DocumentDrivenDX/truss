@@ -154,6 +154,89 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
         self.assertIsNone(rest.continuation)
         host.detach(); connection.rollback()
 
+    def entity_events(self, assembly, tx, entity, maximum_events=4096, maximum_bytes=8388608):
+        """Call truss.person_graph_entity_events directly; returns the decoded JSON, or the SQLSTATE of the refusal."""
+        import base64
+        import json
+        from truss import Error
+        from truss.catalog_runtime import _pin_cursor, _release
+        manifest, digest, _ = _release()
+        selection = json.dumps({'kind': entity.kind, 'documentId': entity.document_id, 'moduleId': entity.module_id,
+                                'definitionId': entity.definition_id, 'id': str(entity.id)})
+        def read(cursor, observed):
+            _pin_cursor(cursor)
+            cursor.execute('SELECT truss.person_graph_entity_events(%s::jsonb,%s,%s,%s,%s)',
+                           (selection, maximum_events, maximum_bytes, manifest['releaseId'], digest), prepare=False)
+            return json.loads(bytes(cursor.fetchone()[0]))
+        result = assembly._host._run_operation(tx, read, function_call=True)
+        if isinstance(result, Error):
+            return result.error.sql_state
+        return result.value
+
+    def paged_events(self, assembly, tx, entity):
+        events, cursor = [], None
+        while True:
+            page = assembly.page_history_in_transaction(tx, entity=entity, cursor=cursor).value
+            events += list(page.events)
+            if not page.events or page.continuation is None:
+                return events
+            cursor = page.continuation
+
+    def test_entity_events_routine_matches_history_paging_and_is_bounded(self):
+        """@covers CONTRACT-020-OQ-2"""
+        import base64
+        from hashlib import sha256
+        from truss.history import HistoryEntity
+        connection, host, assembly, tx = self.ready(add_graph, document_ids=('adoc',))
+        graph = self.graph(assembly)
+        created = self.apply(graph, tx, self.put('h', ExpectAbsent(), name='one'), self.put('k', ExpectAbsent()),
+                             self.link('e1', 'h', 'k'))
+        node_id, edge_id = created.results[0].identity.id, created.results[2].identity.id
+        connection, host, assembly, tx, graph = self.committed(host, connection)
+        self.apply(graph, tx, self.put('h', ExpectVersion(1), name='two'))
+        connection, host, assembly, tx, graph = self.committed(host, connection)
+        self.apply(graph, tx, self.put('h', ExpectVersion(2), name='three'), self.link('e1', 'h', 'k', weight=2))
+        connection, host, assembly, tx, graph = self.committed(host, connection)
+        for kind, definition, entity_id in (('object', 'N', node_id), ('edge', 'L', edge_id)):
+            entity = HistoryEntity(kind=kind, document_id='adoc', module_id='m', definition_id=definition, id=int(entity_id))
+            expected = self.paged_events(assembly, tx, entity)
+            self.assertGreaterEqual(len(expected), 3 if kind == 'object' else 1)
+            batch = self.entity_events(assembly, tx, entity)
+            self.assertEqual(batch['outcome'], 'events', batch)
+            self.assertEqual([(e['writerXid'], e['seq'], e['version'], e['sha256'], base64.b64decode(e['contentBase64'], validate=True))
+                              for e in batch['events']],
+                             [(e.writer_xid, e.seq, str(e.version), e.sha256, e.content) for e in expected])
+            order = [(int(e['writerXid']), int(e['seq'])) for e in batch['events']]
+            self.assertEqual(order, sorted(order))
+            self.assertTrue(all(sha256(base64.b64decode(e['contentBase64'])).hexdigest() == e['sha256'] for e in batch['events']))
+            self.assertRegex(batch['safeWatermarkXid'], r'^[0-9]+$')
+            # Refuses past either bound; never truncates.
+            if len(expected) > 1:
+                self.assertEqual(self.entity_events(assembly, tx, entity, maximum_events=len(expected) - 1), '54000')
+            self.assertEqual(self.entity_events(assembly, tx, entity, maximum_events=len(expected))['events'], batch['events'])
+            self.assertEqual(self.entity_events(assembly, tx, entity, maximum_bytes=64), '54000')
+            self.assertEqual(self.entity_events(assembly, tx, entity, maximum_events=0), '22023')
+            self.assertEqual(self.entity_events(assembly, tx, entity, maximum_bytes=16777217), '22023')
+        # An entity with no retained events is an empty array.
+        empty = self.entity_events(assembly, tx, HistoryEntity(kind='object', document_id='adoc', module_id='m', definition_id='N', id=987654321))
+        self.assertEqual(empty['events'], [])
+        host.detach(); connection.rollback()
+
+    def test_entity_events_routine_refuses_an_unauthorized_reader(self):
+        """@covers CONTRACT-020-OQ-2"""
+        from truss.history import HistoryEntity
+        connection, host, assembly, tx = self.ready(add_node, document_ids=('adoc',))
+        graph = self.graph(assembly)
+        created = self.apply(graph, tx, self.put('h', ExpectAbsent(), name='one'))
+        entity = HistoryEntity(kind='object', document_id='adoc', module_id='m', definition_id='N', id=int(created.results[0].identity.id))
+        connection, host, assembly, tx, graph = self.committed(host, connection)
+        self.assertEqual(self.entity_events(assembly, tx, entity)['outcome'], 'events')
+        host.detach(); connection.rollback()
+        self.admin.execute('REVOKE group_writer FROM consumer')
+        connection, host, assembly, tx = self.consumer()
+        self.assertEqual(self.entity_events(assembly, tx, entity), 'P1403')
+        host.detach(); connection.rollback()
+
     def test_feed_after_returns_whole_transactions_and_never_skips_a_late_commit(self):
         """@covers CONTRACT-016-AC8"""
         from truss.graph import FeedPage
