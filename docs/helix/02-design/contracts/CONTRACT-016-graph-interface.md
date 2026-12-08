@@ -180,11 +180,19 @@ All reads run in the caller's transaction and see its uncommitted writes.
   `graph_edge_by_key` and `graph_incident_edges`; the neighborhood is ordered by
   relationship id, then edge key in byte order, a self-loop appears once, and the
   continuation is an opaque token over the last (relationship id, key).
+- An edge's result identity is its edge row; `record_identity` is its
+  association object. `entity_revisions(edge_type=…, key=…)` (or the identity
+  returned when it was written) gives one history: the object's and edge row's
+  journal events merged per transaction, each revision with the object's values
+  and both endpoints by node key. An edge delete advances both, so its version
+  is two above the last update. The feed reports an association edge once per
+  transaction as an edge change with the same version, values and endpoints, and
+  never reports its record object or edge row separately. The journal still
+  holds two physical streams.
 - Known gaps: relationship multiplicity counts edge rows, not distinct
   endpoints; the import path, traversal and query still refuse association
-  relationships; an edge's history is two streams (the association object's
-  values and the edge row's endpoints). History of a deleted entity is read by
-  the identity returned when it was written.
+  relationships. History of a deleted entity is read by the identity returned
+  when it was written.
 - Scoped closure check (ADR-011 D8): `truss.graph_closure.inspect_graph_closure`
   takes the static call closure of the packaged release's routine definitions
   from the graph entry routines (`GRAPH_ENTRY_ROUTINES`: the person wrappers the

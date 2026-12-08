@@ -285,3 +285,41 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
         self.assertTrue(again.replayed)
         self.assertEqual([(r.index, r.outcome, r.version) for r in again.results], [(r.index, r.outcome, r.version) for r in first.results])
         host.detach(); connection.rollback()
+
+    def test_edge_has_one_history_and_appears_in_the_feed_as_an_edge(self):
+        """@covers CONTRACT-016-AC3 CONTRACT-016-AC7 CONTRACT-016-AC8"""
+        connection, host, assembly, tx = self.ready(add_graph, document_ids=('adoc',))
+        graph = self.graph(assembly)
+        a, b, c = (NodeRef(NODE, (TextValue(kind='string', text=n),)) for n in 'abc')
+        start = graph.read_feed_after(tx).value.next
+        created = self.apply(graph, tx, self.put('a'), self.put('b'), self.put('c'),
+                             self.link('e1', 'a', 'b', weight=TextValue(kind='integer', text='1')), actor='alice')
+        edge = created.results[3]
+        self.assertEqual((edge.identity.type_id, edge.record_identity.type_id != edge.identity.type_id), (edge.identity.type_id, True))
+        connection, host, assembly, tx, graph = self.committed(host, connection)
+        self.apply(graph, tx, self.link('e1', 'a', 'b', weight=TextValue(kind='integer', text='2')), actor='bob')
+        connection, host, assembly, tx, graph = self.committed(host, connection)
+        self.apply(graph, tx, self.link('e1', 'a', 'c', weight=TextValue(kind='integer', text='2')), actor='carol')
+        connection, host, assembly, tx, graph = self.committed(host, connection)
+        by_key = graph.entity_revisions(tx, edge_type=LINK, key=('e1',)).value
+        self.assertIsInstance(by_key, RevisionPage, repr(by_key))
+        self.assertEqual([(r.version, r.operation, dict(r.actor)['actor'].text, r.target) for r in by_key.revisions],
+                         [(3, 'update', 'carol', c), (2, 'update', 'bob', b), (1, 'create', 'alice', b)])
+        self.assertEqual([dict(r.values)['weight'].text for r in by_key.revisions], ['2', '2', '1'])
+        self.assertTrue(all(r.source == a for r in by_key.revisions))
+        deleted = self.apply(graph, tx, DeleteEdge(type=LINK, key=('e1',)), actor='dave')
+        self.assertEqual((deleted.results[0].identity, deleted.results[0].version), (edge.identity, 5))
+        connection, host, assembly, tx, graph = self.committed(host, connection)
+        self.assertIsInstance(graph.entity_revisions(tx, edge_type=LINK, key=('e1',)).value, GraphNotFound)
+        for record_identity in (None, edge.record_identity):
+            gone = graph.entity_revisions(tx, edge_type=LINK, identity=edge.identity, record_identity=record_identity).value
+            self.assertEqual([(r.version, r.operation) for r in gone.revisions], [(5, 'delete'), (3, 'update'), (2, 'update'), (1, 'create')])
+            self.assertEqual(dict(gone.revisions[0].values)['weight'].text, '2')
+        feed = graph.read_feed_after(tx, after=start).value
+        edges = [change for t in feed.transactions for change in t.changes if type(change.type) is EdgeType]
+        self.assertEqual([(e.key[0].text, e.operation, e.version, e.target, e.id) for e in edges],
+                         [('e1', 'create', 1, b, edge.identity.id), ('e1', 'update', 2, b, edge.identity.id),
+                          ('e1', 'update', 3, c, edge.identity.id), ('e1', 'delete', 5, c, edge.identity.id)])
+        nodes = [change for t in feed.transactions for change in t.changes if type(change.type) is NodeType]
+        self.assertEqual(sorted(n.key[0].text for n in nodes), ['a', 'b', 'c'])
+        host.detach(); connection.rollback()

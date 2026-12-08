@@ -28,6 +28,7 @@ __all__ = (
 )
 
 GRAPH_ORIGIN_KEY = 'truss.graph.request'
+_FEED_PREFIX = 'truss-graph-feed/0.1:'
 _PROFILE = 'truss-graph-interface/0.1'
 
 
@@ -136,6 +137,7 @@ class GraphOperationResult:
     identity: TypedIdentity
     version: int
     outcome: Literal['created', 'changed', 'unchanged', 'deleted']
+    record_identity: TypedIdentity | None = None  # an edge's association object
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -186,6 +188,8 @@ class Revision:
     database_role: str
     committed_at: str
     revision: str
+    source: NodeRef | None = None
+    target: NodeRef | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -203,7 +207,7 @@ class HistoryNotAvailable:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class FeedChange:
-    type: NodeType
+    type: NodeType | EdgeType
     key: tuple[ExactValue, ...]
     id: str
     operation: Literal['create', 'update', 'delete']
@@ -212,6 +216,8 @@ class FeedChange:
     actor: tuple[tuple[str, ExactValue], ...]
     database_role: str
     at: str
+    source: NodeRef | None = None
+    target: NodeRef | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -609,7 +615,8 @@ class GraphInterface:
             relationship_pin = self._relationship_pin(tx, edge_type)
             if record is None or record_pin is None or relationship_pin is None:
                 return None
-            return {'relationTypeId': relation['relationshipId'], 'recordType': record_type, 'properties': record[1],
+            return {'relationTypeId': int(relation['relationshipId']), 'recordType': record_type, 'recordTypeId': int(relation['associationTypeId']),
+                    'documentId': edge_type.document_id, 'properties': record[1],
                     'keyName': names[primary['propertyIds'][0]], 'recordPin': record_pin, 'relationshipPin': relationship_pin,
                     'endpoints': relation['endpoints']}
         return None
@@ -698,10 +705,14 @@ class GraphInterface:
                         revision = event.xid
                 # An edge is its row plus its association object; its version counts both (CONTRACT-016).
                 primary = group_results[0]
+                record = None
+                if count == 2:  # put_edge writes [object, edge]; delete_edge writes [edge, object]
+                    edge_result, record_result = group_results[::-1] if type(operation) is PutEdge else group_results
+                    primary, record = edge_result, record_result.identity
                 outcomes = {r.outcome for r in group_results}
                 outcome = primary.outcome if len(outcomes) == 1 else next(o for o in ('created', 'deleted', 'changed') if o in outcomes)
                 results.append(GraphOperationResult(index=index, type=operation.type, key=key, identity=primary.identity,
-                                                    version=sum(versions) - (count - 1), outcome=outcome))
+                                                    version=sum(versions) - (count - 1), outcome=outcome, record_identity=record))
             return GraphApplied(results=tuple(results), replayed=value.response.disposition == 'replayed', revision=revision)
         if type(value) is GroupFailed:
             failure = value.failure
@@ -859,44 +870,61 @@ class GraphInterface:
                          version=int(row['edgeVersion']) + int(row['object']['version']) - 1)
 
     # -- history ---------------------------------------------------------------------------
-    def entity_revisions(self, tx: TransactionHandle, *, node_type: NodeType, key: tuple | None = None, identity: TypedIdentity | None = None,
+    def entity_revisions(self, tx: TransactionHandle, *, node_type: NodeType | None = None, edge_type: EdgeType | None = None,
+                         key: tuple | None = None, identity: TypedIdentity | None = None, record_identity: TypedIdentity | None = None,
                          limit: int = 100, continuation: int | None = None) -> Outcome[RevisionPage | GraphNotFound | GraphRefused | HistoryNotAvailable]:
-        """Revisions newest first with decoded values, actor and database role (CONTRACT-016 history.revisions)."""
-        from .history import HistoryEntity, HistoryPage
+        """Revisions newest first with decoded values, actor and database role (CONTRACT-016 history.revisions).
+
+        Pass ``node_type`` for a node or ``edge_type`` for an association edge, and its key or the identity
+        returned when it was written (an edge's identity is its edge row; ``record_identity`` is optional).
+        """
+        if (node_type is None) == (edge_type is None):
+            return Ok(GraphRefused(kind='invalid', detail='node_type or edge_type required'))
         if type(limit) is not int or not 1 <= limit <= 1000 or continuation is not None and (type(continuation) is not int or continuation < 1):
             return Ok(GraphRefused(kind='invalid', detail='limit or continuation'))
+        if identity is None and key is None:
+            return Ok(GraphRefused(kind='invalid', detail='key or identity required'))
         catalog = self._catalog(tx)
         if catalog is None:
             return Ok(GraphRefused(kind='authorization_denied'))
-        record = self._record(catalog, node_type)
-        if record is None:
-            return Ok(GraphRefused(kind='invalid', detail='unknown node type'))
-        _, properties, _ = record
-        if identity is None:
-            if key is None:
-                return Ok(GraphRefused(kind='invalid', detail='key or identity required'))
-            found = self._read(tx, catalog, node_type, key)
-            if not isinstance(found, Ok) or type(found.value) is not GraphObject:
-                return found
-            identity = found.value.identity
-        entity = HistoryEntity(kind='object', document_id=node_type.document_id, module_id=node_type.module_id,
-                               definition_id=node_type.record_id, id=int(identity.id))
-        names = {p['propertyId']: p['name'] for p in properties.values()}
-        revisions = []
-        cursor = None
-        for _ in range(1_000_000):
-            page = self._assembly.page_history_in_transaction(tx, entity=entity, cursor=cursor)
-            if not isinstance(page, Ok):
-                return page
-            if type(page.value) is not HistoryPage:
-                return Ok(HistoryNotAvailable(reason=page.value.reason))
-            if not page.value.events:
-                break
-            revisions.append(self._revision(page.value.events, names))
-            cursor = page.value.continuation
-            if cursor is None:
-                break
-        revisions = [r for r in revisions if r is not None]
+        if node_type is not None:
+            record = self._record(catalog, node_type)
+            if record is None:
+                return Ok(GraphRefused(kind='invalid', detail='unknown node type'))
+            if identity is None:
+                found = self._read(tx, catalog, node_type, key)
+                if not isinstance(found, Ok) or type(found.value) is not GraphObject:
+                    return found
+                identity = found.value.identity
+            events = self._events(tx, 'object', node_type.document_id, node_type.module_id, node_type.record_id, int(identity.id))
+            if type(events) is not list:
+                return events
+            names = {p['propertyId']: p['name'] for p in record[1].values()}
+            revisions = [r for r in (self._revision([e], names) for e in events) if r is not None]
+        else:
+            association = self._association(tx, catalog, edge_type)
+            if association is None:
+                return Ok(GraphRefused(kind='invalid', detail='unknown association relationship'))
+            edge_id = object_id = None
+            if identity is None:
+                try:
+                    exact = tuple(_exact(v) for v in key)
+                except ValueError:
+                    return Ok(GraphRefused(kind='invalid', detail='key values'))
+                if len(exact) != 1 or type(exact[0]) is not TextValue or exact[0].kind != 'string':
+                    return Ok(GraphRefused(kind='invalid', detail='edge key is one string'))
+                row = self._edge_row(tx, edge_type, exact[0].text)
+                if not isinstance(row, Ok) or type(row.value) is GraphRefused:
+                    return row
+                if row.value is None:
+                    return Ok(GraphNotFound())
+                edge_id, object_id = int(row.value['edgeId']), int(row.value['object']['id'])
+            else:
+                edge_id = int(identity.id)
+                object_id = None if record_identity is None else int(record_identity.id)
+            revisions = self._edge_history(tx, catalog, edge_type, association, edge_id, object_id, {})
+            if type(revisions) is not list:
+                return revisions
         revisions.sort(key=lambda r: r.version, reverse=True)
         if continuation is not None:
             revisions = [r for r in revisions if r.version < continuation]
@@ -904,25 +932,25 @@ class GraphInterface:
         more = len(revisions) > limit
         return Ok(RevisionPage(revisions=tuple(selected), continuation=selected[-1].version if more else None))
 
-    # -- feed ------------------------------------------------------------------------------
-    def read_feed_after(self, tx: TransactionHandle, *, after: str | None = None, limit: int = 100,
-                        document_ids: tuple[str, ...] | None = None, maximum_bytes: int = 8388608) -> Outcome[FeedPage | GraphRefused]:
-        """Whole committed transactions after a position, oldest first (CONTRACT-016 feed.read_after)."""
+    def _events(self, tx, kind, document_id, module_id, definition_id, entity_id):
+        """Every retained event of one entity, oldest first, as (xid, seq, event); or a refusal."""
+        from .history import HistoryEntity, HistoryPage
+        entity = HistoryEntity(kind=kind, document_id=document_id, module_id=module_id, definition_id=definition_id, id=entity_id)
+        events, cursor = [], None
+        for _ in range(1_000_000):
+            page = self._assembly.page_history_in_transaction(tx, entity=entity, cursor=cursor)
+            if not isinstance(page, Ok):
+                return page
+            if type(page.value) is not HistoryPage:
+                return Ok(HistoryNotAvailable(reason=page.value.reason))
+            events.extend(page.value.events)
+            cursor = page.value.continuation
+            if cursor is None or not page.value.events:
+                break
+        return sorted(events, key=lambda e: (int(e.writer_xid), int(e.seq)))
+
+    def _feed_raw(self, tx, after, limit, documents, maximum_bytes=8388608):
         from .catalog_runtime import _pin_cursor, _release
-        if type(limit) is not int or not 1 <= limit <= 1000 or after is not None and type(after) is not str:
-            return Ok(GraphRefused(kind='invalid', detail='limit or position'))
-        catalog = self._catalog(tx)
-        if catalog is None:
-            return Ok(GraphRefused(kind='authorization_denied'))
-        documents = tuple(document_ids) if document_ids else tuple(sorted({m['documentId'] for m in catalog.modules}))
-        types = {}
-        for module in catalog.modules:
-            for selected in module['types']:
-                if selected['kind'] == 'record':
-                    type_id = selected['typeId']
-                    primary = next((k for k in module['keys'] if k['typeId'] == type_id and k['primary']), None)
-                    names = {p['propertyId']: p['name'] for p in module['properties'] if p['typeId'] == type_id}
-                    types[type_id] = (NodeType(module['documentId'], module['moduleId'], selected['recordId']), primary, names)
         manifest, digest, _ = _release()
 
         def observe(cursor, observed):
@@ -935,22 +963,160 @@ class GraphInterface:
             kind = {'P1403': 'authorization_denied', '22023': 'invalid', '55P03': 'catalog_changed', '54000': 'invalid'}.get(result.error.sql_state)
             if kind:
                 return Ok(GraphRefused(kind=kind, detail=result.error.sql_state))
-        if not isinstance(result, Ok):
-            return result
-        transactions = []
-        for transaction in result.value['transactions']:
-            changes = []
+        return result
+
+    def _partner(self, tx, association, xid, kind, type_id, key_text):
+        """The other half of an association edge, created in transaction xid with the same key."""
+        page = self._feed_raw(tx, f'{_FEED_PREFIX}{xid}', 1, (association['recordType'].document_id,) if kind == 'o' else (association['documentId'],))
+        if not isinstance(page, Ok) or type(page.value) is GraphRefused:
+            return None
+        for transaction in page.value['transactions']:
+            if transaction['writerXid'] != str(xid):
+                continue
             for fact in transaction['facts']:
-                if fact['kind'] != 'o':
+                if fact['kind'] != kind or int(fact['typeId']) != type_id:
                     continue
+                event = json.loads(base64.b64decode(fact['eventBase64'], validate=True))
+                if self._event_key(event, association) == key_text:
+                    return int(fact['id'])
+        return None
+
+    @staticmethod
+    def _image(event):
+        return event['before'] if event.get('operation') == 'delete' else event['after']
+
+    def _event_key(self, event, association):
+        image = self._image(event)
+        if image.get('kind') == 'edge':
+            return (image.get('orderKey') or {}).get('text')
+        key_property = next(int(p) for p, d in association['properties'].items() if d['name'] == association['keyName'])
+        for item in image['properties']:
+            if int(item['propertyId']) == key_property:
+                return _cell(item['value']).text
+        return None
+
+    def _node_key(self, tx, catalog, endpoint, cache):
+        """An endpoint {id, typeId} as a node reference by type and key, from the node's retained history."""
+        slot = (endpoint['typeId'], endpoint['id'])
+        if slot not in cache:
+            node_type, primary, _ = self._types(catalog)[int(endpoint['typeId'])]
+            events = self._events(tx, 'object', node_type.document_id, node_type.module_id, node_type.record_id, int(endpoint['id']))
+            key = ()
+            if type(events) is list and events and primary is not None:
+                image = self._image(json.loads(events[0].content))
+                by_id = {int(p['propertyId']): _cell(p['value']) for p in image['properties']}
+                key = tuple(by_id.get(int(p)) for p in primary['propertyIds'])
+            cache[slot] = NodeRef(type=node_type, key=key)
+        return cache[slot]
+
+    def _edge_history(self, tx, catalog, edge_type, association, edge_id, object_id, cache):
+        """One history for an association edge: its object's and edge row's events merged per transaction, oldest first."""
+        relationship_id, record_type = edge_type.relationship_id, association['recordType']
+        edge_events = self._events(tx, 'edge', edge_type.document_id, edge_type.module_id, relationship_id, edge_id) if edge_id is not None else []
+        if type(edge_events) is not list:
+            return edge_events
+        object_events = self._events(tx, 'object', record_type.document_id, record_type.module_id, record_type.record_id, object_id) \
+            if object_id is not None else []
+        if type(object_events) is not list:
+            return object_events
+        if object_id is None and edge_events:
+            first = json.loads(edge_events[0].content)
+            object_id = self._partner(tx, association, edge_events[0].writer_xid, 'o', association['recordTypeId'], self._event_key(first, association))
+            if object_id is not None:
+                object_events = self._events(tx, 'object', record_type.document_id, record_type.module_id, record_type.record_id, object_id)
+                if type(object_events) is not list:
+                    return object_events
+        if edge_id is None and object_events:
+            first = json.loads(object_events[0].content)
+            edge_id = self._partner(tx, association, object_events[0].writer_xid, 'e', association['relationTypeId'], self._event_key(first, association))
+            if edge_id is not None:
+                edge_events = self._events(tx, 'edge', edge_type.document_id, edge_type.module_id, relationship_id, edge_id)
+                if type(edge_events) is not list:
+                    return edge_events
+        if not edge_events or not object_events:
+            return Ok(HistoryNotAvailable(reason='association pair'))
+        cache[('edge-of', record_type, object_id)] = edge_id
+        names = {p['propertyId']: p['name'] for p in association['properties'].values()}
+        merged = sorted([('o', e) for e in object_events] + [('e', e) for e in edge_events], key=lambda item: (int(item[1].writer_xid), int(item[1].seq)))
+        revisions, state = [], {'o': None, 'e': None, 'oVersion': 0, 'eVersion': 0}
+        index = 0
+        while index < len(merged):
+            xid = merged[index][1].writer_xid
+            operations, origin = set(), {}
+            while index < len(merged) and merged[index][1].writer_xid == xid:
+                side, retained = merged[index]
+                event = json.loads(retained.content)
+                if event.get('operation') in ('create', 'metadata', 'delete'):
+                    operations.add(event['operation'])
+                    state[side] = self._image(event)
+                    state[side + 'Version'] = int(event['eventVersion'])
+                    origin = event.get('origin', origin)
+                index += 1
+            if not operations or state['o'] is None or state['e'] is None:
+                continue
+            operation = 'delete' if 'delete' in operations else 'create' if 'create' in operations else 'update'
+            asserted = origin.get('asserted', {}).get('entries', [])
+            values = tuple(sorted(((names.get(int(p['propertyId']), p['propertyId']), _cell(p['value'])) for p in state['o']['properties']),
+                                  key=lambda item: item[0]))
+            revisions.append(Revision(version=state['oVersion'] + state['eVersion'] - 1, operation=operation, values=values,
+                                      actor=tuple((e['key'], _cell(e['value'])) for e in asserted if e['key'] != GRAPH_ORIGIN_KEY),
+                                      database_role=origin.get('databaseRole', ''),
+                                      committed_at=max(state['o'].get('updatedAt', ''), state['e'].get('updatedAt', '')), revision=xid,
+                                      source=self._node_key(tx, catalog, state['e']['source'], cache),
+                                      target=self._node_key(tx, catalog, state['e']['target'], cache)))
+        return revisions
+
+    # -- feed ------------------------------------------------------------------------------
+    def read_feed_after(self, tx: TransactionHandle, *, after: str | None = None, limit: int = 100,
+                        document_ids: tuple[str, ...] | None = None, maximum_bytes: int = 8388608) -> Outcome[FeedPage | GraphRefused]:
+        """Whole committed transactions after a position, oldest first (CONTRACT-016 feed.read_after).
+
+        An association edge appears once per transaction as an edge change (its key, endpoints by node key and its
+        object's values), never as its record object and edge row.
+        """
+        if type(limit) is not int or not 1 <= limit <= 1000 or after is not None and type(after) is not str:
+            return Ok(GraphRefused(kind='invalid', detail='limit or position'))
+        catalog = self._catalog(tx)
+        if catalog is None:
+            return Ok(GraphRefused(kind='authorization_denied'))
+        documents = tuple(document_ids) if document_ids else tuple(sorted({m['documentId'] for m in catalog.modules}))
+        types = self._types(catalog)
+        by_record, by_relation = {}, {}
+        for module in catalog.modules:
+            for relation in module['relationships']:
+                if relation.get('associationTypeId') is not None:
+                    edge_type = EdgeType(module['documentId'], module['moduleId'], relation['authoredId'])
+                    association = self._association(tx, catalog, edge_type)
+                    if association is not None:
+                        by_record[int(relation['associationTypeId'])] = (edge_type, association)
+                        by_relation[int(relation['relationshipId'])] = (edge_type, association)
+        result = self._feed_raw(tx, after, limit, documents, maximum_bytes)
+        if not isinstance(result, Ok) or type(result.value) is GraphRefused:
+            return result
+        transactions, histories, nodes = [], {}, {}
+        for transaction in result.value['transactions']:
+            changes, touched = [], {}
+            for fact in transaction['facts']:
                 event = json.loads(base64.b64decode(fact['eventBase64'], validate=True))
                 if event.get('operation') not in ('create', 'metadata', 'delete'):
                     continue
-                selected = types.get(int(fact['typeId']))
+                type_id = int(fact['typeId'])
+                if fact['kind'] == 'e':
+                    if type_id in by_relation:
+                        edge_type, association = by_relation[type_id]
+                        slot = touched.setdefault((edge_type, self._event_key(event, association)), {'association': association})
+                        slot['edge'] = int(fact['id'])
+                    continue
+                if type_id in by_record:
+                    edge_type, association = by_record[type_id]
+                    slot = touched.setdefault((edge_type, self._event_key(event, association)), {'association': association})
+                    slot['object'] = int(fact['id'])
+                    continue
+                selected = types.get(type_id)
                 if selected is None:
                     continue
                 node_type, primary, names = selected
-                image = event['before'] if event['operation'] == 'delete' else event['after']
+                image = self._image(event)
                 by_id = {int(p['propertyId']): _cell(p['value']) for p in image['properties']}
                 key = tuple(by_id.get(pid) for pid in primary['propertyIds']) if primary else ()
                 origin = event.get('origin', {})
@@ -960,6 +1126,23 @@ class GraphInterface:
                     values=tuple(sorted(((names.get(pid, str(pid)), value) for pid, value in by_id.items()), key=lambda item: item[0])),
                     actor=tuple((e['key'], _cell(e['value'])) for e in origin.get('asserted', {}).get('entries', []) if e['key'] != GRAPH_ORIGIN_KEY),
                     database_role=origin.get('databaseRole', ''), at=fact['at']))
+            for (edge_type, key_text), slot in touched.items():
+                cache_key = (edge_type, slot.get('edge'), slot.get('object'))
+                if cache_key not in histories:
+                    histories[cache_key] = self._edge_history(tx, catalog, edge_type, slot['association'], slot.get('edge'), slot.get('object'), nodes)
+                history = histories[cache_key]
+                if type(history) is not list:
+                    return history if not isinstance(history, Ok) or type(history.value) is GraphRefused else Ok(history.value)
+                revision = next((r for r in history if r.revision == transaction['writerXid']), None)
+                if revision is None:
+                    continue
+                edge_id = slot.get('edge')
+                if edge_id is None:
+                    edge_id = nodes.get(('edge-of', slot['association']['recordType'], slot.get('object')), '')
+                changes.append(FeedChange(type=edge_type, key=(TextValue(kind='string', text=key_text),), id=str(edge_id),
+                                          operation=revision.operation, version=revision.version, values=revision.values,
+                                          actor=revision.actor, database_role=revision.database_role, at=revision.committed_at,
+                                          source=revision.source, target=revision.target))
             transactions.append(FeedTransaction(position=transaction['position'], changes=tuple(changes)))
         return Ok(FeedPage(transactions=tuple(transactions), next=result.value['next']))
 
