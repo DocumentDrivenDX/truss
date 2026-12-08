@@ -37,6 +37,7 @@ GRAPH_ENTRY_ROUTINES = (
     'person_group_context', 'person_group_type_reference', 'person_group_relationship_reference', 'person_catalog_revision',
     'person_reader_catalog', 'person_lookup_string_key', 'read_history',
     'person_graph_original_request', 'person_graph_read_after', 'person_graph_edge_by_key', 'person_graph_incident_edges',
+    'person_graph_association_partner',
 )
 
 _REFERENCE = re.compile(r'truss\.([A-Za-z_][A-Za-z0-9_]*)\s*\(')
@@ -108,7 +109,7 @@ def inspect_graph_closure(connection, *, reader_roles: tuple[str, ...], writer_r
                p.proname || '(' || coalesce((SELECT string_agg(pg_catalog.format_type(t, NULL), ', ' ORDER BY i)
                                              FROM unnest(p.proargtypes::oid[]) WITH ORDINALITY a(t, i)), '') || ')',
                pg_catalog.pg_get_functiondef(p.oid), p.proowner, p.proconfig,
-               (SELECT coalesce(jsonb_agg(jsonb_build_array(g.grantee::bigint, g.privilege_type, CASE WHEN g.grantee = 0 THEN 'PUBLIC' ELSE g.grantee::regrole::text END)), '[]')
+               (SELECT coalesce(jsonb_agg(jsonb_build_array(g.grantee::bigint, g.privilege_type, CASE WHEN g.grantee = 0 THEN 'PUBLIC' ELSE g.grantee::regrole::text END, g.is_grantable)), '[]')
                 FROM aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) g)
         FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
         WHERE n.nspname = 'truss' AND p.proname = ANY(%s)""", (sorted({name for name, _ in closure}),)):
@@ -127,8 +128,11 @@ def inspect_graph_closure(connection, *, reader_roles: tuple[str, ...], writer_r
             problems.append(f'{label}: not owned by the installation owner')
         if not any(setting in configuration for setting in _PINNED):
             problems.append(f'{label}: search_path not pinned')
-        holders = {grantee for grantee, privilege, _ in grants if privilege == 'EXECUTE'}
-        names = {grantee: name for grantee, _, name in grants}
+        holders = {grantee for grantee, privilege, _, _ in grants if privilege == 'EXECUTE'}
+        names = {grantee: name for grantee, _, name, _ in grants}
+        for grantee, privilege, grantee_name, grantable in grants:
+            if privilege == 'EXECUTE' and grantable and grantee != owner_oid:
+                problems.append(f'{label}: EXECUTE granted to {grantee_name} WITH GRANT OPTION')
         if 0 in holders and signature not in acl.get('public', ()):
             problems.append(f'{label}: EXECUTE granted to PUBLIC')
         if 0 not in holders and signature in acl.get('public', ()):

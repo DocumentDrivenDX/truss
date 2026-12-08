@@ -1,9 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 """CONTRACT-016 acceptance cases not covered by the operation tests."""
-import json
-import os
-import threading
-
 from truss.contracts import TextValue
 from truss.graph import (EdgeType, ExpectAbsent, NodeRef, PutEdge, _exact, GraphApplied, GraphObject, GraphRefused, NodeType, PutObject, RevisionPage)
 import test_graph_interface_native as graph_tests

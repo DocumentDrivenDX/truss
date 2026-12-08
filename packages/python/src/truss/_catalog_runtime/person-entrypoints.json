@@ -591,6 +591,16 @@
       "result": "bytea",
       "set": false,
       "volatility": "v"
+    },
+    {
+      "name": "graph_association_partner",
+      "publicName": "person_graph_association_partner",
+      "signature": "truss.graph_association_partner(text,text,text,text,text,text,text,text)",
+      "arguments": "writer_xid text, selected_document text, selected_module text, selected_relationship text, partner_kind text, key_text text, expected_release text, expected_digest text",
+      "mode": "read",
+      "result": "bigint",
+      "set": false,
+      "volatility": "v"
     }
   ]
 }

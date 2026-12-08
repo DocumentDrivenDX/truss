@@ -347,3 +347,61 @@ BEGIN
 END;
 $$;
 REVOKE ALL ON FUNCTION truss.person_graph_incident_edges(node_id bigint, node_type integer, direction text, selected_rel_type integer, after_cursor jsonb, maximum_edges integer, maximum_bytes integer, expected_release text, expected_digest text) FROM PUBLIC;
+
+-- Scoped lookup of the paired edge row or association object created in a
+-- committed transaction with the same key. Authorizes only the relationship's
+-- and association record's modules (not unrelated modules in the document) and
+-- inspects only create/metadata/delete journal rows.
+CREATE FUNCTION truss.graph_association_partner(writer_xid text,selected_document text,selected_module text,selected_relationship text,
+ partner_kind text,key_text text,expected_release text,expected_digest text) RETURNS bigint
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET row_security=off SET TimeZone='UTC' SET bytea_output=hex AS $$
+DECLARE installation truss.catalog_runtime_installation%ROWTYPE;relation truss.rel_def%ROWTYPE;assoc_owner truss.type_def%ROWTYPE;
+ target_type int;target_xid xid8;frontier xid8;selected truss.journal%ROWTYPE;event jsonb;image jsonb;key_prop int;item jsonb;found_key text;
+BEGIN
+ PERFORM truss.runtime_person(false);
+ SELECT * INTO STRICT installation FROM truss.runtime_current_installation();
+ IF installation.release_id IS DISTINCT FROM expected_release OR installation.release_sha256 IS DISTINCT FROM expected_digest THEN
+  RAISE EXCEPTION 'selected installed runtime required' USING ERRCODE='0A000';END IF;
+ IF writer_xid IS NULL OR writer_xid !~ '^(0|[1-9][0-9]{0,19})$'
+  OR partner_kind IS NULL OR partner_kind NOT IN ('o','e')
+  OR key_text IS NULL OR octet_length(key_text) NOT BETWEEN 1 AND 4096 THEN
+  RAISE EXCEPTION 'bounded partner request required' USING ERRCODE='22023';END IF;
+ target_xid:=writer_xid::xid8;
+ frontier:=pg_snapshot_xmin(pg_current_snapshot());
+ IF target_xid>=frontier THEN RETURN NULL;END IF;
+ SELECT * INTO relation FROM truss.rel_def WHERE document_id=selected_document AND module=selected_module AND rel_id=selected_relationship AND retired_rev IS NULL;
+ IF NOT FOUND OR relation.assoc_type_id IS NULL THEN RAISE EXCEPTION 'association relationship required' USING ERRCODE='22023';END IF;
+ SELECT * INTO STRICT assoc_owner FROM truss.type_def WHERE type_id=relation.assoc_type_id;
+ IF NOT truss.runtime_can_read(relation.document_id,relation.module) OR NOT truss.runtime_can_read(assoc_owner.document_id,assoc_owner.module) THEN
+  RAISE EXCEPTION 'current graph reader required' USING ERRCODE='P1403';END IF;
+ target_type:=CASE WHEN partner_kind='o' THEN relation.assoc_type_id ELSE relation.rel_type_id END;
+ IF partner_kind='o' THEN
+  SELECT prop_ids[1] INTO STRICT key_prop FROM truss.key_def WHERE type_id=relation.assoc_type_id AND is_primary AND retired_rev IS NULL;
+ END IF;
+ FOR selected IN SELECT * FROM truss.journal j WHERE j.xid=target_xid AND j.entity_kind=partner_kind::char(1) AND j.entity_type=target_type
+  AND j.op IN ('create','metadata','delete') ORDER BY j.seq LOOP
+  event:=convert_from(decode(selected.new_value->>'bytesBase64','base64'),'UTF8')::jsonb;
+  image:=CASE WHEN event->>'operation'='delete' THEN event->'before' ELSE event->'after' END;
+  IF partner_kind='e' THEN
+   found_key:=image->'orderKey'->>'text';
+  ELSE
+   found_key:=NULL;
+   FOR item IN SELECT value FROM jsonb_array_elements(image->'properties') LOOP
+    IF (item->>'propertyId')::int=key_prop THEN found_key:=item->'value'->>'text';EXIT;END IF;
+   END LOOP;
+  END IF;
+  IF found_key=key_text THEN RETURN selected.entity_id;END IF;
+ END LOOP;
+ RETURN NULL;
+END;
+$$;
+REVOKE ALL ON FUNCTION truss.graph_association_partner(text,text,text,text,text,text,text,text) FROM PUBLIC;
+
+CREATE FUNCTION truss.person_graph_association_partner(writer_xid text, selected_document text, selected_module text, selected_relationship text, partner_kind text, key_text text, expected_release text, expected_digest text) RETURNS bigint
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET row_security=off SET TimeZone='UTC' SET bytea_output=hex AS $$
+BEGIN
+ PERFORM truss.require_person_invocation('truss.graph_association_partner(text,text,text,text,text,text,text,text)'::regprocedure,'read');
+ RETURN truss.graph_association_partner("writer_xid","selected_document","selected_module","selected_relationship","partner_kind","key_text","expected_release","expected_digest");
+END;
+$$;
+REVOKE ALL ON FUNCTION truss.person_graph_association_partner(writer_xid text, selected_document text, selected_module text, selected_relationship text, partner_kind text, key_text text, expected_release text, expected_digest text) FROM PUBLIC;

@@ -26,7 +26,6 @@ __all__ = (
 )
 
 GRAPH_ORIGIN_KEY = 'truss.graph.request'
-_FEED_PREFIX = 'truss-graph-feed/0.1:'
 _PROFILE = 'truss-graph-interface/0.1'
 
 
@@ -1045,27 +1044,26 @@ class GraphInterface:
                 return Ok(GraphRefused(kind=kind, detail=result.error.sql_state))
         return result
 
-    def _partner(self, tx, association, xid, kind, type_id, key_text):
+    def _partner(self, tx, edge_type, xid, kind, key_text):
         """The other half of an association edge, created in transaction xid with the same key."""
-        page = self._feed_raw(tx, f'{_FEED_PREFIX}{xid}', 1, (association['recordType'].document_id,) if kind == 'o' else (association['documentId'],))
-        if not isinstance(page, Ok) or type(page.value) is GraphRefused:
-            return None
-        for transaction in page.value['transactions']:
-            if transaction['writerXid'] != str(xid):
-                continue
-            for fact in transaction['facts']:
-                if fact['kind'] != kind or int(fact['typeId']) != type_id:
-                    continue
-                event = json.loads(base64.b64decode(fact['eventBase64'], validate=True))
-                if self._event_key(event, association) == key_text:
-                    return int(fact['id'])
-        return None
+        from .catalog_runtime import _pin_cursor, _release
+        manifest, digest, _ = _release()
+
+        def observe(cursor, observed):
+            _pin_cursor(cursor)
+            cursor.execute('SELECT truss.person_graph_association_partner(%s,%s,%s,%s,%s,%s,%s,%s)',
+                           (str(xid), edge_type.document_id, edge_type.module_id, edge_type.relationship_id,
+                            kind, key_text, manifest['releaseId'], digest), prepare=False)
+            return cursor.fetchone()[0]
+        return self._refusal(self._assembly._host._run_operation(tx, observe, function_call=True))
 
     @staticmethod
     def _image(event):
         return event['before'] if event.get('operation') == 'delete' else event['after']
 
     def _event_key(self, event, association):
+        if event.get('operation') not in ('create', 'metadata', 'delete'):
+            return None
         image = self._image(event)
         if image.get('kind') == 'edge':
             return (image.get('orderKey') or {}).get('text')
@@ -1079,18 +1077,26 @@ class GraphInterface:
         """An endpoint {id, typeId} as a node reference by type and key, from the node's retained history."""
         slot = (endpoint['typeId'], endpoint['id'])
         if slot not in cache:
-            node_type, primary, _ = self._types(catalog)[int(endpoint['typeId'])]
+            info = self._types(catalog).get(int(endpoint['typeId']))
+            if info is None:
+                return Ok(GraphRefused(kind='authorization_denied', detail='unreadable endpoint type'))
+            node_type, primary, _ = info
             events = self._events(tx, 'object', node_type.document_id, node_type.module_id, node_type.record_id, int(endpoint['id']))
+            if type(events) is not list:
+                return events
             key = ()
-            if type(events) is list and events and primary is not None:
-                image = self._image(json.loads(events[0].content))
-                by_id = {int(p['propertyId']): _cell(p['value']) for p in image['properties']}
-                key = tuple(by_id.get(int(p)) for p in primary['propertyIds'])
+            if primary is not None:
+                first_event = next((ev for retained in events
+                                    if (ev := json.loads(retained.content)).get('operation') in ('create', 'metadata', 'delete')), None)
+                if first_event is not None:
+                    image = self._image(first_event)
+                    by_id = {int(p['propertyId']): _cell(p['value']) for p in image['properties']}
+                    key = tuple(by_id.get(int(p)) for p in primary['propertyIds'])
             cache[slot] = NodeRef(type=node_type, key=key)
         return cache[slot]
 
     def _edge_history(self, tx, catalog, edge_type, association, edge_id, object_id, cache):
-        """One history for an association edge: its object's and edge row's events merged per transaction, oldest first."""
+        """One history for an association edge: its object's and edge row's events merged per operation, oldest first."""
         relationship_id, record_type = edge_type.relationship_id, association['recordType']
         edge_events = self._events(tx, 'edge', edge_type.document_id, edge_type.module_id, relationship_id, edge_id) if edge_id is not None else []
         if type(edge_events) is not list:
@@ -1099,16 +1105,34 @@ class GraphInterface:
             if object_id is not None else []
         if type(object_events) is not list:
             return object_events
+
+        def first_semantic(retained_events):
+            for retained in retained_events:
+                ev = json.loads(retained.content)
+                if ev.get('operation') in ('create', 'metadata', 'delete'):
+                    return retained, ev
+            return None, None
+
         if object_id is None and edge_events:
-            first = json.loads(edge_events[0].content)
-            object_id = self._partner(tx, association, edge_events[0].writer_xid, 'o', association['recordTypeId'], self._event_key(first, association))
+            first_retained, first_ev = first_semantic(edge_events)
+            key_text = None if first_ev is None else self._event_key(first_ev, association)
+            if key_text is not None:
+                partner = self._partner(tx, edge_type, first_retained.writer_xid, 'o', key_text)
+                if not isinstance(partner, Ok) or type(partner.value) is GraphRefused:
+                    return partner
+                object_id = partner.value
             if object_id is not None:
                 object_events = self._events(tx, 'object', record_type.document_id, record_type.module_id, record_type.record_id, object_id)
                 if type(object_events) is not list:
                     return object_events
         if edge_id is None and object_events:
-            first = json.loads(object_events[0].content)
-            edge_id = self._partner(tx, association, object_events[0].writer_xid, 'e', association['relationTypeId'], self._event_key(first, association))
+            first_retained, first_ev = first_semantic(object_events)
+            key_text = None if first_ev is None else self._event_key(first_ev, association)
+            if key_text is not None:
+                partner = self._partner(tx, edge_type, first_retained.writer_xid, 'e', key_text)
+                if not isinstance(partner, Ok) or type(partner.value) is GraphRefused:
+                    return partner
+                edge_id = partner.value
             if edge_id is not None:
                 edge_events = self._events(tx, 'edge', edge_type.document_id, edge_type.module_id, relationship_id, edge_id)
                 if type(edge_events) is not list:
@@ -1117,24 +1141,38 @@ class GraphInterface:
             return Ok(HistoryNotAvailable(reason='association pair'))
         cache[('edge-of', record_type, object_id)] = edge_id
         names = {p['propertyId']: p['name'] for p in association['properties'].values()}
-        merged = sorted([('o', e) for e in object_events] + [('e', e) for e in edge_events], key=lambda item: (int(item[1].writer_xid), int(item[1].seq)))
+        semantic = []
+        for side, retained in [('o', e) for e in object_events] + [('e', e) for e in edge_events]:
+            ev = json.loads(retained.content)
+            if ev.get('operation') in ('create', 'metadata', 'delete'):
+                semantic.append((side, retained, ev))
+        semantic.sort(key=lambda item: (int(item[1].writer_xid), int(item[1].seq)))
         revisions, state = [], {'o': None, 'e': None, 'oVersion': 0, 'eVersion': 0}
         index = 0
-        while index < len(merged):
-            xid = merged[index][1].writer_xid
-            operations, origin = set(), {}
-            while index < len(merged) and merged[index][1].writer_xid == xid:
-                side, retained = merged[index]
-                event = json.loads(retained.content)
-                if event.get('operation') in ('create', 'metadata', 'delete'):
-                    operations.add(event['operation'])
-                    state[side] = self._image(event)
-                    state[side + 'Version'] = int(event['eventVersion'])
-                    origin = event.get('origin', origin)
-                index += 1
-            if not operations or state['o'] is None or state['e'] is None:
+        while index < len(semantic):
+            side, retained, event = semantic[index]
+            xid = retained.writer_xid
+            raw_op = event['operation']
+            state[side] = self._image(event)
+            state[side + 'Version'] = int(event['eventVersion'])
+            origin = event.get('origin', {})
+            index += 1
+            if index < len(semantic):
+                next_side, next_retained, next_event = semantic[index]
+                if next_retained.writer_xid == xid and next_side != side and next_event['operation'] == raw_op:
+                    state[next_side] = self._image(next_event)
+                    state[next_side + 'Version'] = int(next_event['eventVersion'])
+                    origin = next_event.get('origin', origin)
+                    index += 1
+            if state['o'] is None or state['e'] is None:
                 continue
-            operation = 'delete' if 'delete' in operations else 'create' if 'create' in operations else 'update'
+            source_ref = self._node_key(tx, catalog, state['e']['source'], cache)
+            if type(source_ref) is not NodeRef:
+                return source_ref
+            target_ref = self._node_key(tx, catalog, state['e']['target'], cache)
+            if type(target_ref) is not NodeRef:
+                return target_ref
+            operation = {'create': 'create', 'metadata': 'update', 'delete': 'delete'}[raw_op]
             asserted = origin.get('asserted', {}).get('entries', [])
             values = tuple(sorted(((names.get(int(p['propertyId']), p['propertyId']), _cell(p['value'])) for p in state['o']['properties']),
                                   key=lambda item: item[0]))
@@ -1142,8 +1180,7 @@ class GraphInterface:
                                       actor=tuple((e['key'], _cell(e['value'])) for e in asserted if e['key'] != GRAPH_ORIGIN_KEY),
                                       database_role=origin.get('databaseRole', ''),
                                       committed_at=max(state['o'].get('updatedAt', ''), state['e'].get('updatedAt', '')), revision=xid,
-                                      source=self._node_key(tx, catalog, state['e']['source'], cache),
-                                      target=self._node_key(tx, catalog, state['e']['target'], cache)))
+                                      source=source_ref, target=target_ref))
         return revisions
 
     # -- feed ------------------------------------------------------------------------------
@@ -1151,7 +1188,7 @@ class GraphInterface:
                         document_ids: tuple[str, ...] | None = None, maximum_bytes: int = 8388608) -> Outcome[FeedPage | GraphRefused]:
         """Whole committed transactions after a position, oldest first (CONTRACT-016 feed.read_after).
 
-        An association edge appears once per transaction as an edge change (its key, endpoints by node key and its
+        An association edge appears once per operation as an edge change (its key, endpoints by node key and its
         object's values), never as its record object and edge row.
         """
         if type(limit) is not int or not 1 <= limit <= 1000 or after is not None and type(after) is not str:
@@ -1160,9 +1197,12 @@ class GraphInterface:
         if catalog is None:
             return Ok(GraphRefused(kind='authorization_denied'))
         documents = tuple(document_ids) if document_ids else tuple(sorted({m['documentId'] for m in catalog.modules}))
+        selected_docs = set(documents)
         types = self._types(catalog)
         by_record, by_relation = {}, {}
         for module in catalog.modules:
+            if module['documentId'] not in selected_docs:
+                continue
             for relation in module['relationships']:
                 if relation.get('associationTypeId') is not None:
                     edge_type = EdgeType(module['documentId'], module['moduleId'], relation['authoredId'])
@@ -1175,7 +1215,18 @@ class GraphInterface:
             return result
         transactions, histories, nodes = [], {}, {}
         for transaction in result.value['transactions']:
-            changes, touched = [], {}
+            changes, touched = [], []
+
+            def record_touch(edge_type, key_text, association, side_key, entity_id):
+                for entry in reversed(touched):
+                    if entry['edgeType'] == edge_type and entry['key'] == key_text:
+                        existing = entry.get(side_key)
+                        if existing is None or existing == entity_id:
+                            entry[side_key] = entity_id
+                            return
+                        break
+                touched.append({'edgeType': edge_type, 'key': key_text, 'association': association, side_key: entity_id})
+
             for fact in transaction['facts']:
                 event = json.loads(base64.b64decode(fact['eventBase64'], validate=True))
                 if event.get('operation') not in ('create', 'metadata', 'delete'):
@@ -1184,13 +1235,11 @@ class GraphInterface:
                 if fact['kind'] == 'e':
                     if type_id in by_relation:
                         edge_type, association = by_relation[type_id]
-                        slot = touched.setdefault((edge_type, self._event_key(event, association)), {'association': association})
-                        slot['edge'] = int(fact['id'])
+                        record_touch(edge_type, self._event_key(event, association), association, 'edge', int(fact['id']))
                     continue
                 if type_id in by_record:
                     edge_type, association = by_record[type_id]
-                    slot = touched.setdefault((edge_type, self._event_key(event, association)), {'association': association})
-                    slot['object'] = int(fact['id'])
+                    record_touch(edge_type, self._event_key(event, association), association, 'object', int(fact['id']))
                     continue
                 selected = types.get(type_id)
                 if selected is None:
@@ -1206,23 +1255,27 @@ class GraphInterface:
                     values=tuple(sorted(((names.get(pid, str(pid)), value) for pid, value in by_id.items()), key=lambda item: item[0])),
                     actor=tuple((e['key'], _cell(e['value'])) for e in origin.get('asserted', {}).get('entries', []) if e['key'] != GRAPH_ORIGIN_KEY),
                     database_role=origin.get('databaseRole', ''), at=fact['at']))
-            for (edge_type, key_text), slot in touched.items():
+            for slot in touched:
+                edge_type, key_text = slot['edgeType'], slot['key']
                 cache_key = (edge_type, slot.get('edge'), slot.get('object'))
                 if cache_key not in histories:
                     histories[cache_key] = self._edge_history(tx, catalog, edge_type, slot['association'], slot.get('edge'), slot.get('object'), nodes)
                 history = histories[cache_key]
                 if type(history) is not list:
-                    return history if not isinstance(history, Ok) or type(history.value) is GraphRefused else Ok(history.value)
-                revision = next((r for r in history if r.revision == transaction['writerXid']), None)
-                if revision is None:
-                    continue
+                    if not isinstance(history, Ok) or type(history.value) is GraphRefused:
+                        return history
+                    kind = 'authorization_denied' if getattr(history.value, 'reason', '') == 'authorization' else 'invalid'
+                    return Ok(GraphRefused(kind=kind, detail=f'history_unavailable:{getattr(history.value, "reason", "")}'))
                 edge_id = slot.get('edge')
                 if edge_id is None:
                     edge_id = nodes.get(('edge-of', slot['association']['recordType'], slot.get('object')), '')
-                changes.append(FeedChange(type=edge_type, key=(TextValue(kind='string', text=key_text),), id=str(edge_id),
-                                          operation=revision.operation, version=revision.version, values=revision.values,
-                                          actor=revision.actor, database_role=revision.database_role, at=revision.committed_at,
-                                          source=revision.source, target=revision.target))
+                for revision in history:
+                    if revision.revision != transaction['writerXid']:
+                        continue
+                    changes.append(FeedChange(type=edge_type, key=(TextValue(kind='string', text=key_text),), id=str(edge_id),
+                                              operation=revision.operation, version=revision.version, values=revision.values,
+                                              actor=revision.actor, database_role=revision.database_role, at=revision.committed_at,
+                                              source=revision.source, target=revision.target))
             transactions.append(FeedTransaction(position=transaction['position'], changes=tuple(changes)))
         return Ok(FeedPage(transactions=tuple(transactions), next=result.value['next']))
 

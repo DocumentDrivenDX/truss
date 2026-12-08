@@ -146,6 +146,7 @@ BEGIN
   IF event->>'historyProfile'='truss-native-owned-edge-mutation/0.1' AND NOT edge_readers_checked THEN
    SELECT t.endpoint_ownership INTO STRICT edge_context FROM truss.runtime_edge_transition t
     WHERE t.edge_id=physical.entity_id AND t.rel_type_id=physical.entity_type AND t.writer_xid=writer
+     AND jsonb_array_length(t.journal)>0
      AND CASE WHEN t.after_edge IS NULL THEN (t.before_edge->>'ver')::bigint+1 ELSE (t.after_edge->>'ver')::bigint END=version;
    FOR endpoint_context IN SELECT value FROM jsonb_array_elements(jsonb_build_array(
     edge_context->'before'->'source',edge_context->'before'->'target',edge_context->'after'->'source',edge_context->'after'->'target'))

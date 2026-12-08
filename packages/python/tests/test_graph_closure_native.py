@@ -2,8 +2,6 @@
 """ADR-011 D8: the graph interface's write path passes its scoped closure check."""
 import time
 
-import psycopg
-
 from truss.contracts import TextValue
 from truss.graph import DeleteEdge, DeleteObject, ExpectAbsent, GraphApplied
 from truss.graph_closure import GRAPH_ENTRY_ROUTINES, inspect_graph_closure, release_closure
@@ -35,11 +33,13 @@ class GraphClosureTests(graph_tests.GraphInterfaceTests):
         self.assertTrue(self.apply(graph, tx, *operations, request_id='closure').replayed)
         self.apply(graph, tx, self.put('c'), self.link('e1', 'a', 'c'))
         self.assertEqual(self.apply(graph, tx, DeleteObject(type=graph_tests.NODE, key=('c',))).kind, 'has_edges')
-        self.apply(graph, tx, DeleteEdge(type=graph_tests.LINK, key=('e1',)), DeleteObject(type=graph_tests.NODE, key=('c',)))
+        deleted_edge = self.apply(graph, tx, DeleteEdge(type=graph_tests.LINK, key=('e1',)), DeleteObject(type=graph_tests.NODE, key=('c',)))
+        edge_identity = deleted_edge.results[0].identity
         graph.read_object_by_key(tx, node_type=graph_tests.NODE, key=('a',))
         graph.read_edge_by_key(tx, edge_type=graph_tests.LINK, key=('e1',))
         graph.list_incident_edges(tx, node_type=graph_tests.NODE, key=('a',))
         graph.entity_revisions(tx, node_type=graph_tests.NODE, key=('a',))
+        graph.entity_revisions(tx, edge_type=graph_tests.LINK, identity=edge_identity)
         graph.read_feed_after(tx)
         host.detach(); connection.rollback(); connection.close()
         for _ in range(50):
@@ -70,6 +70,7 @@ class GraphClosureTests(graph_tests.GraphInterfaceTests):
         connection, host, assembly, tx = self.ready(graph_tests.add_graph, document_ids=('adoc',))
         host.detach(); connection.rollback()
         self.admin.execute('GRANT EXECUTE ON FUNCTION truss.graph_read_after(text,int,jsonb,int,text,text) TO PUBLIC')
+        self.admin.execute('GRANT EXECUTE ON FUNCTION truss.apply_group(bytea,bytea,bytea,text,text) TO group_writer WITH GRANT OPTION')
         self.admin.execute('GRANT SELECT ON truss.edge TO group_writer')
         self.admin.execute('REVOKE EXECUTE ON FUNCTION truss.graph_edge_by_key(text,text,text,text,text,text) FROM group_reader')
         self.admin.execute('ALTER FUNCTION truss.graph_incident_edges(bigint,int,text,int,jsonb,int,int,text,text) RESET search_path')
@@ -80,6 +81,7 @@ class GraphClosureTests(graph_tests.GraphInterfaceTests):
         self.assertIn('definition differs from the release', problems)
         self.assertIn('graph_read_after(', problems)
         self.assertIn('EXECUTE granted to PUBLIC', problems)
+        self.assertIn('EXECUTE granted to group_writer WITH GRANT OPTION', problems)
         self.assertIn('role group_writer holds a privilege on relation truss.edge', problems)
         self.assertIn('role consumer holds a privilege on relation truss.edge', problems)
         self.assertIn('lacks the release grant', problems)

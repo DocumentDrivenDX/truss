@@ -508,8 +508,12 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
         graph = self.graph(assembly)
         applied = self.apply(graph, tx, self.put('a'), self.put('b'),
                              self.link('k1', 'a', 'b'),
+                             self.link('k1-del', 'a', 'b'),
                              PutEdge(type=LINK_M2, key=('k1',), source=NodeRef(NODE, ('a',)), target=NodeRef(NODE, ('b',))))
         self.assertIsInstance(applied, GraphApplied, repr(applied))
+        k1_del_id = applied.results[3].identity
+        deleted_k1 = self.apply(graph, tx, DeleteEdge(type=LINK, key=('k1-del',)))
+        self.assertIsInstance(deleted_k1, GraphApplied, repr(deleted_k1))
         # Filtering by EdgeType('adoc', 'm', 'L') returns ONLY m's edge, not m2's edge with same rel_id.
         only_m = graph.list_incident_edges(tx, node_type=NODE, key=('a',), edge_type=LINK).value
         self.assertEqual([(e.type, e.key[0].text) for e in only_m.edges], [(LINK, 'k1')])
@@ -526,6 +530,10 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
         visible = graph.list_incident_edges(tx, node_type=NODE, key=('a',)).value
         self.assertIsInstance(visible, EdgePageResult, repr(visible))
         self.assertEqual([(e.type, e.key[0].text) for e in visible.edges], [(LINK, 'k1')])
+        # Partner lookup for deleted LINK edge still works with partial module access (cannot read m2).
+        deleted_hist = graph.entity_revisions(tx, edge_type=LINK, identity=k1_del_id).value
+        self.assertIsInstance(deleted_hist, RevisionPage, repr(deleted_hist))
+        self.assertEqual([(r.version, r.operation) for r in deleted_hist.revisions], [(3, 'delete'), (1, 'create')])
         host.detach(); connection.rollback()
 
     def test_feed_includes_association_edges_exact_values_and_byte_paging(self):
@@ -609,4 +617,38 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
         self.assertTrue(replayed.replayed)
         self.assertEqual([(r.outcome, r.version, r.identity) for r in replayed.results],
                          [(r.outcome, r.version, r.identity) for r in first.results])
+        host.detach(); connection.rollback()
+
+    def test_edge_partner_with_property_events_and_same_tx_edge_revisions(self):
+        """@covers CONTRACT-016-AC7 CONTRACT-016-AC8"""
+        from truss.graph import FeedPage
+        connection, host, assembly, tx = self.ready(add_graph, document_ids=('adoc',))
+        graph = self.graph(assembly)
+        start = graph.read_feed_after(tx).value.next
+        self.apply(graph, tx, self.put('a'), self.put('b'), self.link('e1', 'a', 'b', weight=TextValue(kind='integer', text='1')))
+        connection, host, assembly, tx, graph = self.committed(host, connection)
+        # Tx 2 updates e1 (emitting 'property' journal rows before e2) AND creates e2 in the same tx.
+        tx2 = self.apply(graph, tx, self.link('e1', 'a', 'b', weight=TextValue(kind='integer', text='2')),
+                         self.link('e2', 'a', 'b', weight=TextValue(kind='integer', text='10')))
+        e2_id = tx2.results[1].identity
+        connection, host, assembly, tx, graph = self.committed(host, connection)
+        self.apply(graph, tx, DeleteEdge(type=LINK, key=('e2',)))
+        connection, host, assembly, tx, graph = self.committed(host, connection)
+        # Partner lookup for deleted e2 must skip e1's 'property' events instead of crashing with KeyError.
+        e2_hist = graph.entity_revisions(tx, edge_type=LINK, identity=e2_id).value
+        self.assertIsInstance(e2_hist, RevisionPage, repr(e2_hist))
+        self.assertEqual([(r.version, r.operation) for r in e2_hist.revisions], [(3, 'delete'), (1, 'create')])
+        # Same-transaction create -> update -> delete on one edge preserves every revision in history and feed.
+        same_tx = self.apply(graph, tx, self.link('e3', 'a', 'b', ExpectAbsent(), weight=TextValue(kind='integer', text='5')),
+                             self.link('e3', 'a', 'b', ExpectVersion(1), weight=TextValue(kind='integer', text='6')),
+                             DeleteEdge(type=LINK, key=('e3',)))
+        e3_id = same_tx.results[0].identity
+        connection, host, assembly, tx, graph = self.committed(host, connection)
+        e3_hist = graph.entity_revisions(tx, edge_type=LINK, identity=e3_id).value
+        self.assertIsInstance(e3_hist, RevisionPage, repr(e3_hist))
+        self.assertEqual([(r.version, r.operation) for r in e3_hist.revisions], [(4, 'delete'), (2, 'update'), (1, 'create')])
+        feed = graph.read_feed_after(tx, after=start).value
+        self.assertIsInstance(feed, FeedPage, repr(feed))
+        e3_feed = [(c.version, c.operation) for t in feed.transactions for c in t.changes if c.type == LINK and c.key[0].text == 'e3']
+        self.assertEqual(e3_feed, [(1, 'create'), (2, 'update'), (4, 'delete')])
         host.detach(); connection.rollback()
