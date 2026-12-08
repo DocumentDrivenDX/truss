@@ -154,7 +154,8 @@ All reads run in the caller's transaction and see its uncommitted writes.
   group, but only a `next` from `feed.read_after` is a resume position.
 - Values are checked against the reader catalog before the group runs so a
   refusal names the operation and field; undeclared fields are refused
-  (FEAT-009 open question 5, recommended answer).
+  (FEAT-009 open question 5, resolved 2026-12-08: Batten declares its
+  properties).
 - Association edges: catalog acceptance admits a relationship with an
   `associationRecord` when the record's primary key is one required string
   field, the relationship is independent and directed, and the record is used by
@@ -268,7 +269,7 @@ admission without internal retries). Batten maps `version_conflict`, `key_confli
 |---|---|
 | `GraphSpec.node_types` / `edge_types` | Record ids / association relationship ids in the graph's UMF documents |
 | `PutNode(id, type, properties, expect)` | `put_object` with key `{"id": id}`; `expect` None → `any`, 0 → `absent`, n → version n |
-| `PutEdge(id, type, source, target, …)` | `put_edge`; endpoints addressed by type and key (FEAT-009 open question 4) |
+| `PutEdge(id, type, source, target, …)` | `put_edge`; endpoints addressed by type and key; each Batten node type is its own record type (FEAT-009 open question 4, resolved 2026-12-08) |
 | `DeleteNode` / `DeleteEdge` | `delete_object` / `delete_edge` |
 | `apply(…, receipt_key, actor, now)` | `group.apply` with `RequestIdentity(request_id=receipt_key)` and an asserted origin carrying `actor` and `now` |
 | `Receipt.revision` | The group's feed position |
