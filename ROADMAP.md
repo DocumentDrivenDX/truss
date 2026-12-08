@@ -16,8 +16,8 @@ Unbuilt work, in no committed order. Nothing here is supported today.
   as a Weft operation pair first and then on all four hosts. After `catalog.accept`, remove Python's
   embedded V8 owners and `mini-racer`. Publishing channels for the Go, TypeScript and Rust hosts are
   undecided.
-- **Property-graph profile, target 0.0.57** (proposed; ADR-011, FEAT-009, CONTRACT-016): string-id nodes
-  and edges with scalar properties, atomic idempotent apply, edge listing, history and a whole-commit
-  feed, installed into a schema the host names, for Batten's `graph.Backend`. Needs the owner's
-  decisions in ADR-011 and Weft `graph.*` operation pairs (expected umf-weft 0.4.59). Python host first,
+- **Graph interface over UMF, target 0.0.57** (proposed; ADR-011, FEAT-009, CONTRACT-016): association
+  relationships as edges with ids, key-addressed put and delete in groups, reads by key, incident-edge
+  listing, decoded history and a feed read after a position, for Batten's `graph.Backend`. Needs the
+  owner's decisions in ADR-011 and the Weft operation pairs (expected umf-weft 0.4.59). Python host first,
   qualified on pgserver 18.6; Lakebase not claimed.

@@ -1,0 +1,211 @@
+---
+ddx:
+  id: CONTRACT-016
+  type: contract
+  activity: design
+  status: draft
+  authoring:
+    home: repo
+  links:
+    - id: FEAT-009
+      kind: informed_by
+    - id: ADR-011
+      kind: informed_by
+    - id: ADR-005
+      kind: informed_by
+    - id: ADR-010
+      kind: informed_by
+    - id: CONTRACT-006
+      kind: informed_by
+    - id: CONTRACT-007
+      kind: informed_by
+    - id: CONTRACT-010
+      kind: informed_by
+    - id: CONTRACT-015
+      kind: informed_by
+---
+
+# Contract: Graph interface over UMF records and relationships
+
+**Contract ID**: CONTRACT-016
+**Type**: library/protocol (CONTRACT-015 operations over the Truss engine)
+**Version**: `truss-graph-interface/0.1` (draft); operations join `truss-host/0.2`
+**Related**: [ADR-011](../adr/ADR-011-graph-interface-over-umf.md), [FEAT-009](../../01-frame/features/FEAT-009-graph-interface.md), [CONTRACT-015](CONTRACT-015-host-interface.md), [CONTRACT-006](CONTRACT-006-change-feed.md), [CONTRACT-007](CONTRACT-007-embedding-and-execution.md)
+
+## Purpose
+
+Define the graph-shaped operations a host exposes over an accepted UMF catalog:
+key-addressed writes, reads by key, neighborhood listing, decoded history and a
+feed read after a position. The first consumer is Batten's `graph.Backend`. The
+operations are general engine features; nothing here is specific to Batten.
+
+## Scope and Boundaries
+
+- In scope: association relationships as edges with identity; key-addressed put
+  and delete inside groups; object and edge reads by key; neighborhood listing;
+  decoded entity history; feed after a position.
+- Out of scope: catalog acceptance (CONTRACT-003), the registered feed with
+  acknowledgement (CONTRACT-006), multi-hop traversal and Weft queries (they
+  work unchanged on the same data), a configurable schema name (ADR-011
+  decision 2).
+- Owners: UMF owns the meaning of records, keys and association records. Weft
+  owns planning, SQL and decoding. Truss owns the layout, the installed routines
+  and this contract. Hosts own custody (CONTRACT-007).
+
+## Normative Surface
+
+### Catalog shape the interface relies on
+
+| Graph concept | UMF element | Rule |
+|---|---|---|
+| Graph | One or more accepted UMF documents | Identified by the document ids the caller names |
+| Node type | Record with a primary key | Addressed by `(document_id, module_id, record_id)` and its primary-key values |
+| Edge type | Relationship with an `associationRecord` that has a primary key | Addressed by `(document_id, module_id, relationship_id)` and the association record's primary-key values |
+| Properties | Declared fields of the record or association record | CONTRACT-010 exact transport; validated by the accepted catalog |
+
+A relationship without an association record keeps today's behavior and is not
+addressable by edge key.
+
+### Association edges
+
+- An association edge is one edge row and one object of the association record
+  type, written in the same transaction. The object holds the edge's key and
+  values; its version is the edge's version.
+- Creating, updating or deleting an association edge creates, updates or deletes
+  both, with one journal history for the edge.
+- Endpoint existence, endpoint types, multiplicity and "a node with edges cannot
+  be deleted" are enforced as for any edge (FR-13, FR-14).
+
+### Key-addressed group operations (`group.apply`)
+
+The group input (`truss-group-input`) gains four operations. They may be mixed
+with the existing ones; later operations see earlier ones.
+
+| Operation | Fields | Effect |
+|---|---|---|
+| `put_object` | `type` (document, module, record), `key` (values), `values`, `expected` | Create the object with these values, or replace its declared values. Fields not in `values` become absent |
+| `put_edge` | `relationship`, `key`, `source` and `target` (each a record and key values), `values`, `expected` | Create the association edge, or replace its values and endpoints |
+| `delete_object` | `type`, `key`, `expected` | Delete the object |
+| `delete_edge` | `relationship`, `key`, `expected` | Delete the association edge |
+
+`expected` is `any` (no check), `absent` (no live entity has this key) or
+`{"version": "n"}` (the live entity is at version n). A delete of a missing
+entity is refused `not_found` whatever `expected` says.
+
+Group requests keep ADR-005 semantics: a `RequestIdentity` with the same
+`request_id` and identical input returns the complete original result and
+changes nothing; a different input is refused `request_conflict`. The result
+reports, per operation, the entity's identity, key, new version and outcome
+(`created`, `changed`, `deleted`), and the group's feed position.
+
+### Reads
+
+All reads run in the caller's transaction and see its uncommitted writes.
+
+| Operation (Python name) | Input | Value |
+|---|---|---|
+| `object.read_by_key` (`read_object_by_key`) | type, key | `found` with key, values, version and catalog revision; or `not_found` |
+| `edge.read_by_key` (`read_edge_by_key`) | relationship, key | `found` with key, source and target (type and key), values and version; or `not_found` |
+| `edges.neighborhood` (`list_incident_edges`) | node (type and key), `direction` (`out`, `in`, `both`), optional relationship, `limit` 1 to 1,000, optional continuation | Association edges incident to the node, ordered by the edge key's canonical text in byte order (by relationship id first when listing every relationship), each with relationship, key, endpoints, values and version; a self-loop appears once; a continuation when more remain |
+
+`edges.neighborhood` lists only relationships the caller's role may read
+(FR-48, FR-49).
+
+### Decoded history (`history.revisions`, `entity_revisions`)
+
+- **Input**: an object (type and key) or an association edge (relationship and
+  key), `limit` 1 to 1,000, optional continuation.
+- **Value**: revisions newest first. Each has `version`, `operation` (`create`,
+  `update`, `delete`), the values after the change (for a delete, the values
+  before it), the asserted actor, the database role, the commit time and the
+  feed position of its transaction.
+- Revisions come from the retained journal (ADR-007). When required history is
+  not retained, the result is `history_unavailable`, never a partial list.
+
+### Feed after a position (`feed.read_after`, `read_feed_after`)
+
+- **Input**: `after` (a position issued by Truss, or none for the beginning),
+  `limit` (transactions, 1 to 1,000), optional document ids to filter.
+- **Value**: complete committed transactions after `after`, oldest first, each
+  with its position and its changes (entity, key, operation, version, values
+  after, actor, database role, commit time); and `next`, the position to resume
+  from. A transaction is never split.
+- Ordering and completeness follow CONTRACT-006: a reader resuming from a
+  position never skips a transaction that committed late.
+- A position is an opaque string; positions compare only through Truss.
+  Whether Batten accepts an opaque position is ADR-011 decision 1.
+- This read registers nothing and acknowledges nothing; retention is the
+  installation's (FEAT-009 open question 6).
+
+## Precedence and Compatibility
+
+- CONTRACT-007 governs custody, CONTRACT-010 value transport, ADR-005 request
+  receipts and CONTRACT-006 feed ordering.
+- New group operations are a minor version of `truss-group-input`; existing
+  operations are unchanged.
+- New host operations join `truss-host/0.2`.
+
+## Error Semantics
+
+| Condition | Outcome | Retry |
+|---|---|---|
+| `expected` version does not match | `refused` / `version_conflict`, with the operation index | after re-read |
+| `absent` but the key is live | `refused` / `key_conflict`, with the index | after re-read |
+| Delete or versioned put of a missing key | `refused` / `not_found`, with the index | no |
+| Node with edges deleted | `refused` / `has_edges`, with the index | after deleting the edges |
+| Edge endpoint missing or of a type the relationship refuses | `refused` / `endpoint_violation`, with the index | no |
+| Value refused by the catalog | `refused` / `invalid`, with the index and field | no |
+| Same request id, different input | `refused` / `request_conflict` | no |
+| Catalog changed during the write | `refused` / `catalog_changed` (FR-17) | yes |
+| Role lacks access (SQLSTATE `P1403`) | `refused` / `authorization_denied` | no |
+| Transport lost, commit unknown | `error` / `transport_lost` | yes, same request id |
+| History not retained | `history_unavailable` | no |
+
+The codes are FR-20 kinds. Batten maps `version_conflict`, `key_conflict`,
+`not_found`, `has_edges`, `endpoint_violation` and `request_conflict` to its
+`precondition_failed`, `invalid` to `invalid_value`, and `catalog_changed` and
+`transport_lost` to `unavailable`.
+
+## Mapping for Batten's `graph.Backend` (non-normative)
+
+| Batten | Truss |
+|---|---|
+| `GraphSpec.node_types` / `edge_types` | Record ids / association relationship ids in the graph's UMF documents |
+| `PutNode(id, type, properties, expect)` | `put_object` with key `{"id": id}`; `expect` None → `any`, 0 → `absent`, n → version n |
+| `PutEdge(id, type, source, target, …)` | `put_edge`; endpoints addressed by type and key (FEAT-009 open question 4) |
+| `DeleteNode` / `DeleteEdge` | `delete_object` / `delete_edge` |
+| `apply(…, receipt_key, actor, now)` | `group.apply` with `RequestIdentity(request_id=receipt_key)` and an asserted origin carrying `actor` and `now` |
+| `Receipt.revision` | The group's feed position |
+| `get_node` / `get_edge` | `object.read_by_key` / `edge.read_by_key` |
+| `edges(node, dir, type, limit)` | `edges.neighborhood` |
+| `history(entity, limit)` | `history.revisions` |
+| `feed(after, limit)` | `feed.read_after` |
+
+## Acceptance
+
+Tests cite these IDs with `@covers`.
+
+- **CONTRACT-016-AC1** A catalog with a record keyed `id` and an association
+  relationship keyed `id` is accepted; its enforcement report covers the
+  association's key, endpoints and multiplicity.
+- **AC2** `put_object` with `absent`, `any` and a version creates, replaces and
+  refuses as specified; replacing makes omitted fields absent.
+- **AC3** `put_edge` creates the edge row and association object together;
+  reading by key returns endpoints by key; deleting removes both and leaves one
+  edge history.
+- **AC4** A three-operation group whose third operation fails changes nothing
+  and names index 2.
+- **AC5** Replay with identical input returns the original result; concurrent
+  identical requests apply once; changed input is `request_conflict`.
+- **AC6** `edges.neighborhood` returns `out`, `in` and `both` (self-loop once),
+  for one or every relationship, in byte order of key, bounded, with
+  continuation, and omits relationships the role cannot read.
+- **AC7** `history.revisions` is newest first with decoded values, actor and
+  database role, including a delete.
+- **AC8** `feed.read_after` returns whole transactions in commit order; a
+  transaction that commits after a later one is not skipped by a reader
+  resuming from the later one's position.
+- **AC9** Inside an open caller transaction, writes are visible to the reads,
+  and rollback removes them with no journal row, receipt or key left.
+- **AC10** Exact values (integers beyond 2^53, decimals, timestamps with offset)
+  round-trip through put, read, history and feed.

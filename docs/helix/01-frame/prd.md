@@ -38,15 +38,16 @@ records the decision; [CONTRACT-015](../02-design/contracts/CONTRACT-015-host-in
 defines the shared host interface. Python remains the first-release host. The
 other hosts follow operation by operation, each with its own evidence.
 
-## Consumer direction — a simple property-graph profile, 2026-12-07 (proposed)
+## Consumer direction — a graph interface over UMF, 2026-12-07 (proposed)
 
-Batten's graph capability (`batten.data.graph/1`) is relayed as the owner's
-intended direction for Truss: an application stores nodes and edges with its own
-string ids and scalar properties in its own database, with atomic idempotent
-writes, history and a commit feed, and without a UMF catalog. FR-58 to FR-64 and
-FEAT-009 frame it; [ADR-011](../02-design/adr/ADR-011-simple-property-graph-profile.md)
-proposes a separate profile and lists the decisions the owner has not yet made.
-Until the owner confirms them, these requirements are proposed.
+UMF plus Truss is meant to be a complete, usable graph interface. Batten's graph
+capability (`batten.data.graph/1`) is its first consumer: an application declares
+UMF node and edge types, then writes and reads nodes and edges by their own ids,
+with atomic idempotent changes, history and a commit feed, on its own database.
+FR-58 to FR-64 and FEAT-009 frame the missing parts;
+[ADR-011](../02-design/adr/ADR-011-graph-interface-over-umf.md) proposes the
+design and lists the open owner decisions. Until they are made, these
+requirements are proposed.
 
 ## Owner decision — validation placement and schema reuse, 2026-10-18
 
@@ -169,7 +170,7 @@ Deferred items are tracked in `docs/helix/parking-lot.md` when it exists.
 2. Reads and listings that stay fast as the number of types grows.
 3. Extension points for a host: its own tables, row-level security, triggers and role grants.
 4. A pgserver-based default PostgreSQL runtime for quick local development and testing, plus embedding on a host-supplied PostgreSQL connection.
-5. A simple property-graph profile without a UMF catalog, installed into a schema the host names (FR-58 to FR-64; proposed).
+5. A graph interface over UMF records and relationships: edges with ids, key-addressed writes, neighborhood reads, decoded history and a feed read after a position (FR-58 to FR-64; proposed).
 
 ### Nice to Have (P2)
 
@@ -265,19 +266,18 @@ The direct read and traversal requirements below are convenience operations and 
 - **FR-48** — A deployment can give database roles read or write access per UMF module, enforced by the database, without changing the layout's tables or constraints; with the layer unused, truss behaves as without it. *(P1)*
 - **FR-49** — A relationship may name a type in another module. Such an edge is visible only to a role that can read the relationship's module and both endpoints' modules. *(P1)*
 
-### Subsystem: Property graph profile (proposed)
+### Subsystem: Graph interface (proposed)
 
-These requirements describe a profile with no UMF catalog (ADR-011). FR-1 to
-FR-21 and FR-26 to FR-35 apply to the UMF engine, not to it; FR-22, FR-23, FR-25,
-FR-39, FR-41 and FR-43 apply to both.
+These requirements add graph-shaped forms of the existing catalog, mutation, read
+and journal behavior (ADR-011). Every other requirement applies unchanged.
 
-- **FR-58** — An application can store nodes and edges, each with a string id it chooses, a type label and scalar properties, in a named graph, without accepting a UMF catalog. A new type label or property name adds rows only. *(P1)*
-- **FR-59** — An application can apply up to 100 node and edge puts and deletes as one atomic change, each with an optional expected version (none, absent, or exactly n). A refusal changes nothing and names the first failing change and the reason. A node with edges cannot be deleted, and an edge's endpoints must be existing nodes, enforced by the database. *(P1)*
-- **FR-60** — An apply carries a receipt key. Repeating it with the same changes returns the original receipt and changes nothing, including under concurrency; repeating it with different changes is refused. *(P1)*
-- **FR-61** — A node or edge is read by id with its version, and the edges of a node are listed by direction (out, in, both) and optional type, bounded, in byte order of the edge id. *(P1)*
-- **FR-62** — Every change writes a revision in the same transaction, recording the asserted actor and the database role, and an entity's revisions can be read newest first. *(P1)*
-- **FR-63** — Each committed apply has a revision number, dense and in commit order within its graph, and a reader can fetch whole commits after a revision without ever skipping one that commits late. *(P1)*
-- **FR-64** — The profile installs into a schema whose name the host chooses, with an owner role and a runtime role that can only call its routines, on a host-supplied connection in a database shared with the application. Installation never runs implicitly, and an inspection reports whether ownership, grants and routines match the release. *(P1)*
+- **FR-58** — A UMF relationship with an association record is supported: each edge carries the association record's key and typed fields, its key is unique and database-enforced, and its endpoints, endpoint types and multiplicity are enforced as for any edge. *(P1)*
+- **FR-59** — A group can create-or-replace and delete objects and association edges addressed by type and key, each with an expectation of none, absent or exactly version n, mixed with existing operations; a refusal changes nothing and names the operation and the error kind. *(P1)*
+- **FR-60** — A group's result includes each entity's new version and the group's feed position, and request replay keeps FR-54 semantics. *(P1)*
+- **FR-61** — An object or association edge is read by key, and a node's incident association edges are listed by direction (out, in, both) for one relationship or every readable one, bounded, in byte order of key, with a continuation. *(P1)*
+- **FR-62** — An entity's history is read newest first as decoded revisions with version, operation, values, asserted actor, database role and commit time. *(P1)*
+- **FR-63** — Committed transactions are read after a position, whole and oldest first with decoded changes, never skipping a transaction that commits late, without registering a consumer. *(P1)*
+- **FR-64** — An application uses the graph interface on its own connection as a module writer or reader role; installation and catalog acceptance run only at provisioning. *(P1)*
 
 ### Non-functional requirements: proportional resource control
 
@@ -377,7 +377,7 @@ The current Python runtime and installation profile are documented in
 - [ ] Which PostgreSQL versions are supported: minimum 16, and 18? — blocks FR-40, ask the owner.
 - [ ] Is the unexplained read tail on the edge-limit table at 1,000 relationships a defect? — blocks the multiplicity design in FR-14 being final; re-run SPIKE-003 E1b.
 - [ ] How are `json`-like properties represented in UMF core? — blocks FR-10 for that value family, ask the UMF maintainers.
-- [ ] Confirm the property-graph profile decisions in ADR-011 (separate profile, Weft-first release order, profile-scoped mutation qualification) and FEAT-009's open questions. — blocks FR-58 to FR-64, ask the owner.
+- [ ] Decide ADR-011's open points (feed position form, schema name, mutation qualification, 0.0.57 scope) and FEAT-009's open questions. — blocks FR-58 to FR-64, ask the owner.
 
 ## Success Criteria
 

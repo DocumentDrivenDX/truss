@@ -185,13 +185,14 @@ different `truss-host` protocol major version.
 | `object.read` | `read_object` | Next; Weft engine read exists, Truss envelope to be added |
 | `catalog.view` | `view_catalog` | Planned; Python logic to move to Weft |
 | `catalog.accept` | `accept_catalog` | Planned; needs UMF admission through Weft |
-| `group.apply` | `apply_group` | Planned; mutation, gated by installed closure qualification |
+| `group.apply` | `apply_group` | Planned; mutation, gated by installed closure qualification. CONTRACT-016 adds key-addressed put and delete |
 | `import.apply` | `import_objects` | Planned; mutation, gated as above |
 | `feed.read`, `feed.ack` | `read_feed`, `ack_feed` | Planned |
 | `history.read` | `read_history` | Planned |
-| `graph.install`, `graph.inspect` | `install_graph_schema`, `inspect_graph_schema` | Proposed (CONTRACT-016, ADR-011) |
-| `graph.apply` | `apply_graph_changes` | Proposed; mutation, gated by ADR-011 D5 |
-| `graph.get_node`, `graph.get_edge`, `graph.edges`, `graph.history`, `graph.feed` | `get_graph_node`, `get_graph_edge`, `list_graph_edges`, `graph_history`, `graph_feed` | Proposed (CONTRACT-016) |
+| `object.read_by_key`, `edge.read_by_key` | `read_object_by_key`, `read_edge_by_key` | Proposed (CONTRACT-016) |
+| `edges.neighborhood` | `list_incident_edges` | Proposed (CONTRACT-016) |
+| `history.revisions` | `entity_revisions` | Proposed (CONTRACT-016) |
+| `feed.read_after` | `read_feed_after` | Proposed (CONTRACT-016) |
 
 Names are snake_case in Python and the Rust CLI, camelCase in TypeScript, and
 PascalCase in Go (`InspectInstallation`). The CLI subcommand is the kebab-case
