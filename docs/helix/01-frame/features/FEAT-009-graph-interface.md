@@ -167,15 +167,24 @@ Resolved by the owner, 2026-12-08 (ADR-011 D6 to D9):
 3. The write path is qualified by a closure check scoped to the graph
    interface's routines.
 
-Open with Batten (recommended answer in brackets):
+Resolved with Batten, 2026-12-08 (owner decisions relayed by the Batten lead
+session):
 
-4. Batten node ids are unique across the whole graph and `PutEdge` names
-   endpoints by id only; UMF keys are unique per record type. [Endpoints name
-   their type; Batten's `PutEdge` and `get_node` gain the node type, or Batten
-   uses one node record type with a `kind` field.]
-5. A property not declared in the catalog: refuse the change, or retain it as
-   unknown data (FR-11)? [Refuse, as Batten's contract refuses values that fail
-   their type.]
+4. Batten node ids are unique across the whole graph and `PutEdge` named
+   endpoints by id only; UMF keys are unique per record type. **Endpoints name
+   their type**: each Batten node type is its own Truss record type, and edges
+   carry their endpoint types.
+5. A property not declared in the catalog is **refused**. Batten declares its
+   properties in its graph settings schema, so Truss receives declared fields
+   only; no free-form property map is needed for 0.0.57.
+
+The owner also confirmed open question 2 for Batten: one Truss installation
+in the fixed `truss` schema, beside Batten's own store schema in the same
+database. A configurable schema name is not needed for now.
+
+Remaining questions with Batten (recommended answer in brackets; 8 and 9 were
+resolved on 2026-12-08):
+
 6. How long are history, feed positions and request receipts retained for
    `feed.read_after` readers? [As the installation's journal retention;
    Batten reads stay within it.]
@@ -183,9 +192,10 @@ Open with Batten (recommended answer in brackets):
    `forbid`. [Batten installations set key reuse to allowed; the re-created
    entity starts a new history.]
 8. Batten's store raises the version on an unchanged put; FR-19 does not.
-   [Follow FR-19; Batten's tests adjust.]
+   **Resolved 2026-12-08: follow FR-19; Batten's tests adjust.**
 9. Batten's `Revision` lacks `type`, `source` and `target`, so a feed reader
-   cannot rebuild edges. [Batten adds them; Truss returns them.]
+   cannot rebuild edges. **Resolved 2026-12-08: Batten adds them; Truss
+   returns them.**
 10. Batten's `Backend` is async; the Truss Python API is synchronous. [Batten
     runs calls in its `ConnectionSource` worker thread.]
 11. Batten property values include floats and lists of scalars. [Lists are

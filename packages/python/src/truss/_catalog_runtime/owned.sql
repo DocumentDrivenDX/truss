@@ -1237,7 +1237,7 @@ BEGIN
    END IF;
   ELSIF operation->>'operation' IN ('create_edge','update_edge','delete_edge') THEN
    relation:=truss.runtime_operation_relationship(operation,alias_operations,index);
-   IF relation.lifecycle NOT IN ('owned','independent') OR NOT relation.directed OR relation.composition OR relation.assoc_type_id IS NOT NULL THEN
+   IF relation.lifecycle NOT IN ('owned','independent') OR NOT relation.directed OR relation.composition OR relation.assoc_type_id IS NOT NULL AND relation.lifecycle<>'independent' THEN
     RAISE EXCEPTION 'supported directed relationship required' USING ERRCODE='0A000';END IF;
    IF operation->>'operation'='create_edge' THEN
     IF operation-ARRAY['operation','relationshipDefinitionPin','source','target','values','orderKey','alias']<>'{}'::jsonb THEN RAISE EXCEPTION 'closed edge create required' USING ERRCODE='22023';END IF;
@@ -1785,7 +1785,7 @@ BEGIN
  IF desired IS NULL OR prior->'deleted'='true'::jsonb THEN RAISE EXCEPTION 'original live edge effect required' USING ERRCODE='55000';END IF;
  SELECT * INTO STRICT relation FROM truss.rel_def WHERE rel_type_id=(desired->'identity'->>'typeId')::int AND retired_rev IS NULL;
  PERFORM truss.runtime_module_writer_qualified(relation.document_id,relation.module,current_actor);
- IF relation.lifecycle NOT IN ('independent','owned') OR NOT relation.directed OR relation.composition OR relation.assoc_type_id IS NOT NULL THEN
+ IF relation.lifecycle NOT IN ('independent','owned') OR NOT relation.directed OR relation.composition OR relation.assoc_type_id IS NOT NULL AND relation.lifecycle<>'independent' THEN
   RAISE EXCEPTION 'selected owned or independent relationship required' USING ERRCODE='0A000';END IF;
  IF prior IS NOT NULL THEN
   identity:=truss.runtime_owned_identity(selected_attempt,selected_index,reference,'edge',plan,attempt);
@@ -2767,7 +2767,7 @@ BEGIN
  FOR owner IN SELECT DISTINCT r.* FROM truss.runtime_owned_operation p JOIN truss.rel_def r
   ON r.rel_type_id=(p.plan->'afterEdges'->(p.plan->>'primary')->'identity'->>'typeId')::int
   WHERE p.attempt_id=selected_attempt LOOP
-  IF owner.lifecycle<>'independent' OR NOT owner.directed OR owner.composition OR owner.assoc_type_id IS NOT NULL OR owner.retired_rev IS NOT NULL THEN
+  IF owner.lifecycle<>'independent' OR NOT owner.directed OR owner.composition OR owner.retired_rev IS NOT NULL THEN
    RAISE EXCEPTION 'selected independent relationship required' USING ERRCODE='0A000';END IF;
   PERFORM truss.runtime_module_writer_qualified(owner.document_id,owner.module,actor);
  END LOOP;
@@ -3311,6 +3311,7 @@ BEGIN
    RAISE EXCEPTION 'current captured root reader required' USING ERRCODE='P1403';END IF;
  END LOOP;
  PERFORM truss.runtime_edge_authorize(selected_attempt);
+ IF check_final THEN PERFORM truss.runtime_association_validate(selected_attempt);END IF;
 END;
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_owned_group_validate(uuid,boolean) FROM PUBLIC;

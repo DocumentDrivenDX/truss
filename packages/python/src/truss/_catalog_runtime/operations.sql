@@ -1280,6 +1280,7 @@ BEGIN
   FOR operation IN SELECT value FROM jsonb_array_elements(input_operations) LOOP
    SELECT * INTO STRICT selected FROM truss.runtime_owned_operation_owner_qualified(operation,input_operations,index,current_actor);PERFORM truss.runtime_module_writer_qualified(selected.document_id,selected.module,current_actor);index:=index+1;
   END LOOP;
+  PERFORM truss.runtime_association_validate(attempt.id);
  END IF;
  RETURN convert_to(jsonb_build_object('outcome','success','disposition','applied','durability','pending','semantic',semantic,
   'receiptToken',CASE WHEN receipt.storage_row_id IS NOT NULL THEN truss.runtime_receipt_token(truss.runtime_receipt_position(attempt.context,receipt.storage_row_id,attempt.writer_xid)) END)::text,'UTF8');
@@ -2057,7 +2058,7 @@ BEGIN
  WHERE e.id=selected_id AND e.rel_type_id=relation.rel_type_id;
  IF NOT FOUND THEN RETURN NULL;END IF;
  edge_row:=frozen.edge;
- IF relation.lifecycle NOT IN ('independent','owned') OR NOT relation.directed OR relation.composition OR relation.assoc_type_id IS NOT NULL OR edge_row.props<>'{}'::jsonb THEN RAISE EXCEPTION 'selected directed scalar edge required' USING ERRCODE='0A000';END IF;
+ IF relation.lifecycle NOT IN ('independent','owned') OR NOT relation.directed OR relation.composition OR relation.assoc_type_id IS NOT NULL AND relation.lifecycle<>'independent' OR edge_row.props<>'{}'::jsonb THEN RAISE EXCEPTION 'selected directed scalar edge required' USING ERRCODE='0A000';END IF;
  FOR entry IN SELECT value FROM jsonb_array_elements(jsonb_build_array(
   jsonb_build_object('object',to_jsonb(frozen.source),'definition',to_jsonb(frozen.source_definition),'root',to_jsonb(frozen.source_root),'rootDefinition',to_jsonb(frozen.source_root_definition)),
   jsonb_build_object('object',to_jsonb(frozen.target),'definition',to_jsonb(frozen.target_definition),'root',to_jsonb(frozen.target_root),'rootDefinition',to_jsonb(frozen.target_root_definition)))) LOOP
@@ -2115,7 +2116,7 @@ BEGIN
  IF NOT truss.runtime_can_read(selected_document,selected_module) THEN RETURN NULL;END IF;
  SELECT * INTO relation FROM truss.rel_def WHERE document_id=selected_document AND module=selected_module AND rel_id=selected_relationship AND retired_rev IS NULL;
  IF NOT FOUND THEN RETURN NULL;END IF;
- IF relation.lifecycle NOT IN ('independent','owned') OR NOT relation.directed OR relation.composition OR relation.assoc_type_id IS NOT NULL THEN RAISE EXCEPTION 'selected directed scalar relationship required' USING ERRCODE='0A000';END IF;
+ IF relation.lifecycle NOT IN ('independent','owned') OR NOT relation.directed OR relation.composition OR relation.assoc_type_id IS NOT NULL AND relation.lifecycle<>'independent' THEN RAISE EXCEPTION 'selected directed scalar relationship required' USING ERRCODE='0A000';END IF;
  selected:=truss.runtime_condition_type(anchor);
  IF NOT truss.runtime_can_read(selected.document_id,selected.module) THEN RETURN NULL;END IF;
  SELECT o AS object,ro AS root,rt AS root_definition INTO frozen FROM truss.object o

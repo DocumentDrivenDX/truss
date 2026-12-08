@@ -150,7 +150,20 @@ def _storage_support(prepared):
                         if not (signed or decimal or length):return unavailable
                 else:return unavailable
             for relation in module.get('relationships',[]):
-                if set(relation)-{'id','name','source','target','sourceMultiplicity','targetMultiplicity','targetLifecycle','directed','inverse','extensions'}:return unavailable
+                if set(relation)-{'id','name','source','target','sourceMultiplicity','targetMultiplicity','targetLifecycle','directed','inverse','extensions','associationRecord'}:return unavailable
+                if 'associationRecord' in relation:
+                    # CONTRACT-016: an association edge is an edge row plus one keyed object of this record.
+                    ref=relation['associationRecord']
+                    if type(ref) is not dict or set(ref)!={'module','element'}:return unavailable
+                    record=elements.get((ref['module'],ref['element']))
+                    primary=[k for k in (record or {}).get('keys',[]) if k.get('primary') is True]
+                    if record is None or record.get('kind')!='record' or len(primary)!=1 or len(primary[0]['fields'])!=1:return unavailable
+                    key_field=elements.get((primary[0]['fields'][0]['module'],primary[0]['fields'][0]['element']))
+                    if key_field is None or key_field.get('scalarType')!='string' or key_field.get('nullability')!='required' or key_field.get('cardinality')!='one':return unavailable
+                    if relation.get('targetLifecycle')!='independent' or relation.get('directed') is not True:return unavailable
+                    endpoints={(r['module'],r['element']) for m in source['modules'] for rel in m.get('relationships',[]) for side in ('source','target') for r in rel[side]}
+                    if (ref['module'],ref['element']) in endpoints:return unavailable
+                    if sum(1 for m in source['modules'] for rel in m.get('relationships',[]) if rel.get('associationRecord')==ref)!=1:return unavailable
                 if relation.get('targetLifecycle') not in ('owned','independent','unspecified'):return unavailable
                 if 'inverse' in relation and (type(relation['inverse']) is not str or not 1<=len(relation['inverse'].encode('utf8'))<=4096):return unavailable
                 for side in ('source','target'):

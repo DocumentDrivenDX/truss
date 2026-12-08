@@ -96,7 +96,10 @@ Group requests keep ADR-005 semantics: a `RequestIdentity` with the same
 `request_id` and identical input returns the complete original result and
 changes nothing; a different input is refused `request_conflict`. The result
 reports, per operation, the entity's identity, key, new version and outcome
-(`created`, `changed`, `deleted`), and the group's feed position.
+(`created`, `changed`, `unchanged`, `deleted`; a put whose values and
+endpoints equal the live ones is `unchanged` and keeps the version), and the
+group's revision, which identifies the writing transaction but is not a feed
+position (see the implementation notes).
 
 ### Reads
 
@@ -106,10 +109,16 @@ All reads run in the caller's transaction and see its uncommitted writes.
 |---|---|---|
 | `object.read_by_key` (`read_object_by_key`) | type, key | `found` with key, values, version and catalog revision; or `not_found` |
 | `edge.read_by_key` (`read_edge_by_key`) | relationship, key | `found` with key, source and target (type and key), values and version; or `not_found` |
-| `edges.neighborhood` (`list_incident_edges`) | node (type and key), `direction` (`out`, `in`, `both`), optional relationship, `limit` 1 to 1,000, optional continuation | Association edges incident to the node, ordered by the edge key's canonical text in byte order (by relationship id first when listing every relationship), each with relationship, key, endpoints, values and version; a self-loop appears once; a continuation when more remain |
+| `edges.neighborhood` (`list_incident_edges`) | node (type and key), `direction` (`out`, `in`, `both`), optional relationship, `limit` 1 to 1,000, optional continuation | Association edges incident to the node, ordered by relationship id, document id, module id, then the edge key's canonical text in byte order, each with relationship, key, endpoints, values and version; a self-loop appears once; a continuation when more remain. An optional byte budget (default 8 MiB) ends a page early with a continuation; a budget too small for one edge is refused `invalid` |
 
 `edges.neighborhood` lists only relationships the caller's role may read
 (FR-48, FR-49).
+
+Values in every read are the caller's readable projection, as for the engine's
+other reads: a field declared in a module the caller cannot read is left out of
+`values`, and is never altered or lost in storage. Version tracking across
+chained operations in one group assumes the writer can read every field of the
+entities it changes.
 
 ### Decoded history (`history.revisions`, `entity_revisions`)
 
@@ -137,6 +146,121 @@ All reads run in the caller's transaction and see its uncommitted writes.
 - This read registers nothing and acknowledges nothing; retention is the
   installation's (FEAT-009 open question 6).
 
+## Implementation notes (Python host, 2026-12-08)
+
+- `truss.graph.GraphInterface` composes the operations from the engine's
+  key read, group, history and journal routines; it adds two installed routines
+  in `_catalog_runtime/graph.sql`: `graph_original_request` (a writer reads its
+  own retained request by request id), `graph_read_after` (the feed read),
+  `graph_edge_by_key`, `graph_incident_edges` and `graph_association_partner`
+  (finds an edge's association object, or the reverse, from the transaction
+  that created it), each with a `person_` wrapper that admits callers through
+  `require_person_invocation`.
+- An integer given for a decimal field is sent as the same exact decimal, the
+  kind the engine stores, so the planner's comparison with the live values
+  matches the engine's and chained versions stay exact.
+- Keys are resolved before the group runs, so a retry can translate to different
+  group input. The graph request's digest is carried in the asserted origin
+  (`truss.graph.request`); a request id with a retained receipt is replayed
+  through `recover_group_request` when the digests match and refused
+  `request_conflict` otherwise.
+- A position is `truss-graph-feed/0.1:<next xid>`, never above the reader's
+  snapshot xmin. The group result's `revision` is its writer transaction id
+  (empty when every operation in the group was unchanged): it identifies the
+  group, but only a `next` from `feed.read_after` is a resume position.
+- Values are checked against the reader catalog before the group runs so a
+  refusal names the operation and field; undeclared fields are refused
+  (FEAT-009 open question 5, resolved 2026-12-08: Batten declares its
+  properties).
+- Association edges: catalog acceptance admits a relationship with an
+  `associationRecord` when the record's primary key is one required string
+  field, the relationship is independent and directed, and the record is used by
+  that relationship only and is no relationship's endpoint. The edge row stores
+  the association object's key in `order_key`; the indexed pair
+  (`rel_type_id`, `order_key`) is the edge key. At group finish
+  `runtime_association_validate` checks every touched `(rel_type_id, key)` pair
+  across before and after edge and association-object transitions and requires
+  0 edges + 0 objects or 1 edge + 1 object; otherwise the group fails
+  `invalid`. The catalog enforcement report lists this as engine-enforced rule
+  `relationship.association_record`.
+- `put_edge` becomes two group operations (the association object, then the
+  edge row; on an existing edge an update of each, with an endpoint change only
+  when an endpoint moves); `delete_edge` deletes the edge row, then the object.
+  An edge's version is the object version plus the edge row version minus one,
+  so it starts at 1 and an unchanged put keeps it. `put_edge`, `delete_edge`,
+  `edge.read_by_key` and `edges.neighborhood` all report the edge row's
+  identity.
+- `delete_object` on a node with live association edges, counting edges added
+  or removed earlier in the same group, is refused `has_edges` before the group
+  runs. The engine refuses the same delete without an operation index, and for
+  plain (non-association) independent edges the graph layer reports that as
+  `invalid`.
+- `edge.read_by_key` and `edges.neighborhood` use the installed routines
+  `graph_edge_by_key` and `graph_incident_edges`; the neighborhood is ordered by
+  relationship id, document id, module id, then edge key in byte order, a
+  self-loop appears once, unreadable edges are omitted, and the continuation is
+  an opaque token over the last `(documentId, moduleId, relationshipId, key)`.
+- An edge's result identity is its edge row; `record_identity` is its
+  association object. `entity_revisions(edge_type=…, key=…)` (or the identity
+  returned when it was written) gives one history: the object's and edge row's
+  journal events merged per transaction: within one transaction an edge has at
+  most a create, one update and a delete revision, in that order. The journal
+  does not record which graph operation wrote an event, so every update between
+  a create and a delete in one transaction is one revision with the state after
+  the last of them, and its version can be more than one above the previous
+  revision (a put that moves an endpoint and changes values advances both
+  halves). Each revision carries the object's values and both endpoints by node
+  key. An edge delete advances both, so its version is two above the last update.
+  An edge with no retained events yet (for example, written in the caller's open
+  transaction) has an empty history, as a node does. The feed reports an
+  association edge with the same revisions, as edge changes with the same
+  version, values and endpoints, and never reports its record object or edge row
+  separately. The journal still
+  holds two physical streams.
+- Every read returns exact values (CONTRACT-010): strings as `TextValue`
+  `string`, never a host `str`, so a node read, an edge read, history and the
+  feed compare equal. Decimals and timestamps keep their exact text and offset.
+- Acceptance coverage: `test_graph_interface_native.py` (AC1–AC10 including
+  catalog evolution, orphan prevention, chained operations, multi-module
+  isolation and AC6 omission of unreadable relationships),
+  `test_graph_acceptance_native.py` (AC1 enforcement report for a bounded
+  association, AC5 concurrent identical requests, AC6 across two relationships,
+  AC9 rollback, AC10 decimal, timestamp with offset and integer beyond 2^53) and
+  `test_graph_closure_native.py` (AC11).
+- Known gaps: relationship multiplicity counts edge rows, not distinct
+  endpoints; the import path, traversal and query still refuse association
+  relationships; `history.revisions` reads retained committed history below
+  `pg_snapshot_xmin` and does not include uncommitted writes in the caller's
+  open transaction. History of a deleted entity is read by the identity returned
+  when it was written. An edge's history pairs its two journal streams through
+  the transaction that created the edge; if retention has trimmed that
+  transaction, the edge's history is `history_unavailable`, and a feed page
+  containing a later change to that edge is refused `invalid`
+  (`history_unavailable:association pair`) rather than reported without its
+  values or endpoints. `feed.read_after` checks read access to every module of
+  the selected documents, retired modules included, because retained facts of
+  retired modules are still reported; a reader without access to a retired
+  module is refused `authorization_denied`.
+- Scoped closure check (ADR-011 D8): `truss.graph_closure.inspect_graph_closure`
+  takes the static call closure of the packaged release's routine definitions
+  from the graph entry routines (`GRAPH_ENTRY_ROUTINES`: the person wrappers the
+  operations call, plus `read_history`, which the history read calls directly)
+  and from every routine the release's triggers, indexes, constraints, column
+  defaults, policies and rules name. For each routine it checks that the
+  installed definition equals the release baseline, that the routine is owned by
+  the installation owner with a pinned `search_path`, and that EXECUTE is held
+  only by the owner, by PUBLIC where the release grants the person wrapper to
+  PUBLIC, and by module roles where the release grants their class; each given
+  module role must hold every grant its class has. The given roles must have no
+  CREATE on `truss` and no table or sequence privilege there. A native test
+  records the routines the operations actually run (`track_functions`) and
+  requires them to lie inside the closure. The person wrappers are
+  PUBLIC-executable by design and admit a caller only through
+  `require_person_invocation`; the check does not re-derive that admission, nor
+  does it qualify the full protected-admission profile, other mutation entry
+  points or accepted publication. `truss.graph` stays unexported from the
+  `truss` package.
+
 ## Precedence and Compatibility
 
 - CONTRACT-007 governs custody, CONTRACT-010 value transport, ADR-005 request
@@ -159,11 +283,16 @@ All reads run in the caller's transaction and see its uncommitted writes.
 | Catalog changed during the write | `refused` / `catalog_changed` (FR-17) | yes |
 | Role lacks access (SQLSTATE `P1403`) | `refused` / `authorization_denied` | no |
 | Transport lost, commit unknown | `error` / `transport_lost` | yes, same request id |
+| Another group writer holds the installation writer lock (SQLSTATE `55P03`) | `refused` / `busy` | yes |
+| Relationship multiplicity violated | `refused` / `multiplicity`, with the index when known | after re-read |
+| Receipt for the request id has expired | `refused` / `request_expired` | no |
 | History not retained | `history_unavailable` | no |
 
-The codes are FR-20 kinds. Batten maps `version_conflict`, `key_conflict`,
+The codes are FR-20 kinds. Group writers are serialized per installation and a
+second concurrent writer is refused `busy` at once, never queued (ADR-002
+admission without internal retries). Batten maps `version_conflict`, `key_conflict`,
 `not_found`, `has_edges`, `endpoint_violation` and `request_conflict` to its
-`precondition_failed`, `invalid` to `invalid_value`, and `catalog_changed` and
+`precondition_failed`, `invalid` to `invalid_value`, and `catalog_changed`, `busy` and
 `transport_lost` to `unavailable`.
 
 ## Mapping for Batten's `graph.Backend` (non-normative)
@@ -172,14 +301,14 @@ The codes are FR-20 kinds. Batten maps `version_conflict`, `key_conflict`,
 |---|---|
 | `GraphSpec.node_types` / `edge_types` | Record ids / association relationship ids in the graph's UMF documents |
 | `PutNode(id, type, properties, expect)` | `put_object` with key `{"id": id}`; `expect` None → `any`, 0 → `absent`, n → version n |
-| `PutEdge(id, type, source, target, …)` | `put_edge`; endpoints addressed by type and key (FEAT-009 open question 4) |
+| `PutEdge(id, type, source, target, …)` | `put_edge`; endpoints addressed by type and key; each Batten node type is its own record type (FEAT-009 open question 4, resolved 2026-12-08) |
 | `DeleteNode` / `DeleteEdge` | `delete_object` / `delete_edge` |
 | `apply(…, receipt_key, actor, now)` | `group.apply` with `RequestIdentity(request_id=receipt_key)` and an asserted origin carrying `actor` and `now` |
-| `Receipt.revision` | The group's feed position |
+| `Receipt.revision` | The group result's `revision`: its writer transaction id, empty when every operation was unchanged. It identifies the group and is not a feed position |
 | `get_node` / `get_edge` | `object.read_by_key` / `edge.read_by_key` |
 | `edges(node, dir, type, limit)` | `edges.neighborhood` |
 | `history(entity, limit)` | `history.revisions` |
-| `feed(after, limit)` | `feed.read_after` |
+| `feed(after, limit)` | `feed.read_after`; `after` is a `next` position returned by an earlier `feed.read_after` (or the start), never a `Receipt.revision` |
 
 ## Acceptance
 
@@ -209,3 +338,7 @@ Tests cite these IDs with `@covers`.
   and rollback removes them with no journal row, receipt or key left.
 - **AC10** Exact values (integers beyond 2^53, decimals, timestamps with offset)
   round-trip through put, read, history and feed.
+- **AC11** The scoped closure check (ADR-011 D8) passes on a fresh installation
+  for the module reader and writer roles and their caller, every routine the
+  graph operations run lies inside the closure it inspects, and a widened grant,
+  a table privilege, a missing module grant or an altered routine is reported.

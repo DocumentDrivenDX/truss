@@ -551,6 +551,56 @@
       "result": "bytea",
       "set": false,
       "volatility": "v"
+    },
+    {
+      "name": "graph_original_request",
+      "publicName": "person_graph_original_request",
+      "signature": "truss.graph_original_request(text,text,text)",
+      "arguments": "selected_request text, expected_release text, expected_digest text",
+      "mode": "write",
+      "result": "bytea",
+      "set": false,
+      "volatility": "v"
+    },
+    {
+      "name": "graph_read_after",
+      "publicName": "person_graph_read_after",
+      "signature": "truss.graph_read_after(text,integer,jsonb,integer,text,text)",
+      "arguments": "after_position text, maximum_transactions integer, selected_documents jsonb, maximum_bytes integer, expected_release text, expected_digest text",
+      "mode": "read",
+      "result": "bytea",
+      "set": false,
+      "volatility": "v"
+    },
+    {
+      "name": "graph_edge_by_key",
+      "publicName": "person_graph_edge_by_key",
+      "signature": "truss.graph_edge_by_key(text,text,text,text,text,text)",
+      "arguments": "selected_document text, selected_module text, selected_relationship text, key_text text, expected_release text, expected_digest text",
+      "mode": "read",
+      "result": "bytea",
+      "set": false,
+      "volatility": "v"
+    },
+    {
+      "name": "graph_incident_edges",
+      "publicName": "person_graph_incident_edges",
+      "signature": "truss.graph_incident_edges(bigint,integer,text,integer,jsonb,integer,integer,text,text)",
+      "arguments": "node_id bigint, node_type integer, direction text, selected_rel_type integer, after_cursor jsonb, maximum_edges integer, maximum_bytes integer, expected_release text, expected_digest text",
+      "mode": "read",
+      "result": "bytea",
+      "set": false,
+      "volatility": "v"
+    },
+    {
+      "name": "graph_association_partner",
+      "publicName": "person_graph_association_partner",
+      "signature": "truss.graph_association_partner(text,text,text,text,text,text,text,text)",
+      "arguments": "writer_xid text, selected_document text, selected_module text, selected_relationship text, partner_kind text, key_text text, expected_release text, expected_digest text",
+      "mode": "read",
+      "result": "bigint",
+      "set": false,
+      "volatility": "v"
     }
   ]
 }

@@ -367,8 +367,11 @@ BEGIN
  FOR row IN SELECT value FROM jsonb_array_elements(fresh->'rel_def') LOOP
   assigned:=(relationship_map->>(row->>'rel_type_id'))::int;
   old:=prior_relation_identity->jsonb_build_array(row->>'document_id',row->>'module',row->>'rel_id')::text;
-  candidate:=row||jsonb_build_object('rel_type_id',assigned);
+  candidate:=row||jsonb_build_object('rel_type_id',assigned,
+   'assoc_type_id',CASE WHEN row->>'assoc_type_id' IS NULL THEN NULL ELSE (type_map->>(row->>'assoc_type_id'))::int END);
   candidate:=to_jsonb(jsonb_populate_record(NULL::truss.rel_def,candidate));
+  IF old IS NULL AND candidate->>'assoc_type_id' IS NOT NULL AND prior_type_id ? (candidate->>'assoc_type_id') THEN
+   RAISE EXCEPTION 'new association relationship requires new association record' USING ERRCODE='0A000';END IF;
   IF old IS NOT NULL THEN
    old_source:=source_index->jsonb_build_array(old->>'definition_rev',old->>'definition_doc_ord',old->>'definition_document_id',old->>'module','relationship',old->>'rel_id')::text;
    new_source:=source_index->jsonb_build_array(row->>'definition_rev',row->>'definition_doc_ord',row->>'definition_document_id',row->>'module','relationship',row->>'rel_id')::text;
@@ -518,7 +521,10 @@ BEGIN
    'source_min',(r.value->'declaration'->'sourceMultiplicity'->>'min')::int,'source_max',nullif(r.value->'declaration'->'sourceMultiplicity'->>'max','*')::int,
    'target_min',(r.value->'declaration'->'targetMultiplicity'->>'min')::int,'target_max',nullif(r.value->'declaration'->'targetMultiplicity'->>'max','*')::int,
    'lifecycle',r.value->'declaration'->>'targetLifecycle','directed',(r.value->'declaration'->>'directed')::boolean,
-   'target_key',(r.value->'declaration'->'target'->-1)->>'key','composition',false,'since_rev',selected_revision,'doc_ord',r.ord,
+   'target_key',(r.value->'declaration'->'target'->-1)->>'key','composition',false,
+   'assoc_type_id',(SELECT x.type_id FROM records x WHERE r.value->'declaration' ? 'associationRecord' AND x.value->>'documentId'=r.value->>'documentId'
+    AND x.value->>'moduleId'=r.value->'declaration'->'associationRecord'->>'module' AND x.value->>'elementId'=r.value->'declaration'->'associationRecord'->>'element'),
+   'since_rev',selected_revision,'doc_ord',r.ord,
    'definition_source_kind','accepted_document','definition_rev',selected_revision,'definition_doc_ord',r.ord,'definition_document_id',r.value->>'documentId') value
   FROM rel_input r),
  lineage_rows AS (

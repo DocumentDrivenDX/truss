@@ -110,6 +110,12 @@ existing key buckets. The edge's version is the association object's version.
 This uses the layout's existing `rel_def.assoc_type_id` and object keys; whether
 it needs further layout columns is a technical-design question.
 
+Implementation (2026-12-08): no new columns. The edge row's `order_key` holds the
+association object's key, indexed with `rel_type_id`, and the pairing is checked
+at group finish. Because an endpoint move changes only the edge row, the edge's
+version is the association object's version plus the edge row's version minus
+one (CONTRACT-016 implementation notes).
+
 ### D3. Writes addressed by key
 
 Group input gains key-addressed operations: put a node or edge by type and key
@@ -173,6 +179,14 @@ graph interface's write path only; it does not qualify the full
 protected-admission profile, other mutation entry points or accepted
 publication. Until the check passes in CI, the new write operations stay
 unexposed.
+
+Implementation (2026-12-08): `truss.graph_closure.inspect_graph_closure`,
+qualified by a native test that runs in CI. The person wrappers the release grants
+to `PUBLIC` keep that grant: they admit a caller only through
+`require_person_invocation`, so "nothing for `PUBLIC`" applies to every other
+routine in the closure. Routine bodies are compared with the packaged release
+baseline (`_migrations/<target>.json`), which the release manifest digests pin
+(CONTRACT-016 implementation notes).
 
 ### D9. 0.0.57 scope
 

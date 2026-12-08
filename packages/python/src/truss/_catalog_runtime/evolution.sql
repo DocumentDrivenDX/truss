@@ -258,6 +258,11 @@ LANGUAGE sql STABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
   WHERE r.since_rev<=selected_revision AND (r.retired_rev IS NULL OR r.retired_rev>selected_revision)
    AND EXISTS(SELECT 1 FROM truss.rel_endpoint e WHERE e.rel_type_id=r.rel_type_id)
   UNION ALL
+  SELECT jsonb_build_object('rule','relationship.association_record','enforcement','engine','documentId',r.document_id,'moduleId',r.module,'elementId',r.rel_id,
+   'evidence','the order_key of each edge equals the key of exactly one association object, written, versioned and deleted with it; paired at group finish')
+  FROM truss.rel_def r
+  WHERE r.since_rev<=selected_revision AND (r.retired_rev IS NULL OR r.retired_rev>selected_revision) AND r.assoc_type_id IS NOT NULL
+  UNION ALL
   SELECT jsonb_build_object('rule','relationship.multiplicity','enforcement','engine','documentId',r.document_id,'moduleId',r.module,'elementId',r.rel_id,'evidence','write path count; edge_limit is not a constraint on truss.edge')
   FROM truss.rel_def r
   WHERE r.since_rev<=selected_revision AND (r.retired_rev IS NULL OR r.retired_rev>selected_revision)
