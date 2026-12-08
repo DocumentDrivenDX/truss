@@ -272,11 +272,11 @@ admission without internal retries). Batten maps `version_conflict`, `key_confli
 | `PutEdge(id, type, source, target, …)` | `put_edge`; endpoints addressed by type and key; each Batten node type is its own record type (FEAT-009 open question 4, resolved 2026-12-08) |
 | `DeleteNode` / `DeleteEdge` | `delete_object` / `delete_edge` |
 | `apply(…, receipt_key, actor, now)` | `group.apply` with `RequestIdentity(request_id=receipt_key)` and an asserted origin carrying `actor` and `now` |
-| `Receipt.revision` | The group's feed position |
+| `Receipt.revision` | The group result's `revision`: its writer transaction id, empty when every operation was unchanged. It identifies the group and is not a feed position |
 | `get_node` / `get_edge` | `object.read_by_key` / `edge.read_by_key` |
 | `edges(node, dir, type, limit)` | `edges.neighborhood` |
 | `history(entity, limit)` | `history.revisions` |
-| `feed(after, limit)` | `feed.read_after` |
+| `feed(after, limit)` | `feed.read_after`; `after` is a `next` position returned by an earlier `feed.read_after` (or the start), never a `Receipt.revision` |
 
 ## Acceptance
 
