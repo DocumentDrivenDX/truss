@@ -1,10 +1,10 @@
 {
   "distribution": "umf-weft",
-  "version": "0.4.58",
-  "sourceCommit": "0a5d87d29823472d1551f418ac2b00ee5eb866d0",
+  "version": "0.4.59",
+  "sourceCommit": "5915ba4fb7ae1b465604c4db1596f36240fa9423",
   "installedFiles": {
     "__init__.py": "cd0fa27c9580742333d14e24d5ebfd74babb47d31720bb4c577278d05486f11d",
-    "weft.abi3.so": "d6ff221ed77fdc5ef0e9284887823031a4aa2d05345e2c907624494400d24da5"
+    "weft.abi3.so": "37d38ceda41f39bea5de4758e9d7d477bbf8a330f53c47f8f3beef3e1a5d9457"
   },
   "checkers": [
     "check_engine_temporal_read_shape_json",

@@ -76,8 +76,8 @@ def main():
     wheels = list((output / 'wheels').glob('*.whl'))
     if len(wheels) != 1:
         raise RuntimeError('Expected one Weft Python wheel')
-    if project['project']['name'] != 'umf-weft' or project['project']['version'] != '0.4.58':
-        raise RuntimeError('Selected umf-weft 0.4.58 producer required')
+    if project['project']['name'] != 'umf-weft' or project['project']['version'] != '0.4.59':
+        raise RuntimeError('Selected umf-weft 0.4.59 producer required')
     expected_version = project['project']['version']
     check_wheel(wheels[0], expected_version)
     print(f'Weft source: {revision}\nProfile: {args.profile}\nWheel: {wheels[0]}\nNative import and public API availability: passed')

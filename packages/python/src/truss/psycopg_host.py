@@ -245,6 +245,11 @@ class _GuardedCursor:
         self._deadline.check()
         return self._cursor.execute(*args, **kwargs)
 
+    def execute_server_bound(self, query, parameters):
+        self._deadline.check()
+        from .host_operations import execute_bound
+        return execute_bound(self._cursor.connection, query, parameters)
+
 
 class _AdmissionCursor:
     """Carry admission on the first fusable statement. Other statements stay unchanged.
@@ -311,6 +316,20 @@ class _AdmissionCursor:
         self._ensure_timeout()
         return self._inner.execute(query, *args, **kwargs)
 
+    def execute_server_bound(self, query, parameters):
+        """Run ``$n`` SQL with server-side text parameters and text results.
+
+        Returns (column type oids, text rows) or raises the psycopg error. Unlike
+        execute(), this carries no fused admission: the attempt observes the
+        admitted identity before and after (Weft programs, host_operations).
+        """
+        self.executions += 1
+        self._rows = None
+        self._desc = None
+        self._pos = 0
+        self._ensure_timeout()
+        return self._inner.execute_server_bound(query, parameters)
+
     @property
     def description(self):
         if self._rows is not None:
@@ -356,6 +375,9 @@ class _FunctionCursor(_AdmissionCursor):
     def __init__(self, inner, host, custody):
         super().__init__(inner, host, custody, custody.identity, None)
         self.before = None
+
+    def execute_server_bound(self, query, parameters):
+        raise ValueError('One registered parameterized function SELECT required')
 
     def execute(self, query, *args, **kwargs):
         import re
