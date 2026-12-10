@@ -4,6 +4,14 @@ Versions of the Python package `umf-truss`. Detailed per-release notes before 0.
 (`docs/helix/05-deploy/releases/`, tag `v0.0.55` and earlier). Releases up to 0.0.50 were also published
 as `truss-toolkit`, which is retired.
 
+## Unreleased
+
+- Lakebase install refusal (`third_party_grant`, `databricks_gateway`) diagnosed: platform event triggers
+  grant every new schema, table and sequence to four platform roles. No Truss behavior changes; the
+  existing `tolerated_grantees` / `--tolerated-grantee` policy admits them when the operator names all
+  four. CONTRACT-008 records the observed ACLs and the access this accepts; native tests reproduce the
+  trigger shape on pgserver 18.6. Lakebase is still not qualified.
+
 ## 0.0.58 - 2026-12-10
 
 - PostgreSQL server version (ADR-012): the psycopg host, the catalog runtime installer and the installed
