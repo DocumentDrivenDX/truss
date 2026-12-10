@@ -3,6 +3,7 @@
 import json
 from hashlib import sha256
 from psycopg import sql
+from ._server_profile import server_version_admitted
 from ._installation_privileges import installation_administrator_with_cursor
 
 
@@ -105,7 +106,8 @@ def context(cursor):
 
 def verify_profile(cursor,expected):
     cursor.execute("SELECT current_setting('server_version_num')",prepare=False)
-    if cursor.fetchone()!=(expected['manifest']['postgresVersion'],):raise ValueError('Exact qualified PostgreSQL version required')
+    row=cursor.fetchone()
+    if row is None or len(row)!=1 or not server_version_admitted(row[0],expected['manifest']['postgresVersion']):raise ValueError('Qualified PostgreSQL version required')
     cursor.execute('SELECT release_id,release_sha256,layout_profile,preparation_configuration FROM truss.runtime_current_installation()',prepare=False)
     wanted=(expected['manifest']['releaseId'],expected['sha256'],expected['manifest']['layoutProfile'],expected['configuration'])
     if cursor.fetchmany(2)!=[wanted]:raise ValueError('Installed release/layout/preparation profile drifted')

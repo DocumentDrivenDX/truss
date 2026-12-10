@@ -20,7 +20,7 @@ ALLOWED = {
     'migrations': {'__future__','base64','dataclasses','typing','uuid','json','hashlib','psycopg','truss._migration_recipe','truss._migration_verify','truss._migration_execute','truss._installation_privileges'},
     '_initialization_custody': {'dataclasses','hashlib','importlib.resources','json','re','uuid','jsonschema','jsonschema.exceptions','truss._migration_verify'},
     '_migration_recipe': {'truss._initialization_custody','functools','hashlib','importlib.resources','json','truss.catalog_preparation'},
-    '_migration_verify': {'truss._initialization_custody','hashlib','json','psycopg','truss._installation_privileges'},
+    '_migration_verify': {'truss._server_profile','truss._initialization_custody','hashlib','json','psycopg','truss._installation_privileges'},
     '_migration_execute': {'json','hashlib','time','psycopg','truss._migration_verify'},
     '_runtime_admission': {'functools','hashlib','importlib.resources','json'},
 

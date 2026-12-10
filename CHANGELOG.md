@@ -11,7 +11,7 @@ as `truss-toolkit`, which is retired.
   service on 18.7 was refused with "Selected psycopg/libpq/PostgreSQL tuple required". The psycopg
   version, implementation and libpq stay exact. Tested natively on pgserver 18.6 only; later minors are
   admitted but not run in CI, and managed services are not claimed. The security, preparation and
-  action-store surfaces still require exactly 18.6. `runtime.sql` changed, so the migration baseline
+  action-store surfaces still require exactly 18.6. `truss-migrate status/verify` use the same admission. `runtime.sql` changed, so the migration baseline
   was regenerated.
 
 ## 0.0.57 - 2026-12-08
