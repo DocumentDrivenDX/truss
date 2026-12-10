@@ -769,6 +769,105 @@ class ManagedPlatformGrantsNativeTests(unittest.TestCase):
                 ).fetchone(), (False,))
 
 
+    # Lakebase shape. Observed on a Lakebase project (PostgreSQL 18.7): three
+    # cloud_admin-owned event triggers grant on every new schema, table/view and
+    # sequence, to four platform roles (functions public.grant_usage_on_new_schema,
+    # grant_select_on_new_objects, grant_all_on_new_sequences). The reader and writer
+    # names end in the database OID. The operator is a member of databricks_superuser.
+    # Role names here carry the case suffix because roles are cluster-wide.
+    def _lakebase_platform(self):
+        suffix = self.suffix
+        self.lb_gateway = 'lb_gateway_' + suffix
+        self.lb_superuser = 'lb_superuser_' + suffix
+        db_oid = self.observer.execute(
+            'SELECT oid FROM pg_catalog.pg_database WHERE datname=current_database()'
+        ).fetchone()[0]
+        self.lb_reader = f'lb_reader_{suffix}_{db_oid}'
+        self.lb_writer = f'lb_writer_{suffix}_{db_oid}'
+        for name in (self.lb_gateway, self.lb_superuser, self.lb_reader, self.lb_writer):
+            self.worker_admin.run(f'CREATE ROLE "{name}" NOLOGIN')
+        self.worker_admin.run(f'GRANT "{self.lb_superuser}" TO "{self.installer_role}"')
+        for body, tags, name in (
+            (f"""
+              FOR obj IN SELECT * FROM pg_catalog.pg_event_trigger_ddl_commands() AS ddl
+                         WHERE ddl.object_type = 'schema' LOOP
+                EXECUTE pg_catalog.format('GRANT USAGE ON SCHEMA %s TO "{self.lb_gateway}"', obj.object_identity);
+                EXECUTE pg_catalog.format('GRANT ALL ON SCHEMA %s TO "{self.lb_superuser}" WITH GRANT OPTION', obj.object_identity);
+                EXECUTE pg_catalog.format('GRANT USAGE ON SCHEMA %s TO "{self.lb_reader}"', obj.object_identity);
+                EXECUTE pg_catalog.format('GRANT USAGE, CREATE ON SCHEMA %s TO "{self.lb_writer}"', obj.object_identity);
+              END LOOP;""", "'CREATE SCHEMA'", 'schema'),
+            (f"""
+              FOR obj IN SELECT * FROM pg_catalog.pg_event_trigger_ddl_commands() AS ddl
+                         WHERE ddl.object_type IN ('table', 'view', 'materialized view') LOOP
+                EXECUTE pg_catalog.format('GRANT SELECT ON %s TO "{self.lb_gateway}"', obj.object_identity);
+                EXECUTE pg_catalog.format('GRANT ALL ON %s TO "{self.lb_superuser}" WITH GRANT OPTION', obj.object_identity);
+                EXECUTE pg_catalog.format('GRANT SELECT ON %s TO "{self.lb_reader}"', obj.object_identity);
+              END LOOP;""", "'CREATE TABLE', 'CREATE TABLE AS', 'CREATE VIEW', 'CREATE MATERIALIZED VIEW'", 'table'),
+            (f"""
+              FOR obj IN SELECT * FROM pg_catalog.pg_event_trigger_ddl_commands() AS ddl
+                         WHERE ddl.object_type = 'sequence' LOOP
+                EXECUTE pg_catalog.format('GRANT USAGE, SELECT, UPDATE ON %s TO "{self.lb_superuser}" WITH GRANT OPTION', obj.object_identity);
+              END LOOP;""", "'CREATE SEQUENCE'", 'sequence'),
+        ):
+            function = f'public.lb_platform_{name}'
+            self.observer.execute(f"""CREATE FUNCTION {function}() RETURNS event_trigger
+              LANGUAGE plpgsql AS $$ DECLARE obj record; BEGIN {body} END $$""")
+            self.observer.execute(f"""CREATE EVENT TRIGGER lb_platform_{name}
+              ON ddl_command_end WHEN TAG IN ({tags}) EXECUTE FUNCTION {function}()""")
+        return (self.lb_gateway, self.lb_reader, self.lb_superuser, self.lb_writer)
+
+    def test_lakebase_platform_triggers_are_refused_by_default_naming_the_first_role(self):
+        self._lakebase_platform()
+        result = self.assembly.install_in_transaction(self.tx)
+        self.assertEqual(result, Ok(InstallRefused(
+            code='third_party_grant', role_name=self.lb_gateway,
+            object_class='schema', phase='pre_ownership')))
+        self.assertEqual(self.observer.execute(
+            "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname='truss')"
+        ).fetchone(), (False,))
+
+    def test_lakebase_platform_roles_install_only_when_all_four_are_named(self):
+        gateway, reader, superuser, writer = self._lakebase_platform()
+        # Naming three of the four still refuses on the fourth: no prefix or partial match.
+        result = self.assembly.install_in_transaction(
+            self.tx, tolerated_grantees=(gateway, reader, superuser))
+        self.assertEqual(result, Ok(InstallRefused(
+            code='third_party_grant', role_name=writer,
+            object_class='schema', phase='pre_ownership')))
+        self.reconnect_installer()
+        result = self.assembly.install_in_transaction(
+            self.tx, tolerated_grantees=(gateway, reader, superuser, writer))
+        self.assertIsInstance(result, Ok, repr(result))
+        self.assertNotIsInstance(result.value, InstallRefused, repr(result))
+        self.host.detach()
+        self.connection.commit()
+        managed = self.observer.execute(
+            'SELECT managed_grants FROM truss.catalog_runtime_installation WHERE singleton'
+        ).fetchone()[0]
+        self.assertEqual(sorted(role['name'] for role in managed['roles']),
+                         sorted((gateway, reader, superuser, writer)))
+
+    def test_lakebase_platform_roles_keep_the_raw_access_the_operator_accepted(self):
+        platform = self._lakebase_platform()
+        result = self.assembly.install_in_transaction(self.tx, tolerated_grantees=platform)
+        self.assertIsInstance(result, Ok, repr(result))
+        self.assertNotIsInstance(result.value, InstallRefused, repr(result))
+        self.host.detach()
+        self.connection.commit()
+        # The exemption is real raw access to Truss storage; it is not hidden.
+        for role in (self.lb_gateway, self.lb_reader):
+            self.assertTrue(self.observer.execute(
+                'SELECT pg_catalog.has_table_privilege(%s, %s, %s)',
+                (role, 'truss.catalog_runtime_installation', 'SELECT')).fetchone()[0], role)
+        self.assertTrue(self.observer.execute(
+            'SELECT pg_catalog.has_schema_privilege(%s, %s, %s)',
+            (self.lb_writer, 'truss', 'CREATE')).fetchone()[0])
+        # An unrelated role stays out, and Truss's own client role is not given platform roles.
+        self.assertFalse(self.observer.execute(
+            'SELECT pg_catalog.has_table_privilege(%s, %s, %s)',
+            (self.rogue_role, 'truss.catalog_runtime_installation', 'SELECT')).fetchone()[0])
+
+
 if __name__ == '__main__':
     import unittest
     unittest.main()

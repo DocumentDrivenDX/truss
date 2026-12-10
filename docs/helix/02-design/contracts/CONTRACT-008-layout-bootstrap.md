@@ -109,6 +109,38 @@ with a similar name. The selected profile initially retains immutable installati
 observations; later operations may return fresh observations without overwriting
 that original evidence or converting it into a new support claim.
 
+### Observed on Databricks Lakebase — 2026-12-10
+
+A read-only catalog probe of a short-lived Lakebase Autoscaling project (PostgreSQL 18.7,
+operator role a member of `databricks_superuser`, no superuser) found no ACL on the `public`
+schema or default ACL that reaches a new schema. The grants come from three `cloud_admin`-owned
+event triggers (`ddl_command_end`, functions `public.grant_usage_on_new_schema`,
+`grant_select_on_new_objects`, `grant_all_on_new_sequences`), which run as the installing role
+and grant on every object it creates:
+
+| Object created | Platform grantees and privileges |
+| --- | --- |
+| schema | `databricks_gateway` USAGE; `databricks_superuser` ALL with grant option; `databricks_reader_<dboid>` USAGE; `databricks_writer_<dboid>` USAGE, CREATE |
+| table, view, materialized view | `databricks_gateway` SELECT; `databricks_superuser` ALL (or all but TRIGGER and REFERENCES on superuser-owned relations) with grant option; `databricks_reader_<dboid>` SELECT |
+| sequence | `databricks_superuser` USAGE, SELECT, UPDATE with grant option |
+
+`<dboid>` is the `pg_database` OID of the current database (for example 16408). The first
+refusal names only `databricks_gateway` (`object_class=schema`, `phase=pre_ownership`) because
+the schema is the first object created; the next unlisted role would be refused in turn. Truss
+needs no code change: the exemption is the existing `tolerated_grantees` policy and this
+section is its Lakebase recipe. The operator declares all four names, for example
+`("databricks_gateway", "databricks_reader_<dboid>", "databricks_superuser", "databricks_writer_<dboid>")`,
+deriving the two suffixed names from `SELECT oid FROM pg_database WHERE datname = current_database()`.
+
+Trade-off, not hidden: this is real raw access to Truss storage. The gateway and reader roles
+can read every Truss table, the writer role can create objects in the `truss` schema, and the
+`databricks_superuser` grants carry grant option; these belong to the platform boundary, as the
+policy above states. Truss neither grants them nor removes them, and still refuses any other
+role, including a platform role the operator did not name. The test-fixture shape of this
+(`test_managed_platform_grants_native`, `lakebase`) reproduces the trigger behavior on pgserver
+18.6; a full install on a real Lakebase project is not yet qualified, so ROADMAP keeps managed
+services as not qualified.
+
 ## Latest-only forward migration contract — 2026-10-21
 
 The [PRD decision](../../01-frame/prd.md#owner-decision--forward-migrations-to-the-latest-release-2026-10-21)
