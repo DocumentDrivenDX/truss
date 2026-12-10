@@ -6,7 +6,7 @@ catalog rows in one generic schema, so adding a type never adds a table, column 
 edges have per-property history in a journal, and committed changes are readable through an
 acknowledged change feed. Queries are SQL-like text compiled by [Weft](https://github.com/DocumentDrivenDX/weft).
 
-**Status: experimental.** PostgreSQL 18.6 only, Python 3.11 or newer, Linux and macOS (CI tests Linux).
+**Status: experimental.** PostgreSQL 18.6 tested (any 18.x at or above 18.6 admitted, ADR-012), Python 3.11 or newer, Linux and macOS (CI tests Linux).
 The Python package `umf-truss` (import name `truss`) is the product. Version: see
 [CHANGELOG](CHANGELOG.md).
 

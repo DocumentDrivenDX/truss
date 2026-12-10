@@ -6,6 +6,7 @@ unused during toolkit operations. The host may settle its transaction between ca
 not a claim of Lakebase, other libpq implementations or complete installation.
 """
 from ._runtime_profile import SERVER_VERSION_NUM
+from ._server_profile import server_version_admitted
 from dataclasses import dataclass, field
 from threading import Lock, Event, Timer, get_ident
 from time import monotonic
@@ -131,6 +132,7 @@ class PsycopgProfile:
     psycopg: str = '3.3.7'
     implementation: str = 'binary'
     libpq: int = 180006
+    # Qualified baseline: servers of this major at or above this minor are admitted.
     server: int = SERVER_VERSION_NUM
 
 
@@ -516,7 +518,7 @@ class PsycopgHost:
             raise ValueError('Explicit supported psycopg profile required')
         if (type(connection) is not psycopg.Connection
                 or psycopg.__version__ != profile.psycopg or pq.__impl__ != profile.implementation
-                or pq.version() != profile.libpq or connection.info.server_version != profile.server):
+                or pq.version() != profile.libpq or not server_version_admitted(connection.info.server_version, profile.server)):
             raise ValueError('Selected psycopg/libpq/PostgreSQL tuple required')
         if type(statement_timeout_ms) is not int or not 1 <= statement_timeout_ms <= 60000:
             raise ValueError('Statement timeout must be 1..60000 milliseconds')

@@ -137,7 +137,7 @@ Truss-backed backend".
 
 ## Constraints and Assumptions
 
-- PostgreSQL 18.6 only, as for the rest of Truss.
+- PostgreSQL 18.6 tested; 18.x at or above 18.6 admitted (ADR-012).
 - The host owns the connection, pool, role and outer transaction (FR-43).
 - UMF owns the meaning of records, keys and association records; Truss consumes
   it (AGENTS.md boundaries).
