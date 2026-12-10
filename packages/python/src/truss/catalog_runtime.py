@@ -18,6 +18,7 @@ from uuid import uuid4
 from threading import RLock
 from functools import wraps, lru_cache
 from typing import Literal, overload, TypeVar, Mapping
+from ._server_profile import server_version_admitted
 from .current_query import CurrentQueryExecutor
 from .current_disclosure import CurrentDisclosureExecutor,CurrentDisclosureRows
 from .catalog_results import (CatalogRegistration, CatalogUnchanged, CatalogAcceptanceRefused, CatalogCompatibilityViolation, CatalogStoredViolator, CatalogRelationshipCompatibilityViolation, CatalogKeyCompatibilityViolation, CatalogReport, CatalogDocumentExpectation, CatalogCASConflict, RegistrarStatus, ModuleAccessError, ModuleAccessBatchRefused)
@@ -586,7 +587,7 @@ class CatalogReferenceAssembly:
             if cursor.fetchone()!=(True,):
                 return refuse('read_only')
             cursor.execute("SELECT pg_catalog.current_setting('server_version_num')",prepare=False)
-            if cursor.fetchone()[0]!=manifest['postgresVersion']:
+            if not server_version_admitted(cursor.fetchone()[0],manifest['postgresVersion']):
                 return refuse('unsupported_postgres')
             if not actor[2]:
                 cursor.execute("SELECT pg_catalog.has_database_privilege(%s,pg_catalog.current_database(),'CREATE WITH GRANT OPTION')",(actor[0],),prepare=False)

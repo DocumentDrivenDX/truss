@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 """Current PG18.6 profile and timeout behavior on the ordinary native fixture."""
+from unittest import mock
+import psycopg
 from truss import PsycopgProfile, adopt_psycopg_host, Ok, Error
 import test_psycopg_host_native as base
 
@@ -17,6 +19,38 @@ class CurrentPsycopgProfileTests(base.PsycopgHostNativeTests):
         for profile in (PsycopgProfile(server=160015),PsycopgProfile(server=180005),PsycopgProfile(libpq=170011,server=180006),None):
             with self.subTest(profile=profile),self.assertRaises(ValueError):adopt_psycopg_host(self.connection,profile=profile)
         self.host=adopt_psycopg_host(self.connection,profile=self.selected_profile)
+
+    def _reported(self, number):
+        # Report a different server_version for the same live 18.6 connection; the
+        # tuple check reads only connection.info.server_version.
+        info = mock.Mock(wraps=self.connection.info)
+        info.server_version = number
+        return mock.patch.object(psycopg.Connection, 'info', new_callable=mock.PropertyMock, return_value=info)
+
+    def test_later_minor_of_the_same_major_is_admitted(self):
+        self.host.detach()
+        for number in (180006, 180007, 180099):
+            with self.subTest(server=number), self._reported(number):
+                host = adopt_psycopg_host(self.connection)
+                self.assertEqual(host.profile, PsycopgProfile())
+                host.detach()
+        self.host = adopt_psycopg_host(self.connection, profile=self.selected_profile)
+
+    def test_other_major_or_earlier_minor_is_refused(self):
+        self.host.detach()
+        for number in (170000, 170011, 180005, 180000, 190000, 190001):
+            with self.subTest(server=number), self._reported(number):
+                with self.assertRaisesRegex(ValueError, 'Selected psycopg/libpq/PostgreSQL tuple required'):
+                    adopt_psycopg_host(self.connection)
+        self.host = adopt_psycopg_host(self.connection, profile=self.selected_profile)
+
+    def test_other_tuple_members_stay_exact_on_a_later_minor(self):
+        self.host.detach()
+        with self._reported(180007):
+            for profile in (PsycopgProfile(psycopg='3.3.6'), PsycopgProfile(implementation='python'), PsycopgProfile(libpq=180007)):
+                with self.subTest(profile=profile), self.assertRaises(ValueError):
+                    adopt_psycopg_host(self.connection, profile=profile)
+        self.host = adopt_psycopg_host(self.connection, profile=self.selected_profile)
 
     def test_transaction_timeout_terminates_and_quarantines(self):
         self.host.detach()
