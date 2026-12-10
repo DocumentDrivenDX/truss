@@ -4,7 +4,7 @@ Versions of the Python package `umf-truss`. Detailed per-release notes before 0.
 (`docs/helix/05-deploy/releases/`, tag `v0.0.55` and earlier). Releases up to 0.0.50 were also published
 as `truss-toolkit`, which is retired.
 
-## Unreleased
+## 0.0.58 - 2026-12-10
 
 - PostgreSQL server version (ADR-012): the psycopg host, the catalog runtime installer and the installed
   runtime's install routine admit any PostgreSQL 18 server at or above 18.6, not only 18.6. A managed
