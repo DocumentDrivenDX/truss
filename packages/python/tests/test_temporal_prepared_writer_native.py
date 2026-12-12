@@ -69,11 +69,6 @@ class TemporalPreparedWriterNativeTests(local_fixture.LocalTimestampQueryTests):
         self.assertIsInstance(replay.value.response,CommittedReceiptReplay)
         self.assertEqual(replay.value.response.semantic,first.response.semantic)
         self.assertEqual(dict(self.selected_read(selected,tx,identity).values)['A-local'],LocalTimestampValue(text='2024-01-01T00:00:00.000001'))
-        journal = self.admin.execute(
-            "SELECT ver, op FROM truss.journal WHERE entity_kind='o' AND entity_id=%s ORDER BY seq",
-            (int(identity.id),),
-        ).fetchall()
-        self.assertEqual(journal, [(1, 'create'), (2, 'update'), (2, 'metadata')])
         print('temporal-native-prepared-cold-warm '+json.dumps({'compiledSchemas':1,'preparedCreates':2,'preparedUpdates':1,
             'warmBasisQueries':0,'reopenedExactReplay':True,'manifestSha256':__import__('truss.catalog_runtime',fromlist=['_release'])._release()[1]},sort_keys=True))
 

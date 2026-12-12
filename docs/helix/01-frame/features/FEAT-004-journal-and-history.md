@@ -40,7 +40,7 @@ An auditor sees who or what changed which property, from what to what, under whi
 
 | Area | User question or job | Feature responsibility |
 |------|----------------------|------------------------|
-| Writing | Is every change recorded? | Atomic rows per change, or by trigger for all changes |
+| Writing | Is every change recorded? | Journal rows are written atomically with each engine change |
 | Origin | Who did it? | Asserted actor plus the database's own role |
 | Reading | Can I replay or consume it? | Consumer watermark; as-of by version |
 | Retention | How is it trimmed? | Whole partitions only |

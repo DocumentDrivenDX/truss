@@ -6,6 +6,21 @@ as `truss-toolkit`, which is retired.
 
 ## Unreleased
 
+- **Existing installations.** This change ships in a new release, 0.0.59 or later.
+  The runtime refuses databases installed by 0.0.58. As with the 0.0.57 and 0.0.58
+  releases, provision a fresh database, install the new runtime, register the
+  catalog and reload data from its source. An existing
+  installation has no supported in-place upgrade command. The graph change-time
+  and page-size changes ship together.
+- Graph history and feed results expose `changed_at`, sampled while the change
+  is written. Object and association deletes use the delete journal time and
+  still return the previous values. Attribute reads through `Revision.committed_at`
+  and `FeedChange.at` continue to work. Dataclass constructors, `asdict` output and
+  `replace` keyword arguments use `changed_at`.
+- FR-24 was withdrawn. Direct writes to canonical tables outside Truss are
+  unsupported and unrecorded. Mutations through SQL compiled for the engine or
+  through its installed write routines remain journaled.
+
 - Lakebase install refusal (`third_party_grant`, `databricks_gateway`) diagnosed: platform event triggers
   grant every new schema, table and sequence to four platform roles. No Truss behavior changes; the
   existing `tolerated_grantees` / `--tolerated-grantee` policy admits them when the operator names all

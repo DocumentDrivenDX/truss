@@ -481,7 +481,7 @@ class GraphInterface:
 
     def read_feed_after(self, tx: TransactionHandle, *, after: str | None = None, limit: int = 100,
                         document_ids: tuple[str, ...] | None = None, maximum_bytes: int = 8388608) -> Outcome[FeedPage | GraphRefused]:
-        """Whole committed transactions after a position, oldest first (CONTRACT-016 feed.read_after).
+        """Whole committed transactions after a position, in writer transaction order.
 
         An association edge appears once per operation as an edge change (its key, endpoints by node key and its
         object's values), never as its record object and edge row.

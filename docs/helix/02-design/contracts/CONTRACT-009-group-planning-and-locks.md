@@ -214,7 +214,7 @@ Deadlocks caused by unconstrained host SQL or hidden database locks return `retr
 
 ### Persistence and journal
 
-The executor persists the ordered simulated effects within one operation/group savepoint and one transaction. Each actual change retains its operation's version progression; unrelated updates are not merged into one undocumented version. No-op operations preserve their versions and write no property-change rows. Whole-group final invariant checks run before releasing the savepoint. Journal ownership remains exactly one of engine or trigger, with no duplicate writer.
+The executor persists the ordered simulated effects within one operation/group savepoint and one transaction. Each actual change retains its operation's version progression; unrelated updates are not merged into one undocumented version. No-op operations preserve their versions and write no property-change rows. Whole-group final invariant checks run before releasing the savepoint. The engine is the sole journal producer (CONTRACT-002).
 
 Request replay MUST preserve every ordered original result, including mixed no-op/changed operations. The existing journal-only design cannot infer no-op results solely from property-change rows. ADR-005 selects durable complete receipt storage; until its complete native storage/protocol is incorporated and qualified in the installed layout, idempotent replay is gated; a request-enabled profile MUST NOT claim full FR-54 conformance from the request-index spike alone. Request hash derivation, scope, authorization and retention are part of that gate. Atomic groups without request IDs remain independent of it.
 
