@@ -140,7 +140,9 @@ func TestInspectPreservesCallerTransaction(t *testing.T) {
 }
 
 func TestWeftProtocol(t *testing.T) {
-	if WeftProtocol() != Protocol {
-		t.Fatalf("linked Weft protocol %q", WeftProtocol())
+	// The C binding reports its newest protocol. The installation requests
+	// exercised above use the supported 0.1 protocol.
+	if got := WeftProtocol(); got != "truss-host/0.3" {
+		t.Fatalf("linked Weft protocol %q", got)
 	}
 }
