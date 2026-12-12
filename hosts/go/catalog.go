@@ -22,9 +22,10 @@ var ErrCatalogOutdated = errors.New("truss: catalog prepared for another release
 
 // Catalog owns the prepared input and ordered original sources for one release.
 type Catalog struct {
-	prepared  []byte
-	documents [][]byte
-	weft      *weftModule
+	releaseDigest, bundleDigest [sha256.Size]byte
+	prepared                    []byte
+	documents                   [][]byte
+	weft                        *weftModule
 }
 
 const catalogFormat = "TRUSS-CATALOG/1\n"
@@ -98,7 +99,7 @@ func OpenCatalog(bundle []byte, o CatalogOptions) (*Catalog, error) {
 	if o.WeftMemory != 0 {
 		w = newWeft(o, "")
 	}
-	return &Catalog{prepared: bytes.Clone(prepared), documents: docs, weft: w}, nil
+	return &Catalog{releaseDigest: current, bundleDigest: digest, prepared: bytes.Clone(prepared), documents: docs, weft: w}, nil
 }
 
 type object = map[string]any
