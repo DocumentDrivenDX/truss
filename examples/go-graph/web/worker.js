@@ -1,5 +1,6 @@
-import { PGlite } from './vendor/index.js'
+import { IdbFs, PGlite } from './vendor/index.js'
 import { worker } from './vendor/worker/index.js'
+import { emptyReplica, replicaSettings } from './replica.js'
 
 class CopyDatabase extends PGlite {
   // PGliteWorker 0.5.10 drops the no-sync flag on streamed protocol calls.
@@ -9,16 +10,28 @@ class CopyDatabase extends PGlite {
   }
 }
 
+class ReplicaStorage extends IdbFs {
+  constructor(name, options) {
+    super(name)
+    this.options = options
+  }
+
+  async initialSyncFs() {
+    await super.initialSyncFs()
+    // PGlite has restored IndexedDB but has not yet chosen initdb or loadDataDir.
+    if (this.pg.Module.FS.analyzePath('/pglite/data/PG_VERSION').exists) return
+    const response = await fetch(emptyReplica)
+    if (!response.ok) throw Error('Could not load the empty browser database')
+    this.options.loadDataDir = await response.blob()
+  }
+}
+
 await worker({async init(options) {
   try {
-    // This read-mostly replica does not need the default server-sized buffers
-    // or a 16 MiB WAL file in its IndexedDB filesystem.
-    const buffers = 'shared_buffers=16MB'
-    const db = new CopyDatabase({
-      ...options,
-      startParams:[...PGlite.defaultStartParams,'-c',buffers],
-      initDbStartParams:['-c',buffers,'--wal-segsize=1']
-    })
+    if (!options.dataDir.startsWith('idb://')) throw Error('The copy requires IndexedDB')
+    const config = {...options,...replicaSettings(PGlite)}
+    config.fs = new ReplicaStorage(options.dataDir.slice('idb://'.length),config)
+    const db = new CopyDatabase(config)
     await db.waitReady
     return db
   }
