@@ -43,8 +43,9 @@ def _private_environment() -> dict[str, str]:
     for name in tuple(environment):
         if name.startswith('PG'):
             environment.pop(name, None)
-    # The runtime installs only into clusters initialized in UTC or America/New_York;
-    # initdb takes its default time zone from TZ, so pin an owned cluster to a supported one.
+    # Installations pin their own qualified session zone, so any server default
+    # installs identically; initdb takes its default time zone from TZ, so pin
+    # an owned cluster to a qualified one as well.
     if environment.get('TZ') != 'America/New_York':
         environment['TZ'] = 'UTC'
     return environment

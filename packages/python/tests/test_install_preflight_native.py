@@ -8,6 +8,7 @@ import psycopg
 from truss import (CatalogRuntimeConfiguration, InstallRefused, Ok,
                    adopt_psycopg_host, create_reference_assembly)
 from truss.catalog_runtime import _release
+from truss.cli import _InstallRefusalError, _required
 import test_catalog_runtime_native as catalog_tests
 
 
@@ -73,15 +74,23 @@ class InstallPreflightNativeTests(catalog_tests.PublicCatalogRuntimeTests):
 
         self.admin.execute('CREATE SCHEMA truss')
         incompatible = self.assembly.install_in_transaction(self.tx)
-        self.assertEqual(incompatible, Ok(InstallRefused(code='incompatible')))
+        self.assertEqual(incompatible, Ok(InstallRefused(code='incompatible',object_class='relation',
+            object_name='truss.catalog_runtime_installation')))
+        with self.assertRaises(_InstallRefusalError) as caught:
+            _required(incompatible, install_result=True)
+        self.assertEqual(caught.exception.payload(), {
+            'outcome': 'refused', 'code': 'incompatible',
+            'object_class': 'relation', 'object_name': 'truss.catalog_runtime_installation',
+        })
         self.assertEqual(self.admin.execute(
             "SELECT count(*) FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='truss'"
         ).fetchone(), (0,))
 
     def test_marker_inspection_is_passive_and_requires_plain_builtin_table(self):
-        def refuse_incompatible():
+        def refuse_incompatible(object_class):
             result=self.assembly.install_in_transaction(self.tx)
-            self.assertEqual(result,Ok(InstallRefused(code='incompatible')))
+            self.assertEqual(result,Ok(InstallRefused(code='incompatible',object_class=object_class,
+                object_name='truss.catalog_runtime_installation')))
 
         self.admin.execute('CREATE TABLE public.install_marker_probe(executed boolean)')
         self.admin.execute("CREATE FUNCTION public.install_marker_probe() RETURNS text LANGUAGE plpgsql VOLATILE AS $$BEGIN INSERT INTO public.install_marker_probe VALUES(true); RETURN 'foreign'; END$$")
@@ -89,7 +98,7 @@ class InstallPreflightNativeTests(catalog_tests.PublicCatalogRuntimeTests):
         self.admin.execute('''CREATE VIEW truss.catalog_runtime_installation AS
             SELECT true::pg_catalog.bool AS singleton,public.install_marker_probe()::pg_catalog.text AS release_id,
               'foreign'::pg_catalog.text AS release_sha256,'{}'::pg_catalog.jsonb AS layout_profile''')
-        refuse_incompatible()
+        refuse_incompatible('relation')
         self.assertEqual(self.admin.execute('SELECT count(*) FROM public.install_marker_probe').fetchone(),(0,))
         self.admin.execute('DROP SCHEMA truss CASCADE')
 
@@ -98,21 +107,21 @@ class InstallPreflightNativeTests(catalog_tests.PublicCatalogRuntimeTests):
             singleton pg_catalog.bool,release_id pg_catalog.text,release_sha256 pg_catalog.text,
             layout_profile pg_catalog.jsonb)''')
         self.admin.execute('ALTER TABLE truss.catalog_runtime_installation ENABLE ROW LEVEL SECURITY')
-        refuse_incompatible()
+        refuse_incompatible('relation')
         self.admin.execute('DROP SCHEMA truss CASCADE')
 
         self.admin.execute('CREATE SCHEMA truss')
         self.admin.execute('''CREATE TABLE truss.catalog_runtime_installation(
             singleton pg_catalog.bool,release_id pg_catalog.text GENERATED ALWAYS AS ('foreign'::pg_catalog.text) STORED,
             release_sha256 pg_catalog.text,layout_profile pg_catalog.jsonb)''')
-        refuse_incompatible()
+        refuse_incompatible('column')
         self.admin.execute('DROP SCHEMA truss CASCADE')
 
         self.admin.execute('CREATE SCHEMA truss')
         self.admin.execute('''CREATE TABLE truss.catalog_runtime_installation(
             singleton pg_catalog.text,release_id pg_catalog.text,release_sha256 pg_catalog.text,
             layout_profile pg_catalog.jsonb)''')
-        refuse_incompatible()
+        refuse_incompatible('column')
         self.admin.execute('DROP SCHEMA truss CASCADE')
 
     def test_foreign_table_marker_is_refused_before_read(self):
@@ -127,7 +136,8 @@ class InstallPreflightNativeTests(catalog_tests.PublicCatalogRuntimeTests):
             singleton pg_catalog.bool,release_id pg_catalog.text,release_sha256 pg_catalog.text,
             layout_profile pg_catalog.jsonb) SERVER truss_marker_server OPTIONS (schema_name 'public',table_name 'catalog_runtime_installation')''')
         result=self.assembly.install_in_transaction(self.tx)
-        self.assertEqual(result,Ok(InstallRefused(code='incompatible')))
+        self.assertEqual(result,Ok(InstallRefused(code='incompatible',object_class='relation',
+            object_name='truss.catalog_runtime_installation')))
 
     def test_unauthorized_and_read_only_installers_are_typed_without_ddl(self):
         self.admin.execute('CREATE ROLE truss_unprivileged_installer LOGIN')

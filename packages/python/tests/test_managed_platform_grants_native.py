@@ -458,7 +458,8 @@ class ManagedPlatformGrantsNativeTests(unittest.TestCase):
         self.assertEqual(status.error.sql_state, '55000')
         drifted = self.assembly.install_in_transaction(
             self.tx, tolerated_grantees=(self.allowed_role,))
-        self.assertEqual(drifted, Ok(InstallRefused(code='incompatible')))
+        self.assertEqual(drifted, Ok(InstallRefused(code='incompatible',object_class='column',
+            object_name='truss.catalog_runtime_installation')))
 
     def test_ordinary_client_inheriting_platform_role_is_refused_as_raw_access_leak(self):
         installed = self.install(tolerated=(self.allowed_role,))
