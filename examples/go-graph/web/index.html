@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Fieldnotes · Project library</title>
+<link rel="stylesheet" href="/style.css">
+<link rel="icon" href="data:,">
+<header><div class="bar">
+  <strong><svg viewBox="0 0 40 40" width="34" height="34" aria-hidden="true"><rect width="40" height="40" rx="10" fill="#e56234"/><path d="M7 11l12 4v16L7 26zm26 0-12 4v16l12-5z" fill="white"/></svg>Fieldnotes</strong>
+  <span id="status" role="status">Opening copy…</span>
+  <button id="sync" disabled>↻ &nbsp;Sync</button>
+  <button id="revise" disabled>Update example</button>
+</div></header>
+<main>
+<nav aria-label="Documents"><div class="label">Project library</div><div id="list"></div></nav>
+<article id="page" hidden>
+  <div class="label"><span id="project"></span> &nbsp; / &nbsp; Note <span id="number"></span></div>
+  <h1 id="title" tabindex="-1"></h1>
+  <div id="art"></div>
+  <p id="note"></p>
+  <div class="links"><section><h2>↗ &nbsp;Links to</h2><div id="out"></div></section>
+  <section><h2>↙ &nbsp;Linked from</h2><div id="in"></div></section></div>
+</article>
+</main>
+<script type="module" src="/app.js"></script>
+</html>
