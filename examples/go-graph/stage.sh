@@ -10,3 +10,4 @@ fi
 dist=node_modules/@electric-sql/pglite/dist
 cp "$dist"/worker/index.js web/vendor/worker/
 cp "$dist"/index.js "$dist"/chunk-*.js "$dist"/*.wasm "$dist"/pglite.data web/vendor/
+TZ=UTC LC_ALL=C bun build-replica.mjs

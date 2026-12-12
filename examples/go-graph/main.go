@@ -87,6 +87,7 @@ func listenWorkspace(dir string, port int) (workspace, net.Listener, error) {
 
 func main() {
 	dir := flag.String("dir", "", "workspace directory outside the repository")
+	cache := flag.String("cache", "", "private PostgreSQL cache directory (defaults to the user cache)")
 	port := flag.Int("port", 0, "port for a new workspace (default 7341)")
 	flag.Parse()
 	if *dir == "" {
@@ -94,12 +95,12 @@ func main() {
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	if err := serve(ctx, *dir, *port); err != nil {
+	if err := serve(ctx, *dir, *cache, *port); err != nil {
 		log.Fatal(err)
 	}
 }
 
-func serve(ctx context.Context, dir string, port int) error {
+func serve(ctx context.Context, dir, cache string, port int) error {
 	ws, ln, err := listenWorkspace(dir, port)
 	if err != nil {
 		return err
@@ -110,7 +111,7 @@ func serve(ctx context.Context, dir string, port int) error {
 	if err != nil {
 		return err
 	}
-	store, err := local.Open(ctx, local.Options{Dir: filepath.Join(dir, ws.ID), Catalog: c})
+	store, err := local.Open(ctx, local.Options{Dir: filepath.Join(dir, ws.ID), Cache: cache, Catalog: c})
 	if err != nil {
 		return err
 	}
@@ -125,7 +126,7 @@ func serve(ctx context.Context, dir string, port int) error {
 
 	mux := http.NewServeMux()
 	root, _ := fs.Sub(site, "web")
-	paths := []string{"/", "/workspace"}
+	paths := []string{"/", "/workspace", "/favicon.ico"}
 	hash := sha256.New()
 	if err := fs.WalkDir(root, ".", func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
@@ -148,6 +149,9 @@ func serve(ctx context.Context, dir string, port int) error {
 		return err
 	}
 	mux.Handle("GET /", http.FileServerFS(root))
+	mux.HandleFunc("GET /favicon.ico", func(w http.ResponseWriter, r *http.Request) {
+		http.ServeFileFS(w, r, root, "favicon.svg")
+	})
 	mux.HandleFunc("GET /sw.js", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-cache")
