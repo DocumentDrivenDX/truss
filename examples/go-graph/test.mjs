@@ -24,6 +24,11 @@ async function ready(page) {
   console.log(await page.textContent('#status'))
   await page.locator('h1').waitFor({timeout:4000})
 }
+const snapshot = page => page.evaluate(async () => {
+  const {withCopy,read} = await import('/copy.js')
+  const copy = await withCopy(document.body.innerText.trim(),read)
+  return [copy.position,copy.docs.get('Highlands/1')?.title]
+})
 context.on('page', p => {
   p.on('pageerror', console.error)
   p.on('console', msg => {if (msg.type()==='error') console.error(msg.text().slice(0,300))})
@@ -52,13 +57,32 @@ async function stall(page) {
 try {
   const url = await Promise.race([once(server.stdout,'data').then(([b])=>b.toString().trim()),
     exit.then(()=>{throw Error('Server stopped')})])
-  const page = await context.newPage()
+  let page = await context.newPage()
   await page.goto(url,{waitUntil:'commit'})
   console.log('startup to HTML ms',Math.round(performance.now()-start))
   await ready(page)
   console.log('first copy ms since navigation',await page.evaluate(()=>Math.round(performance.now())))
   const title = p => p.textContent('#title')
   assert.equal(await title(page),'The ridge trail')
+  // Do not run a read after this sync. PGlite's next BEGIN would flush the
+  // committed state and hide a missing flush in sync().
+  const syncResponse = page.waitForResponse(r => new URL(r.url()).pathname === '/sync')
+  assert.equal(await page.evaluate(async () => {
+    const {withCopy,sync} = await import('/copy.js')
+    const id = (await (await fetch('/workspace')).text()).trim()
+    if (!(await fetch('/revise',{method:'POST'})).ok) throw Error('Update failed')
+    return withCopy(id,sync)
+  }),3)
+  const lines = (await (await syncResponse).text()).trimEnd().split('\n')
+  const committed = JSON.parse(lines.at(-1)).position
+  assert(committed)
+  await Promise.all(context.pages().map(tab => tab.close()))
+  page = await context.newPage()
+  await page.goto(url+'/workspace')
+  assert.deepEqual(await snapshot(page),[committed,'The ridge trail revisited'])
+  assert(await page.evaluate(async () => (await fetch('/revise',{method:'POST'})).ok))
+  await page.goto(url)
+  await ready(page)
   assert.equal(await page.locator('#list a').count(),6)
   await page.locator('#out a[href="#Estuary/1"]').press('Enter')
   await page.getByRole('heading',{name:'The salt marsh'}).waitFor()
@@ -96,12 +120,7 @@ try {
   await page.close()
   const inspect = await context.newPage()
   await inspect.goto(url+'/workspace')
-  const snapshot = () => inspect.evaluate(async () => {
-    const {withCopy,read} = await import('/copy.js')
-    const copy = await withCopy(document.body.innerText.trim(),read)
-    return [copy.position,copy.docs.get('Highlands/1')?.title]
-  })
-  assert.deepEqual(await snapshot(),[old,'The ridge trail revisited'])
+  assert.deepEqual(await snapshot(inspect),[old,'The ridge trail revisited'])
   const tabs = await Promise.all([context.newPage(),context.newPage()])
   await Promise.all(tabs.map(async tab => {
     await tab.goto(url)
@@ -109,11 +128,11 @@ try {
     assert.equal(await title(tab),'The ridge trail')
   }))
   const [first,second] = tabs
-  const before = await snapshot()
+  const before = await snapshot(inspect)
   await stall(first)
   await ready(first)
   assert.match(await first.textContent('#status'),/timed out/)
-  assert.deepEqual(await snapshot(),before)
+  assert.deepEqual(await snapshot(inspect),before)
   await inspect.evaluate(async () => {
     const {withCopy} = await import('/copy.js')
     await withCopy(document.body.innerText.trim(),db=>db.query("UPDATE copy_position SET format = 'old'"))
