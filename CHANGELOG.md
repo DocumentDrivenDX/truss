@@ -20,6 +20,9 @@ as `truss-toolkit`, which is retired.
 - FR-24 was withdrawn. Direct writes to canonical tables outside Truss are
   unsupported and unrecorded. Mutations through SQL compiled for the engine or
   through its installed write routines remain journaled.
+- Graph feed, neighborhood and entity-event reads accumulate a page in linear
+  time. Each item is measured once, and the page is serialized once. Page bytes,
+  cuts and refusals are unchanged.
 
 - Lakebase install refusal (`third_party_grant`, `databricks_gateway`) diagnosed: platform event triggers
   grant every new schema, table and sequence to four platform roles. No Truss behavior changes; the
