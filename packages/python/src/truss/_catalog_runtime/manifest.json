@@ -58,7 +58,7 @@
     "import-batches.sql": "97cf1f1b1012864df0a95c12ba693c5a935a515047ca4533041ee4c8fc3e80a1",
     "group-audit-reader.sql": "32f271c4647c1b97496ab34aa7b22d83deb87972074b5853fb6db67a0fb3c452",
     "person-entrypoints.sql": "2c99d9894bf5ae278feb227419851107567e5ee0f2a1583e95113f68e29b5164",
-    "person-entrypoints.json": "b405a281d9bed11c4ebd4637e7dfb0f6dab74a7b4663486db7f0d261b0533379",
+    "person-entrypoints.json": "4abb8e46e8dcd810f1ab0e58cce7dc09e94c69018541c62feb3d32861341f74a",
     "group-recovery.sql": "c9d821913c44243e555215f62fd04f77d61575d98088d07afb8a34ec4a53a2f3",
     "query-selective.sql": "81dab5e4cbbfaf21db7638ca8f389465f8a472e771167836b211a4b572ddfd5e",
     "managed-grants.sql": "0c14b6a10c896ca207604e0391fc5f3be8ba202705f77e42f69ab531626ca2ed",
@@ -86,7 +86,7 @@
     "../_temporal_owner/compiler.json": "91ca68809d0cdf3c2fe6bd7979b12763ffbaa5a2f9eec31298376479cbd314de",
     "graph.sql": "8400dc3831ff1665725fa3a9f36e43dbe6bd88650eb5b80268962594a09164f9",
     "graph-copy.sql": "75f435775ffdf24f12bf1bb5318ab2d03472ccbffe6c916b020ab5eec3f06115",
-    "graph-replace.sql": "1d9add10e698e92700bf3c4578376eab2fce1f9d114b08df6a5114713a3118c6",
+    "graph-replace.sql": "af853fad7b441b9722df80d680faaa7a7e2ab1cd496b48fb1185c22210ea2cb8",
     "graph-changes.sql": "f1844277913f3be8a1180944eb5f5733672f9b5be32c8aa72ef435aa8ce78575"
   },
   "version": "0.76"
