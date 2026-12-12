@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"golang.org/x/sys/unix"
@@ -39,7 +40,7 @@ type liveServer struct {
 
 // findServer returns either the exclusive lock of an ended launch or proof
 // of a ready postmaster. Open and Stop both hold the start lock while waiting.
-func findServer(ctx context.Context, g generation, r storeRecord, boot string) (_ *os.File, _ *liveServer, err error) {
+func findServer(ctx context.Context, g generation, r storeRecord, boot string, once bool) (_ *os.File, _ *liveServer, err error) {
 	wait, cancel := context.WithTimeoutCause(ctx, lifecycleTimeout, ErrLifecycleTimeout)
 	defer cancel()
 	defer func() { err = lifecycleError(wait, err) }()
@@ -61,10 +62,11 @@ func findServer(ctx context.Context, g generation, r storeRecord, boot string) (
 			if verifyErr == nil {
 				return nil, &liveServer{l, p, served}, nil
 			}
-			p.close()
+			p.signal.close()
+			_ = p.conn.Close(wait)
 			return nil, nil, verifyErr
 		}
-		if !errors.Is(err, errNotReady) {
+		if once || !errors.Is(err, errNotReady) {
 			return nil, nil, err
 		}
 		if err := pause(wait); err != nil {
@@ -144,7 +146,7 @@ func shutdown(ctx context.Context, g generation, r storeRecord, boot string) (er
 	ctx, cancel := context.WithTimeoutCause(ctx, lifecycleTimeout, ErrLifecycleTimeout)
 	defer cancel()
 	defer func() { err = lifecycleError(ctx, err) }()
-	lock, live, err := findServer(ctx, g, r, boot)
+	lock, live, err := findServer(ctx, g, r, boot, false)
 	if err != nil {
 		return err
 	}
@@ -209,6 +211,28 @@ func stopOne(ctx context.Context, g generation, r storeRecord, boot string) erro
 	}
 	defer use.Close()
 	return shutdown(ctx, g, r, boot)
+}
+
+// Retention gives an idle postmaster one bounded proof attempt and doesn't
+// wait for its exit. Open, Close and Stop can settle the shutdown later.
+func tryStopIdle(ctx context.Context, g generation, r storeRecord, boot string) {
+	use, err := takeLock(ctx, filepath.Join(g.path, "use.lock"), r.Use, false, false)
+	if err != nil {
+		return
+	}
+	defer use.Close()
+	ctx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+	defer cancel()
+	lock, live, err := findServer(ctx, g, r, boot, true)
+	if lock != nil {
+		lock.Close()
+	}
+	if err != nil || live == nil {
+		return
+	}
+	_ = signal(ctx, live.serverProof)
+	live.signal.close()
+	_ = live.conn.Close(ctx)
 }
 
 // Stop shuts down proved idle servers and reports any it could not stop.

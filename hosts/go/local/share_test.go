@@ -27,6 +27,44 @@ type clientProcess struct {
 	scan *bufio.Scanner
 }
 
+func concurrentReads(t *testing.T, ctx context.Context, o Options, first *Store) {
+	t.Helper()
+	const handles, reads = 10, 24
+	stores := []*Store{first}
+	for len(stores) < handles {
+		s, err := openTestStore(ctx, o)
+		must(t, err)
+		defer s.Close()
+		stores = append(stores, s)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	start := make(chan struct{})
+	results := make(chan error, handles*reads)
+	for _, s := range stores {
+		for range reads {
+			go func() {
+				<-start
+				results <- s.Read(ctx, func(tx pgx.Tx) error {
+					_, err := tx.Exec(ctx, "SELECT pg_sleep(0.15)")
+					return err
+				})
+			}()
+		}
+	}
+	close(start)
+	for range handles * reads {
+		if err := <-results; err != nil {
+			t.Error(err)
+		}
+	}
+	for _, s := range stores {
+		if got := s.pool.Stat().MaxConns(); got != 4 {
+			t.Fatalf("pool allows %d connections, want 4", got)
+		}
+	}
+}
+
 func client(t *testing.T, ctx context.Context, o Options, bundle string, gate *os.File) *clientProcess {
 	t.Helper()
 	in, pipe, err := os.Pipe()

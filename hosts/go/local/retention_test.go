@@ -14,6 +14,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/DocumentDrivenDX/truss/hosts/go"
 	"github.com/DocumentDrivenDX/truss/hosts/go/internal/localinstall"
@@ -65,7 +66,14 @@ func retention(t *testing.T, ctx context.Context, o Options, old *Store) {
 	fixture(newer)
 	newest := generationAt(9)
 	fixture(newest)
-	protected := []generation{foreign, busy, replaced, link, wrongDir, newer, newest}
+	failedOld, failedNew := generationAt(10), generationAt(12)
+	for _, g := range []generation{failedOld, failedNew} {
+		fixture(g)
+		l := old.launch
+		l.Dir, l.Nonce, l.StartupFailed = g.path, nonce(), true
+		must(t, record(filepath.Join(g.path, "launch.json"), l))
+	}
+	protected := []generation{foreign, busy, replaced, link, wrongDir, newer, newest, failedNew}
 	before := make([]map[string]fileState, len(protected))
 	for i, g := range protected {
 		before[i] = retentionState(t, g.path)
@@ -78,8 +86,10 @@ func retention(t *testing.T, ctx context.Context, o Options, old *Store) {
 			t.Errorf("retention touched protected generation %s", g.path)
 		}
 	}
-	if _, err := os.Lstat(remove.path); !os.IsNotExist(err) {
-		t.Fatal("retention did not retire the eligible old generation")
+	for _, g := range []generation{remove, failedOld} {
+		if _, err := os.Lstat(g.path); !os.IsNotExist(err) {
+			t.Errorf("retention did not retire eligible old generation %s", g.path)
+		}
 	}
 	must(t, s.Close())
 }
@@ -140,7 +150,7 @@ func retentionState(t *testing.T, root string) map[string]fileState {
 	return result
 }
 
-func replacement(t *testing.T, ctx context.Context, o Options, root string) {
+func replacement(t *testing.T, ctx context.Context, o Options, root, bundle string) {
 	t.Helper()
 	old, err := openTestStore(ctx, o)
 	must(t, err)
@@ -192,6 +202,38 @@ func replacement(t *testing.T, ctx context.Context, o Options, root string) {
 		_, err := next.Graph().Changes(ctx, tx, "", ignore)
 		return err
 	}))
+	t.Run("unproved idle server", func(t *testing.T) {
+		p := client(t, ctx, o, bundle, nil)
+		p.send(t, "open")
+		p.expect(t, "open ")
+		must(t, old.Close())
+		must(t, p.cmd.Process.Kill())
+		_ = p.cmd.Wait()
+
+		socket := old.launch.socket()
+		socketFile := filepath.Join(socket, ".s.PGSQL.5432")
+		moved := socketFile + ".hidden"
+		must(t, os.Rename(socketFile, moved))
+		defer func() { must(t, os.Rename(moved, socketFile)) }()
+		wait, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		joined, err := Open(wait, o)
+		must(t, err)
+		defer joined.Close()
+		must(t, wait.Err())
+		if lock, err := serverLock(ctx, old.gen, old.rec); !errors.Is(err, errLocked) {
+			if lock != nil {
+				lock.Close()
+			}
+			t.Fatalf("unproved server lost its lock: %v", err)
+		}
+	})
+	// Stop visits the now-provable older server even while next is in use and
+	// the retention fixtures in this Dir can produce unrelated refusals.
+	_ = Stop(ctx, o.Dir)
+	lock, err := serverLock(ctx, old.gen, old.rec)
+	must(t, err)
+	lock.Close()
 	must(t, next.Close())
 	must(t, old.Close())
 

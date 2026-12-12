@@ -55,8 +55,9 @@ func retain(ctx context.Context, dir, boot, selectedKey, abandoned string) {
 		return cmp.Compare(a.path, b.path)
 	})
 	complete := 0
+	keptFailed := false
 	for _, g := range all {
-		if g.temp || g.path == abandoned {
+		if g.temp {
 			continue
 		}
 		if ctx.Err() != nil {
@@ -66,13 +67,22 @@ func retain(ctx context.Context, dir, boot, selectedKey, abandoned string) {
 		if err != nil {
 			continue
 		}
-		if !completeGeneration(g, r) {
+		l, valid := retentionLaunch(g, r)
+		if !valid {
 			continue
 		}
-		if g.key != selectedKey {
-			if _, err := loadLaunch(g); err == nil {
-				_ = stopOne(ctx, g, r, boot)
+		if l.StartupFailed {
+			if keptFailed && g.path != abandoned {
+				discard(ctx, g, boot, &r)
 			}
+			keptFailed = true
+			continue
+		}
+		if g.path == abandoned || checkData(g) != nil {
+			continue
+		}
+		if g.key != selectedKey && l.Nonce != "" {
+			tryStopIdle(ctx, g, r, boot)
 		}
 		complete++
 		if complete > 2 {
@@ -81,23 +91,20 @@ func retain(ctx context.Context, dir, boot, selectedKey, abandoned string) {
 	}
 }
 
-func completeGeneration(g generation, r storeRecord) bool {
+func retentionLaunch(g generation, r storeRecord) (launchRecord, bool) {
 	for name, id := range map[string]fileID{"use.lock": r.Use, "server.lock": r.Server} {
 		st, err := os.Lstat(filepath.Join(g.path, name))
 		if err != nil || !st.Mode().IsRegular() || !owned(st) || !matchesLock(st, id) {
-			return false
+			return launchRecord{}, false
 		}
-	}
-	if checkData(g) != nil {
-		return false
 	}
 	l, err := loadLaunch(g)
 	if os.IsNotExist(err) {
-		return true
+		return launchRecord{}, true
 	}
-	if err != nil || l.StartupFailed {
-		return false
+	if err != nil {
+		return launchRecord{}, false
 	}
 	_, err = loadServing(g, l)
-	return err == nil || os.IsNotExist(err)
+	return l, err == nil || os.IsNotExist(err)
 }

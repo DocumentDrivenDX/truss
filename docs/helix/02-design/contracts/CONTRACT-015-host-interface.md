@@ -540,6 +540,9 @@ joining or signalling a server, verify all of the following against the current 
   and file identity. Use this recorded identity when proving a live launch. Verify
   an unpack before starting a new server from it. A replacement unpack has a fresh
   path so that earlier live launches keep their original executable and libraries.
+  If its unpacked files are deleted while a server is live, graph writes fail until
+  all handles close and a subsequent Open starts a server from a verified unpack.
+  If the missing executable prevents process proof, Close cannot stop that server.
 - Check the canonical data path against PostgreSQL and the launch record. Compare
   filesystem identity for the live launch on the same boot, and verify the installed
   identities from `store.json` for a published store. A launch naming a different
@@ -577,6 +580,9 @@ and its server lock becomes available, retry once. If it exits again and release
 lock, build a replacement generation. If the replacement cannot start, clean it up and
 return the first startup error with its log path. This decision uses process exit and lock
 state. A launch record can mark an exited startup as broken for later retention.
+If a transient fault outlasts both starts and clears in time for the replacement,
+Open returns the new generation with an empty graph. The old store stays on disk
+under its original number until retention removes it.
 
 Initialize and start a fresh temporary store, then use Weft to install, accept the
 catalog and grant access. Verify installation and catalog identities, stop the
@@ -595,7 +601,11 @@ unusable under the rebuild rules above.
 Take the shared use lock before releasing the start lock and returning the handle.
 A stopped server can be restarted while older handles hold shared use locks. Old
 handles retain their old socket and may fail. Reopen for the new launch. Each handle
-has its own pool bound to that launch. A rebuilt store uses
+has its own pool of at most four connections bound to that launch. When all four
+are occupied, further Read and Write calls wait for a connection or for their
+context to end. With PostgreSQL's standard 100 connection slots, 20 handles on one
+server can be busy at once, in one process or spread across up to 20 processes
+with one handle each. This leaves slots for lifecycle operations. A rebuilt store uses
 `key_reuse = allow` and `Changes` returns `ErrNotReady` until its first committed
 `Replace`. After a failed or cancelled attempt that spawned a server, try a proved
 shutdown of that server using a separate bounded cleanup deadline. If it cannot
@@ -620,9 +630,13 @@ and `Close` for the same `Dir` stops it, as does `Stop`. Consumers should call
 
 **Retention.** On `Open` under the start lock, remove eligible unfinished directories.
 After successfully preparing the selected generation, keep the two newest complete
-generations across `Dir`, excluding foreign, known broken and abandoned stores. After
-preparing the selected generation, Open also tries to stop proved idle servers with
-other store keys. Delete a published store only if
+generations across `Dir`, excluding foreign, known broken and abandoned stores.
+Keep the newest generation marked as having failed to start separately, and delete
+older marked generations when eligible under the same rules. After preparing the
+selected generation, Open makes one best-effort proof attempt per idle server with
+another store key, bounded by the caller's context. It signals only a proved
+server and proceeds without waiting for readiness or shutdown.
+Delete a published store only if
 its name and canonical store record verify, it is caller-owned, and both its use and
 server locks can be held exclusively. Before deletion, rename it to a fresh unfinished
 store name and sync `Dir`. Delete `data/` first and both lock files last, holding the
@@ -632,8 +646,10 @@ ownership and both locks. A former published store's record may still name the
 final path implied by its temporary name. A record naming a different `Dir` is foreign.
 Stop an abandoned bootstrap server only after obtaining its exclusive use lock and
 proving its identity. Remove caller-owned, exactly named temporary unpack directories
-under their archive lock. Retain damaged published archive trees for any earlier launches
-that still use them. Launch or load server files only from final names.
+under their archive lock. Retain damaged published archive trees when publishing a
+replacement. A live server in another Dir can still depend on the old tree when the
+cache is shared, even if every server lock in the current Dir is free. Launch or
+load server files only from final names.
 Never follow symlinks or recreate a missing lock for deletion. Under the start lock, an
 exactly named, caller-owned draft is removable if it is empty or contains only lock files
 that can all be held exclusively. This exception permits missing locks in those drafts.

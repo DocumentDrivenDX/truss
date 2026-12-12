@@ -160,6 +160,7 @@ func TestLocal(t *testing.T) {
 	}
 	must(t, joined.Close())
 	wantRefusal(t, "in_use", Stop(ctx, o.Dir))
+	t.Run("concurrent reads", func(t *testing.T) { concurrentReads(t, ctx, o, s) })
 	must(t, s.Write(ctx, func(tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, "SET SESSION TimeZone = 'US/Eastern'; SET SESSION synchronous_commit = off")
 		return err
@@ -426,7 +427,7 @@ func TestLocal(t *testing.T) {
 		})
 	}
 	t.Run("retention", func(t *testing.T) { retention(t, ctx, o, s) })
-	t.Run("replacement", func(t *testing.T) { replacement(t, ctx, o, root) })
+	t.Run("replacement", func(t *testing.T) { replacement(t, ctx, o, root, bundle) })
 }
 
 type epochs struct{ graph, source string }

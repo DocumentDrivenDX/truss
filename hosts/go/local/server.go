@@ -400,7 +400,7 @@ func prove(ctx context.Context, l launchRecord, boot string, expectedPID int) (_
 	proof := serverProof{conn, sig, pid, birth}
 	defer func() {
 		if err != nil {
-			closeConn(conn)
+			_ = conn.Close(ctx)
 		}
 	}()
 	var settingsOK bool

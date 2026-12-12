@@ -236,7 +236,7 @@ func openGeneration(ctx context.Context, g generation, r storeRecord, boot, cach
 }
 
 func openLaunch(ctx context.Context, g generation, r storeRecord, boot, cache, server string, binding localinstall.Binding, use *os.File) (_ *Store, err error) {
-	lock, live, err := findServer(ctx, g, r, boot)
+	lock, live, err := findServer(ctx, g, r, boot, false)
 	if err != nil {
 		return nil, err
 	}
@@ -301,6 +301,7 @@ func openLaunch(ctx context.Context, g generation, r storeRecord, boot, cache, s
 	if err != nil {
 		return nil, err
 	}
+	cfg.MaxConns = 4
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, err
