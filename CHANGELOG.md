@@ -6,6 +6,10 @@ as `truss-toolkit`, which is retired.
 
 ## Unreleased
 
+- Object deletes can check for root references through a partial index.
+- Experimental copy stores can replace a complete set of scopes using the SQL
+  routine. Replacements keep the first spelling of equal keys, preserve link
+  identity on moves, and verify writes before returning.
 - Experimental copy stores have a fixed catalog and keep one current row per
   graph item. SQL can read a full copy or resume it from an opaque position.
 - Installation pins UTC for initialization and preserves the caller's time zone.

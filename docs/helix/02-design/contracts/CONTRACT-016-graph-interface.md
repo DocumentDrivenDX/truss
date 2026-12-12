@@ -15,6 +15,8 @@ ddx:
       kind: informed_by
     - id: ADR-010
       kind: informed_by
+    - id: ADR-013
+      kind: informed_by
     - id: CONTRACT-006
       kind: informed_by
     - id: CONTRACT-007
@@ -29,7 +31,7 @@ ddx:
 
 **Contract ID**: CONTRACT-016
 **Type**: library/protocol (CONTRACT-015 operations over the Truss engine)
-**Version**: `truss-graph-interface/0.1` (draft); operations join `truss-host/0.2`
+**Version**: `truss-graph-interface/0.1` (draft); operations accept `truss-host/0.2` and `0.3`; those of copy stores need `0.3`
 **Related**: [ADR-011](../adr/ADR-011-graph-interface-over-umf.md), [FEAT-009](../../01-frame/features/FEAT-009-graph-interface.md), [CONTRACT-015](CONTRACT-015-host-interface.md), [CONTRACT-006](CONTRACT-006-change-feed.md), [CONTRACT-007](CONTRACT-007-embedding-and-execution.md)
 
 ## Purpose
@@ -180,8 +182,8 @@ bytes and the general history API preserve the original before-image.
 
 ### Copy stores
 
-**Status:** installation, catalog validation, write guards, position reset and the SQL changes reader are implemented.
-Replace and copy-store admission are planned ([ADR-013](../adr/ADR-013-embedded-go-library.md) D1).
+**Status:** installation, catalog validation, write guards, position reset, SQL replace and the SQL changes reader are implemented.
+Admission through the host interface requires the planned Weft fixed-body check ([ADR-013](../adr/ADR-013-embedded-go-library.md) D1).
 A *copy store* is an installation with `key_reuse` `"allow"`; every other one is an *ordinary store*. A
 copy store keeps its graph in the usual object, edge and key tables. Instead of a journal it has
 `truss.graph_copy_item`, one row for each item. In an ordinary store the routines below refuse
@@ -235,7 +237,8 @@ its `vocabularies` is `{"truss.graph": {"version": "0.1.0"}}` and the `extension
 In a copy store a trigger after `UPDATE` of `truss.schema_head`, named to run after
 `runtime_type_schema_capture`, locks the state row and refuses `0A000` when `last_replace_xid` is
 set. So the catalog is fixed after the first replace. Otherwise it reads the current documents and
-refuses `22023` unless all of this holds:
+refuses `22023` with the qualified record or relationship and the violated rule in DETAIL unless
+all of this holds:
 
 - Every record is either a node type, with the extension, or the association record of exactly one
   relationship, without it. It has exactly one key, the primary key.
@@ -259,7 +262,7 @@ One trigger function, `runtime_copy_guard`, with `ENABLE ALWAYS` triggers before
 | Tables | Refused |
 |---|---|
 | `object`, `edge`, `object_key_bucket`, `key_bucket_guard`, `graph_copy_item` | `TRUNCATE` always. Other writes unless `writing` is true and `last_replace_xid` is the current transaction |
-| `object_key_reservation_bucket`, `runtime_object_attempt`, `runtime_create_group`, `record_source`, `runtime_import_source`, `journal` | Always. On `journal` `INSERT` is guarded by a row trigger, which PostgreSQL also puts on each partition. The installed journal partitions also have statement guards, including for direct `TRUNCATE` |
+| `object_key_reservation_bucket`, `runtime_object_attempt`, `runtime_create_group`, `record_source`, `runtime_import_source`, `journal` | Always. The journal and its installed partitions each have a statement guard. Creating another partition requires installing its statement guard in the same transaction |
 | `graph_copy_state` | Everything but these four changes of its row, each with no other column changed |
 
 1. `epoch`, while `writing` is false: the reset.
@@ -269,7 +272,8 @@ One trigger function, `runtime_copy_guard`, with `ENABLE ALWAYS` triggers before
 4. `writing` to false, while `last_replace_xid` is the current transaction: its end.
 
 `graph_replace` does 3 before its first write and 4 after its last; an error undoes both. A flag
-that was left true would open nothing in a later transaction. No role but the owner has a privilege
+that was left true opens nothing in a later transaction. A later replace can take the writer lock,
+start with its own transaction ID and clear the stale flag. No role but the owner has a privilege
 on any of these tables or on a partition, which the closure check already requires. So no other
 routine can write the graph, also not in the same transaction. One that refuses earlier with an
 error of its own keeps it. In an ordinary store only the two new tables are guarded, and refuse
@@ -349,6 +353,12 @@ explicit null is `{"kind":"null"}`. There are four items:
 {"deletedLink": {"type": ["docs","docs","links"], "key": [{"kind":"string","text":"l1"}]}}
 ```
 
+Two spellings can be one key: the decimals `1.0` and `1.00`, or the integers `0` and `-0`. A key
+keeps the spelling of its row in `graph_copy_item`, also when that row is a delete. `graph_replace`
+uses it in the item, in the ends of links, in a delete and in the key fields of the object. So a
+new spelling alone is no difference, and a copy that finds rows by the text of the key never holds
+one key twice.
+
 The *size* of an item is the number of UTF-8 bytes of the whole item as `jsonb::text` writes it.
 That text is stored and sent. The limit is 1,048,576 bytes.
 
@@ -364,12 +374,14 @@ without `version`:
 ```
 
 `original_options` is `{"remove": ["gamma"], "allowEmpty": false}`. Both documents are JSON objects
-with all these members, and without repeated or other ones.
+with all these members, and without repeated or other ones. The set carries exact cells.
+Numeric cell text is a JSON string. A bare JSON number anywhere in the set is a shape error.
 
 **Checks, in this order.** The first that fails ends the call. It finds everything that is wrong, as
 `{"outcome":"refused","reason":…,"total":"3","scopes":[…],"nodes":[{"type":…,"key":…}],"links":[…]}`.
 `total` and the three lists are always there. For `invalid` each node and link also has `"fields"`,
-a list of names.
+a list of names. The names `type`, `key`, `source` and `target` also identify
+invalid parts of the item itself.
 
 **At most 100 entries are listed**, over the three lists together: first scopes, then nodes, then
 links, each in the order of the set, and stored scopes by name in byte order. Each scope name and each
@@ -377,18 +389,18 @@ type and key is listed and counted once. `total` is the number of entries before
 has at most the first five names in byte order; `total` does not count names.
 
 This always fits in the 48 MiB that Weft accepts as results. Everything listed is in this set, or
-for stored scopes was in an earlier one, so it is at most 16 MiB, or 1.2 times that with the spaces
+for stored scopes was in an earlier one, so it is at most 16 MiB, or 4/3 times that with the spaces
 of `jsonb::text`. Only names of missing fields come from the catalog: 4,096 bytes each, six times
 that when escaped. With 100,000 bytes for the rest, base64 and its line ends written as `\n`:
 
-(1.2 × 16,777,216 + 100 × 5 × 24,580 + 100,000) × 4/3 × 78/76 = 44,504,692 < 50,331,648 bytes.
+(4/3 × 16,777,216 + 100 × 5 × 24,580 + 100,000) × 4/3 × 78/76 < 50,331,648 bytes.
 
 | # | `reason` | Condition | Lists |
 |---|---|---|---|
 | 1 | `too_large` | `original_set` is over 16,777,216 bytes, checked before it is parsed | nothing |
 | 2 | `busy` | `pg_try_advisory_xact_lock(1953658227,1735549296)` is false | nothing |
 | 3 | `second_replace` | `last_replace_xid` is the current transaction | nothing |
-| 4 | `invalid` | An unknown type; a key or value that the catalog refuses; a field that is undeclared, or required and missing, or a key field in `values`; an end of a type that the relationship does not allow (`fields` has `source` or `target`); a link key that is not 1 to 4,096 bytes; a key whose `key_bytes` would be over 1,048,576 bytes in `object_key_bucket` | nodes, links |
+| 4 | `invalid` | An unknown type; a key or value that the catalog refuses; a field that is undeclared, or required and missing, or a key field in `values`; an end of a type that the relationship does not allow (`fields` has `source` or `target`); a link key outside 1 to 2,688 UTF-8 bytes, the bound for the edge key index; a key whose `key_bytes` would be over 1,048,576 bytes in `object_key_bucket` | nodes, links |
 | 5 | `duplicate` | A scope name twice in `scopes`, or also in `remove`; a node type and key twice; a link type and key twice, in any scopes | scopes, nodes, links |
 | 6 | `wrong_scope` | The scope field of a node, or of the source key of a link, is not the name of its scope | nodes, links |
 | 7 | `empty` | A scope without nodes; or no scopes while `allowEmpty` is false | the scopes |
@@ -408,16 +420,28 @@ is not stored is ignored.
 version. The row is found by its hash, and a row with other `key_bytes` raises `55000`. The item is
 created, changed or unchanged. A live row whose key is not in the set is deleted. A
 key that returns is a new item, with new object and edge ids and version 1.
+A link's finished endpoints use the retained spelling of each matched node's key. For a node
+whose key has no stored row yet, they use the spelling of that node in the set.
+
+The private `runtime_graph_replace_check` takes the original set and options, the native actor
+OID issued by `runtime_person(false)`, then the release and digest. It returns the refusal or
+`outcome: checked` with the pinned catalog revision and planned items, including unchanged
+items. Besides the finished item text it carries the native type, key number, hex key bytes,
+canonical properties by property id, resolved endpoints and any current row ids needed by the writer.
+This step never opens the state row's write guard.
 
 **Writing:**
 
 1. `set_config('synchronous_commit','on',true)`; in the state row, `last_replace_xid` and `writing`.
    This happens also when nothing differs.
-2. New nodes, then changed nodes.
-3. New links, then changed links. A changed link keeps its ids, also when its ends change.
+2. New objects and their keys, then new edges.
+3. Changed objects, then changed edges. A changed link keeps its ids, also when its ends change.
 4. Deleted links, each with its edge row before its object. Then deleted nodes.
 5. `graph_copy_item`: one row for each item that differs. A deleted one gets its delete item.
-6. The comparison below. Then `writing` is cleared.
+6. The comparison below. Then `writing` is cleared before the successful return.
+
+Every normal refusal happens before opening the write guard. Once it is open a failure raises
+and rolls back the whole operation, including the state change.
 
 New nodes come before links and deleted nodes last, because the edge table checks its ends at once.
 
@@ -433,7 +457,8 @@ No row is written to `edge_limit`, `key_tombstone` or the tables that the guard 
 raises `55000`, so that nothing is stored, unless all of this is true:
 
 - The rows of `graph_copy_item` with this `xid` are exactly the expected ones, by `kind`, `type_id`
-  and `key_bytes`. In each, `live`, `version`, `item` and the hash are as expected, also in a delete.
+  and `key_bytes`. In each, `live`, `version` and `item` are as expected, also in a delete.
+  The table generates its hash from `key_bytes`.
 - For each live one, the item built again from `object`, `edge` and the catalog is the same text.
   Its object has exactly one row in `object_key_bucket`, with the expected key number, namespace
   and key bytes.
@@ -470,6 +495,12 @@ items before them, divided by 262,144 and rounded down.
 - **Without `after_position`** (null): `item` of every live row, no deletes.
 - **With it**: `item` of every row with `xid >= <xid>`. The transaction of the old position is
   included. So each key comes once, as it is now or as a delete, whatever happened in between.
+
+**What a copy must allow for.** Items come in no promised order: a link can come before its ends,
+and a node can be deleted before its links. A delete can name a key that the copy never had. Only
+the complete answer, applied to the graph of its `after_position`, is a graph that was committed.
+So a copy has one row for each type and key, no foreign key from a link to its ends, and shows
+nothing of an answer before all of it is applied.
 
 **One moment.** `truss.graph_changes_answer(after_position text, person oid) RETURNS SETOF text` is
 `LANGUAGE sql STABLE` with a `BEGIN ATOMIC` body of one `SELECT`. Nobody but the owner may execute
@@ -610,6 +641,11 @@ works in a `READ ONLY` transaction. Besides it, `graph_changes` and its wrapper 
   the selected documents, retired modules included, because retained facts of
   retired modules are still reported; a reader without access to a retired
   module is refused `authorization_denied`.
+- Found on 2026-12-12 while designing the Go library (ADR-013):
+  `feed.read_after` cannot return a transaction of 300 nodes and 1,600
+  edges: it is refused `54000` at 8 MiB and ends with `Round budget exceeded` at 16 MiB. A
+  feed position does not name its installation, so one from a replaced store may be accepted. A
+  deleted key cannot be put again (`key_conflict`) in an ordinary store, where `key_reuse` is `forbid`.
 - Scoped closure check (ADR-011 D8): `truss.graph_closure.inspect_graph_closure`
   takes the static call closure of the packaged release's routine definitions
   from the graph entry routines (`GRAPH_ENTRY_ROUTINES`: the person wrappers the
@@ -636,7 +672,8 @@ works in a `READ ONLY` transaction. Besides it, `graph_changes` and its wrapper 
   receipts and CONTRACT-006 feed ordering.
 - New group operations are a minor version of `truss-group-input`; existing
   operations are unchanged.
-- New host operations join `truss-host/0.2`.
+- New host operations join `truss-host/0.3`. The existing graph operations accept `truss-host/0.2`
+  and `0.3`.
 
 ## Error Semantics
 
@@ -723,7 +760,8 @@ Tests cite these IDs with `@covers`.
   A later read-write read and write on the same connection still succeed.
 
 The native copy reader tests exercise AC15 and AC16 with direct writes under the copy-store
-guards. The installation tests cover AC19 before the first replacement.
+guards. The installation tests cover AC19 before the first replacement. The native replacement
+tests cover ordinary graph read parity and rollback in AC20.
 
 - **CONTRACT-016-AC20** (ADR-013 V3) Input: creates, a value change, an end change, both at once,
   and deletes of nodes and links, with `graph_replace` in a copy store and with `graph.apply` in an
@@ -741,7 +779,9 @@ guards. The installation tests cover AC19 before the first replacement.
 - **CONTRACT-016-AC14** (V5) Input: a node and a link are stored, removed, stored and removed
   again; a link gets another value only, and another end only. Expected: the second store has new
   ids and version 1; the second removal succeeds; a copy resumed from a position before or after
-  any step equals the store, and no answer names a link's record as a node.
+  any step equals the store, and no answer names a link's record as a node. A node with the decimal
+  key `1.0` is then given as `1.00`, with another value, and again after a delete: every answer has
+  its key as `1.0`, and so have the ends of its links.
 - **CONTRACT-016-AC15** (V6) Input: a session that holds an exclusive lock on `graph_copy_item`
   commits a replace after `graph_changes` in another session is blocked by that lock, so after it
   has its snapshot. Expected: the whole old graph and a position with which the next answer has the
@@ -761,7 +801,7 @@ guards. The installation tests cover AC19 before the first replacement.
   baseline. Expected: the check fails each time and names the
   object.
 - **CONTRACT-016-AC19** (V12) Input: a login with the writer roles of an installed copy store calls
-  every routine granted to it that writes, and both catalog acceptance routines, before the first
+  every routine granted to it that writes except `graph_replace`, and both catalog acceptance routines, before the first
   replace, after it, and after it in the same transaction, and every feed, history and audit routine
   with its own kind of caller. Expected: the content of every guarded table is the same before and
   after. The reads are refused with `this store keeps no history`, and no checkpoint moves. Acceptance works only before the first replace. The same calls give the same results in
