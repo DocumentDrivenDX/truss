@@ -35,19 +35,10 @@ by `WEFT_REF` in `.github/workflows/hosts.yml`.
 
 - Go downloads the published `github.com/DocumentDrivenDX/weft/bindings/go`
   version pinned in `go.mod` from the normal Go proxy.
-- The experimental Go `local` package also uses `github.com/DocumentDrivenDX/pgserver/go`.
-  Until v0.1.0 is released, copy the Go module with its packed archives into
-  the ignored `.cache/pgserver-go` directory. From the repository root, create
-  the ignored workspace and add replacements for both modules.
-
-  ```bash
-  go work init ./hosts/go
-  go work edit -replace github.com/DocumentDrivenDX/weft/bindings/go=/path/to/built/weft/go
-  go work edit -replace github.com/DocumentDrivenDX/pgserver/go=./.cache/pgserver-go
-  ```
-
-  The pgserver module supplies its fork license and notice, the PostgreSQL
-  license and the bundled components' third-party notices.
+- The experimental Go `local` package downloads the published
+  `github.com/DocumentDrivenDX/pgserver/go` v0.1.0 from the normal Go proxy.
+  That module supplies its fork license and notice, the PostgreSQL license,
+  and the bundled components' third-party notices.
 - TypeScript: `sh hosts/typescript/scripts/build-weft.sh` (wasm-bindgen-cli
   0.2.105; set `WASM_BINDGEN` to its path).
 - Python: install a `umf-weft` wheel built from the checkout
