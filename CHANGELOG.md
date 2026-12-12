@@ -6,6 +6,8 @@ as `truss-toolkit`, which is retired.
 
 ## Unreleased
 
+- The experimental Go graph example streams a small graph to an offline
+  PGlite copy shared by browser tabs.
 - The experimental Go local package can install into and manage a private
   PostgreSQL for rebuildable graph stores. Processes can share a proved launch
   and recover a workspace after an interrupted startup or shutdown.

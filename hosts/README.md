@@ -105,3 +105,17 @@ python3 scripts/with-host-test-cluster.py -- sh -c '
 `check-host-parity.py` drives all four CLIs over empty, partial,
 namespace-only and decoy databases and the CLI error cases, and requires
 identical canonical outcomes and exit codes.
+
+## Streaming a Go graph to the browser
+
+[Fieldnotes](../examples/go-graph/) is a runnable Go HTTP handler and PGlite
+receiver. Each JSON-encoded `truss.Change` is one Weft `copy.apply` item.
+
+- Flush each change as one line. After the read succeeds, end with the
+  position and item count. An empty answer still sends this line with count zero.
+- For `StartOverError` before any row, return HTTP 409. Retry from an empty position.
+- Abort after five seconds without a complete message.
+- Check the final count against the number of items received and require EOF.
+- Commit all batches and the position together. Roll back any failed or incomplete sync.
+- Share one PGliteWorker database across tabs and lock each refresh through
+  readback. With a separate instance per tab, lock from open to close even for reads.
