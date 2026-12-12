@@ -183,7 +183,7 @@ bytes and the general history API preserve the original before-image.
 ### Copy stores
 
 **Status:** installation, catalog validation, write guards, position reset, SQL replace and the SQL changes reader are implemented.
-Admission through the host interface requires the planned Weft fixed-body check ([ADR-013](../adr/ADR-013-embedded-go-library.md) D1).
+Copy-store admission requires a Weft wheel with the fixed-body check ([ADR-013](../adr/ADR-013-embedded-go-library.md) D1).
 A *copy store* is an installation with `key_reuse` `"allow"`; every other one is an *ordinary store*. A
 copy store keeps its graph in the usual object, edge and key tables. Instead of a journal it has
 `truss.graph_copy_item`, one row for each item. In an ordinary store the routines below refuse
@@ -516,7 +516,10 @@ works in a `READ ONLY` transaction. Besides it, `graph_changes` and its wrapper 
 - `person-entrypoints.json` gets the three wrappers, with the arguments, mode and result above,
   volatility `v`, and `set` true for `graph_changes` only. `catalog_runtime.py` grants the routines
   where it grants the others. The copy-store admission step adds the three wrappers to
-  `GRAPH_ENTRY_ROUTINES` and checks the reset routine's registrar grant.
+  `GRAPH_ENTRY_ROUTINES` and checks the reset routine's registrar grant. The registrar is supplied
+  separately from the module roles. The Python adapter issues a second Weft inspection for reset's
+  explicit call closure, with the registrar ACL in a separate role slot. The main inspection checks
+  the implicit routines for all writes.
 - A copy store qualifies only when both fixed definitions, `graph_changes` and `graph_changes_answer`,
   are installed with the digests below. The check gets them in the member `fixed_body` (Weft
   CONTRACT-020 §13), which needs `truss-host/0.3`. Without it, a check that names
@@ -525,8 +528,9 @@ works in a `READ ONLY` transaction. Besides it, `graph_changes` and its wrapper 
   a parsed tree, `pg_proc.prosqlbody`, with the object id of every table, view, function, aggregate
   and operator in it. The check takes these ids from the tree and compares them with two fixed
   lists: the six relations above, and the built-in functions and operators. It fails, and names the
-  object, for any other one, and when a Truss relation in the list is not an ordinary table or has a
-  row policy or a rule. `pg_roles` is the one view allowed.
+  object, for any other one. Each Truss relation must be an ordinary table owned by the
+  installation owner, with no inheritance, partitions, row policies or rules.
+  `pg_roles` is the one view allowed.
 - These lists, and the SHA-256 of the definitions of `graph_changes` and `graph_changes_answer`, are
   constants written by hand in `graph_closure.py`, which passes them to Weft. `regenerate-migration-baseline.py` does not
   change them, so a new baseline cannot hide a change. The definitions are read with `search_path`
@@ -759,9 +763,12 @@ Tests cite these IDs with `@covers`.
   (reason `observation`). The object read returns the complete current value.
   A later read-write read and write on the same connection still succeed.
 
-The native copy reader tests exercise AC15 and AC16 with direct writes under the copy-store
-guards. The installation tests cover AC19 before the first replacement. The native replacement
-tests cover ordinary graph read parity and rollback in AC20.
+The native changes-reader tests exercise AC15 and AC16 with direct writes under the copy-store guards. The installed copy-path
+tests cover AC14 by applying `graph.changes` after each real replace and comparing the copy
+with installed graph reads. They also cover AC15 with the real replace routine and restart
+after a committed link replace.
+The installation tests cover AC19 before the first replace. The installed copy-path tests cover the other writers after
+a committed replace and after a replace in the same transaction.
 
 - **CONTRACT-016-AC20** (ADR-013 V3) Input: creates, a value change, an end change, both at once,
   and deletes of nodes and links, with `graph_replace` in a copy store and with `graph.apply` in an
