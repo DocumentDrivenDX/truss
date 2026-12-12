@@ -154,7 +154,7 @@ ALLOWED = {
     '_catalog_view_build': {'truss._schema_memory','base64','dataclasses','hashlib','json','truss.contracts','truss.catalog_view','truss._catalog_definition_source','truss._owner_evidence_json'},
     'reader_catalog': {'dataclasses','typing'},
     'batched_import': {'dataclasses','hashlib','typing','truss.contracts','truss.imports','truss.groups','truss.import_runtime'},
-    'lifecycle': {'dataclasses','typing','truss.contracts'},
+    'lifecycle': {'dataclasses','typing','truss.contracts','re'},
     'load_audit': {'dataclasses','typing','truss.contracts'},
     'preview': {'dataclasses','typing','truss.contracts','truss.groups'},
     '_lifecycle_runtime': {'__future__','json','typing','truss.execution','truss.lifecycle','dataclasses','truss.psycopg_host','truss.catalog_runtime'},
