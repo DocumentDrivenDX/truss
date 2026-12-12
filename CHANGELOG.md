@@ -6,6 +6,8 @@ as `truss-toolkit`, which is retired.
 
 ## Unreleased
 
+- Installation pins UTC for initialization and preserves the caller's time zone.
+  An installation refusal names the PostgreSQL objects and roles involved.
 - Graph object, edge, neighborhood, history and feed reads can run in read-only
   PostgreSQL transactions.
 - **Existing installations.** The next release is 0.1.0. Pull request 74 changed

@@ -31,7 +31,7 @@ class _InstallRefusalError(RuntimeError):
     def payload(self):
         refusal = self.refusal
         result = {'outcome': 'refused', 'code': refusal.code}
-        for field in ('role_name', 'object_class', 'phase'):
+        for field in ('role_name', 'object_class', 'object_name', 'phase'):
             value = getattr(refusal, field)
             if value is not None:
                 result[field] = value

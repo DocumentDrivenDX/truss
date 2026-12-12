@@ -119,6 +119,29 @@ class InitializationCustodyNativeTests(unittest.TestCase):
         # A changed database binding is refused rather than inferred/remapped.
         self.assertEqual(json.loads(original.raw)['databaseOid'],self.c.execute("SELECT oid FROM pg_database WHERE datname=current_database()").fetchone()[0])
 
+    def test_install_witness_zone_is_independent_of_the_server_default(self):
+        # A server whose default zone is US/Eastern must not bind installation:
+        # the installer pins its own qualified zone in-session, restores the
+        # caller's zone before returning, and the witness retains the pinned
+        # zone for every later derivation.
+        database=self.c.execute('SELECT pg_catalog.current_database()').fetchone()[0]
+        name=psycopg.sql.Identifier(database)
+        self.c.execute(psycopg.sql.SQL('ALTER DATABASE {} SET timezone = {}').format(
+            name,psycopg.sql.Literal('US/Eastern')))
+        self.addCleanup(self.c.execute,psycopg.sql.SQL('ALTER DATABASE {} RESET timezone').format(name))
+        with psycopg.connect(self.uri,autocommit=True,options='-c statement_timeout=15000') as connection:
+            self.assertEqual(connection.execute('SHOW TimeZone').fetchone()[0],'US/Eastern')
+            connection.execute('BEGIN')
+            host,a,tx=assembly(connection)
+            try:result=a.install_in_transaction(tx)
+            finally:host.detach()
+            self.assertIsInstance(result,Ok,repr(result));self.assertNotIsInstance(result.value,InstallRefused,repr(result))
+            self.assertEqual(connection.execute('SHOW TimeZone').fetchone()[0],'US/Eastern')
+            connection.commit()
+            with connection.cursor() as cursor:
+                verified=custody.verify_stored(cursor,self.profile,custody.relation(cursor))
+        self.assertEqual(json.loads(verified.raw)['timeZone'],'UTC')
+
     def test_postddl_custody_refusal_is_contained_and_preserves_prior_caller_work(self):
         self.c.execute('BEGIN');self.c.execute('CREATE TEMP TABLE jh_prior_work(value int)');self.c.execute('INSERT INTO jh_prior_work VALUES(7)')
         xid=self.c.execute('SELECT pg_current_xact_id()::text').fetchone()[0]

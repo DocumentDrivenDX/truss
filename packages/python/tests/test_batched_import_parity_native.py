@@ -51,7 +51,7 @@ class BatchedImportParityNativeTests(batched_tests.BatchedImportTests):
             module_id='m', relationship_id='A-B', source_endpoint=endpoints[0], target_endpoint=endpoints[1],
             values=(), order_key=NullOrderKey()).value
 
-    def measured(self, host, backend_pid, operation):
+    def measured(self, backend_pid, operation):
         process = psutil.Process()
         backend = psutil.Process(backend_pid)
         samples = {'client': [], 'backend': []}
@@ -222,23 +222,30 @@ class BatchedImportParityNativeTests(batched_tests.BatchedImportTests):
     def test_legacy_vs_chunked_statement_time_and_rss_samples(self):
         connection, host, assembly, tx = self.ready()
         self.enable_second_module_writer(assembly)
-        queries = self.instrument(host)
-        backend_pid = connection.info.backend_pid
+        measurement_path = os.environ.get('TRUSS_BATCH_PARITY_MEASUREMENT')
+        queries = self.instrument(host) if measurement_path else []
         measurements = []
-        for trial,count in ((trial,count) for trial in range(3) for count in (32,64,128)):
+
+        def run_sample(operation):
+            if measurement_path:
+                return self.measured(connection.info.backend_pid, operation)
+            return operation(), None
+
+        trials = 3 if measurement_path else 1
+        for trial, count in ((trial, count) for trial in range(trials) for count in (32, 64, 128)):
             values = tuple(self.values('A', f'legacy-{trial}-{count}-{i}', f'legacy-key-{trial}-{count}-{i}')
                            for i in range(count))
             queries.clear()
             legacy_ctx = assembly.import_context_in_transaction(tx).value
             queries.clear()
-            legacy_records, legacy_build_stats = self.measured(host, backend_pid, lambda: tuple(
+            legacy_records, legacy_build_stats = run_sample(lambda: tuple(
                 assembly.object_import_record_in_transaction(tx, document_id='adoc', module_id='m',
                     record_id='A', values=item).value for item in values))
             legacy_builder_statements = len(queries)
             queries.clear()
             legacy_input = legacy_ctx.input(legacy_records, load_id=f'legacy-{count}',
                 asserted_origin=MapValue(entries=()))
-            legacy_executed, legacy_execute_stats = self.measured(host, backend_pid, lambda:
+            legacy_executed, legacy_execute_stats = run_sample(lambda:
                 assembly.import_in_transaction(tx, legacy_input, documents=self.documents,
                     bun_executable=__import__('bun_path').BUN))
             self.assertIsInstance(legacy_executed, ImportReported, repr(legacy_executed))
@@ -247,50 +254,51 @@ class BatchedImportParityNativeTests(batched_tests.BatchedImportTests):
             drafts = tuple(ObjectImportDraft(document_id='zdoc', module_id='m', record_id='A', values=item)
                            for item in values)
             queries.clear()
-            built, batch_build_stats = self.measured(host, backend_pid, lambda:
+            built, batch_build_stats = run_sample(lambda:
                 assembly.build_import_records_in_transaction(tx, drafts))
             self.assertIsInstance(built, Ok, repr(built))
             batch_builder_statements = len(queries)
             batch_input = built.value.context.input(built.value.records, load_id=f'batch-{count}',
                 asserted_origin=MapValue(entries=()), chunk_size=128)
             queries.clear()
-            batched, batch_execute_stats = self.measured(host, backend_pid, lambda:
+            batched, batch_execute_stats = run_sample(lambda:
                 assembly.import_batched_in_transaction(tx, batch_input, documents=self.documents))
             self.assertIsInstance(batched, BatchedImportExecutionResult, repr(batched))
             self.assertIsInstance(batched.result, ImportReported, repr(batched))
             batch_execute_statements = len(queries)
             self.assertEqual(self.summarize(legacy_executed.report), self.summarize(batched.result.report))
-            measurements.append({'records': count,'trial':trial,
-                'legacy': {'builderStatements': legacy_builder_statements,
-                           'executeStatements': legacy_execute_statements,
-                           'builder': legacy_build_stats, 'execute': legacy_execute_stats},
-                'batched': {'builderStatements': batch_builder_statements,
-                            'executeStatements': batch_execute_statements,
-                            'builder': batch_build_stats, 'execute': batch_execute_stats}})
+            if measurement_path:
+                measurements.append({'records': count,'trial':trial,
+                    'legacy': {'builderStatements': legacy_builder_statements,
+                               'executeStatements': legacy_execute_statements,
+                               'builder': legacy_build_stats, 'execute': legacy_execute_stats},
+                    'batched': {'builderStatements': batch_builder_statements,
+                                'executeStatements': batch_execute_statements,
+                                'builder': batch_build_stats, 'execute': batch_execute_stats}})
 
         count = 1024
         drafts = tuple(ObjectImportDraft(document_id='zdoc', module_id='m', record_id='A',
             values=self.values('A', f'batch-1024-{i}', f'batch-1024-key-{i}')) for i in range(count))
         queries.clear()
-        built, batch_build_stats = self.measured(host, backend_pid, lambda:
+        built, batch_build_stats = run_sample(lambda:
             assembly.build_import_records_in_transaction(tx, drafts))
         self.assertIsInstance(built, Ok, repr(built))
         builder_statements = len(queries)
         batch_input = built.value.context.input(built.value.records, load_id='batch-1024',
             asserted_origin=MapValue(entries=()), chunk_size=128)
         queries.clear()
-        batched, execute_stats = self.measured(host, backend_pid, lambda:
+        batched, execute_stats = run_sample(lambda:
             assembly.import_batched_in_transaction(tx, batch_input, documents=self.documents))
         self.assertIsInstance(batched, BatchedImportExecutionResult, repr(batched))
         self.assertIsInstance(batched.result, ImportReported, repr(batched))
         self.assertEqual(batched.result.report.counts.created_pending, '1024')
-        measurements.append({'records': 1024, 'legacy': None,
-            'batched': {'builderStatements': builder_statements,
-                        'executeStatements': len(queries), 'builder': batch_build_stats,
-                        'execute': execute_stats}})
-        print('E2_NATIVE_PARITY_PERF='+json.dumps(measurements, sort_keys=True))
-        if os.environ.get('TRUSS_BATCH_PARITY_MEASUREMENT'):
-            Path(os.environ['TRUSS_BATCH_PARITY_MEASUREMENT']).write_text(json.dumps(measurements,indent=2)+'\n')
+        if measurement_path:
+            measurements.append({'records': 1024, 'legacy': None,
+                'batched': {'builderStatements': builder_statements,
+                            'executeStatements': len(queries), 'builder': batch_build_stats,
+                            'execute': execute_stats}})
+            print('E2_NATIVE_PARITY_PERF='+json.dumps(measurements, sort_keys=True))
+            Path(measurement_path).write_text(json.dumps(measurements, indent=2) + '\n')
         host.detach(); connection.rollback()
 
 

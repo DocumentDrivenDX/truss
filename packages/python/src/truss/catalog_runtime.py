@@ -565,11 +565,11 @@ class CatalogReferenceAssembly:
             original_path=cursor.fetchone()[0]
             cursor.execute("SELECT pg_catalog.set_config('search_path','pg_catalog, pg_temp',true)",prepare=False)
 
-            def refuse(code):
+            def refuse(code,*,object_class=None,object_name=None):
                 cursor.execute("SELECT pg_catalog.set_config('search_path',%s,true)",(original_path,),prepare=False)
                 if cursor.fetchone()[0]!=original_path:
                     raise ValueError('Caller search path restoration failed')
-                return InstallRefused(code=code)
+                return InstallRefused(code=code,object_class=object_class,object_name=object_name)
 
             cursor.execute('SELECT pg_catalog.pg_try_advisory_xact_lock(1953658227,1735549296)',prepare=False)
             if not cursor.fetchone()[0]:
@@ -597,7 +597,7 @@ class CatalogReferenceAssembly:
             if cursor.fetchone()[0]:
                 cursor.execute("SELECT pg_catalog.to_regclass('truss.catalog_runtime_installation') IS NOT NULL",prepare=False)
                 if not cursor.fetchone()[0]:
-                    return refuse('incompatible')
+                    return refuse('incompatible',object_class='relation',object_name='truss.catalog_runtime_installation')
                 cursor.execute("""SELECT c.relkind,c.relpersistence,c.relrowsecurity,c.relforcerowsecurity,
                     c.relhasrules,c.relispartition,
                     EXISTS(SELECT 1 FROM pg_catalog.pg_inherits i WHERE i.inhparent=c.oid)
@@ -605,7 +605,7 @@ class CatalogReferenceAssembly:
                     WHERE n.nspname='truss' AND c.relname='catalog_runtime_installation'""",prepare=False)
                 relation=cursor.fetchone()
                 if (relation is None or relation!=('r','p',False,False,False,False,False)):
-                    return refuse('incompatible')
+                    return refuse('incompatible',object_class='relation',object_name='truss.catalog_runtime_installation')
                 cursor.execute("""SELECT a.attname,a.atttypid,a.attgenerated FROM pg_catalog.pg_attribute a
                     JOIN pg_catalog.pg_class c ON c.oid=a.attrelid
                     JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
@@ -622,27 +622,33 @@ class CatalogReferenceAssembly:
                         or columns['release_id'][0]!=text_oid
                         or columns['release_sha256'][0]!=text_oid
                         or columns['layout_profile'][0]!=jsonb_oid):
-                    return refuse('incompatible')
+                    return refuse('incompatible',object_class='column',object_name='truss.catalog_runtime_installation')
                 try:
                     installation_grant_policy_with_cursor(cursor)
                 except (ValueError, TypeError, UnicodeError):
-                    return refuse('incompatible')
+                    return refuse('incompatible',object_class='column',object_name='truss.catalog_runtime_installation')
                 cursor.execute("SELECT release_id,release_sha256,layout_profile FROM ONLY truss.catalog_runtime_installation WHERE singleton",prepare=False)
                 installed=cursor.fetchmany(2)
                 if (len(installed)==1 and installed[0][0]==manifest['releaseId']
                         and installed[0][1]==digest and installed[0][2]==manifest['layoutProfile']):
                     return refuse('already_installed')
-                return refuse('incompatible')
+                return refuse('incompatible',object_class='relation',object_name='truss.catalog_runtime_installation')
             cursor.execute('SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_roles WHERE rolname=ANY(%s))',
                 ([roles.owner,roles.client],),prepare=False)
             if cursor.fetchone()[0]:
                 return refuse('role_exists')
             try:
                 source_policy(manifest)
-                cursor.execute("SELECT pg_catalog.current_setting('TimeZone')",prepare=False)
-                if cursor.fetchone()[0] not in ('UTC','America/New_York'):return refuse('incompatible')
             except ValueError:
                 return refuse('incompatible')
+            # The installer owns its initialization zone: pin the qualified
+            # witness zone for this transaction, so the server default never
+            # binds the journal-horizon derivation or the retained witness.
+            # The caller's zone is saved here and restored before returning.
+            cursor.execute("SELECT pg_catalog.current_setting('TimeZone')",prepare=False)
+            original_zone=cursor.fetchone()[0]
+            cursor.execute("SELECT pg_catalog.set_config('TimeZone','UTC',true)",prepare=False)
+            if cursor.fetchone()[0]!='UTC':raise ValueError('Installation zone pin failed')
             observations=bracket(cursor,sources,manifest,execute_ordered_ddl)
             privileges=protect_installation_with_cursor(cursor,roles,resolved_tolerated=resolved_tolerated)
             from ._runtime_admission import person_entrypoints
@@ -666,6 +672,8 @@ class CatalogReferenceAssembly:
             store(cursor,identity,privileges.owner_oid,manifest,digest,observations)
             cursor.execute("SELECT pg_catalog.set_config('search_path',%s,true)",(original_path,),prepare=False)
             if cursor.fetchone()[0]!=original_path:raise ValueError('Caller search path restoration failed')
+            cursor.execute("SELECT pg_catalog.set_config('TimeZone',%s,true)",(original_zone,),prepare=False)
+            if cursor.fetchone()[0]!=original_zone:raise ValueError('Caller time zone restoration failed')
             return PendingCatalogInstallation(identity,roles.owner,roles.client,manifest['releaseId'])
         result,attempt=self._host._run_operation_with_attempt(
             transaction,install,operation_timeout_ms=operation_timeout_ms)
