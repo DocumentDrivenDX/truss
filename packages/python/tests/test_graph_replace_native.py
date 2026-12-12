@@ -476,9 +476,21 @@ def _analyze_copy_tables(database):
 def test_retry_after_rolled_back_replace_and_analyze(database, roles):
     body = _sized_graph(7000)
     with copy_store.login(database, roles[1]) as writer:
-        with writer.transaction(force_rollback=True):
-            writer.execute("SET LOCAL statement_timeout='18s'")
-            assert replace(writer, body) == counts(created=14000)
+        def temp_bytes():
+            writer.execute('SELECT pg_stat_force_next_flush()')
+            return database.execute('SELECT temp_bytes FROM pg_stat_database WHERE datname=current_database()').fetchone()[0]
+
+        before = temp_bytes()
+        for attempt in range(2):
+            with writer.transaction(force_rollback=True):
+                writer.execute("SET LOCAL statement_timeout='18s'")
+                assert replace(writer, body) == counts(created=14000)
+            after = temp_bytes()
+            if attempt == 0:
+                fresh_bytes = after - before
+            else:
+                assert after - before < max(1024**3, 3 * fresh_bytes)
+            before = after
         _analyze_copy_tables(database)
         with writer.transaction():
             writer.execute("SET LOCAL statement_timeout='18s'")

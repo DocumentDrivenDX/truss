@@ -392,6 +392,11 @@ BEGIN
   -- Type ids and hex keys cannot contain the separator.
   SELECT jsonb_object_agg("typeId"::text||':'||"keyBytes",object_id) AS ids
   FROM delta WHERE kind='node' AND change='created'
+ ), resolved AS MATERIALIZED (
+  -- Keep the id map out of the rows that reach the joins.
+  SELECT d.*,(nn.ids->>(d."sourceTypeId"::text||':'||d."sourceKeyBytes"))::bigint AS new_source,
+   (nn.ids->>(d."targetTypeId"::text||':'||d."targetKeyBytes"))::bigint AS new_target
+  FROM delta d CROSS JOIN new_nodes nn
  ), namespaces AS MATERIALIZED (
   SELECT k.*,convert_to(jsonb_build_object('profile','truss-string-key-namespace/0.2',
    'installationId',s.installation_id::text,'sourceEpoch',s.source_epoch::text,'typeId',k."recordTypeId"::text,
@@ -403,19 +408,14 @@ BEGIN
  SELECT jsonb_agg(jsonb_build_object(
   'kind',d.kind,'change',d.change,'type_id',d."typeId",'record_type',d."recordTypeId",
   'key_num',d."keyNumber",'key_bytes',d.bytes,'object_id',d.object_id,'edge_id',d.edge_id,
-  'source_id',coalesce(ends.source_id,s.object_id),'source_type',d."sourceTypeId",
-  'target_id',coalesce(ends.target_id,t.object_id),'target_type',d."targetTypeId",
+  'source_id',coalesce(d.new_source,s.object_id),'source_type',d."sourceTypeId",
+  'target_id',coalesce(d.new_target,t.object_id),'target_type',d."targetTypeId",
   'version',d.version,'item',d.item,'props',d.props,'namespace_bytes',n.bytes,
   'key_transport',convert_to('umf-key-tuple-v1:hex:'||d."keyBytes",'UTF8'))) INTO changes
- FROM delta d LEFT JOIN namespaces n USING("recordTypeId","keyNumber")
- CROSS JOIN new_nodes nn
- CROSS JOIN LATERAL (
-  SELECT (nn.ids->>(d."sourceTypeId"::text||':'||d."sourceKeyBytes"))::bigint AS source_id,
-   (nn.ids->>(d."targetTypeId"::text||':'||d."targetKeyBytes"))::bigint AS target_id
- ) ends
- LEFT JOIN truss.graph_copy_item s ON ends.source_id IS NULL AND s.kind='node' AND s.live
+ FROM resolved d LEFT JOIN namespaces n USING("recordTypeId","keyNumber")
+ LEFT JOIN truss.graph_copy_item s ON d.new_source IS NULL AND s.kind='node' AND s.live
   AND (s.type_id,s.key_sha256,s.key_bytes)=(d."sourceTypeId",sha256(decode(d."sourceKeyBytes",'hex')),decode(d."sourceKeyBytes",'hex'))
- LEFT JOIN truss.graph_copy_item t ON ends.target_id IS NULL AND t.kind='node' AND t.live
+ LEFT JOIN truss.graph_copy_item t ON d.new_target IS NULL AND t.kind='node' AND t.live
   AND (t.type_id,t.key_sha256,t.key_bytes)=(d."targetTypeId",sha256(decode(d."targetKeyBytes",'hex')),decode(d."targetKeyBytes",'hex'));
 
  INSERT INTO truss.object(id,type_id,props,rev,ver)
