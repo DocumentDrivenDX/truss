@@ -415,6 +415,7 @@ REVOKE ALL ON FUNCTION truss.runtime_create_validate_group(uuid) FROM PUBLIC;
 CREATE FUNCTION truss.runtime_create_commit_check() RETURNS trigger
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET row_security=off SET TimeZone='UTC' SET bytea_output=hex AS $$
 BEGIN
+ IF truss.runtime_is_copy_store() THEN RETURN NULL; END IF;
  IF TG_TABLE_NAME='object' THEN
   -- The canonical owned attempt settles its writes once. Match this queued
   -- create header; legacy profiles retain their separate member validator.

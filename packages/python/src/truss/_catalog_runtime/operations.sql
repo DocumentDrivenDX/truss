@@ -1305,6 +1305,7 @@ CREATE FUNCTION truss.runtime_object_commit_check() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET row_security=off SET TimeZone='UTC' SET bytea_output=hex AS $$
 DECLARE attempt truss.runtime_object_attempt%ROWTYPE;actual jsonb;expected jsonb;endpoint record;selected_edge bigint;selected_relation int;journal_kind text;journal_id bigint;journal_type int;current_actor oid;journal_problem boolean;expected_count bigint;distinct_expected bigint;actual_count bigint;owned_resource_kind text;owned_resource_type int;owner_document text;owner_module text;
 BEGIN
+ IF truss.runtime_is_copy_store() THEN RETURN NULL; END IF;
  -- One fresh actor per constraint-trigger event. Resource authorization stays
  -- live below; this identity is never retained across events or commands.
  -- A completed native attempt owns its exact transition callback. Its mandatory
