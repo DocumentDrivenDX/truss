@@ -979,7 +979,13 @@ class CatalogReferenceAssembly:
                     cursor.execute(sql.SQL('GRANT EXECUTE ON FUNCTION truss.catalog_revision(text,text,text) TO {}').format(sql.Identifier(role)),prepare=False)
                     cursor.execute(sql.SQL('GRANT EXECUTE ON FUNCTION truss.prepare_group(bytea,bytea,text,text) TO {}').format(sql.Identifier(role)),prepare=False)
                 cursor.execute(sql.SQL('GRANT EXECUTE ON FUNCTION truss.apply_temporal_group(bytea,bytea,bytea,text,text),truss.apply_temporal_group_prepared(bytea,bytea,bytea,text,text,jsonb),truss.recover_temporal_group_request(bytea,bytea,bytea,text,text),truss.temporal_import_object_identity(bytea,bytea,bytea,text,text),truss.temporal_writer_schema_basis(bytea,bytea,text,text) TO {}').format(sql.Identifier(grant.writer_role)),prepare=False)
-                cursor.execute(sql.SQL('GRANT EXECUTE ON FUNCTION truss.apply_group(bytea,bytea,bytea,text,text),truss.recover_group_request(bytea,bytea,bytea,text,text),truss.graph_original_request(text,text,text) TO {}').format(sql.Identifier(grant.writer_role)),prepare=False)
+                cursor.execute(sql.SQL('GRANT EXECUTE ON FUNCTION truss.apply_group(bytea,bytea,bytea,text,text),truss.recover_group_request(bytea,bytea,bytea,text,text) TO {}').format(sql.Identifier(grant.writer_role)),prepare=False)
+                for signature in (
+                    'graph_original_request(text,text,text)',
+                    'graph_replace(bytea,bytea,text,text)',
+                ):
+                    cursor.execute(sql.SQL('GRANT EXECUTE ON FUNCTION truss.{} TO {}').format(
+                        sql.SQL(signature),sql.Identifier(grant.writer_role)),prepare=False)
                 cursor.execute(sql.SQL('GRANT EXECUTE ON FUNCTION truss.batched_import_context(text,text),truss.build_import_records(bytea,text,text),truss.process_import_chunk(bytea,bytea,uuid,int,text,text),truss.validate_batched_import_report(bytea,bytea,bytea,text,text) TO {}').format(sql.Identifier(grant.writer_role)),prepare=False)
             _grant_application_writers(cursor)
             _close_partial_group_grants(cursor)

@@ -613,6 +613,16 @@
       "volatility": "v"
     },
     {
+      "name": "graph_replace",
+      "publicName": "person_graph_replace",
+      "signature": "truss.graph_replace(bytea,bytea,text,text)",
+      "arguments": "original_set bytea, original_options bytea, expected_release text, expected_digest text",
+      "mode": "write",
+      "result": "bytea",
+      "set": false,
+      "volatility": "v"
+    },
+    {
       "name": "graph_changes",
       "publicName": "person_graph_changes",
       "signature": "truss.graph_changes(text,text,text)",

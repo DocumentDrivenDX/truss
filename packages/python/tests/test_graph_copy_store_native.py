@@ -451,8 +451,10 @@ def assert_other_write_paths_refuse(database, writer, writer_role, model, before
         runtime_owned_import_record_source=(missing, 0, b'{}', 'probe'),
         runtime_owned_import_record_sources=(missing, Jsonb([{'operationIndex': 0, 'originalRecordBase64': 'e30='}]), 'probe'),
     )
-    assert {name for name, _ in granted_writers} == probes.keys()
+    assert {name for name, _ in granted_writers} == probes.keys() | {'graph_replace'}
     for name, types in granted_writers:
+        if name == 'graph_replace':
+            continue
         args = probes[name]
         assert len(types) == len(args), (name, types)
         if name.startswith('apply_'):
