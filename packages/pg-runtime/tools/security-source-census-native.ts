@@ -90,7 +90,7 @@ try{
   const receipt=inspectOriginalQueryFile(join(latePath,file),{maxBytes:16777216});return receipt.request?.text==='COMMIT'&&receipt.state==='complete'&&receipt.outcome==='response_complete';
  }));
  await late.end();
- writeFileSync(join(input.evidence,'native.json'),JSON.stringify({status:'component-passed',observations,captures:[baseline,data,changed,restored,final].map(x=>x.summary),scope:'Excluded installer on PostgreSQL17.9, pg8.16.3, Bun original pre-parser response journals. Complete private census transport only; no Python16.15 port, authenticated issuer/provider/expected source, graph profile, held authority cut, concurrent DDL/writer protocol or protected final disclosure.'},null,2)+'\n',{mode:0o600});
+ writeFileSync(join(input.evidence,'native.json'),JSON.stringify({status:'component-passed',observations,captures:[baseline,data,changed,restored,final].map(x=>x.summary),scope:'Excluded installer on PostgreSQL17.9, pg8.23.1, Bun original pre-parser response journals. Complete private census transport only; no Python16.15 port, authenticated issuer/provider/expected source, graph profile, held authority cut, concurrent DDL/writer protocol or protected final disclosure.'},null,2)+'\n',{mode:0o600});
  console.log(JSON.stringify({status:'component-passed',observations:observations.length}));
 }catch(error){writeFileSync(join(input.evidence,'native-failure.json'),JSON.stringify({status:'failed',observations,error:String(error)},null,2)+'\n',{mode:0o600});throw error;}
 finally{await client.end();}

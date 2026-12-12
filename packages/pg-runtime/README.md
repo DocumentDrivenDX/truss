@@ -1,7 +1,7 @@
 # Experimental direct PostgreSQL host adapter
 
 `src/index.ts` supplies native connection ports to `createEngineExecutor` in the
-portable package. It uses pinned pg 8.16.3 with text parsers for every text-format
+portable package. It uses pinned pg 8.23.1 with text parsers for every text-format
 native type, ordered rows and native field descriptions. Command-tag counts now come from original admitted protocol text, including
 values beyond host numeric precision; stored
 numeric/temporal/JSON cells are never decoded into host numbers or dates.
