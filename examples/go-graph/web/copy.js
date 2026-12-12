@@ -28,9 +28,25 @@ const reset = new BroadcastChannel('fieldnotes-reset')
 reset.onmessage = () => db?.close()
 
 async function persist(db, action) {
-  const result = await db.transaction(action)
+  const result = await transaction(db,action)
   await db.syncToFs()
   return result
+}
+
+async function transaction(db, action) {
+  let began = false
+  try {
+    return await db.transaction(tx => {
+      began = true
+      return action(tx)
+    })
+  } catch (error) {
+    // BEGIN can succeed before PGlite's implicit filesystem flush fails.
+    if (!began && !(error instanceof LeaderChangedError)) {
+      await db.exec('ROLLBACK').catch(() => {})
+    }
+    throw error
+  }
 }
 
 async function open(name) {
@@ -38,10 +54,16 @@ async function open(name) {
     const worker = new Worker('/worker.js',{type:'module'})
     db = new PGliteWorker(worker,{dataDir:'idb://' + name})
     initialized = false
-    await Promise.race([db.waitReady, new Promise((_,reject) => {
-      worker.onmessage = e => { if (e.data.failure) reject(Error(e.data.failure)) }
-      worker.onerror = e => reject(Error(e.message))
-    })])
+    try {
+      await Promise.race([db.waitReady, new Promise((_,reject) => {
+        worker.onmessage = e => { if (e.data.failure) reject(Error(e.data.failure)) }
+        worker.onerror = e => reject(Error(e.message))
+      })])
+    } catch (error) {
+      await db.close()
+      db = undefined
+      throw error
+    }
   }
   if (!initialized) {
     await persist(db,tx => run(tx,'schema'))
@@ -164,7 +186,7 @@ const key = ref => ref.key.map(k => k.text).join('/')
 export const projects = ['Highlands','Estuary']
 
 export function read(db) {
-  return db.transaction(async tx => {
+  return transaction(db,async tx => {
     const docs = new Map()
     const type = ['docs','docs','Document']
     let after

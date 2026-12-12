@@ -17,6 +17,25 @@ class ReplicaStorage extends IdbFs {
   }
 
   async initialSyncFs() {
+    // PGlite 0.5.10 reports a failed put/delete without aborting its IDBFS
+    // transaction. Keep changes to the on-disk snapshot all-or-nothing.
+    const {IDBFS} = this.pg.Module.FS.filesystems
+    const failed = new WeakSet()
+    for (const method of ['storeRemoteEntry','removeRemoteEntry']) {
+      const write = IDBFS[method]
+      IDBFS[method] = (store,...args) => {
+        const tx = store.transaction
+        if (failed.has(tx)) return
+        const done = args.pop()
+        write(store,...args,error => {
+          if (error && !failed.has(tx)) {
+            failed.add(tx)
+            if (error.name !== 'AbortError') tx.abort()
+          }
+          done(error)
+        })
+      }
+    }
     await super.initialSyncFs()
     // PGlite has restored IndexedDB but has not yet chosen initdb or loadDataDir.
     if (this.pg.Module.FS.analyzePath('/pglite/data/PG_VERSION').exists) return
