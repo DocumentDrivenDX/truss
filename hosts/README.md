@@ -33,10 +33,8 @@ ln -s /path/to/weft .weft
 Use Weft v0.4.60 for the checked host operations. CI checks out the revision named
 by `WEFT_REF` in `.github/workflows/hosts.yml`.
 
-- Go uses the version of `github.com/DocumentDrivenDX/weft/bindings/go` in `go.mod`.
-  Until v0.4.60 is released, build it in a Weft checkout with
-  `scripts/build-go-weft-wasm.sh` there and point a local Go workspace replacement
-  at its `bindings/go` directory.
+- Go downloads the published `github.com/DocumentDrivenDX/weft/bindings/go`
+  version pinned in `go.mod` from the normal Go proxy.
 - TypeScript: `sh hosts/typescript/scripts/build-weft.sh` (wasm-bindgen-cli
   0.2.105; set `WASM_BINDGEN` to its path).
 - Python: install a `umf-weft` wheel built from the checkout
