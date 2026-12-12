@@ -253,7 +253,7 @@ def finalize_installation_grants(cursor, report, roles, resolved_tolerated, inst
         'catalog_report(int)','catalog_status()','catalog_view_basis(int,int,int)',
         'reader_catalog_if_changed(int,int,text,text,text)','registrar_status(text,text)',
         'person_runtime_status(text,text,jsonb)','admin_install_recovery()',
-        'grant_import_audit_access(text,text,text)')
+        'grant_import_audit_access(text,text,text)','graph_reset_positions(text,text)')
     signatures = [*public_signatures, *client_signatures]
     allowed=[]
     public_oids=[]

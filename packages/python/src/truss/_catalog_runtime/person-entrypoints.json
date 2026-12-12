@@ -611,6 +611,26 @@
       "result": "bytea",
       "set": false,
       "volatility": "v"
+    },
+    {
+      "name": "graph_changes",
+      "publicName": "person_graph_changes",
+      "signature": "truss.graph_changes(text,text,text)",
+      "arguments": "after_position text, expected_release text, expected_digest text",
+      "mode": "read",
+      "result": "text",
+      "set": true,
+      "volatility": "v"
+    },
+    {
+      "name": "graph_reset_positions",
+      "publicName": "person_graph_reset_positions",
+      "signature": "truss.graph_reset_positions(text,text)",
+      "arguments": "expected_release text, expected_digest text",
+      "mode": "registrar",
+      "result": "bytea",
+      "set": false,
+      "volatility": "v"
     }
   ]
 }

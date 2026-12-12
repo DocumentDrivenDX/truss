@@ -31,6 +31,13 @@ load records must deliver their complete committed inventories and required owne
 context before releasing or acknowledging the interval. Audit grants confer no
 replication or retention-release authority.
 
+## Copy positions are separate
+
+The position of `graph_changes` (CONTRACT-016, Copy stores, planned) is not a feed checkpoint. It
+has its own epoch in `graph_copy_state`. Issuing, resuming or resetting it changes no feed
+checkpoint, receipt, retention or `source_epoch`, and a feed position or receipt is not accepted
+in its place.
+
 ## Python caller-asserted source checkpoint profile — runtime 0.20
 
 The public Python `read_feed_in_transaction` and

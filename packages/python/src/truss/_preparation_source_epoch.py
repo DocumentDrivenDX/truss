@@ -46,8 +46,8 @@ def _runtime_recipe(sources):
     result = {}
     declaration = re.compile(
         r"CREATE\s+(OR\s+REPLACE\s+)?FUNCTION\s+(truss\.\w+)\(([\s\S]*?)\)\s+RETURNS\s+"
-        r"([\s\S]*?)\bLANGUAGE\s+(sql|plpgsql)\s+([\s\S]*?)\bAS\s+"
-        r"(\$\$[\s\S]*?\$\$|'(?:[^']|'')*')\s*;", re.IGNORECASE)
+        r"([\s\S]*?)\bLANGUAGE\s+(sql|plpgsql)\s+([\s\S]*?)\b"
+        r"(?:AS\s+(\$\$[\s\S]*?\$\$|'(?:[^']|'')*')|BEGIN ATOMIC\n[\s\S]*?\nEND)\s*;", re.IGNORECASE)
     for source in sources:
         declared = list(re.finditer(
             r"\bCREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\s+truss\.\w+\s*\(",
@@ -71,12 +71,14 @@ def _runtime_recipe(sources):
                 value = value.strip().strip("'")
                 if key == 'search_path': value = ', '.join(p.strip() for p in value.split(','))
                 settings.append(key + '=' + value)
+            if body is not None:
+                body = body[2:-2] if body.startswith('$$') else body[1:-1].replace("''", "'")
             routine = dict(name=name, inputs=inputs, outputs=outputs, returns=return_type,
                 language=language, set=bool(outputs) or returns.startswith('SETOF '),
                 security='SECURITY DEFINER' in attributes, strict=bool(re.search(r'\bSTRICT\b', attributes)),
                 volatility='i' if 'IMMUTABLE' in attributes else 's' if 'STABLE' in attributes else 'v',
                 parallel='s' if 'PARALLEL SAFE' in attributes else 'r' if 'PARALLEL RESTRICTED' in attributes else 'u',
-                settings=settings or None, body=body[2:-2] if body.startswith('$$') else body[1:-1].replace("''", "'"))
+                settings=settings or None, body=body)
             if identity in result and not replace:
                 raise ValueError('Duplicate original runtime signature declaration')
             result[identity] = routine
@@ -85,14 +87,10 @@ def _runtime_recipe(sources):
     return list(result.values())
 
 
-def _expected_runtime_acls(cursor, owner):
+def _expected_runtime_acls(cursor, owner, profile):
     """Build base-routine ACL expectations once from the packaged profile."""
     from ._installation_privileges import installation_grant_policy_with_cursor
-    from ._migration_recipe import load_recipe
-    from ._migration_verify import profile_for, roles
-
-    manifest, artifacts, _ = load_recipe()
-    profile = profile_for(manifest, artifacts, manifest['target'])
+    from ._migration_verify import roles
     managed = installation_grant_policy_with_cursor(cursor)
     managed_oids = {role['oid'] for role in managed['roles']}
     if managed_oids:
@@ -114,8 +112,13 @@ def _expected_runtime_acls(cursor, owner):
 
 
 def _runtime_inventory(cursor, sources, owner):
+    from ._migration_recipe import load_recipe
+    from ._migration_verify import profile_for
+
     recipe = _runtime_recipe(sources)
-    expected_acls = _expected_runtime_acls(cursor, owner)
+    manifest, artifacts, _ = load_recipe()
+    profile = profile_for(manifest, artifacts, manifest['target'])
+    expected_acls = _expected_runtime_acls(cursor, owner, profile)
     result = []
     for expected in recipe:
         types = [p[1] for p in expected['inputs'] + expected['outputs']]
@@ -151,7 +154,16 @@ def _runtime_inventory(cursor, sources, owner):
             proargtypes=[str(oid) for oid in oids[:count]], pronargs=count,
             proallargtypes=all_types, proargnames=names, proargmodes=modes, pronargdefaults=len(defaults),
             prosecdef=expected['security'], proisstrict=expected['strict'], provolatile=expected['volatility'],
-            proparallel=expected['parallel'], proleakproof=False, prosupport='-', proconfig=expected['settings'], prosrc=expected['body'])
+            proparallel=expected['parallel'], proleakproof=False, prosupport='-', proconfig=expected['settings'], prosrc=expected['body'] or '')
+        body = expected['body']
+        if body is None:
+            # BEGIN ATOMIC stores a parsed tree. Compare its deparsed definition
+            # under the pg_catalog, pg_temp path pinned by _context.
+            cursor.execute('SELECT pg_catalog.pg_get_function_identity_arguments(oid),pg_catalog.pg_get_functiondef(oid) '
+                           'FROM pg_catalog.pg_proc WHERE oid=%s::pg_catalog.oid', (actual['oid'],), prepare=False)
+            identity, body = cursor.fetchone()
+            if [expected['name'].split('.')[1], identity, body] not in profile['inventory']['routines']:
+                raise ValueError('Original parsed routine definition required: ' + expected['name'])
         # PG18 native JSON: OIDs are strings; oidvector is an OID-string array.
         if rows[0][1] != expected['language'] or rows[0][2] != (', '.join(defaults) if defaults else None) or any(actual.get(k) != v for k, v in checks.items()):
             raise ValueError('Original runtime body and execution attributes required: ' + expected['name'])
@@ -167,7 +179,7 @@ def _runtime_inventory(cursor, sources, owner):
                 or ordinary_acl != expected_acl):
             raise ValueError('Original private runtime execution ACL required')
         result.append(dict(signature=expected['name'] + '(' + ','.join(p[1] for p in expected['inputs']) + ')',
-            oid=str(actual['oid']), owner=str(owner), bodySha256=sha256(expected['body'].encode()).hexdigest(), acl=acl))
+            oid=str(actual['oid']), owner=str(owner), bodySha256=sha256(body.encode()).hexdigest(), acl=acl))
     return _json({'profile': _PROFILE, 'routines': result, 'scope': 'original_runtime_code_and_declared_acl_only'})
 
 

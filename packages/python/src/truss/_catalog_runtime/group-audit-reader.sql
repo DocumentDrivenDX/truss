@@ -6,15 +6,21 @@ ALTER TABLE truss.runtime_object_attempt ALTER COLUMN audit_observed_at SET DEFA
 -- Recover a truthful event observation for retained historical groups that
 -- already have journal evidence. No-op groups without a retained timestamp
 -- remain unavailable rather than receiving an invented migration-time date.
-UPDATE truss.runtime_object_attempt a SET audit_observed_at=(
- SELECT max(observed_at) FROM (
-  SELECT (j.value->>'at')::timestamptz observed_at FROM truss.runtime_object_transition t
-   CROSS JOIN LATERAL jsonb_array_elements(t.journal) j(value) WHERE t.attempt_id=a.id AND t.writer_xid=a.writer_xid
-  UNION ALL
-  SELECT (j.value->>'at')::timestamptz FROM truss.runtime_edge_transition t
-   CROSS JOIN LATERAL jsonb_array_elements(t.journal) j(value) WHERE t.attempt_id=a.id AND t.writer_xid=a.writer_xid
- ) retained_events)
- WHERE a.audit_observed_at IS NULL AND a.complete;
+DO $$
+BEGIN
+ IF NOT truss.runtime_is_copy_store() THEN
+  UPDATE truss.runtime_object_attempt a SET audit_observed_at=(
+   SELECT max(observed_at) FROM (
+    SELECT (j.value->>'at')::timestamptz observed_at FROM truss.runtime_object_transition t
+     CROSS JOIN LATERAL jsonb_array_elements(t.journal) j(value) WHERE t.attempt_id=a.id AND t.writer_xid=a.writer_xid
+    UNION ALL
+    SELECT (j.value->>'at')::timestamptz FROM truss.runtime_edge_transition t
+     CROSS JOIN LATERAL jsonb_array_elements(t.journal) j(value) WHERE t.attempt_id=a.id AND t.writer_xid=a.writer_xid
+   ) retained_events)
+   WHERE a.audit_observed_at IS NULL AND a.complete;
+ END IF;
+END;
+$$;
 CREATE INDEX IF NOT EXISTS runtime_object_attempt_audit_observed
  ON truss.runtime_object_attempt(audit_observed_at DESC,id DESC) WHERE complete;
 
@@ -491,6 +497,7 @@ DECLARE actor oid;installation truss.catalog_runtime_installation%ROWTYPE;filter
  cursor_value jsonb;frontier xid8;last_observed timestamptz;last_attempt uuid;candidate record;
  group_bytes bytea;group_value jsonb;cursor_bytes bytea;key_filter jsonb;release_check bytea;selected_key record;scope_owner jsonb;
 BEGIN
+ PERFORM truss.runtime_require_history();
  actor:=truss.runtime_person(false);
  IF NOT EXISTS(SELECT 1 FROM truss.runtime_import_audit_access a
    WHERE truss.runtime_audit_role_member(actor,a.auditor_oid)) THEN

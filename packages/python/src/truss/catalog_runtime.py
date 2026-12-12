@@ -191,7 +191,7 @@ def _verified_release():
     original=root.joinpath('manifest.json').read_bytes()
     manifest=json.loads(original)
     sources=[]
-    for name in ('layout.sql','temporal-storage.sql','lineage.sql','plan.sql','runtime.sql','source-references.sql','migrations.sql','barrier.sql','view.sql','scalars.sql','query-temporal.sql','temporal-profiles.sql','temporal-cells.sql','temporal-preparation.sql','containers.sql','read.sql','key-derivation.sql','keys.sql','definition-source.sql','groups.sql','reader.sql','key-read.sql','pages.sql','evolution.sql','operations.sql','ownership.sql','owned.sql','catalog-rebind-storage.sql','catalog-rebind.sql','catalog-key-backfill-storage.sql','catalog-key-backfill.sql','preconditions.sql','imports.sql','feed.sql','history.sql','query-temporal-abi.sql','query.sql','query-export.sql','entity-query.sql','entity-times.sql','entity-load.sql','feed-receipts.sql','feed-custody.sql','traversal.sql','schema-cache.sql','preview.sql','load-audit-storage.sql','lifecycle.sql','load-audit-writer.sql','load-audit-reader.sql','import-batches.sql','group-audit-reader.sql','group-recovery.sql','query-selective.sql','query-temporal-sources.sql','query-temporal-cursor.sql','temporal-values.sql','person-entrypoints.sql','query-temporal-entrypoints.sql','temporal-values-entrypoints.sql','initialization-custody.sql','managed-grants.sql','audit-reader-accumulation.sql','graph.sql'):
+    for name in ('layout.sql','temporal-storage.sql','lineage.sql','plan.sql','runtime.sql','source-references.sql','migrations.sql','barrier.sql','view.sql','scalars.sql','query-temporal.sql','temporal-profiles.sql','temporal-cells.sql','temporal-preparation.sql','containers.sql','read.sql','key-derivation.sql','keys.sql','definition-source.sql','groups.sql','reader.sql','key-read.sql','pages.sql','evolution.sql','operations.sql','ownership.sql','owned.sql','catalog-rebind-storage.sql','catalog-rebind.sql','catalog-key-backfill-storage.sql','catalog-key-backfill.sql','preconditions.sql','imports.sql','graph-copy.sql','feed.sql','history.sql','query-temporal-abi.sql','query.sql','query-export.sql','entity-query.sql','entity-times.sql','entity-load.sql','feed-receipts.sql','feed-custody.sql','traversal.sql','schema-cache.sql','preview.sql','load-audit-storage.sql','lifecycle.sql','load-audit-writer.sql','load-audit-reader.sql','import-batches.sql','group-audit-reader.sql','group-recovery.sql','query-selective.sql','query-temporal-sources.sql','query-temporal-cursor.sql','temporal-values.sql','person-entrypoints.sql','query-temporal-entrypoints.sql','temporal-values-entrypoints.sql','initialization-custody.sql','managed-grants.sql','audit-reader-accumulation.sql','graph.sql','graph-replace.sql','graph-changes.sql'):
         raw=root.joinpath(name).read_bytes()
         if sha256(raw).hexdigest()!=manifest['files'][name]:raise ValueError('Catalog release source changed')
         source=raw.decode('utf-8')
@@ -524,15 +524,18 @@ class CatalogReferenceAssembly:
             from .catalog_preparation import prepare_catalog
             return prepare_catalog(documents,source_version=source_version,bun_executable=bun_executable)
     @_active_operation
-    def install_in_transaction(self,transaction: TransactionHandle,*,owner_role: str | None=None,registrar_role: str | None=None,tolerated_grantees: tuple[str,...]=(),operation_timeout_ms: int | None=None) -> Outcome[PendingCatalogInstallation | InstallRefused]:
+    def install_in_transaction(self,transaction: TransactionHandle,*,key_reuse: str='forbid',owner_role: str | None=None,registrar_role: str | None=None,tolerated_grantees: tuple[str,...]=(),operation_timeout_ms: int | None=None) -> Outcome[PendingCatalogInstallation | InstallRefused]:
         """Install on the original transaction, optionally with a longer bounded DDL operation.
 
+        The installation fixes key reuse to `forbid` or `allow` (copy store).
         The default uses the adopted host's configured operation timeout. An
         explicit value can extend only this install operation to 180 seconds;
         the host's statement timeout and every later operation retain their
         existing limits.
         """
         self._available()
+        if key_reuse not in ('forbid', 'allow'):
+            return Error(ExecutionFailure('execution_obligation', 'key_reuse must be forbid or allow'))
         if (operation_timeout_ms is not None
                 and (type(operation_timeout_ms) is not int
                      or not 1 <= operation_timeout_ms <= _MAX_INSTALL_OPERATION_TIMEOUT_MS)):
@@ -649,7 +652,11 @@ class CatalogReferenceAssembly:
             original_zone=cursor.fetchone()[0]
             cursor.execute("SELECT pg_catalog.set_config('TimeZone','UTC',true)",prepare=False)
             if cursor.fetchone()[0]!='UTC':raise ValueError('Installation zone pin failed')
+            cursor.execute("SELECT pg_catalog.current_setting('truss.install_key_reuse',true)",prepare=False)
+            original_key_reuse=cursor.fetchone()[0]
+            cursor.execute("SELECT pg_catalog.set_config('truss.install_key_reuse',%s,true)",(key_reuse,),prepare=False)
             observations=bracket(cursor,sources,manifest,execute_ordered_ddl)
+            cursor.execute("SELECT pg_catalog.set_config('truss.install_key_reuse',%s,true)",(original_key_reuse or '',),prepare=False)
             privileges=protect_installation_with_cursor(cursor,roles,resolved_tolerated=resolved_tolerated)
             from ._runtime_admission import person_entrypoints
             final_grants=['GRANT USAGE ON SCHEMA truss TO PUBLIC']
@@ -658,6 +665,7 @@ class CatalogReferenceAssembly:
                     sql.Identifier(entry['publicName']),sql.SQL(entry['arguments'])))
             for signature in ('catalog_accept(bytea,bytea,bytea,bytea,bytea,text)','catalog_accept_preview(bytea,bytea,bytea,bytea,bytea,text)','catalog_accept_with_keys(bytea,bytea,bytea,bytea,bytea,text,bytea,boolean)','catalog_accept_with_keys(bytea,bytea,bytea,bytea,bytea,text,bytea,boolean,int,bytea)','catalog_report(int)','catalog_status()','catalog_view_basis(int,int,int)','reader_catalog_if_changed(int,int,text,text,text)','registrar_status(text,text)','person_runtime_status(text,text,jsonb)','admin_install_recovery()','grant_import_audit_access(text,text,text)'):
                 final_grants.append(sql.SQL('GRANT EXECUTE ON FUNCTION truss.{} TO {}').format(sql.SQL(signature),sql.Identifier(roles.client)))
+            final_grants.append(sql.SQL('GRANT EXECUTE ON FUNCTION truss.graph_reset_positions(text,text) TO {}').format(sql.Identifier(roles.client)))
             final_grants.append('GRANT EXECUTE ON FUNCTION truss.admin_install_recovery(),truss.grant_import_audit_access(text,text,text) TO CURRENT_USER')
             final_grants.append("COMMENT ON SCHEMA truss IS 'Truss installed runtime: exact active release and layout from truss.runtime_current_installation()'")
             execute_ordered_ddl(cursor,final_grants)
@@ -959,6 +967,7 @@ class CatalogReferenceAssembly:
                                       'lookup_string_key(text,text,text,text,bytea,bytea,bytea,int,text,text)',
                                       'page_objects(text,text,text,int,int,bytea,text,text)','read_history(jsonb,bytea,bigint,int,int,text,text)','lookup_import_source(jsonb,int,text,text)',
                                       'graph_read_after(text,int,jsonb,int,text,text)','graph_edge_by_key(text,text,text,text,text,text)',
+                                      'graph_changes(text,text,text)',
                                       'graph_incident_edges(bigint,int,text,int,jsonb,int,int,text,text)',
                                       'graph_association_partner(text,text,text,text,text,text,text,text)','graph_entity_events(jsonb,int,int,text,text)'):
                         cursor.execute(sql.SQL('GRANT EXECUTE ON FUNCTION truss.{} TO {}').format(sql.SQL(signature),sql.Identifier(role)),prepare=False)

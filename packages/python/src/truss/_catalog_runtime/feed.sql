@@ -118,6 +118,7 @@ CREATE FUNCTION truss.runtime_feed_authorize(selected_consumer text,expected_rel
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE person oid;consumer truss.runtime_feed_consumer%ROWTYPE;installation truss.catalog_runtime_installation%ROWTYPE;owner record;
 BEGIN
+ PERFORM truss.runtime_require_history();
  person:=truss.runtime_person(false);
  SELECT * INTO STRICT installation FROM truss.runtime_current_installation();
  IF installation.release_id IS DISTINCT FROM expected_release OR installation.release_sha256 IS DISTINCT FROM expected_digest

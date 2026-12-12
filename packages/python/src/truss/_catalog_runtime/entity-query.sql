@@ -15,6 +15,7 @@ DECLARE object_row truss.object%ROWTYPE;owner truss.type_def%ROWTYPE;
  import_record jsonb;import_payload bytea;payload_value jsonb;expected_source jsonb;source_entry jsonb;
  root_identity jsonb;historical_image jsonb;historical_ownership jsonb;owned_mutation boolean;atomic_creation boolean;creation_attempt uuid;operation jsonb;result jsonb;input_header jsonb;event_group jsonb;semantic_events jsonb;event_refs jsonb;legacy_events jsonb[];legacy_event_refs jsonb[];epoch text;
 BEGIN
+ PERFORM truss.runtime_require_history();
  PERFORM truss.query_scope(binding);
  SELECT source_epoch::text INTO STRICT epoch FROM truss.catalog_runtime_installation;
  IF NOT EXISTS(SELECT 1 FROM jsonb_array_elements(binding->'records') r WHERE (r.value->>'typeId')::int=selected_type)
