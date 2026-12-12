@@ -98,12 +98,14 @@ changes nothing; a different input is refused `request_conflict`. The result
 reports, per operation, the entity's identity, key, new version and outcome
 (`created`, `changed`, `unchanged`, `deleted`; a put whose values and
 endpoints equal the live ones is `unchanged` and keeps the version), and the
-group's revision, which identifies the writing transaction but is not a feed
-position (see the implementation notes).
+group's `revision`, an opaque writer transaction identifier. Several groups
+in one transaction can share it. A wholly unchanged group has an empty
+revision and produces no feed changes. Replay preserves the original
+revision. Obtain resume positions from `feed.read_after`.
 
 ### Reads
 
-All reads run in the caller's transaction and see its uncommitted writes.
+Current-state reads run in the caller's transaction and see its uncommitted writes.
 
 | Operation (Python name) | Input | Value |
 |---|---|---|
@@ -126,27 +128,49 @@ entities it changes.
   key), `limit` 1 to 1,000, optional continuation.
 - **Value**: revisions newest first. Each has `version`, `operation` (`create`,
   `update`, `delete`), the values after the change (for a delete, the values
-  before it), the asserted actor, the database role, the commit time and the
-  feed position of its transaction.
-- Revisions come from the retained journal (ADR-007). When required history is
-  not retained, the result is `history_unavailable`, never a partial list.
+  before it), the asserted actor, the database role, `changed_at`, and the writer
+  transaction identifier `revision`.
+- Revisions come from the retained journal (ADR-007) below the snapshot
+  watermark. They exclude pending writes. When required history is not
+  retained, the result is `history_unavailable`, never a partial list.
 
 ### Feed after a position (`feed.read_after`, `read_feed_after`)
 
 - **Input**: `after` (a position issued by Truss, or none for the beginning),
   `limit` (transactions, 1 to 1,000), optional document ids to filter.
-- **Value**: complete committed transactions after `after`, oldest first, each
-  with its position and its changes (entity, key, operation, version, values
-  after, actor, database role, commit time); and `next`, the position to resume
-  from. A transaction is never split.
+- **Value**: complete committed transactions after `after`, in writer transaction
+  order, each with its position and its changes (entity, key, operation, version,
+  values after or last values for a delete, actor, database role,
+  `changed_at`), and `next`, the position to resume from. A transaction is never split.
 - Ordering and completeness follow CONTRACT-006: a reader resuming from a
   position never skips a transaction that committed late.
-- A position is an opaque string; positions compare only through Truss
-  (ADR-011 D6).
+- A position is an opaque string (ADR-011 D6). A transaction's `position`
+  resumes immediately after that transaction. The page's `next` resumes after
+  the scanned range and can advance on an empty page. Reuse positions with the
+  same document filter and installation. A writer revision cannot be supplied
+  as `after`.
 - This read registers nothing and acknowledges nothing; retention is the
   installation's (FEAT-009 open question 6).
 
-## Implementation notes (2026-12-08)
+### Change time
+
+`changed_at` is a UTC timestamp with microsecond precision sampled by the
+database during the write. For an object create or update, history uses the
+new row image's `updatedAt` and the feed uses the semantic journal row's `at`.
+Both are write-time samples and may differ. Deletes use the delete journal
+row's `at` while reporting the previous values. A composed association edge
+uses the later clock value of its two component images, with the delete
+journal time in place of each deleted component's previous update time.
+Times need not increase in feed order, and are independent of commit time.
+
+Python results expose `changed_at`. The legacy read attributes
+`Revision.committed_at` and `FeedChange.at` alias it. Weft 0.4.59 keeps the
+legacy operation-pair field names and reads `updatedAt` from history images.
+For deletes the graph-only history response projects the delete clock into
+that slot for Weft (including for association feed changes). Retained journal
+bytes and the general history API preserve the original before-image.
+
+## Implementation notes (2026-12-08, updated 2026-12-11)
 
 - Every operation is a Weft compile/check pair (`truss-host/0.2`, Weft
   CONTRACT-020, umf-weft 0.4.59): Weft plans the statements over the installed
@@ -174,8 +198,9 @@ entities it changes.
   `request_conflict` otherwise.
 - A position is `truss-graph-feed/0.1:<next xid>`, never above the reader's
   snapshot xmin. The group result's `revision` is its writer transaction id
-  (empty when every operation in the group was unchanged): it identifies the
-  group, but only a `next` from `feed.read_after` is a resume position.
+  (empty when every operation in the group was unchanged). Feed transaction
+  positions and page continuations are independently issued below or at the
+  reader's snapshot xmin.
 - Values are checked against the reader catalog before the group runs so a
   refusal names the operation and field; undeclared fields are refused
   (FEAT-009 open question 5, resolved 2026-12-08: Batten declares its
@@ -312,7 +337,7 @@ admission without internal retries). Batten maps `version_conflict`, `key_confli
 | `PutEdge(id, type, source, target, …)` | `put_edge`; endpoints addressed by type and key; each Batten node type is its own record type (FEAT-009 open question 4, resolved 2026-12-08) |
 | `DeleteNode` / `DeleteEdge` | `delete_object` / `delete_edge` |
 | `apply(…, receipt_key, actor, now)` | `group.apply` with `RequestIdentity(request_id=receipt_key)` and an asserted origin carrying `actor` and `now` |
-| `Receipt.revision` | The group result's `revision`: its writer transaction id, empty when every operation was unchanged. It identifies the group and is not a feed position |
+| `Receipt.revision` | The group result's `revision`: its writer transaction id, empty when every operation was unchanged. Groups in one transaction share the writer revision |
 | `get_node` / `get_edge` | `object.read_by_key` / `edge.read_by_key` |
 | `edges(node, dir, type, limit)` | `edges.neighborhood` |
 | `history(entity, limit)` | `history.revisions` |
@@ -338,12 +363,13 @@ Tests cite these IDs with `@covers`.
   for one or every relationship, in byte order of key, bounded, with
   continuation, and omits relationships the role cannot read.
 - **AC7** `history.revisions` is newest first with decoded values, actor and
-  database role, including a delete.
-- **AC8** `feed.read_after` returns whole transactions in commit order; a
-  transaction that commits after a later one is not skipped by a reader
-  resuming from the later one's position.
-- **AC9** Inside an open caller transaction, writes are visible to the reads,
-  and rollback removes them with no journal row, receipt or key left.
+  database role, writer revision and original write-time samples, including a delete.
+- **AC8** `feed.read_after` returns whole committed transactions in writer transaction
+  order. An earlier writer that commits late holds the feed frontier at a safe
+  position. Resuming there returns both writers, regardless of their change
+  clocks.
+- **AC9** Inside an open caller transaction, writes are visible to current-state
+  reads. Rollback removes them with no journal row, receipt or key left.
 - **AC10** Exact values (integers beyond 2^53, decimals, timestamps with offset)
   round-trip through put, read, history and feed.
 - **AC11** The scoped closure check (ADR-011 D8) passes on a fresh installation

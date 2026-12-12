@@ -120,7 +120,6 @@ HST-06. A relationship may name a type in another module; the edge is visible on
 
 ## Edge Cases and Error Handling
 
-- **A host trigger that writes the journal**: allowed; the engine then must not write journal rows or version columns itself.
 - **A host assumes a role the caller named**: the host validates it; truss only records it.
 - **A pooler that does not support session state**: nothing in truss needs it.
 
@@ -138,7 +137,7 @@ HST-06. A relationship may name a type in another module; the edge is visible on
 
 ## Dependencies
 
-- **Other features**: FEAT-004 (journal modes), FEAT-007 (conformance on embedded engines).
+- **Other features**: FEAT-004 (journal and history), FEAT-007 (conformance on embedded engines).
 - **External services**: PostgreSQL roles; interface in CONTRACT-001 (extension rules).
 
 ## Out of Scope

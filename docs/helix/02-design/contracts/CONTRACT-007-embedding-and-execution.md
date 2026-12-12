@@ -518,7 +518,7 @@ For a caller scope, Truss creates a savepoint before operation-local statements.
 
 A pending apply that stored a request receipt returns that receipt's position token in the same transaction. The token names the writer transaction, installation and epoch. It authorizes nothing by itself. `reached` reports `not_yet` until a read-only snapshot can see the committed writer transaction, and that result is distinct from `invalid_token`. A rolled-back writer never becomes included; the token stays `not_yet`, and the caller supplies any wait bound. Committed replay remains the recovery path when the caller does not already hold the pending token.
 
-Each operation reads journal mode consistently within its scope. The catalog-head lock is the first **catalog/data lock**, after connection setup, savepoint and configuration reads. This clarifies CONTRACT-004's “first statement” wording without permitting a write before the catalog check. Journaling context is transaction-local and restored at the call boundary; it MUST NOT leak to later host writes or the next pool borrower. A group shares its origin internally. Settings changes require the administrative exclusion procedure in the layout profile; an implementation MUST NOT switch journaling ownership mid-transaction.
+Each operation checks the engine journal configuration within its scope. The catalog-head lock is the first **catalog/data lock**, after connection setup, savepoint and configuration reads. This clarifies CONTRACT-004's “first statement” wording without permitting a write before the catalog check. Journaling context is transaction-local and restored at the call boundary; it MUST NOT leak to later host writes or the next pool borrower. A group shares its origin internally. Settings changes require the administrative exclusion procedure in the layout profile; journal production remains with the engine.
 
 ### Imports
 
@@ -720,7 +720,7 @@ A repeatable-read caller creates a mapping and executes two Weft pages in the sa
 
 ## Validation
 
-US-044-AC1–AC4 cover visible pending effects, full caller rollback, caller commit and absence of engine COMMIT. Additional contract cases cover failure after key/journal insertion, preserving prior host work, trigger-origin restoration, connection-affinity rejection, import ownership, cancellation, failed savepoint cleanup and uncertain COMMIT. Bun and Node adapters run the same semantic cases; browser tests verify only pure core transport/decoding.
+US-044-AC1–AC4 cover visible pending effects, full caller rollback, caller commit and absence of engine COMMIT. Additional contract cases cover failure after key/journal insertion, preserving prior host work, origin restoration, connection-affinity rejection, import ownership, cancellation, failed savepoint cleanup and uncertain COMMIT. Bun and Node adapters run the same semantic cases; browser tests verify only pure core transport/decoding.
 
 ## Feed lifecycle tooling projection
 

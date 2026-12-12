@@ -75,7 +75,7 @@ Evidence: UMF `spec/metamodel/umf.yaml` (relationship fields, including
 | Edge string id and edge properties | UMF `relationship.associationRecord`: a record whose fields and key describe the edge. `rel_def.assoc_type_id` exists in the layout | **Missing in the runtime**: native graph correspondence refuses association relationships (`_native_graph_correspondence.py:57`); groups cannot create or address them |
 | Atomic multi-change apply | `CatalogReferenceAssembly.apply_in_transaction` (`groups.py`: create, update, delete, `expected_version`, `KeyAbsent`) | Covered, but addressed by numeric identity or alias, not by key |
 | `expect` None / 0 / n on a put | Create and update are separate operations; no create-or-replace | **Missing**: key-addressed put and delete |
-| Receipts refusing a changed replay | ADR-005 `RequestIdentity`, `request_receipt`, `RequestConflict` | Covered; Batten's `Receipt.revision` needs a commit position (see feed) |
+| Receipts refusing a changed replay | ADR-005 `RequestIdentity`, `request_receipt`, `RequestConflict` | Covered. Batten's `Receipt.revision` carries the writer revision (D6). |
 | Endpoints exist; node with edges not deletable | Foreign keys with `ON DELETE RESTRICT` (FR-13) | Covered |
 | `edges(node, both, any type, limit)` by id order | `page_edges_in_transaction`: one relationship, one direction, order key then native id | **Missing**: neighborhood listing across relationships and directions, ordered by edge key |
 | `history(entity, limit)` newest first, decoded | `page_history_in_transaction`: exact encoded event bytes, oldest first; `reconstruct_in_transaction` | **Missing**: decoded revision view, newest first |
@@ -132,12 +132,13 @@ journal and receipts stay as they are.
   relationship, ordered by the edge's key in byte order, bounded, with a
   continuation.
 - **Decoded history**: an entity's revisions, newest first, each with version,
-  operation, the asserted actor, the database role, commit time and the decoded
-  values after the change (for a delete, the last values). Decoding is a Weft
-  operation over the retained events (ADR-007).
-- **Feed after a position**: complete committed transactions after a position,
-  oldest first, without registration or acknowledgement. It never skips a
-  transaction that commits late (FR-25), reusing CONTRACT-006 ordering. The
+  operation, the asserted actor, the database role, writer revision, `changed_at`
+  and the decoded values after the change (for a delete, the last values).
+  Decoding is a Weft operation over the retained events (ADR-007).
+- **Feed after a position**: complete committed transactions after a position in
+  writer transaction order, with `changed_at` on each change. The reader neither
+  registers nor acknowledges positions. It never skips a transaction that
+  commits late (FR-25), reusing CONTRACT-006 ordering. The
   registered feed with acknowledgement (FR-52, FR-53) is unchanged.
 
 ### D5. Hosts stay thin
@@ -148,10 +149,19 @@ operation by operation with their own receipts.
 
 ### D6. Feed positions are opaque strings
 
-`feed.read_after` positions, and the feed position a group result reports, are
-opaque strings that Truss issues and compares. They follow CONTRACT-006
-ordering. No dense commit counter is added, so writers do not serialize on a
-shared row. Batten's `feed(after)` and `Receipt.revision` become strings.
+`feed.read_after` issues opaque resume positions under the safe snapshot
+watermark in CONTRACT-006. The writer revision on a group result or a history
+entry identifies the producing transaction. Several changes or groups can
+share it. An all-unchanged group has an empty writer revision, and replay
+preserves the original revision. Batten's `feed(after)` takes a feed position
+and `Receipt.revision` carries the writer revision.
+
+### D6a. Graph times record the change (owner decision, 2026-12-11)
+
+`changed_at` is the database wall-clock time sampled during the write. The
+transaction can remain open after that sample. Feed order and resume use
+positions, independently of the clock. CONTRACT-016 specifies the timestamp
+sources and compatibility fields.
 
 ### D7. The schema stays `truss` for 0.0.57
 
@@ -218,7 +228,7 @@ models edge identity and properties as an association record.
 ### Over a dense commit counter by default
 
 A counter every writer must lock serializes the whole installation. The
-existing feed already gives a complete commit order with an opaque position.
+existing feed already gives safe writer transaction order with an opaque position.
 
 ## Consequences
 

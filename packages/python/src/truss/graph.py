@@ -183,10 +183,15 @@ class Revision:
     values: tuple[tuple[str, ExactValue], ...]
     actor: tuple[tuple[str, ExactValue], ...]
     database_role: str
-    committed_at: str
+    changed_at: str
     revision: str
     source: NodeRef | None = None
     target: NodeRef | None = None
+
+    @property
+    def committed_at(self) -> str:
+        """Compatibility alias for changed_at."""
+        return self.changed_at
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -212,9 +217,14 @@ class FeedChange:
     values: tuple[tuple[str, ExactValue], ...]
     actor: tuple[tuple[str, ExactValue], ...]
     database_role: str
-    at: str
+    changed_at: str
     source: NodeRef | None = None
     target: NodeRef | None = None
+
+    @property
+    def at(self) -> str:
+        """Compatibility alias for changed_at."""
+        return self.changed_at
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -363,7 +373,7 @@ def _decoded_edges(v):
 
 def _revision(r):
     return Revision(version=int(r['version']), operation=r['operation'], values=_pairs(r['values']), actor=_pairs(r['actor']),
-                    database_role=r['database_role'], committed_at=r['committed_at'], revision=r['revision'],
+                    database_role=r['database_role'], changed_at=r['committed_at'], revision=r['revision'],
                     source=_decoded_ref(r['source']), target=_decoded_ref(r['target']))
 
 
@@ -375,7 +385,7 @@ def _decoded_revisions(v):
 def _change(c):
     return FeedChange(type=_decoded_type(c['type']), key=_decoded_key(c['key']), id=c['id'], operation=c['operation'],
                       version=int(c['version']), values=_pairs(c['values']), actor=_pairs(c['actor']),
-                      database_role=c['database_role'], at=c['at'], source=_decoded_ref(c['source']), target=_decoded_ref(c['target']))
+                      database_role=c['database_role'], changed_at=c['at'], source=_decoded_ref(c['source']), target=_decoded_ref(c['target']))
 
 
 def _decoded_feed(v):
@@ -471,7 +481,7 @@ class GraphInterface:
 
     def read_feed_after(self, tx: TransactionHandle, *, after: str | None = None, limit: int = 100,
                         document_ids: tuple[str, ...] | None = None, maximum_bytes: int = 8388608) -> Outcome[FeedPage | GraphRefused]:
-        """Whole committed transactions after a position, oldest first (CONTRACT-016 feed.read_after).
+        """Whole committed transactions after a position, in writer transaction order.
 
         An association edge appears once per operation as an edge change (its key, endpoints by node key and its
         object's values), never as its record object and edge row.

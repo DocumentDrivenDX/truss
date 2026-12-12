@@ -307,7 +307,7 @@ For catalog acceptance, validation can precede the catalog lock; derivation, tig
 
 ## Decisions and Tradeoffs
 
-ADR-001 and ADR-002 are accepted. ADR-003 remains proposed. Fixed storage and per-property logical semantics coexist with object-level physical writes. Optional journal triggers strengthen bypass coverage; engine mode is narrower. Host extensions cannot alter Truss columns or constraints. Unsupported property homes or selected semantics refuse explicitly.
+ADR-001 and ADR-002 are accepted. ADR-003 remains proposed. Fixed storage and per-property logical semantics coexist with object-level physical writes. The engine owns journal production (CONTRACT-002). Host extensions cannot alter Truss columns or constraints. Unsupported property homes or selected semantics refuse explicitly.
 
 ## Design Gates
 

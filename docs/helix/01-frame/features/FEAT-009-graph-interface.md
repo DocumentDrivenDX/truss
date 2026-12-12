@@ -86,7 +86,7 @@ GRAPH-04 (FR-59). Each key-addressed operation carries an expectation: none,
 absent, or exactly version n. A refusal names the operation index and the kind
 (FR-20).
 GRAPH-05 (FR-60). A group with a request id is idempotent under ADR-005; the
-result includes each entity's new version and the group's feed position.
+result includes each entity's new version and the group's writer revision when it changes data.
 
 #### Reads
 
@@ -99,9 +99,9 @@ with a continuation.
 #### History and feed
 
 GRAPH-08 (FR-62). An entity's revisions are read newest first with decoded
-values, asserted actor, database role and commit time.
-GRAPH-09 (FR-63). Committed transactions are read after a position, whole and
-oldest first, with decoded changes, never skipping a late commit and without
+values, asserted actor, database role, writer revision and `changed_at`.
+GRAPH-09 (FR-63). Committed transactions carry decoded changes with `changed_at` and are read whole after a
+position in writer transaction order, never skipping a late commit and without
 registering a consumer.
 
 #### Installation and roles

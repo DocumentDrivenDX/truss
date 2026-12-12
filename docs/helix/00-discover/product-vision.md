@@ -76,7 +76,7 @@ the revision. This scenario describes intended behavior.
 
 | Value Proposition | Customer Benefit |
 |-------------------|------------------|
-| Property-level storage in the user's PostgreSQL | Change or audit one value, with its history and origin, in plain SQL and without a second database. |
+| Property-level storage in the user's PostgreSQL | Change one value through Truss and audit its history and origin in plain SQL in the same database. |
 | Schema from UMF | The schema the team already maintains drives storage and validation; there is no second model to keep in sync. |
 | Enforcement report per assertion | Before go-live, engineers know which rules PostgreSQL enforces, which truss enforces and which nothing enforces. |
 | Nothing silently dropped | Imports never lose information quietly; unrecognized values are retained and listed. |

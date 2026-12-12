@@ -84,4 +84,9 @@ class ImportRuntimeTests(mutation_tests.ObjectMutationTests):
         bad=replace(edge,payload=self.artifact(b'invalid replacement'))
         reserved=self.execute(assembly,tx,context,(bad,));self.assertEqual(reserved.outcomes[0].reason,'reserved_identity')
         host.detach();connection.commit();self.assertEqual(self.admin.execute('SELECT count(*) FROM truss.record_source').fetchone(),(1,))
+        journal = self.admin.execute(
+            "SELECT ver, op FROM truss.journal WHERE entity_kind='e' AND entity_id=%s ORDER BY seq",
+            (int(identity.id),),
+        ).fetchall()
+        self.assertEqual(journal, [(1, 'create'), (2, 'delete')])
         self.assert_retained_source(identity,kind='edge',definition='A-B',load='load',source={},not_imported=a)
