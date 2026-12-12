@@ -886,11 +886,12 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
         host.detach(); connection.rollback()
 
     def test_page_byte_limit_is_the_returned_page(self):
-        """A page budget is the returned JSON's UTF-8 length, not the length of the candidate cursor.
+        """A page budget is the returned JSON's UTF-8 length.
 
-        The check cursor and the final cursor can differ by a digit, so a budget taken from the candidate
-        position can be one byte short and both the old and new reads refuse. Multibyte text is counted in
-        UTF-8. One byte under a page that cannot shrink, and a budget too small for one item, raise 54000.
+        One byte under the two-item candidate returns the first item: edges set more, and the feed resumes
+        at the second transaction. That candidate counts UTF-8 bytes and the separator between items. A
+        refusal there fails. One byte under a page that cannot shrink, and a budget too small for one item,
+        raise 54000.
         """
         import base64
         import json
@@ -938,15 +939,27 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
         self.assertIs(page['more'], False)
         self.assertIn('é'.encode(), whole)
         self.assertEqual(edges(len(whole)), whole)
-        assert_refused(
-            'SELECT truss.person_graph_incident_edges(%s,%s,%s,NULL,NULL,1000,%s,%s,%s)',
-            (node_id, type_id, 'out', len(whole) - 1, release, digest))
         one = edges(16777216, maximum_edges=1)
         canonical(one)
         one_page = json.loads(one)
         self.assertEqual([edge['key'] for edge in one_page['edges']], ['a'])
         self.assertIs(one_page['more'], True)
         self.assertEqual(edges(len(one)), one)
+        # One byte under the more=true two-edge candidate. The serialized page's 54000 is a different
+        # check: an undercount still refuses there, and this call must return the first edge instead.
+        edge_two = connection.execute(
+            "SELECT octet_length(convert_to(jsonb_build_object('edges','[]'::jsonb,'more',true)::text,'UTF8'))"
+            "+octet_length(convert_to((page->'edges'->0)::text,'UTF8'))+2"
+            "+octet_length(convert_to((page->'edges'->1)::text,'UTF8'))"
+            " FROM (SELECT convert_from(%s,'UTF8')::jsonb AS page) measured",
+            (whole,)).fetchone()[0]
+        self.assertEqual(edge_two, len(whole) - 1)
+        first = edges(edge_two - 1)
+        canonical(first)
+        first_page = json.loads(first)
+        self.assertEqual([edge['key'] for edge in first_page['edges']], ['a'])
+        self.assertIs(first_page['more'], True)
+        self.assertEqual(first, one)
         assert_refused(
             'SELECT truss.person_graph_incident_edges(%s,%s,%s,NULL,NULL,1000,%s,%s,%s)',
             (node_id, type_id, 'out', len(one) - 1, release, digest))
@@ -966,27 +979,25 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
         payloads = [base64.b64decode(fact['eventBase64']) for txn in feed_page['transactions'] for fact in txn['facts']]
         self.assertTrue(any('名'.encode() in payload for payload in payloads))
         self.assertEqual(feed(len(full)), full)
-        connection.execute('SAVEPOINT page_bytes')
-        try:
-            under = feed(len(full) - 1)
-        except psycopg.Error as error:
-            connection.execute('ROLLBACK TO SAVEPOINT page_bytes')
-            self.assertEqual(error.sqlstate, '54000')
-        else:
-            connection.execute('RELEASE SAVEPOINT page_bytes')
-            canonical(under)
-            under_page = json.loads(under)
-            kept = len(under_page['transactions'])
-            self.assertGreater(kept, 0)
-            self.assertLess(kept, len(feed_page['transactions']))
-            self.assertEqual(under_page['transactions'], feed_page['transactions'][:kept])
-            self.assertEqual(under_page['next'], 'truss-graph-feed/0.1:' + feed_page['transactions'][kept]['writerXid'])
-            self.assertEqual(feed(len(under)), under)
         counted = feed(16777216, limit=1)
         canonical(counted)
         counted_page = json.loads(counted)
         self.assertEqual(counted_page['transactions'], feed_page['transactions'][:1])
         self.assertEqual(counted_page['next'], 'truss-graph-feed/0.1:' + feed_page['transactions'][1]['writerXid'])
+        # The second transaction is checked at its own position, with the separator included.
+        # One byte under that candidate must keep the first transaction. A refusal fails.
+        feed_two = connection.execute(
+            "SELECT octet_length(convert_to(jsonb_build_object('transactions','[]'::jsonb,'next',page->'transactions'->1->>'position')::text,'UTF8'))"
+            "+octet_length(convert_to((page->'transactions'->0)::text,'UTF8'))+2"
+            "+octet_length(convert_to((page->'transactions'->1)::text,'UTF8'))"
+            " FROM (SELECT convert_from(%s,'UTF8')::jsonb AS page) measured",
+            (full,)).fetchone()[0]
+        opened = feed(feed_two - 1)
+        canonical(opened)
+        opened_page = json.loads(opened)
+        self.assertEqual(opened_page['transactions'], feed_page['transactions'][:1])
+        self.assertEqual(opened_page['next'], 'truss-graph-feed/0.1:' + feed_page['transactions'][1]['writerXid'])
+        self.assertEqual(opened, counted)
         assert_refused(
             "SELECT truss.person_graph_read_after(NULL,1000,'[\"adoc\"]'::jsonb,%s,%s,%s)",
             (len(counted) - 1, release, digest))
