@@ -6,6 +6,7 @@ as `truss-toolkit`, which is retired.
 
 ## Unreleased
 
+- Object deletes can check for root references through a partial index.
 - Experimental copy stores can replace a complete set of scopes using the SQL
   routine. Replacements keep the first spelling of equal keys, preserve link
   identity on moves, and verify writes before returning.
