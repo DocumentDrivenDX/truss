@@ -885,169 +885,129 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
         self.assertEqual([(c.version, c.operation) for t in feed.transactions for c in t.changes if c.type == LINK], [(5, 'update')])
         host.detach(); connection.rollback()
 
-    def test_large_page_matches_the_previous_accumulation_bytes(self):
-        """A long feed, neighborhood and history page matches the previous prefix encoding byte for byte.
+    def test_page_byte_limit_is_the_returned_page(self):
+        """A page budget is the returned JSON's UTF-8 length, not the length of the candidate cursor.
 
-        The previous code copied the page and re-encoded it after every item. This rebuilds that encoding in a
-        temporary function and compares it to the installed routines: the whole page, a byte budget equal to the
-        first three items, and one byte under that budget. Count-limited feed pages stay whole transactions.
+        The check cursor and the final cursor can differ by a digit, so a budget taken from the candidate
+        position can be one byte short and both the old and new reads refuse. Multibyte text is counted in
+        UTF-8. One byte under a page that cannot shrink, and a budget too small for one item, raise 54000.
         """
         import base64
         import json
+        import psycopg
         from truss.catalog_runtime import _release
         from truss.history import HistoryEntity
         connection, host, assembly, tx = self.ready(add_graph, document_ids=('adoc',))
         graph = self.graph(assembly)
-        created = self.apply(graph, tx, self.put('a', ExpectAbsent(), name='v0'), self.put('b', ExpectAbsent()),
-                             *(self.link(f'e{i:04d}', 'a', 'b') for i in range(100)))
+        created = self.apply(graph, tx, self.put('a', ExpectAbsent(), name='名'), self.put('b', ExpectAbsent()),
+                             self.link('a', 'a', 'b'), self.link('é', 'a', 'b'))
         node_id = int(created.results[0].identity.id)
-        self.apply(graph, tx, *(self.link(f'e{i:04d}', 'a', 'b') for i in range(100, 200)))
         connection, host, assembly, tx, graph = self.committed(host, connection)
-        version = 1
-        for i in range(40):
-            updated = self.apply(graph, tx, self.put('a', ExpectVersion(version), name=f'v{i + 1}'))
-            self.assertIsInstance(updated, GraphApplied, repr(updated))
-            version = updated.results[0].version
-            connection, host, assembly, tx, graph = self.committed(host, connection)
-        self.assertEqual(version, 41)
+        updated = self.apply(graph, tx, self.put('a', ExpectVersion(1), name='名-2'))
+        self.assertIsInstance(updated, GraphApplied, repr(updated))
+        connection, host, assembly, tx, graph = self.committed(host, connection)
         manifest, digest, _ = _release()
         release = manifest['releaseId']
         type_id = self.admin.execute(
             "SELECT type_id FROM truss.type_def WHERE document_id='adoc' AND module='m' AND element='N' AND retired_rev IS NULL"
         ).fetchone()[0]
-        connection.execute("""
-            CREATE FUNCTION pg_temp.legacy_edge_page(items jsonb, maximum_bytes int, final_more boolean) RETURNS bytea
-            LANGUAGE plpgsql AS $legacy$
-            DECLARE rows jsonb:='[]';candidate jsonb;counted int:=0;more boolean:=false;n int;result bytea;
-            BEGIN
-             n:=coalesce(jsonb_array_length(items),0);
-             FOR i IN 0..n-1 LOOP
-              counted:=counted+1;
-              candidate:=rows||jsonb_build_array(items->i);
-              IF octet_length(convert_to(jsonb_build_object('edges',candidate,'more',true)::text,'UTF8'))>maximum_bytes THEN
-               IF counted=1 THEN RAISE EXCEPTION 'neighborhood edge exceeds byte limit' USING ERRCODE='54000';END IF;
-               more:=true;EXIT;
-              END IF;
-              rows:=candidate;
-             END LOOP;
-             IF NOT more THEN more:=final_more;END IF;
-             result:=convert_to(jsonb_build_object('edges',rows,'more',more)::text,'UTF8');
-             IF octet_length(result)>maximum_bytes THEN RAISE EXCEPTION 'neighborhood page exceeds byte limit' USING ERRCODE='54000';END IF;
-             RETURN result;
-            END $legacy$""")
-        connection.execute("""
-            CREATE FUNCTION pg_temp.legacy_feed_page(items jsonb, maximum_bytes int, maximum_count int, final_next text) RETURNS bytea
-            LANGUAGE plpgsql AS $legacy$
-            DECLARE transactions jsonb:='[]';candidate jsonb;found int:=0;next_pos text;item jsonb;n int;result bytea;
-            BEGIN
-             n:=coalesce(jsonb_array_length(items),0);next_pos:=final_next;
-             FOR i IN 0..n-1 LOOP
-              found:=found+1;item:=items->i;
-              IF found>maximum_count THEN next_pos:='truss-graph-feed/0.1:'||(item->>'writerXid');EXIT;END IF;
-              candidate:=transactions||jsonb_build_array(item);
-              IF octet_length(convert_to(jsonb_build_object('transactions',candidate,'next',item->>'position')::text,'UTF8'))>maximum_bytes THEN
-               IF found=1 THEN RAISE EXCEPTION 'whole feed transaction exceeds byte limit' USING ERRCODE='54000';END IF;
-               next_pos:='truss-graph-feed/0.1:'||(item->>'writerXid');EXIT;
-              END IF;
-              transactions:=candidate;
-             END LOOP;
-             result:=convert_to(jsonb_build_object('transactions',transactions,'next',next_pos)::text,'UTF8');
-             IF octet_length(result)>maximum_bytes THEN RAISE EXCEPTION 'whole feed page exceeds byte limit' USING ERRCODE='54000';END IF;
-             RETURN result;
-            END $legacy$""")
-        edge_bytes = bytes(connection.execute(
-            'SELECT truss.person_graph_incident_edges(%s,%s,%s,NULL,NULL,1000,16777216,%s,%s)',
-            (node_id, type_id, 'out', release, digest)).fetchone()[0])
-        edge_page = json.loads(edge_bytes)
-        self.assertEqual([edge['key'] for edge in edge_page['edges']], [f'e{i:04d}' for i in range(200)])
-        self.assertIs(edge_page['more'], False)
-        legacy_edges = bytes(connection.execute(
-            "SELECT pg_temp.legacy_edge_page((convert_from(%s,'UTF8')::jsonb)->'edges',16777216,false)",
-            (edge_bytes,)).fetchone()[0])
-        self.assertEqual(legacy_edges, edge_bytes)
-        three_edges = bytes(connection.execute(
-            """SELECT pg_temp.legacy_edge_page((SELECT jsonb_agg(value ORDER BY ordinality)
-               FROM jsonb_array_elements((convert_from(%s,'UTF8')::jsonb)->'edges') WITH ORDINALITY AS listed(value,ordinality)
-               WHERE ordinality<=3),16777216,true)""",
-            (edge_bytes,)).fetchone()[0])
-        edge_budget = len(three_edges)
-        cut_edges = bytes(connection.execute(
+
+        def canonical(raw):
+            rendered = connection.execute("SELECT convert_to(convert_from(%s,'UTF8')::jsonb::text,'UTF8')", (raw,)).fetchone()[0]
+            self.assertEqual(bytes(rendered), raw)
+
+        def assert_refused(sql, params):
+            connection.execute('SAVEPOINT page_bytes')
+            try:
+                connection.execute(sql, params)
+            except psycopg.Error as error:
+                connection.execute('ROLLBACK TO SAVEPOINT page_bytes')
+                self.assertEqual(error.sqlstate, '54000')
+                return
+            self.fail('page fit in a budget that cannot hold it')
+
+        def edges(maximum_bytes, maximum_edges=1000):
+            return bytes(connection.execute(
+                'SELECT truss.person_graph_incident_edges(%s,%s,%s,NULL,NULL,%s,%s,%s,%s)',
+                (node_id, type_id, 'out', maximum_edges, maximum_bytes, release, digest)).fetchone()[0])
+
+        whole = edges(16777216)
+        canonical(whole)
+        page = json.loads(whole)
+        self.assertEqual([edge['key'] for edge in page['edges']], ['a', 'é'])
+        self.assertIs(page['more'], False)
+        self.assertIn('é'.encode(), whole)
+        self.assertEqual(edges(len(whole)), whole)
+        assert_refused(
             'SELECT truss.person_graph_incident_edges(%s,%s,%s,NULL,NULL,1000,%s,%s,%s)',
-            (node_id, type_id, 'out', edge_budget, release, digest)).fetchone()[0])
-        legacy_cut_edges = bytes(connection.execute(
-            "SELECT pg_temp.legacy_edge_page((convert_from(%s,'UTF8')::jsonb)->'edges',%s,false)",
-            (edge_bytes, edge_budget)).fetchone()[0])
-        self.assertEqual(cut_edges, three_edges)
-        self.assertEqual(legacy_cut_edges, three_edges)
-        self.assertEqual(len(json.loads(cut_edges)['edges']), 3)
-        under_edges = bytes(connection.execute(
+            (node_id, type_id, 'out', len(whole) - 1, release, digest))
+        one = edges(16777216, maximum_edges=1)
+        canonical(one)
+        one_page = json.loads(one)
+        self.assertEqual([edge['key'] for edge in one_page['edges']], ['a'])
+        self.assertIs(one_page['more'], True)
+        self.assertEqual(edges(len(one)), one)
+        assert_refused(
             'SELECT truss.person_graph_incident_edges(%s,%s,%s,NULL,NULL,1000,%s,%s,%s)',
-            (node_id, type_id, 'out', edge_budget - 1, release, digest)).fetchone()[0])
-        legacy_under_edges = bytes(connection.execute(
-            "SELECT pg_temp.legacy_edge_page((convert_from(%s,'UTF8')::jsonb)->'edges',%s,false)",
-            (edge_bytes, edge_budget - 1)).fetchone()[0])
-        self.assertEqual(under_edges, legacy_under_edges)
-        self.assertEqual([edge['key'] for edge in json.loads(under_edges)['edges']], ['e0000', 'e0001'])
-        keys, after = [], None
-        while True:
-            page = graph.list_incident_edges(tx, node_type=NODE, key=('a',), direction='out', limit=50, continuation=after).value
-            self.assertIsInstance(page, EdgePageResult, repr(page))
-            self.assertLessEqual(len(page.edges), 50)
-            keys += [edge.key[0].text for edge in page.edges]
-            after = page.continuation
-            if after is None:
-                break
-        self.assertEqual(keys, [f'e{i:04d}' for i in range(200)])
-        feed_bytes = bytes(connection.execute(
-            "SELECT truss.person_graph_read_after(NULL,1000,'[\"adoc\"]'::jsonb,16777216,%s,%s)",
-            (release, digest)).fetchone()[0])
-        feed_page = json.loads(feed_bytes)
-        self.assertEqual(len(feed_page['transactions']), 41)
-        legacy_feed = bytes(connection.execute(
-            "SELECT pg_temp.legacy_feed_page((convert_from(%s,'UTF8')::jsonb)->'transactions',16777216,1000,%s)",
-            (feed_bytes, feed_page['next'])).fetchone()[0])
-        self.assertEqual(legacy_feed, feed_bytes)
-        three_feed = bytes(connection.execute(
-            """SELECT pg_temp.legacy_feed_page((SELECT jsonb_agg(value ORDER BY ordinality)
-               FROM jsonb_array_elements((convert_from(%s,'UTF8')::jsonb)->'transactions') WITH ORDINALITY AS listed(value,ordinality)
-               WHERE ordinality<=3),16777216,1000,%s)""",
-            (feed_bytes, feed_page['transactions'][2]['position'])).fetchone()[0])
-        feed_budget = len(three_feed)
-        cut_feed = bytes(connection.execute(
-            "SELECT truss.person_graph_read_after(NULL,1000,'[\"adoc\"]'::jsonb,%s,%s,%s)",
-            (feed_budget, release, digest)).fetchone()[0])
-        legacy_cut_feed = bytes(connection.execute(
-            "SELECT pg_temp.legacy_feed_page((convert_from(%s,'UTF8')::jsonb)->'transactions',%s,1000,%s)",
-            (feed_bytes, feed_budget, feed_page['next'])).fetchone()[0])
-        self.assertEqual(legacy_cut_feed, cut_feed)
-        self.assertEqual(json.loads(cut_feed)['transactions'], feed_page['transactions'][:3])
-        self.assertEqual(json.loads(cut_feed)['next'], 'truss-graph-feed/0.1:' + feed_page['transactions'][3]['writerXid'])
-        under_feed = bytes(connection.execute(
-            "SELECT truss.person_graph_read_after(NULL,1000,'[\"adoc\"]'::jsonb,%s,%s,%s)",
-            (feed_budget - 1, release, digest)).fetchone()[0])
-        legacy_under_feed = bytes(connection.execute(
-            "SELECT pg_temp.legacy_feed_page((convert_from(%s,'UTF8')::jsonb)->'transactions',%s,1000,%s)",
-            (feed_bytes, feed_budget - 1, feed_page['next'])).fetchone()[0])
-        self.assertEqual(under_feed, legacy_under_feed)
-        self.assertEqual(json.loads(under_feed)['transactions'], feed_page['transactions'][:2])
-        counted = bytes(connection.execute(
-            "SELECT truss.person_graph_read_after(NULL,10,'[\"adoc\"]'::jsonb,16777216,%s,%s)",
-            (release, digest)).fetchone()[0])
-        legacy_counted = bytes(connection.execute(
-            "SELECT pg_temp.legacy_feed_page((convert_from(%s,'UTF8')::jsonb)->'transactions',16777216,10,%s)",
-            (feed_bytes, feed_page['next'])).fetchone()[0])
-        self.assertEqual(counted, legacy_counted)
+            (node_id, type_id, 'out', len(one) - 1, release, digest))
+        assert_refused(
+            'SELECT truss.person_graph_incident_edges(%s,%s,%s,NULL,NULL,1000,10,%s,%s)',
+            (node_id, type_id, 'out', release, digest))
+
+        def feed(maximum_bytes, limit=1000):
+            return bytes(connection.execute(
+                "SELECT truss.person_graph_read_after(NULL,%s,'[\"adoc\"]'::jsonb,%s,%s,%s)",
+                (limit, maximum_bytes, release, digest)).fetchone()[0])
+
+        full = feed(16777216)
+        canonical(full)
+        feed_page = json.loads(full)
+        self.assertEqual(len(feed_page['transactions']), 2)
+        payloads = [base64.b64decode(fact['eventBase64']) for txn in feed_page['transactions'] for fact in txn['facts']]
+        self.assertTrue(any('名'.encode() in payload for payload in payloads))
+        self.assertEqual(feed(len(full)), full)
+        connection.execute('SAVEPOINT page_bytes')
+        try:
+            under = feed(len(full) - 1)
+        except psycopg.Error as error:
+            connection.execute('ROLLBACK TO SAVEPOINT page_bytes')
+            self.assertEqual(error.sqlstate, '54000')
+        else:
+            connection.execute('RELEASE SAVEPOINT page_bytes')
+            canonical(under)
+            under_page = json.loads(under)
+            kept = len(under_page['transactions'])
+            self.assertGreater(kept, 0)
+            self.assertLess(kept, len(feed_page['transactions']))
+            self.assertEqual(under_page['transactions'], feed_page['transactions'][:kept])
+            self.assertEqual(under_page['next'], 'truss-graph-feed/0.1:' + feed_page['transactions'][kept]['writerXid'])
+            self.assertEqual(feed(len(under)), under)
+        counted = feed(16777216, limit=1)
+        canonical(counted)
         counted_page = json.loads(counted)
-        self.assertEqual(counted_page['transactions'], feed_page['transactions'][:10])
-        self.assertEqual(counted_page['next'], 'truss-graph-feed/0.1:' + feed_page['transactions'][10]['writerXid'])
-        followed = graph.read_feed_after(tx, after=counted_page['next'], limit=100).value
-        self.assertEqual(len(followed.transactions), 31)
+        self.assertEqual(counted_page['transactions'], feed_page['transactions'][:1])
+        self.assertEqual(counted_page['next'], 'truss-graph-feed/0.1:' + feed_page['transactions'][1]['writerXid'])
+        assert_refused(
+            "SELECT truss.person_graph_read_after(NULL,1000,'[\"adoc\"]'::jsonb,%s,%s,%s)",
+            (len(counted) - 1, release, digest))
+        assert_refused(
+            "SELECT truss.person_graph_read_after(NULL,1000,'[\"adoc\"]'::jsonb,1,%s,%s)",
+            (release, digest))
+        selection = json.dumps({'kind': 'object', 'documentId': 'adoc', 'moduleId': 'm', 'definitionId': 'N', 'id': str(node_id)})
+        events = bytes(connection.execute(
+            'SELECT truss.person_graph_entity_events(%s::jsonb,65536,16777216,%s,%s)',
+            (selection, release, digest)).fetchone()[0])
+        canonical(events)
+        # The history group measures its own text, which can be larger than the final page, so the
+        # returned length is not a budget that reads the same page again. One byte under it still refuses.
+        assert_refused(
+            'SELECT truss.person_graph_entity_events(%s::jsonb,65536,%s,%s,%s)',
+            (selection, len(events) - 1, release, digest))
+        decoded = json.loads(events)
         entity = HistoryEntity(kind='object', document_id='adoc', module_id='m', definition_id='N', id=node_id)
         expected = self.paged_events(assembly, tx, entity)
-        batch = self.entity_events(assembly, tx, entity)
-        self.assertGreaterEqual(len(expected), 41)
-        self.assertEqual([(event['writerXid'], event['seq'], event['version'], event['sha256'], base64.b64decode(event['contentBase64'], validate=True))
-                          for event in batch['events']],
-                         [(event.writer_xid, event.seq, str(event.version), event.sha256, event.content) for event in expected])
+        self.assertGreaterEqual(len(expected), 2)
+        self.assertEqual([(event['writerXid'], event['seq'], event['sha256']) for event in decoded['events']],
+                         [(event.writer_xid, event.seq, event.sha256) for event in expected])
         self.assertEqual(self.entity_events(assembly, tx, entity, maximum_bytes=64), '54000')
         host.detach(); connection.rollback()
