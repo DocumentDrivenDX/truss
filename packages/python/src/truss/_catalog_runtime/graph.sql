@@ -50,7 +50,8 @@ CREATE FUNCTION truss.graph_read_after(after_position text,maximum_transactions 
  expected_release text,expected_digest text) RETURNS bytea
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET row_security=off SET TimeZone='UTC' SET bytea_output=hex AS $$
 DECLARE installation truss.catalog_runtime_installation%ROWTYPE;lower_xid numeric:=0;frontier numeric;next_xid numeric;writer xid8;
- documents text[];selected record;transactions jsonb:='[]';candidate_transactions jsonb;facts jsonb;found_count int:=0;result bytea;captured_revision int;
+ documents text[];selected record;transactions jsonb;page_items jsonb[]:='{}';item jsonb;item_bytes int;item_sep int;
+ accepted int:=0;accepted_body int:=0;wrapper int;pos text;facts jsonb;found_count int:=0;result bytea;captured_revision int;
 BEGIN
  PERFORM truss.runtime_person(false);
  SELECT * INTO STRICT installation FROM truss.runtime_current_installation();
@@ -88,15 +89,23 @@ BEGIN
    FROM truss.journal j WHERE j.xid=writer
     AND (j.entity_kind='o' AND EXISTS(SELECT 1 FROM truss.type_def t WHERE t.type_id=j.entity_type AND t.document_id=ANY(documents))
      OR j.entity_kind='e' AND EXISTS(SELECT 1 FROM truss.rel_def r WHERE r.rel_type_id=j.entity_type AND r.document_id=ANY(documents)));
-  candidate_transactions:=transactions||jsonb_build_array(jsonb_build_object('writerXid',writer::text,
-   'position','truss-graph-feed/0.1:'||(writer::text::numeric+1)::text,'facts',facts));
-  IF octet_length(convert_to(jsonb_build_object('transactions',candidate_transactions,
-   'next','truss-graph-feed/0.1:'||(writer::text::numeric+1)::text)::text,'UTF8'))>maximum_bytes THEN
+  -- Keep items in an expanded array: array_append is amortized constant time, while || copies the prefix.
+  -- The byte check is the empty page for this writer's position, plus each item's text, plus ', ' between
+  -- items. That is the previous full-prefix encoding. The page is serialized once after the loop.
+  pos:='truss-graph-feed/0.1:'||(writer::text::numeric+1)::text;
+  item:=jsonb_build_object('writerXid',writer::text,'position',pos,'facts',facts);
+  item_bytes:=octet_length(convert_to(item::text,'UTF8'));
+  wrapper:=octet_length(convert_to(jsonb_build_object('transactions','[]'::jsonb,'next',pos)::text,'UTF8'));
+  item_sep:=CASE WHEN accepted>0 THEN 2 ELSE 0 END;
+  IF wrapper+accepted_body+item_bytes+item_sep>maximum_bytes THEN
    IF found_count=1 THEN RAISE EXCEPTION 'whole feed transaction exceeds byte limit' USING ERRCODE='54000';END IF;
    next_xid:=writer::text::numeric;EXIT;
   END IF;
-  transactions:=candidate_transactions;
+  accepted_body:=accepted_body+item_bytes+item_sep;
+  accepted:=accepted+1;
+  page_items:=array_append(page_items,item);
  END LOOP;
+ transactions:=to_jsonb(page_items);
  IF captured_revision IS DISTINCT FROM (SELECT rev FROM truss.schema_head WHERE id=1) THEN RAISE EXCEPTION 'feed context changed' USING ERRCODE='55P03';END IF;
  result:=convert_to(jsonb_build_object('transactions',transactions,'next','truss-graph-feed/0.1:'||next_xid::text)::text,'UTF8');
  IF octet_length(result)>maximum_bytes THEN RAISE EXCEPTION 'whole feed page exceeds byte limit' USING ERRCODE='54000';END IF;
@@ -281,7 +290,7 @@ CREATE FUNCTION truss.graph_incident_edges(node_id bigint,node_type int,directio
  maximum_edges int,maximum_bytes int,expected_release text,expected_digest text) RETURNS bytea
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET row_security=off SET TimeZone='UTC' SET bytea_output=hex AS $$
 DECLARE installation truss.catalog_runtime_installation%ROWTYPE;node_owner truss.type_def%ROWTYPE;selected truss.edge%ROWTYPE;
- rows jsonb:='[]';candidate_rows jsonb;counted int:=0;more boolean:=false;
+ rows jsonb;page_items jsonb[]:='{}';item jsonb;item_bytes int;item_sep int;accepted int:=0;accepted_body int:=0;wrapper int;counted int:=0;more boolean:=false;
  after_doc text;after_mod text;after_rel text;after_key text;result bytea;
 BEGIN
  PERFORM truss.runtime_person(false);
@@ -303,6 +312,8 @@ BEGIN
  END IF;
  SELECT * INTO node_owner FROM truss.type_def WHERE type_id=node_type AND retired_rev IS NULL;
  IF NOT FOUND OR NOT truss.runtime_can_read(node_owner.document_id,node_owner.module) THEN RAISE EXCEPTION 'current graph reader required' USING ERRCODE='P1403';END IF;
+ -- The size check always uses more=true, matching the previous candidate encoding. Append is linear; serialize once.
+ wrapper:=octet_length(convert_to(jsonb_build_object('edges','[]'::jsonb,'more',true)::text,'UTF8'));
  FOR selected IN
   SELECT e.* FROM truss.edge e JOIN truss.rel_def r ON r.rel_type_id=e.rel_type_id
   WHERE r.assoc_type_id IS NOT NULL AND r.retired_rev IS NULL AND e.order_key IS NOT NULL
@@ -316,13 +327,18 @@ BEGIN
   ORDER BY r.rel_id COLLATE "C",r.document_id COLLATE "C",r.module COLLATE "C",e.order_key COLLATE "C" LIMIT maximum_edges+1 LOOP
   counted:=counted+1;
   IF counted>maximum_edges THEN more:=true;EXIT;END IF;
-  candidate_rows:=rows||jsonb_build_array(truss.runtime_graph_edge_row(selected));
-  IF octet_length(convert_to(jsonb_build_object('edges',candidate_rows,'more',true)::text,'UTF8'))>maximum_bytes THEN
+  item:=truss.runtime_graph_edge_row(selected);
+  item_bytes:=octet_length(convert_to(item::text,'UTF8'));
+  item_sep:=CASE WHEN accepted>0 THEN 2 ELSE 0 END;
+  IF wrapper+accepted_body+item_bytes+item_sep>maximum_bytes THEN
    IF counted=1 THEN RAISE EXCEPTION 'neighborhood edge exceeds byte limit' USING ERRCODE='54000';END IF;
    more:=true;EXIT;
   END IF;
-  rows:=candidate_rows;
+  accepted_body:=accepted_body+item_bytes+item_sep;
+  accepted:=accepted+1;
+  page_items:=array_append(page_items,item);
  END LOOP;
+ rows:=to_jsonb(page_items);
  result:=convert_to(jsonb_build_object('edges',rows,'more',more)::text,'UTF8');
  IF octet_length(result)>maximum_bytes THEN RAISE EXCEPTION 'neighborhood page exceeds byte limit' USING ERRCODE='54000';END IF;
  RETURN result;
@@ -430,7 +446,7 @@ REVOKE ALL ON FUNCTION truss.person_graph_association_partner(writer_xid text, s
 CREATE FUNCTION truss.graph_entity_events(selection jsonb,maximum_events int,maximum_bytes int,expected_release text,expected_digest text) RETURNS bytea
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET row_security=off SET TimeZone='UTC' SET bytea_output=hex AS $$
 DECLARE entity jsonb;frontier xid8;captured_revision int;after_xid xid8:='0';after_seq bigint:=0;first_event truss.journal%ROWTYPE;
- items jsonb;collected jsonb[]:='{}';total_events int:=0;total_bytes int:=0;result bytea;events jsonb;missing_event boolean;
+ items jsonb;collected jsonb[]:='{}';member jsonb;total_events int:=0;total_bytes int:=0;result bytea;events jsonb;missing_event boolean;
 BEGIN
  IF maximum_events IS NULL OR maximum_events NOT BETWEEN 1 AND 65536 OR maximum_bytes IS NULL OR maximum_bytes NOT BETWEEN 1 AND 16777216 THEN
   RAISE EXCEPTION 'bounded entity events request required' USING ERRCODE='22023';END IF;
@@ -447,7 +463,8 @@ BEGIN
   total_events:=total_events+jsonb_array_length(items);
   total_bytes:=total_bytes+octet_length(items::text);
   IF total_events>maximum_events OR total_bytes>maximum_bytes THEN RAISE EXCEPTION 'entity events exceed bound' USING ERRCODE='54000';END IF;
-  collected:=collected||ARRAY(SELECT value FROM jsonb_array_elements(items));
+  -- Append each member. Chunk concatenation with || copies the events already collected.
+  FOR member IN SELECT value FROM jsonb_array_elements(items) LOOP collected:=array_append(collected,member);END LOOP;
   after_xid:=first_event.xid;after_seq:=(items->-1->>'seq')::bigint;
  END LOOP;
  PERFORM truss.runtime_history_entity(selection,expected_release,expected_digest);

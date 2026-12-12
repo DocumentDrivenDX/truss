@@ -884,3 +884,141 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
         self.assertIsInstance(feed, FeedPage, repr(feed))
         self.assertEqual([(c.version, c.operation) for t in feed.transactions for c in t.changes if c.type == LINK], [(5, 'update')])
         host.detach(); connection.rollback()
+
+    def test_page_byte_limit_is_the_returned_page(self):
+        """A page budget is the returned JSON's UTF-8 length.
+
+        One byte under the two-item candidate returns the first item: edges set more, and the feed resumes
+        at the second transaction. That candidate counts UTF-8 bytes and the separator between items. A
+        refusal there fails. One byte under a page that cannot shrink, and a budget too small for one item,
+        raise 54000.
+        """
+        import base64
+        import json
+        import psycopg
+        from truss.catalog_runtime import _release
+        from truss.history import HistoryEntity
+        connection, host, assembly, tx = self.ready(add_graph, document_ids=('adoc',))
+        graph = self.graph(assembly)
+        created = self.apply(graph, tx, self.put('a', ExpectAbsent(), name='名'), self.put('b', ExpectAbsent()),
+                             self.link('a', 'a', 'b'), self.link('é', 'a', 'b'))
+        node_id = int(created.results[0].identity.id)
+        connection, host, assembly, tx, graph = self.committed(host, connection)
+        updated = self.apply(graph, tx, self.put('a', ExpectVersion(1), name='名-2'))
+        self.assertIsInstance(updated, GraphApplied, repr(updated))
+        connection, host, assembly, tx, graph = self.committed(host, connection)
+        manifest, digest, _ = _release()
+        release = manifest['releaseId']
+        type_id = self.admin.execute(
+            "SELECT type_id FROM truss.type_def WHERE document_id='adoc' AND module='m' AND element='N' AND retired_rev IS NULL"
+        ).fetchone()[0]
+
+        def canonical(raw):
+            rendered = connection.execute("SELECT convert_to(convert_from(%s,'UTF8')::jsonb::text,'UTF8')", (raw,)).fetchone()[0]
+            self.assertEqual(bytes(rendered), raw)
+
+        def assert_refused(sql, params):
+            connection.execute('SAVEPOINT page_bytes')
+            try:
+                connection.execute(sql, params)
+            except psycopg.Error as error:
+                connection.execute('ROLLBACK TO SAVEPOINT page_bytes')
+                self.assertEqual(error.sqlstate, '54000')
+                return
+            self.fail('page fit in a budget that cannot hold it')
+
+        def edges(maximum_bytes, maximum_edges=1000):
+            return bytes(connection.execute(
+                'SELECT truss.person_graph_incident_edges(%s,%s,%s,NULL,NULL,%s,%s,%s,%s)',
+                (node_id, type_id, 'out', maximum_edges, maximum_bytes, release, digest)).fetchone()[0])
+
+        whole = edges(16777216)
+        canonical(whole)
+        page = json.loads(whole)
+        self.assertEqual([edge['key'] for edge in page['edges']], ['a', 'é'])
+        self.assertIs(page['more'], False)
+        self.assertIn('é'.encode(), whole)
+        self.assertEqual(edges(len(whole)), whole)
+        one = edges(16777216, maximum_edges=1)
+        canonical(one)
+        one_page = json.loads(one)
+        self.assertEqual([edge['key'] for edge in one_page['edges']], ['a'])
+        self.assertIs(one_page['more'], True)
+        self.assertEqual(edges(len(one)), one)
+        # One byte under the more=true two-edge candidate. The serialized page's 54000 is a different
+        # check: an undercount still refuses there, and this call must return the first edge instead.
+        edge_two = connection.execute(
+            "SELECT octet_length(convert_to(jsonb_build_object('edges','[]'::jsonb,'more',true)::text,'UTF8'))"
+            "+octet_length(convert_to((page->'edges'->0)::text,'UTF8'))+2"
+            "+octet_length(convert_to((page->'edges'->1)::text,'UTF8'))"
+            " FROM (SELECT convert_from(%s,'UTF8')::jsonb AS page) measured",
+            (whole,)).fetchone()[0]
+        self.assertEqual(edge_two, len(whole) - 1)
+        first = edges(edge_two - 1)
+        canonical(first)
+        first_page = json.loads(first)
+        self.assertEqual([edge['key'] for edge in first_page['edges']], ['a'])
+        self.assertIs(first_page['more'], True)
+        self.assertEqual(first, one)
+        assert_refused(
+            'SELECT truss.person_graph_incident_edges(%s,%s,%s,NULL,NULL,1000,%s,%s,%s)',
+            (node_id, type_id, 'out', len(one) - 1, release, digest))
+        assert_refused(
+            'SELECT truss.person_graph_incident_edges(%s,%s,%s,NULL,NULL,1000,10,%s,%s)',
+            (node_id, type_id, 'out', release, digest))
+
+        def feed(maximum_bytes, limit=1000):
+            return bytes(connection.execute(
+                "SELECT truss.person_graph_read_after(NULL,%s,'[\"adoc\"]'::jsonb,%s,%s,%s)",
+                (limit, maximum_bytes, release, digest)).fetchone()[0])
+
+        full = feed(16777216)
+        canonical(full)
+        feed_page = json.loads(full)
+        self.assertEqual(len(feed_page['transactions']), 2)
+        payloads = [base64.b64decode(fact['eventBase64']) for txn in feed_page['transactions'] for fact in txn['facts']]
+        self.assertTrue(any('名'.encode() in payload for payload in payloads))
+        self.assertEqual(feed(len(full)), full)
+        counted = feed(16777216, limit=1)
+        canonical(counted)
+        counted_page = json.loads(counted)
+        self.assertEqual(counted_page['transactions'], feed_page['transactions'][:1])
+        self.assertEqual(counted_page['next'], 'truss-graph-feed/0.1:' + feed_page['transactions'][1]['writerXid'])
+        # The second transaction is checked at its own position, with the separator included.
+        # One byte under that candidate must keep the first transaction. A refusal fails.
+        feed_two = connection.execute(
+            "SELECT octet_length(convert_to(jsonb_build_object('transactions','[]'::jsonb,'next',page->'transactions'->1->>'position')::text,'UTF8'))"
+            "+octet_length(convert_to((page->'transactions'->0)::text,'UTF8'))+2"
+            "+octet_length(convert_to((page->'transactions'->1)::text,'UTF8'))"
+            " FROM (SELECT convert_from(%s,'UTF8')::jsonb AS page) measured",
+            (full,)).fetchone()[0]
+        opened = feed(feed_two - 1)
+        canonical(opened)
+        opened_page = json.loads(opened)
+        self.assertEqual(opened_page['transactions'], feed_page['transactions'][:1])
+        self.assertEqual(opened_page['next'], 'truss-graph-feed/0.1:' + feed_page['transactions'][1]['writerXid'])
+        self.assertEqual(opened, counted)
+        assert_refused(
+            "SELECT truss.person_graph_read_after(NULL,1000,'[\"adoc\"]'::jsonb,%s,%s,%s)",
+            (len(counted) - 1, release, digest))
+        assert_refused(
+            "SELECT truss.person_graph_read_after(NULL,1000,'[\"adoc\"]'::jsonb,1,%s,%s)",
+            (release, digest))
+        selection = json.dumps({'kind': 'object', 'documentId': 'adoc', 'moduleId': 'm', 'definitionId': 'N', 'id': str(node_id)})
+        events = bytes(connection.execute(
+            'SELECT truss.person_graph_entity_events(%s::jsonb,65536,16777216,%s,%s)',
+            (selection, release, digest)).fetchone()[0])
+        canonical(events)
+        # The history group measures its own text, which can be larger than the final page, so the
+        # returned length is not a budget that reads the same page again. One byte under it still refuses.
+        assert_refused(
+            'SELECT truss.person_graph_entity_events(%s::jsonb,65536,%s,%s,%s)',
+            (selection, len(events) - 1, release, digest))
+        decoded = json.loads(events)
+        entity = HistoryEntity(kind='object', document_id='adoc', module_id='m', definition_id='N', id=node_id)
+        expected = self.paged_events(assembly, tx, entity)
+        self.assertGreaterEqual(len(expected), 2)
+        self.assertEqual([(event['writerXid'], event['seq'], event['sha256']) for event in decoded['events']],
+                         [(event.writer_xid, event.seq, event.sha256) for event in expected])
+        self.assertEqual(self.entity_events(assembly, tx, entity, maximum_bytes=64), '54000')
+        host.detach(); connection.rollback()
