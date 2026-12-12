@@ -11,7 +11,14 @@ class CopyDatabase extends PGlite {
 
 await worker({async init(options) {
   try {
-    const db = new CopyDatabase(options)
+    // This read-mostly replica does not need the default server-sized buffers
+    // or a 16 MiB WAL file in its IndexedDB filesystem.
+    const buffers = 'shared_buffers=16MB'
+    const db = new CopyDatabase({
+      ...options,
+      startParams:[...PGlite.defaultStartParams,'-c',buffers],
+      initDbStartParams:['-c',buffers,'--wal-segsize=1']
+    })
     await db.waitReady
     return db
   }
