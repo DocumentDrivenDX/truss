@@ -5,10 +5,10 @@ from truss import (EdgeFound,Ok,ModuleAccessGrant,adopt_psycopg_host,
 from truss.groups import (AliasObjectReference,StoredObjectReference,GroupSuccess,
                           GroupFailed,UpdateEdge,EndpointChange,Delete,
                           UnauthorizedPerson)
-from test_edge_mutations_native import EdgeMutationTests
+import test_edge_mutations_native
 
-class GraphCommitPracticalTests(EdgeMutationTests):
-    for _name in tuple(n for n in dir(EdgeMutationTests) if n.startswith('test_')):
+class GraphCommitPracticalTests(test_edge_mutations_native.EdgeMutationTests):
+    for _name in tuple(n for n in dir(test_edge_mutations_native.EdgeMutationTests) if n.startswith('test_')):
         locals()[_name]=None
 
     def test_retarget_after_explicit_checks_and_failed_unlink(self):

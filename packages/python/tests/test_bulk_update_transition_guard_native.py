@@ -14,11 +14,11 @@ from truss import (Ok, ModuleAccessGrant, CatalogRuntimeConfiguration,
     HistoricalRecord, QueryRows, FeedPage)
 from truss.contracts import MapValue
 from truss.groups import RequestNone
-from test_bulk_create_sql_native import BulkUpdateSqlTests
+import test_bulk_create_sql_native
 
 
-class BulkUpdateTransitionGuardTests(BulkUpdateSqlTests):
-    for _name in tuple(n for n in dir(BulkUpdateSqlTests) if n.startswith('test_')):
+class BulkUpdateTransitionGuardTests(test_bulk_create_sql_native.BulkUpdateSqlTests):
+    for _name in tuple(n for n in dir(test_bulk_create_sql_native.BulkUpdateSqlTests) if n.startswith('test_')):
         locals()[_name] = None
 
     def enrolled_for_compact_journal_test(self):

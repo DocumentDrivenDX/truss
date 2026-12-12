@@ -17,8 +17,8 @@
     "pg": "^8.13.0"
   },
   "devDependencies": {
-    "pg": "8.16.3",
-    "@types/pg": "8.15.5"
+    "pg": "8.23.1",
+    "@types/pg": "8.23.1"
   },
   "bin": {
     "truss-ts": "./bin/truss-ts.ts"

@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 """Original attempt request custody; never artifact authority/admission evidence."""
 from unittest.mock import patch
-from test_native_operation_ordinals import ReservedNativeOperationOrdinalTests
+import test_native_operation_ordinals
 from truss._native_operation_ordinals import NativeOperationOrdinals
 from truss._native_admission_request import NativeAdmissionInput
 from truss._native_pg8000 import NativeBoundaryRefusal
 
-class NativeAdmissionPreparationTests(ReservedNativeOperationOrdinalTests):
+class NativeAdmissionPreparationTests(test_native_operation_ordinals.ReservedNativeOperationOrdinalTests):
     def _input(self):
         return NativeAdmissionInput('base', 'catalog-acceptance', (b'opaque',)*6)
 

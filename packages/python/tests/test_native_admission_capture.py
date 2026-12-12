@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 """Actual bounded protocol capture; no protected routine or artifact qualification."""
-from test_native_arbitration import NativeArbitrationTests
+import test_native_arbitration
 from truss._native_admission_capture import NativeAdmissionCapture
 from truss._native_result_custody import NativeTextLimits
 from truss._native_pg8000 import NativeBoundaryRefusal
 
-class NativeAdmissionCaptureTests(NativeArbitrationTests):
+class NativeAdmissionCaptureTests(test_native_arbitration.NativeArbitrationTests):
     def _gate(self):
         session = self.service.bind(self.attempt)
         gate = NativeAdmissionCapture(session, NativeTextLimits(columns=4, rows=1))

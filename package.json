@@ -15,13 +15,13 @@
   "devDependencies": {
     "@documentdrivendx/truss-pg-runtime": "workspace:*",
     "@documentdrivendx/truss-postgresql": "workspace:*",
-    "@noble/hashes": "2.4.0",
+    "@noble/hashes": "2.5.0",
     "@ungap/structured-clone": "1.4.0",
     "ajv": "8.20.0",
     "buffer": "6.0.3",
     "typescript": "7.0.2",
     "typescript-compiler": "npm:typescript@5.9.3",
-    "whatwg-url": "17.3.0"
+    "whatwg-url": "17.3.1"
   },
   "license": "MIT OR Apache-2.0"
 }

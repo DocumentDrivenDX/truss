@@ -47,7 +47,7 @@ class CurrentPsycopgProfileTests(base.PsycopgHostNativeTests):
     def test_other_tuple_members_stay_exact_on_a_later_minor(self):
         self.host.detach()
         with self._reported(180007):
-            for profile in (PsycopgProfile(psycopg='3.3.6'), PsycopgProfile(implementation='python'), PsycopgProfile(libpq=180007)):
+            for profile in (PsycopgProfile(psycopg='3.3.6'), PsycopgProfile(implementation='python'), PsycopgProfile(libpq=180008)):
                 with self.subTest(profile=profile), self.assertRaises(ValueError):
                     adopt_psycopg_host(self.connection, profile=profile)
         self.host = adopt_psycopg_host(self.connection, profile=self.selected_profile)

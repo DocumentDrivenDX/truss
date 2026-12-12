@@ -7,19 +7,19 @@ import psycopg
 from truss import Ok, Error, PsycopgProfile
 import truss._installation_privileges as privileges
 from truss._installation_privileges import InstallationRoles, protect_installation_in_transaction
-from test_psycopg_host_native import PsycopgHostNativeTests
+import test_psycopg_host_native
 
 ROOT=Path(__file__).resolve().parents[3]
 
 class InstallationPrivilegeTests(unittest.TestCase):
-    run_pg=classmethod(PsycopgHostNativeTests.run_pg.__func__)
-    setUpClass=classmethod(PsycopgHostNativeTests.setUpClass.__func__)
-    tearDownClass=classmethod(PsycopgHostNativeTests.tearDownClass.__func__)
-    tearDown=PsycopgHostNativeTests.tearDown
-    begin=PsycopgHostNativeTests.begin
+    run_pg=classmethod(test_psycopg_host_native.PsycopgHostNativeTests.run_pg.__func__)
+    setUpClass=classmethod(test_psycopg_host_native.PsycopgHostNativeTests.setUpClass.__func__)
+    tearDownClass=classmethod(test_psycopg_host_native.PsycopgHostNativeTests.tearDownClass.__func__)
+    tearDown=test_psycopg_host_native.PsycopgHostNativeTests.tearDown
+    begin=test_psycopg_host_native.PsycopgHostNativeTests.begin
     selected_profile=PsycopgProfile(server=180006)
     def setUp(self):
-        PsycopgHostNativeTests.setUp(self)
+        test_psycopg_host_native.PsycopgHostNativeTests.setUp(self)
         self.tx=self.begin()
         self.connection.execute((ROOT/'packages/postgresql/generated/source-epoch-layout-0.16.owner-export.sql').read_text(),prepare=False)
         self.connection.execute("CREATE TYPE truss.choice AS ENUM ('a','b'); CREATE DOMAIN truss.positive AS int CHECK(VALUE>0)",prepare=False)

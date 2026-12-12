@@ -1,5 +1,5 @@
 {
-  "driver": "pg/8.16.3",
+  "driver": "pg/8.23.1",
   "sql": "SELECT 9007199254740993123::bigint AS duplicate,NULL::text AS duplicate",
   "bytes": 117,
   "frames": [

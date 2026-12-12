@@ -11,5 +11,5 @@ if(!build.success)throw Error('Host build failed');
 const declaration=await readFile(resolve(dist,'index.d.ts'),'utf8');
 if(declaration.includes('../')||declaration.includes('/Users/')||!declaration.includes('@documentdrivendx/truss-postgresql'))throw Error('Private public declaration path');
 const hash=(text:string)=>new Bun.CryptoHasher('sha256').update(text).digest('hex');
-await writeFile(resolve(dist,'build-evidence.json'),JSON.stringify({compiler:'typescript/7.0.2',loader:'bun/'+Bun.version,driver:'pg/8.16.3',jsSha256:hash(await readFile(resolve(dist,'index.js'),'utf8')),declarationsSha256:hash(declaration),qualification:'Built host package; exact canonical public Truss type imports. No release, Node/pooler, native bootstrap or complete executor support.'},null,2)+'\n');
+await writeFile(resolve(dist,'build-evidence.json'),JSON.stringify({compiler:'typescript/7.0.2',loader:'bun/'+Bun.version,driver:'pg/8.23.1',jsSha256:hash(await readFile(resolve(dist,'index.js'),'utf8')),declarationsSha256:hash(declaration),qualification:'Built host package; exact canonical public Truss type imports. No release, Node/pooler, native bootstrap or complete executor support.'},null,2)+'\n');
 console.log('Built host PostgreSQL package against canonical public Truss types.');

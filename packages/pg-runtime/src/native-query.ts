@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-/** Experimental pg 8.16.3 private listener composition; not full producer/transport qualification. */
+/** Experimental pg 8.23.1 private listener composition; not full producer/transport qualification. */
 import type {PoolClient} from 'pg';
 import type {Socket} from 'node:net';
 import {ResponseIngress,decodeResponseFrame} from './wire';
