@@ -32,6 +32,8 @@ class EngineImportTests(base.ImportRuntimeTests):
         self.assertEqual(report.execution,'engine_owned');self.assertEqual([type(v) for v in report.outcomes],[ImportCreated,ImportSkipped,ImportRejected]);self.assertEqual((report.counts.created_committed,report.counts.created_pending,report.counts.skipped,report.counts.rejected),('1','0','1','1'));self.assertEqual([b.disposition for b in report.batches],['committed','committed','rolled_back'])
         self.assertEqual(self.admin.execute('SELECT count(*) FROM truss.object').fetchone(),(1,));self.assertEqual(self.admin.execute('SELECT load_id FROM truss.record_source').fetchall(),[('engine-load',)])
         repeated=self.run_batches(input,info);self.assertIsInstance(repeated,ImportReported,repr(repeated));self.assertEqual((repeated.report.counts.created_committed,repeated.report.counts.skipped,repeated.report.counts.rejected),('0','2','1'));self.assertNotEqual(report.attempt_id,repeated.report.attempt_id);self.assertEqual(report.input_sha256,repeated.report.input_sha256)
+        journal = self.admin.execute('SELECT entity_kind, entity_id, ver, op FROM truss.journal').fetchall()
+        self.assertEqual(journal, [('o', int(report.outcomes[0].identity.id), 1, 'create')])
         empty=self.run_batches(replace(input,records=()),info);self.assertIsInstance(empty,ImportReported);self.assertEqual(empty.report.outcomes,());self.assertEqual(empty.report.batches,())
     def test_later_confirmed_rollback_preserves_earlier_commit(self):
         input,context,info=self.prepared_input(('one','two','three'))

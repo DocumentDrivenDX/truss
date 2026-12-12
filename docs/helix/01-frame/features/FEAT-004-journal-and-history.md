@@ -28,7 +28,7 @@ The journal is the append-only record of every change, written in the transactio
 
 ## Ideal Future State
 
-An auditor sees who or what changed which property, from what to what, under which schema revision and as which database role. A consumer reads changes in a stable order and never misses one that committed late. Plain SQL changes are journaled too where the deployment requires it. Old partitions are dropped, never rows edited.
+An auditor sees who or what changed which property, from what to what, under which schema revision and as which database role. A consumer reads changes in a stable order and never misses one that committed late. Old partitions are dropped, never rows edited.
 
 ## Problem Statement
 
@@ -52,7 +52,7 @@ An auditor sees who or what changed which property, from what to what, under whi
 #### Writing
 
 JNL-01. Every change writes journal rows in the same transaction, and a journal failure fails the change (FR-22).
-JNL-02. A deployment can require that every change, including plain SQL, is journaled by having the database write the journal (FR-24).
+JNL-02 withdrawn with FR-24. CONTRACT-002 defines which writes the journal covers.
 
 #### Origin
 
@@ -81,7 +81,6 @@ JNL-08. The lag of a downstream copy is observable from each consumer's recorded
 ## User Stories
 
 - US-015 — Journal every change atomically with its origin
-- US-016 — Journal plain SQL changes too
 - US-017 — Read the journal incrementally without missing a change
 - US-018 — Reconstruct a record as of a version
 - US-019 — Trim the journal by dropping partitions

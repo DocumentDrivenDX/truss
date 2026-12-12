@@ -102,7 +102,7 @@ The three measures that matter first: every UMF assertion in the corpus carries 
 
 Connected, evolving domain data in PostgreSQL forces a choice. Per-type tables turn every new entity or relationship into a migration and a table lock; one measured design took 330 ms to plan a one-hop query at 1,000 types and took an exclusive lock on the object table whenever a type was added (SPIKE-003). Schemaless JSONB or entity-attribute-value tables hide which rules hold, and a graph extension or separate graph database moves the data out of the database the rest of the platform uses. Whichever is chosen, the team cannot see before go-live which of its schema's rules are actually enforced, and a value that fits no known field is quietly lost on import.
 
-Software that sits on the same database has further needs the first three do not meet. It needs a change record that cannot be skipped, even by plain SQL. It needs writes governed by database role grants. It needs a catalog that can change while writes run, without a stale write being accepted. And it needs a layout stable enough that an implementation in another language can share the tables.
+Software that sits on the same database has further needs the first three do not meet. It needs every Truss engine change recorded, including changes made through the engine’s SQL write paths. It needs writes governed by database role grants. It needs a catalog that can change while writes run, without a stale write being accepted. And it needs a layout stable enough that an implementation in another language can share the tables.
 
 ### Goals
 
@@ -151,7 +151,7 @@ Deferred items are tracked in `docs/helix/parking-lot.md` when it exists.
 ### Secondary Persona: Implementer or embedder
 
 **Role**: Developer who embeds truss in an application, or builds an implementation in another language, on a database that other tools also use.
-**Goals**: Share the tables with other implementations, govern writes by role grants, keep a change record that plain SQL cannot bypass, and run the same layout on embedded PostgreSQL in tests and on a server in production.
+**Goals**: Share the tables with other implementations, govern writes by role grants, keep a change record for every engine mutation, and run the same layout on embedded PostgreSQL in tests and on a server in production.
 **Pain Points**: A layout that is not specified, so a second implementation diverges; locks that stall writers when the schema changes; and per-type structure that cannot be reproduced in another language.
 
 ## Requirements
@@ -224,7 +224,7 @@ Deferred items are tracked in `docs/helix/parking-lot.md` when it exists.
 
 - **FR-22** — Every change to an object or edge writes journal rows in the same transaction, and a failure to write them fails the change.
 - **FR-23** — A journal row records the entity, the version, the operation, the property and its old and new value, the catalog revision, and an origin that carries the actor the caller asserted and the database role, which comes from the database and never from the caller.
-- **FR-24** — A deployment can require that every change be journaled, including a change made by plain SQL, by having the database write the journal.
+- **FR-24 withdrawn (owner decision, 2026-12-11).** Writing directly to canonical tables outside the Truss engine is unsupported and is not journaled. FR-23 covers changes through engine write paths, including compiled and installed SQL.
 - **FR-25** — A consumer can read the journal incrementally, in a stable order, without missing a row that commits late.
 - **FR-26** — A record can be reconstructed as of any version from its journal, interpreting each value with the definition in force when it was written.
 - **FR-27** — The journal is append-only for every role truss or a host recognizes, is partitioned by time with no default partition, and is trimmed only by dropping whole partitions.
@@ -321,7 +321,6 @@ Resource acceptance (RES-01–04): exercise each published maximum and one-over 
 | FR-12, FR-13 | Keys and endpoints | A second object with the same key; an edge to a missing or wrongly typed object; delete of an object with an edge | Each refused by the database with its error kind |
 | FR-17 | Stale writer | A write that read revision N while revision N+1 is accepted, under READ COMMITTED and REPEATABLE READ | When acceptance wins the head lock, the stale write is refused as catalog changed or retry. When the writer wins, acceptance waits for its transaction to end before accepting N+1 |
 | FR-22, FR-23 | Journal | Change two properties of one object as role `w` with actor `a` | Two rows with old and new values, the same version, origin actor `a` and role `w`; a forced journal failure leaves the change unmade |
-| FR-24 | Plain SQL | Update an object with plain SQL in journal-trigger mode | A journal row is written |
 | FR-25 | Late commit | An older transaction still open when a newer one commits | The consumer's read withholds the newer rows until the older transaction ends, then returns both in order |
 | FR-29 | Listing | List a type with 3 objects and one with 200,000, at 10 and at 1,000 types | Same page cost; the marker says whether more remain |
 | FR-33 | Enforcement report | The corpus model | Every assertion has a status; a rule that only the engine enforces is not reported as database enforcement |

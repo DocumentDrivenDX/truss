@@ -474,8 +474,8 @@ A deployment sets the maximum `limit`. A call above it is refused as `invalid`.
 3. If `expected_ver` is given and differs from the row's `ver`, fail as `version_conflict` with no change.
 4. Validate the whole proposed record against the catalog and report **every** violation, each with the UMF `rule`, a `path` and a `message`, and the `layer` that enforces it. Fail as `invalid` if there is any. *(ADR-002 D9)*
 5. Apply the change. Values the catalog does not define go to `retained` and are reported, never dropped. A property set to explicit null is stored as `'null'::jsonb`; a property in `unset` is removed.
-6. In `engine` journal mode, increase `ver` by 1, set `updated_at`, and set `rev` to the validated revision. In `trigger` mode, set `rev` and pass `origin` with `set_config('truss.origin', ..., true)`; the triggers maintain `ver` and `updated_at`.
-7. In `engine` mode write the journal rows (CONTRACT-002) with the `origin` the caller gave and `db_role` from the database. In `trigger` mode write none: the triggers do, and writing them here would duplicate them. Read `setting.journal_mode` before step 1 and do not change behavior mid-transaction.
+6. Increase `ver` by 1, set `updated_at`, and set `rev` to the validated revision.
+7. Write the journal rows (CONTRACT-002) with the caller’s asserted `origin` and `db_role` from the database.
 8. Commit, when the transaction is the engine's. If any step fails the transaction rolls back and nothing is visible. In a caller's transaction the operation returns to the caller after step 7, who commits or rolls back.
 
 An operation SHOULD use prepared statements and MUST give the same results without them. *(ADR-002 D11)*

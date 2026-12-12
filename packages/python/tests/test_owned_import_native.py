@@ -110,6 +110,15 @@ class OwnedImportTests(base.OwnedObjectTests):
         self.assertEqual([b.disposition for b in result.report.batches],['committed'])
         self.assertEqual(self.admin.execute('SELECT count(*) FROM truss.object').fetchone(),(2,))
         self.assertEqual(self.admin.execute('SELECT count(*) FROM truss.edge').fetchone(),(1,))
+        identities = [int(outcome.identity.id) for outcome in result.report.outcomes]
+        journal = self.admin.execute(
+            "SELECT entity_kind, entity_id, ver, op FROM truss.journal ORDER BY entity_id"
+        ).fetchall()
+        self.assertEqual(journal, sorted([
+            ('o', identities[0], 1, 'create'),
+            ('o', identities[1], 1, 'create'),
+            ('e', identities[2], 1, 'create'),
+        ], key=lambda event: event[1]))
         self.assertEqual(self.admin.execute('SELECT operation_index FROM truss.runtime_import_source ORDER BY operation_index').fetchall(),[(0,),(1,),(2,)])
 
     def test_second_source_failure_rolls_back_the_applied_aggregate(self):

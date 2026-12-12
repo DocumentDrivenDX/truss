@@ -126,7 +126,7 @@ The per-type indexes, not the shared table, are what grow planning cost, and a
 partition per type only moves them. A key table replaces them with one index.
 The cost is disk, about 70% more than the partitioned layouts because every key
 is stored twice, and the key row's consistency with `props`, which the engine
-or a host trigger maintains (D9).
+maintains (D9).
 
 Global uniqueness of `id` across objects and edges rests on the shared
 sequence. Ids are never supplied by callers.
@@ -214,8 +214,8 @@ applies.
   same transaction as every engine write and records per-property old and new
   values, schema revision and origin.
 - As-of reads are derived from the journal.
-- Writes that bypass the engine (plain SQL) are not journaled, and the
-  enforcement report says so.
+- Direct writes to the canonical tables outside the engine are unsupported
+  and are not journaled (2026-12-11 owner decision, CONTRACT-002).
 
 A journal-canonical design (Datomic or XTDB style) is deferred. It can be
 adopted later without changing the table set, by making current state a
@@ -249,8 +249,8 @@ projection of the journal.
     partial indexes cost 110 ms of planning and 5× insert time)*;
   - optionally, the catalog-driven validation trigger, at about 0.2 ms per row.
 - The database does not check that a key row matches the object's key
-  components; the engine, or a host trigger, writes both in one transaction. A
-  write that bypasses them can leave the two inconsistent, and the report says
+  components. The engine writes both in one transaction. An unsupported
+  write that bypasses the engine can leave the two inconsistent, and the report says
   so. The key text is canonical (CONTRACT-001, Key identity).
 - No per-type CHECK constraints on shared tables.
 - Cross-row rules, such as minimum multiplicity and aggregate invariants, lock
