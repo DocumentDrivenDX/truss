@@ -460,3 +460,48 @@ def test_comparison_fails(database, roles, constraints):
                     assert writer.execute('SELECT 1').fetchone() == (1,)
                 assert copy_store.guarded_rows(database) == before, fault
         assert replace(writer, payload(change)) == counts(changed=1, unchanged=3)
+
+
+def _sized_graph(size, *, revisions=0):
+    nodes = [node('alpha', str(i), title=string('revised' if i < revisions else 'title')) for i in range(size)]
+    links = [link(str(i), ref('alpha', str(i)), ref('alpha', str((i + 1) % size)), kind=string('cites'))
+             for i in range(size)]
+    return graph(scope('alpha', nodes, links))
+
+
+def _analyze_copy_tables(database):
+    database.execute('ANALYZE truss.object, truss.object_key_bucket, truss.edge, truss.graph_copy_item')
+
+
+def test_retry_after_rolled_back_replace_and_analyze(database, roles):
+    body = _sized_graph(7000)
+    with copy_store.login(database, roles[1]) as writer:
+        with writer.transaction(force_rollback=True):
+            writer.execute("SET LOCAL statement_timeout='18s'")
+            assert replace(writer, body) == counts(created=14000)
+        _analyze_copy_tables(database)
+        with writer.transaction():
+            writer.execute("SET LOCAL statement_timeout='18s'")
+            assert replace(writer, body) == counts(created=14000)
+
+
+def test_grow_and_refresh_analyzed_copy_store(database, roles):
+    size = 7000
+    with copy_store.login(database, roles[1]) as writer, copy_store.login(database, roles[0]) as reader:
+        assert replace(writer, _sized_graph(100)) == counts(created=200)
+        _analyze_copy_tables(database)
+        with writer.transaction():
+            writer.execute("SET LOCAL statement_timeout='18s'")
+            assert replace(writer, _sized_graph(size)) == counts(created=13800, changed=1, unchanged=199)
+
+        def read(after):
+            parts = reader.execute('SELECT * FROM truss.person_graph_changes(%s,%s,%s)',
+                                   (after, *copy_store.release_args())).fetchall()
+            return json.loads(parts[-1][0])
+
+        snapshot = read(None)
+        assert snapshot['items'] == '14000'
+        with writer.transaction():
+            writer.execute("SET LOCAL statement_timeout='18s'")
+            assert replace(writer, _sized_graph(size, revisions=10)) == counts(changed=10, unchanged=13990)
+        assert read(snapshot['position'])['items'] == '10'

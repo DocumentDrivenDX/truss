@@ -315,10 +315,11 @@ REVOKE ALL ON FUNCTION truss.runtime_graph_replace_node_ref(int,jsonb) FROM PUBL
 
 CREATE FUNCTION truss.runtime_graph_replace_verify(
  changes jsonb, revision int, writer_xid xid8) RETURNS void
-LANGUAGE plpgsql STABLE SET search_path=pg_catalog,pg_temp AS $$
+LANGUAGE plpgsql STABLE SET search_path=pg_catalog,pg_temp SET enable_nestloop=off AS $$
 BEGIN
- IF EXISTS(
-  SELECT FROM truss.runtime_graph_replace_delta(changes) d
+ IF (WITH delta AS MATERIALIZED (SELECT * FROM truss.runtime_graph_replace_delta(changes))
+ SELECT EXISTS(
+  SELECT FROM delta d
   FULL JOIN (SELECT * FROM truss.graph_copy_item WHERE xid=writer_xid) c
    ON (c.kind,c.type_id,c.key_bytes)=(d.kind,d.type_id,d.key_bytes)
   WHERE c.live IS DISTINCT FROM (d.change<>'deleted')
@@ -326,7 +327,7 @@ BEGIN
    OR c.object_id IS DISTINCT FROM CASE WHEN d.change<>'deleted' THEN d.object_id END
    OR c.edge_id IS DISTINCT FROM CASE WHEN d.change<>'deleted' THEN d.edge_id END
  ) OR EXISTS(
-  SELECT FROM truss.runtime_graph_replace_delta(changes) d
+  SELECT FROM delta d
   LEFT JOIN truss.object o ON (o.id,o.type_id)=(d.object_id,d.record_type)
   LEFT JOIN truss.object_key_bucket b ON (b.object_id,b.type_id)=(d.object_id,d.record_type)
   LEFT JOIN truss.type_def t ON t.type_id=o.type_id
@@ -365,12 +366,109 @@ BEGIN
   WHERE objects<>(SELECT count(*) FROM truss.object)
    OR objects<>(SELECT count(*) FROM truss.object_key_bucket)
    OR links<>(SELECT count(*) FROM truss.edge)
- ) THEN
+ )) THEN
   RAISE EXCEPTION 'copy-store writes differ from checked plan' USING ERRCODE='55000';
  END IF;
 END;
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_graph_replace_verify(jsonb,int,xid8) FROM PUBLIC;
+
+-- Keep joins set-based even when ANALYZE saw an empty or much smaller store.
+CREATE FUNCTION truss.runtime_graph_replace_write(items jsonb, revision int, writer_xid xid8)
+RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,pg_temp SET enable_nestloop=off AS $$
+DECLARE changes jsonb;
+BEGIN
+ -- Allocate both ids before writing. Ends route to newly allocated nodes or to the current live rows.
+ WITH delta AS MATERIALIZED (
+  SELECT i.*,decode(i."keyBytes",'hex') AS bytes,
+   CASE WHEN i.change='created' THEN nextval('truss.id_seq') ELSE i."objectId" END AS object_id,
+   CASE WHEN i.change='created' AND i.kind='link' THEN nextval('truss.id_seq') ELSE i."edgeId" END AS edge_id
+  FROM jsonb_to_recordset(items) AS i(kind text,change text,"typeId" int,"recordTypeId" int,
+   "keyNumber" smallint,"keyBytes" text,"objectId" bigint,"edgeId" bigint,"sourceTypeId" int,"sourceKeyBytes" text,
+   "targetTypeId" int,"targetKeyBytes" text,version bigint,item text,props jsonb)
+  WHERE change<>'unchanged'
+ ), new_nodes AS MATERIALIZED (
+  -- Type ids and hex keys cannot contain the separator.
+  SELECT jsonb_object_agg("typeId"::text||':'||"keyBytes",object_id) AS ids
+  FROM delta WHERE kind='node' AND change='created'
+ ), namespaces AS MATERIALIZED (
+  SELECT k.*,convert_to(jsonb_build_object('profile','truss-string-key-namespace/0.2',
+   'installationId',s.installation_id::text,'sourceEpoch',s.source_epoch::text,'typeId',k."recordTypeId"::text,
+   'keyNumber',k."keyNumber"::text,'definitionPin',m.definition_pin,'encoding','umf-key-tuple-v1')::text,'UTF8') AS bytes
+  FROM (SELECT DISTINCT "recordTypeId","keyNumber" FROM delta WHERE change<>'deleted') k
+  CROSS JOIN truss.runtime_current_installation() s
+  CROSS JOIN LATERAL truss.runtime_owned_definition_metadata('key',k."recordTypeId",k."keyNumber"::int) m
+ )
+ SELECT jsonb_agg(jsonb_build_object(
+  'kind',d.kind,'change',d.change,'type_id',d."typeId",'record_type',d."recordTypeId",
+  'key_num',d."keyNumber",'key_bytes',d.bytes,'object_id',d.object_id,'edge_id',d.edge_id,
+  'source_id',coalesce(ends.source_id,s.object_id),'source_type',d."sourceTypeId",
+  'target_id',coalesce(ends.target_id,t.object_id),'target_type',d."targetTypeId",
+  'version',d.version,'item',d.item,'props',d.props,'namespace_bytes',n.bytes,
+  'key_transport',convert_to('umf-key-tuple-v1:hex:'||d."keyBytes",'UTF8'))) INTO changes
+ FROM delta d LEFT JOIN namespaces n USING("recordTypeId","keyNumber")
+ CROSS JOIN new_nodes nn
+ CROSS JOIN LATERAL (
+  SELECT (nn.ids->>(d."sourceTypeId"::text||':'||d."sourceKeyBytes"))::bigint AS source_id,
+   (nn.ids->>(d."targetTypeId"::text||':'||d."targetKeyBytes"))::bigint AS target_id
+ ) ends
+ LEFT JOIN truss.graph_copy_item s ON ends.source_id IS NULL AND s.kind='node' AND s.live
+  AND (s.type_id,s.key_sha256,s.key_bytes)=(d."sourceTypeId",sha256(decode(d."sourceKeyBytes",'hex')),decode(d."sourceKeyBytes",'hex'))
+ LEFT JOIN truss.graph_copy_item t ON ends.target_id IS NULL AND t.kind='node' AND t.live
+  AND (t.type_id,t.key_sha256,t.key_bytes)=(d."targetTypeId",sha256(decode(d."targetKeyBytes",'hex')),decode(d."targetKeyBytes",'hex'));
+
+ INSERT INTO truss.object(id,type_id,props,rev,ver)
+  SELECT d.object_id,d.record_type,d.props,revision,d.version FROM truss.runtime_graph_replace_delta(changes) d
+  WHERE d.change='created';
+
+ INSERT INTO truss.key_bucket_guard(namespace_sha256,key_sha256)
+  SELECT DISTINCT sha256(d.namespace_bytes),sha256(d.key_transport) FROM truss.runtime_graph_replace_delta(changes) d
+  WHERE d.change='created' ON CONFLICT DO NOTHING;
+ INSERT INTO truss.object_key_bucket(type_id,key_num,object_id,namespace_bytes,key_bytes,original_context_bytes)
+  SELECT d.record_type,d.key_num,d.object_id,d.namespace_bytes,d.key_transport,
+   convert_to('{"profile":"truss-graph-copy-key/0.1"}','UTF8') FROM truss.runtime_graph_replace_delta(changes) d
+  WHERE d.change='created';
+
+ INSERT INTO truss.edge(id,rel_type_id,source_id,source_type,target_id,target_type,order_key,rev)
+  SELECT d.edge_id,d.type_id,d.source_id,d.source_type,d.target_id,d.target_type,
+   d.item::jsonb#>>'{link,key,0,text}',revision FROM truss.runtime_graph_replace_delta(changes) d
+  WHERE d.kind='link' AND d.change='created';
+
+ WITH delta AS MATERIALIZED (SELECT * FROM truss.runtime_graph_replace_delta(changes) WHERE change='changed')
+ UPDATE truss.object o SET props=d.props,rev=revision,ver=d.version,updated_at=clock_timestamp()
+  FROM delta d
+  WHERE (o.id,o.type_id)=(d.object_id,d.record_type);
+
+ WITH delta AS MATERIALIZED (SELECT * FROM truss.runtime_graph_replace_delta(changes) WHERE change='changed' AND kind='link')
+ UPDATE truss.edge e SET source_id=d.source_id,source_type=d.source_type,
+  target_id=d.target_id,target_type=d.target_type,rev=revision,updated_at=clock_timestamp()
+  FROM delta d WHERE e.id=d.edge_id;
+
+ WITH delta AS MATERIALIZED (SELECT * FROM truss.runtime_graph_replace_delta(changes) WHERE change='deleted' AND kind='link')
+ DELETE FROM truss.edge e USING delta d
+  WHERE e.id=d.edge_id;
+ WITH delta AS MATERIALIZED (SELECT * FROM truss.runtime_graph_replace_delta(changes) WHERE change='deleted' AND kind='link')
+ DELETE FROM truss.object o USING delta d
+  WHERE (o.id,o.type_id)=(d.object_id,d.record_type);
+ WITH delta AS MATERIALIZED (SELECT * FROM truss.runtime_graph_replace_delta(changes) WHERE change='deleted' AND kind='node')
+ DELETE FROM truss.object o USING delta d
+  WHERE (o.id,o.type_id)=(d.object_id,d.record_type);
+
+ INSERT INTO truss.graph_copy_item(kind,type_id,key_bytes,live,object_id,edge_id,version,xid,item)
+  SELECT d.kind,d.type_id,d.key_bytes,d.change<>'deleted',
+   CASE WHEN d.change<>'deleted' THEN d.object_id END,CASE WHEN d.change<>'deleted' THEN d.edge_id END,
+   d.version,writer_xid,d.item FROM truss.runtime_graph_replace_delta(changes) d
+  ON CONFLICT(kind,type_id,key_sha256) DO UPDATE SET
+   live=excluded.live,object_id=excluded.object_id,edge_id=excluded.edge_id,version=excluded.version,
+   xid=excluded.xid,item=excluded.item;
+ RETURN changes;
+EXCEPTION WHEN integrity_constraint_violation THEN
+  -- A checked plan must fit immediate storage constraints, including when called in a savepoint.
+  RAISE EXCEPTION 'copy-store writes violate storage constraints' USING ERRCODE='55000',DETAIL=SQLERRM;
+END;
+$$;
+REVOKE ALL ON FUNCTION truss.runtime_graph_replace_write(jsonb,int,xid8) FROM PUBLIC;
 
 CREATE FUNCTION truss.graph_replace(original_set bytea,original_options bytea,expected_release text,expected_digest text)
 RETURNS bytea
@@ -389,91 +487,8 @@ BEGIN
  UPDATE truss.graph_copy_state SET writing=true,last_replace_xid=writer_xid WHERE singleton;
  IF NOT FOUND THEN RAISE EXCEPTION 'copy-store state disappeared' USING ERRCODE='55000'; END IF;
 
- changes:='[]';
  IF totals.created+totals.changed+totals.deleted>0 THEN
-  -- Allocate both ids before writing. Ends route to newly allocated nodes or to the current live rows.
-  WITH delta AS MATERIALIZED (
-   SELECT i.*,decode(i."keyBytes",'hex') AS bytes,
-    CASE WHEN i.change='created' THEN nextval('truss.id_seq') ELSE i."objectId" END AS object_id,
-    CASE WHEN i.change='created' AND i.kind='link' THEN nextval('truss.id_seq') ELSE i."edgeId" END AS edge_id
-   FROM jsonb_to_recordset(plan->'items') AS i(kind text,change text,"typeId" int,"recordTypeId" int,
-    "keyNumber" smallint,"keyBytes" text,"objectId" bigint,"edgeId" bigint,"sourceTypeId" int,"sourceKeyBytes" text,
-    "targetTypeId" int,"targetKeyBytes" text,version bigint,item text,props jsonb)
-   WHERE change<>'unchanged'
-  ), new_nodes AS MATERIALIZED (
-   -- Type ids and hex keys cannot contain the separator.
-   SELECT jsonb_object_agg("typeId"::text||':'||"keyBytes",object_id) AS ids
-   FROM delta WHERE kind='node' AND change='created'
-  ), namespaces AS MATERIALIZED (
-   SELECT k.*,convert_to(jsonb_build_object('profile','truss-string-key-namespace/0.2',
-    'installationId',s.installation_id::text,'sourceEpoch',s.source_epoch::text,'typeId',k."recordTypeId"::text,
-    'keyNumber',k."keyNumber"::text,'definitionPin',m.definition_pin,'encoding','umf-key-tuple-v1')::text,'UTF8') AS bytes
-   FROM (SELECT DISTINCT "recordTypeId","keyNumber" FROM delta WHERE change<>'deleted') k
-   CROSS JOIN truss.runtime_current_installation() s
-   CROSS JOIN LATERAL truss.runtime_owned_definition_metadata('key',k."recordTypeId",k."keyNumber"::int) m
-  )
-  SELECT jsonb_agg(jsonb_build_object(
-   'kind',d.kind,'change',d.change,'type_id',d."typeId",'record_type',d."recordTypeId",
-   'key_num',d."keyNumber",'key_bytes',d.bytes,'object_id',d.object_id,'edge_id',d.edge_id,
-   'source_id',coalesce(ends.source_id,s.object_id),'source_type',d."sourceTypeId",
-   'target_id',coalesce(ends.target_id,t.object_id),'target_type',d."targetTypeId",
-   'version',d.version,'item',d.item,'props',d.props,'namespace_bytes',n.bytes,
-   'key_transport',convert_to('umf-key-tuple-v1:hex:'||d."keyBytes",'UTF8'))) INTO changes
-  FROM delta d LEFT JOIN namespaces n USING("recordTypeId","keyNumber")
-  CROSS JOIN new_nodes nn
-  CROSS JOIN LATERAL (
-   SELECT (nn.ids->>(d."sourceTypeId"::text||':'||d."sourceKeyBytes"))::bigint AS source_id,
-    (nn.ids->>(d."targetTypeId"::text||':'||d."targetKeyBytes"))::bigint AS target_id
-  ) ends
-  LEFT JOIN truss.graph_copy_item s ON ends.source_id IS NULL AND s.kind='node' AND s.live
-   AND (s.type_id,s.key_sha256,s.key_bytes)=(d."sourceTypeId",sha256(decode(d."sourceKeyBytes",'hex')),decode(d."sourceKeyBytes",'hex'))
-  LEFT JOIN truss.graph_copy_item t ON ends.target_id IS NULL AND t.kind='node' AND t.live
-   AND (t.type_id,t.key_sha256,t.key_bytes)=(d."targetTypeId",sha256(decode(d."targetKeyBytes",'hex')),decode(d."targetKeyBytes",'hex'));
-
-  BEGIN
-   INSERT INTO truss.object(id,type_id,props,rev,ver)
-    SELECT d.object_id,d.record_type,d.props,revision,d.version FROM truss.runtime_graph_replace_delta(changes) d
-    WHERE d.change='created';
-
-   INSERT INTO truss.key_bucket_guard(namespace_sha256,key_sha256)
-    SELECT DISTINCT sha256(d.namespace_bytes),sha256(d.key_transport) FROM truss.runtime_graph_replace_delta(changes) d
-    WHERE d.change='created' ON CONFLICT DO NOTHING;
-   INSERT INTO truss.object_key_bucket(type_id,key_num,object_id,namespace_bytes,key_bytes,original_context_bytes)
-    SELECT d.record_type,d.key_num,d.object_id,d.namespace_bytes,d.key_transport,
-     convert_to('{"profile":"truss-graph-copy-key/0.1"}','UTF8') FROM truss.runtime_graph_replace_delta(changes) d
-    WHERE d.change='created';
-
-   INSERT INTO truss.edge(id,rel_type_id,source_id,source_type,target_id,target_type,order_key,rev)
-    SELECT d.edge_id,d.type_id,d.source_id,d.source_type,d.target_id,d.target_type,
-     d.item::jsonb#>>'{link,key,0,text}',revision FROM truss.runtime_graph_replace_delta(changes) d
-    WHERE d.kind='link' AND d.change='created';
-
-   UPDATE truss.object o SET props=d.props,rev=revision,ver=d.version,updated_at=clock_timestamp()
-    FROM truss.runtime_graph_replace_delta(changes) d
-    WHERE d.change='changed' AND (o.id,o.type_id)=(d.object_id,d.record_type);
-
-   UPDATE truss.edge e SET source_id=d.source_id,source_type=d.source_type,
-    target_id=d.target_id,target_type=d.target_type,rev=revision,updated_at=clock_timestamp()
-    FROM truss.runtime_graph_replace_delta(changes) d WHERE d.kind='link' AND d.change='changed' AND e.id=d.edge_id;
-
-   DELETE FROM truss.edge e USING truss.runtime_graph_replace_delta(changes) d
-    WHERE d.kind='link' AND d.change='deleted' AND e.id=d.edge_id;
-   DELETE FROM truss.object o USING truss.runtime_graph_replace_delta(changes) d
-    WHERE d.kind='link' AND d.change='deleted' AND (o.id,o.type_id)=(d.object_id,d.record_type);
-   DELETE FROM truss.object o USING truss.runtime_graph_replace_delta(changes) d
-    WHERE d.kind='node' AND d.change='deleted' AND (o.id,o.type_id)=(d.object_id,d.record_type);
-
-   INSERT INTO truss.graph_copy_item(kind,type_id,key_bytes,live,object_id,edge_id,version,xid,item)
-    SELECT d.kind,d.type_id,d.key_bytes,d.change<>'deleted',
-     CASE WHEN d.change<>'deleted' THEN d.object_id END,CASE WHEN d.change<>'deleted' THEN d.edge_id END,
-     d.version,writer_xid,d.item FROM truss.runtime_graph_replace_delta(changes) d
-    ON CONFLICT(kind,type_id,key_sha256) DO UPDATE SET
-     live=excluded.live,object_id=excluded.object_id,edge_id=excluded.edge_id,version=excluded.version,
-     xid=excluded.xid,item=excluded.item;
-  EXCEPTION WHEN integrity_constraint_violation THEN
-   -- A checked plan must fit immediate storage constraints, including when called in a savepoint.
-   RAISE EXCEPTION 'copy-store writes violate storage constraints' USING ERRCODE='55000',DETAIL=SQLERRM;
-  END;
+  changes:=truss.runtime_graph_replace_write(plan->'items',revision,writer_xid);
  END IF;
 
  PERFORM truss.runtime_graph_replace_verify(changes,revision,writer_xid);
