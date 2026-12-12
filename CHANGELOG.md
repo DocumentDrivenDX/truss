@@ -6,6 +6,9 @@ as `truss-toolkit`, which is retired.
 
 ## Unreleased
 
+- The experimental Go local package can install into and manage a private
+  PostgreSQL for rebuildable graph stores. Processes can share a proved launch
+  and recover a workspace after an interrupted startup or shutdown.
 - The experimental Go host runs Weft through embedded WebAssembly, accepts
   pinned catalog bundles, and can replace and stream copy-store graphs.
 - Compiled queries require `umf-weft` 0.4.60. Upgrade with `umf-truss[query]`
