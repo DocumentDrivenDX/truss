@@ -17,7 +17,7 @@ truss-migrate = "truss.cli:migrate_main"
 truss-py = "truss.host_cli:main"
 
 [project.optional-dependencies]
-native = ["psycopg[binary]==3.3.7"]
+native = ["psycopg[binary]==3.3.10"]
 query = ["umf-weft==0.4.59"]
 typed-sdk = ["umf_access==0.1.0.dev10"]
 experimental-pg8000 = ["pg8000==1.31.5"]
