@@ -6,10 +6,10 @@ as `truss-toolkit`, which is retired.
 
 ## Unreleased
 
-- **Existing installations.** This change ships in a new release, 0.0.59 or later.
-  The runtime refuses databases installed by 0.0.58. As with the 0.0.57 and 0.0.58
-  releases, provision a fresh database, install the new runtime, register the
-  catalog and reload data from its source. An existing
+- **Existing installations.** The next release is 0.1.0. Pull request 74 changed
+  the disk format, and the runtime refuses databases installed by 0.0.58. As with
+  the 0.0.57 and 0.0.58 releases, provision a fresh database, install the new
+  runtime, register the catalog and reload data from its source. An existing
   installation has no supported in-place upgrade command. The graph change-time
   and page-size changes ship together.
 - Graph history and feed results expose `changed_at`, sampled while the change
