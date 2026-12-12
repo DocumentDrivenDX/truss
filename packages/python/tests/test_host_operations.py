@@ -95,6 +95,74 @@ class ProgramLoopTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             ops.execute_bound(None, 'SELECT $1', ['a\0b'])
 
+    def test_older_protocol_unchanged(self):
+        requests, ran = [], []
+        def compile_(request):
+            requests.append(json.loads(request))
+            body = requests[-1]
+            return json.dumps({'program': program(statement('SELECT $1::text', 1, body['operation']))})
+        def check(program_, results):
+            return json.dumps({'outcome': 'ok', 'value': json.loads(results)})
+        def execute(program_):
+            result, log, controls = self.run_program(program_, [([25], [['ok']])])
+            ran.append((log, controls))
+            return result
+        pair = (compile_, check)
+        ops._drive('object.read_by_key', {'a': 1}, pair, execute)
+        ops._drive('installation.inspect', None, pair, execute)
+        ops._drive('graph.closure.inspect', {'baseline': {}}, pair, execute)
+        self.assertEqual(requests, [
+            {'protocol': 'truss-host/0.2', 'operation': 'object.read_by_key', 'input': {'a': 1}},
+            {'protocol': 'truss-host/0.1', 'operation': 'installation.inspect', 'input': {}},
+            {'protocol': 'truss-host/0.2', 'operation': 'graph.closure.inspect', 'input': {'baseline': {}}},
+        ])
+        savepoint = ['SAVEPOINT truss_operation', 'RELEASE SAVEPOINT truss_operation']
+        self.assertEqual(ran, [
+            ([('SELECT $1::text', ['object.read_by_key'])], savepoint),
+            ([('SELECT $1::text', ['installation.inspect'])], savepoint),
+            ([('SELECT $1::text', ['graph.closure.inspect'])], savepoint),
+        ])
+
+        requests.clear()
+        for operation in ('graph.replace', 'graph.changes', 'graph.reset_positions'):
+            ops._drive(operation, {}, pair, execute)
+        ops._drive('graph.closure.inspect', {'fixed_body': {'routine': 'graph_changes_answer'}}, pair, execute)
+        self.assertEqual([item['protocol'] for item in requests], ['truss-host/0.3'] * 4)
+
+        class Connection:
+            def execute(self, *args, **kwargs):
+                raise AssertionError('statement')
+        saved = ops._weft_pair
+        ops._weft_pair = lambda operation: None
+        try:
+            missing = ops.run_operation(Connection(), 'graph.replace', {})
+        finally:
+            ops._weft_pair = saved
+        self.assertEqual(missing['class'], 'execution_obligation')
+        self.assertIn('truss-host/0.3', missing['message'])
+
+        compiled = []
+        def compile_old(request):
+            compiled.append(json.loads(request))
+            return json.dumps({'program': program(statement())})
+        compile_old.truss_host_protocol = 'truss-host/0.2'
+        refused = ops.run_operation(Connection(), 'graph.changes', {'after': None}, pair=(compile_old, check))
+        self.assertEqual(refused, {'outcome': 'refused', 'code': 'unsupported_protocol',
+                                   'detail': {'message': 'Unsupported truss-host protocol'}})
+        self.assertEqual(compiled, [])
+
+    def test_missing_row_check_is_named(self):
+        class Connection:
+            class info:
+                encoding = 'UTF8'
+        result = ops._execute_program(
+            {'obligations': ['text_results', 'stream_rows'], 'statements': [statement()]},
+            lambda sql, params: (_ for _ in ()).throw(AssertionError('statement')),
+            lambda command: (_ for _ in ()).throw(AssertionError('control')),
+            on_item=lambda item: None, connection=Connection())
+        self.assertEqual(result, {'outcome': 'error', 'class': 'execution_obligation',
+                                  'message': 'Streaming requires a row check'})
+
 
 if __name__ == '__main__':
     unittest.main()

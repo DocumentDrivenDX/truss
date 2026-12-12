@@ -11,6 +11,8 @@ ddx:
       kind: informed_by
     - id: ADR-008
       kind: informed_by
+    - id: ADR-013
+      kind: informed_by
     - id: CONTRACT-007
       kind: informed_by
     - id: CONTRACT-010
@@ -23,7 +25,7 @@ ddx:
 
 # Contract: Host interface over Weft operations
 
-**Type:** library/protocol. **Version:** `truss-host/0.1`.
+**Type:** library/protocol. **Version:** `truss-host/0.1`; `0.2` for the graph operations, `0.3` for checked graph operations (below).
 **Status:** draft. Slice 1 (installation inspection) is the first realized
 operation; the rest of the operation table is the target surface.
 
@@ -177,6 +179,27 @@ All of them are JSON in and JSON out, with no callbacks and no I/O. A host pins
 the Weft version it was qualified against and refuses a binding that reports a
 different `truss-host` protocol major version.
 
+### `truss-host/0.3`
+
+**Status:** implemented by the Python host. The version belongs to each request, and a program echoes it. Weft
+CONTRACT-020 §2.1 lists which operation accepts which version. A host that sends 0.1 and 0.2 stays
+as it is: it gets the same programs, and Weft refuses it only the three copy store operations and the fixed
+body check of `graph.closure.inspect`.
+
+Before a host sends 0.3 with any operation it does all of the following, as Weft CONTRACT-020
+defines it:
+
+| Duty | Weft CONTRACT-020 |
+|---|---|
+| The program member `setup` and the obligation `transaction_setup` | §2.9 |
+| The obligation `checked_savepoint`, in place of `operation_savepoint` | §14 |
+| The cleanup after a refusal, an error or a stop, with the signal `transaction_unusable` | §14 |
+| The obligation `stream_rows`, with the row check as a third function | §14.2 |
+
+It also refuses a Weft binding that reports an older protocol. In these programs `setup` takes the
+place of a `truss.runtime_digest` that the host sets on its connection. For custody, CONTRACT-007
+still wins: a host whose own savepoint encloses the operation runs the checks before it ends it.
+
 ### Operation set
 
 | Operation | Truss API | Status |
@@ -193,6 +216,8 @@ different `truss-host` protocol major version.
 | `edges.neighborhood` | `list_incident_edges` | Proposed (CONTRACT-016) |
 | `history.revisions` | `entity_revisions` | Proposed (CONTRACT-016) |
 | `feed.read_after` | `read_feed_after` | Proposed (CONTRACT-016) |
+| `graph.replace`, `graph.changes`, `graph.reset_positions` | `replace`, `changes`, `reset_positions` | Proposed (ADR-013) |
+| `installation.install`, `access.configure` | `install`, `configure_access` | Proposed (ADR-013) |
 
 Names are snake_case in Python and the Rust CLI, camelCase in TypeScript, and
 PascalCase in Go (`InspectInstallation`). The CLI subcommand is the kebab-case

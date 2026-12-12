@@ -36,13 +36,58 @@ from .host_operations import run_operation
 
 # Person wrappers the graph interface's operations call (truss.graph and the
 # assembly operations it composes). Every overload of each name is included.
-GRAPH_ENTRY_ROUTINES = (
+_ORDINARY_GRAPH_ENTRIES = (
     'person_apply_group', 'person_apply_group_prepared', 'person_prepare_group', 'person_recover_group_request',
     'person_group_context', 'person_group_type_reference', 'person_group_relationship_reference', 'person_catalog_revision',
     'person_reader_catalog', 'person_lookup_string_key', 'read_history',
     'person_graph_original_request', 'person_graph_read_after', 'person_graph_edge_by_key', 'person_graph_incident_edges',
     'person_graph_association_partner', 'person_graph_entity_events',
 )
+
+_RESET_ENTRY = 'person_graph_reset_positions'
+_CHANGES_ENTRY = 'person_graph_changes'
+GRAPH_ENTRY_ROUTINES = (*_ORDINARY_GRAPH_ENTRIES, 'person_graph_replace', _CHANGES_ENTRY, _RESET_ENTRY)
+
+# CONTRACT-016 admission. These values are independent of the generated
+# baseline. The digests are for pg_get_functiondef under pg_catalog, pg_temp.
+_FIXED_BODY = {
+    'routine': 'graph_changes_answer',
+    'digests': [
+        {'signature': 'graph_changes(text, text, text)',
+         'sha256': 'b5c8667fab13d2ba439adfe9ef1358e4fdfd7951c93af210de74cd8c022b1450'},
+        {'signature': 'graph_changes_answer(text, oid)',
+         'sha256': 'ecd212295b162220f01327714b32a524a61c0251f031b22f3a1254c7ce9d961a'},
+    ],
+    'relations': [
+        'pg_catalog.pg_auth_members', 'pg_catalog.pg_roles',
+        'truss.catalog_runtime_installation', 'truss.graph_copy_item',
+        'truss.graph_copy_state', 'truss.module_access',
+    ],
+    'functions': [
+        'pg_catalog.count()', 'pg_catalog.count("any")',
+        'pg_catalog.int4gt(integer, integer)', 'pg_catalog.int4le(integer, integer)',
+        'pg_catalog.int84div(bigint, integer)', 'pg_catalog.int84mi(bigint, integer)',
+        'pg_catalog.json_build_object("any")', 'pg_catalog.jsonb_array_elements(jsonb)',
+        'pg_catalog.jsonb_object_field_text(jsonb, text)', 'pg_catalog.min(bigint)',
+        'pg_catalog.numeric(integer)', 'pg_catalog.numeric_add(numeric, numeric)',
+        'pg_catalog.numeric_gt(numeric, numeric)', 'pg_catalog.octet_length(text)',
+        'pg_catalog.oideq(oid, oid)', 'pg_catalog.pg_current_snapshot()',
+        'pg_catalog.pg_snapshot_xmin(pg_snapshot)', 'pg_catalog.regexp_match(text, text)',
+        'pg_catalog.row_number()', 'pg_catalog.string_agg(text, text)',
+        'pg_catalog.sum(bigint)', 'pg_catalog.sum(integer)', 'pg_catalog.text(name)',
+        'pg_catalog.textcat(text, text)', 'pg_catalog.texteq(text, text)', 'pg_catalog.textne(text, text)',
+        'pg_catalog.xid8ge(xid8, xid8)', 'pg_catalog.xid8gt(xid8, xid8)',
+    ],
+    'operators': [
+        'pg_catalog.+(numeric, numeric)', 'pg_catalog.-(bigint, integer)',
+        'pg_catalog.->>(jsonb, text)', 'pg_catalog./(bigint, integer)',
+        'pg_catalog.<(bigint, bigint)', 'pg_catalog.<(oid, oid)', 'pg_catalog.<(text, text)',
+        'pg_catalog.<=(integer, integer)', 'pg_catalog.<>(text, text)',
+        'pg_catalog.=(bigint, bigint)', 'pg_catalog.=(oid, oid)', 'pg_catalog.=(text, text)',
+        'pg_catalog.>(integer, integer)', 'pg_catalog.>(numeric, numeric)', 'pg_catalog.>(xid8, xid8)',
+        'pg_catalog.>=(xid8, xid8)', 'pg_catalog.||(text, text)',
+    ],
+}
 
 _REFERENCE = re.compile(r'truss\.([A-Za-z_][A-Za-z0-9_]*)\s*\(')
 
@@ -79,14 +124,60 @@ def _baseline_input(profile):
     return {'routines': routines, 'implicit': _implicit(profile), 'acl': acl}
 
 
-def inspect_graph_closure(connection, *, reader_roles: tuple[str, ...], writer_roles: tuple[str, ...],
-                          caller_roles: tuple[str, ...] = (), entries=GRAPH_ENTRY_ROUTINES) -> GraphClosureReport:
-    """Run the D8 closure check; the caller owns the transaction and nothing is written."""
-    from .graph import _release
-    outcome = run_operation(connection, 'graph.closure.inspect', {
-        'release': _release(), 'baseline': _baseline_input(_baseline()), 'entries': list(entries),
-        'reader_roles': list(reader_roles), 'writer_roles': list(writer_roles), 'caller_roles': list(caller_roles)})
+def _inspect(connection, payload):
+    outcome = run_operation(connection, 'graph.closure.inspect', payload)
     if outcome.get('outcome') != 'ok':
         raise RuntimeError(f'graph.closure.inspect: {outcome}')
-    report = outcome['value']
-    return GraphClosureReport(entries=tuple(report['entries']), routines=tuple(report['routines']), problems=tuple(report['problems']))
+    return outcome['value']
+
+
+def inspect_graph_closure(connection, *, reader_roles: tuple[str, ...], writer_roles: tuple[str, ...],
+                          caller_roles: tuple[str, ...] = (), registrar_role: str | None = None,
+                          entries=None) -> GraphClosureReport:
+    """Inspect the graph closure in the caller's transaction.
+
+    A copy store requires its installed registrar role. Without a registrar role,
+    the default scope on an ordinary store is its ordinary graph interface.
+    """
+    from .graph import _release
+
+    if registrar_role is None:
+        with connection.cursor() as cursor:
+            cursor.execute("""SELECT EXISTS (
+                SELECT FROM truss.setting WHERE key='key_reuse' AND value='"allow"'::jsonb
+            )""")
+            if cursor.fetchone()[0]:
+                raise ValueError('registrar_role is required to inspect a copy store')
+
+    if entries is None:
+        entries = GRAPH_ENTRY_ROUTINES if registrar_role is not None else _ORDINARY_GRAPH_ENTRIES
+    entries = tuple(entries)
+    reset = _RESET_ENTRY in entries
+    if reset and registrar_role is None:
+        raise ValueError('registrar_role is required for the reset entry')
+
+    profile = _baseline()
+    baseline = _baseline_input(profile)
+    payload = {
+        'release': _release(), 'baseline': baseline,
+        'entries': [entry for entry in entries if entry != _RESET_ENTRY],
+        'reader_roles': list(reader_roles), 'writer_roles': list(writer_roles), 'caller_roles': list(caller_roles),
+    }
+    if _CHANGES_ENTRY in entries:
+        payload['fixed_body'] = _FIXED_BODY
+    report = _inspect(connection, payload)
+    routines, problems = set(report['routines']), list(report['problems'])
+
+    if reset:
+        # Weft has two role slots. Reuse one to check the registrar ACL for
+        # reset's explicit calls. The first inspection already checked the implicit routines.
+        registrar_acl = sorted(name for kind, name, privilege, _ in profile['acl']['registrar']
+                               if kind == 'routine' and privilege == 'EXECUTE')
+        reset_report = _inspect(connection, {
+            'release': payload['release'], 'entries': [_RESET_ENTRY],
+            'baseline': {**baseline, 'implicit': [], 'acl': {'public': baseline['acl']['public'], 'reader': registrar_acl}},
+            'reader_roles': [registrar_role], 'writer_roles': [],
+        })
+        routines.update(reset_report['routines'])
+        problems.extend(reset_report['problems'])
+    return GraphClosureReport(entries=entries, routines=tuple(sorted(routines)), problems=tuple(dict.fromkeys(problems)))

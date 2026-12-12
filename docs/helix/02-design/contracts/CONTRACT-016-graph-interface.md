@@ -111,7 +111,7 @@ Current-state reads run in the caller's transaction, including a read-only trans
 
 Resolving a type or relationship takes no row lock only in a read-only transaction. There, `group_type_reference` and `group_relationship_reference` call `read_type_reference` and `read_relationship_reference`, which read `schema_head` and `module_access` with no `FOR SHARE`, because PostgreSQL rejects that lock (SQLSTATE 25006). A graph read in a read-write transaction still takes `FOR SHARE NOWAIT` through the locking routines, and a write does too. Weft calls the locking names; it does not need a new function name.
 
-Graph reads accept READ COMMITTED only. REPEATABLE READ and SERIALIZABLE are refused `authorization_denied` (SQLSTATE 0A000, catalog authorization requires READ COMMITTED) before any row is read. Under READ COMMITTED a catalog acceptance can commit between the statements of one read. A read-only read records the catalog revision on its first catalog statement. Edge, neighbourhood, feed and history compare it with `schema_head` at the end of the row read, and only while the transaction is read-only. An empty setting counts as unset, so a later read-write read or write on the same connection is not refused. When the recorded revision differs, the read raises SQLSTATE 55P03 (`catalog changed`). Weft 0.4.59 is unchanged and classifies that SQLSTATE by the statement that raised it. `edge.read_by_key` and `edges.neighborhood` are `busy` with detail `55P03`. `feed.read_after` is `catalog_changed` with detail `55P03`. `history.revisions` is `history_unavailable` with reason `observation` when the events statement raises it. If the acceptance commits before the object statement, `object.read_by_key` returns the complete current value, including the new field. A change during the object or key statement itself still raises 55P03 and is `invalid` with detail `observation`. If the acceptance lands after a feed page and an events call then raises, the feed is `invalid` with detail `history_unavailable:observation`. The read does not return Ok with a field that belonged to neither revision. Retrying is the caller's choice. In a read-only transaction, a neighbourhood read over all relationships looks up each definition_pin after the rows, so if a relationship's definition changes in between, the edges carry the newer pin with the rows read before the change.
+Graph reads accept READ COMMITTED only. REPEATABLE READ and SERIALIZABLE are refused `authorization_denied` (SQLSTATE 0A000, catalog authorization requires READ COMMITTED) before any row is read. Under READ COMMITTED a catalog acceptance can commit between the statements of one read. A read-only read records the catalog revision on its first catalog statement. Edge, neighbourhood, feed and history compare it with `schema_head` at the end of the row read, and only while the transaction is read-only. An empty setting counts as unset, so a later read-write read or write on the same connection is not refused. When the recorded revision differs, the read raises SQLSTATE 55P03 (`catalog changed`). Weft 0.4.60 classifies a revision change in `edge.read_by_key`, `edges.neighborhood`, or `history.revisions` as `busy` with detail `55P03`. A revision change during the feed page statement is `catalog_changed` with detail `55P03`. If the acceptance commits before the object statement, `object.read_by_key` returns the complete current value, including the new field. A change during the object or key statement itself is `busy` with detail `55P03`. A catalog lock in a later feed events statement is also retryable. The read does not return Ok with a field that belonged to neither revision. Retrying is the caller's choice. In a read-only transaction, a neighbourhood read over all relationships looks up each definition_pin after the rows, so if a relationship's definition changes in between, the edges carry the newer pin with the rows read before the change.
 
 | Operation (Python name) | Input | Value |
 |---|---|---|
@@ -174,7 +174,7 @@ journal time in place of each deleted component's previous update time.
 Times need not increase in feed order, and are independent of commit time.
 
 Python results expose `changed_at`. The legacy read attributes
-`Revision.committed_at` and `FeedChange.at` alias it. Weft 0.4.59 keeps the
+`Revision.committed_at` and `FeedChange.at` alias it. Weft keeps the
 legacy operation-pair field names and reads `updatedAt` from history images.
 For deletes the graph-only history response projects the delete clock into
 that slot for Weft (including for association feed changes). Retained journal
@@ -183,7 +183,7 @@ bytes and the general history API preserve the original before-image.
 ### Copy stores
 
 **Status:** installation, catalog validation, write guards, position reset, SQL replace and the SQL changes reader are implemented.
-Admission through the host interface requires the planned Weft fixed-body check ([ADR-013](../adr/ADR-013-embedded-go-library.md) D1).
+Copy-store admission requires a Weft wheel with the fixed-body check ([ADR-013](../adr/ADR-013-embedded-go-library.md) D1).
 A *copy store* is an installation with `key_reuse` `"allow"`; every other one is an *ordinary store*. A
 copy store keeps its graph in the usual object, edge and key tables. Instead of a journal it has
 `truss.graph_copy_item`, one row for each item. In an ordinary store the routines below refuse
@@ -516,7 +516,10 @@ works in a `READ ONLY` transaction. Besides it, `graph_changes` and its wrapper 
 - `person-entrypoints.json` gets the three wrappers, with the arguments, mode and result above,
   volatility `v`, and `set` true for `graph_changes` only. `catalog_runtime.py` grants the routines
   where it grants the others. The copy-store admission step adds the three wrappers to
-  `GRAPH_ENTRY_ROUTINES` and checks the reset routine's registrar grant.
+  `GRAPH_ENTRY_ROUTINES` and checks the reset routine's registrar grant. The registrar is supplied
+  separately from the module roles. The Python adapter issues a second Weft inspection for reset's
+  explicit call closure, with the registrar ACL in a separate role slot. The main inspection checks
+  the implicit routines for all writes.
 - A copy store qualifies only when both fixed definitions, `graph_changes` and `graph_changes_answer`,
   are installed with the digests below. The check gets them in the member `fixed_body` (Weft
   CONTRACT-020 §13), which needs `truss-host/0.3`. Without it, a check that names
@@ -525,8 +528,9 @@ works in a `READ ONLY` transaction. Besides it, `graph_changes` and its wrapper 
   a parsed tree, `pg_proc.prosqlbody`, with the object id of every table, view, function, aggregate
   and operator in it. The check takes these ids from the tree and compares them with two fixed
   lists: the six relations above, and the built-in functions and operators. It fails, and names the
-  object, for any other one, and when a Truss relation in the list is not an ordinary table or has a
-  row policy or a rule. `pg_roles` is the one view allowed.
+  object, for any other one. Each Truss relation must be an ordinary table owned by the
+  installation owner, with no inheritance, partitions, row policies or rules.
+  `pg_roles` is the one view allowed.
 - These lists, and the SHA-256 of the definitions of `graph_changes` and `graph_changes_answer`, are
   constants written by hand in `graph_closure.py`, which passes them to Weft. `regenerate-migration-baseline.py` does not
   change them, so a new baseline cannot hide a change. The definitions are read with `search_path`
@@ -538,8 +542,8 @@ works in a `READ ONLY` transaction. Besides it, `graph_changes` and its wrapper 
 
 ## Implementation notes (2026-12-08, updated 2026-12-11)
 
-- Every operation is a Weft compile/check pair (`truss-host/0.2`, Weft
-  CONTRACT-020, umf-weft 0.4.59): Weft plans the statements over the installed
+- Every operation is a Weft compile/check pair (`truss-host/0.3`, Weft
+  CONTRACT-020, umf-weft 0.4.60): Weft plans the statements over the installed
   routines below and decodes their results; `truss.graph.GraphInterface` and
   `truss.graph_closure` only build the input, run Weft's statements under the
   host's custody (`host_operations.run_operation_in_transaction`) and decode
@@ -753,15 +757,18 @@ Tests cite these IDs with `@covers`.
   `history.revisions` and `feed.read_after` succeed in a read-only transaction
   and return the committed object, edge, incident edge, revision and feed page.
   The feed reports an edge change as the edge type. When the catalog head
-  changes between the statements of one of these reads, the edge and
-  neighbourhood refuse as `busy` (detail `55P03`), the feed refuses as
-  `catalog_changed` (detail `55P03`), and history is `history_unavailable`
-  (reason `observation`). The object read returns the complete current value.
+  changes between the statements of one of these reads, edge, neighbourhood
+  and history refuse as `busy` (detail `55P03`). This is a retryable observation
+  failure. The feed refuses as `catalog_changed` (detail `55P03`).
+  The object read returns the complete current value.
   A later read-write read and write on the same connection still succeed.
 
-The native copy reader tests exercise AC15 and AC16 with direct writes under the copy-store
-guards. The installation tests cover AC19 before the first replacement. The native replacement
-tests cover ordinary graph read parity and rollback in AC20.
+The native changes-reader tests exercise AC15 and AC16 with direct writes under the copy-store guards. The installed copy-path
+tests cover AC14 by applying `graph.changes` after each real replace and comparing the copy
+with installed graph reads. They also cover AC15 with the real replace routine and restart
+after a committed link replace.
+The installation tests cover AC19 before the first replace. The installed copy-path tests cover the other writers after
+a committed replace and after a replace in the same transaction.
 
 - **CONTRACT-016-AC20** (ADR-013 V3) Input: creates, a value change, an end change, both at once,
   and deletes of nodes and links, with `graph_replace` in a copy store and with `graph.apply` in an
