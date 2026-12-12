@@ -79,6 +79,8 @@ func TestLocal(t *testing.T) {
 	cacheRoot, err := filepath.Abs("../../../.cache")
 	must(t, err)
 	must(t, os.MkdirAll(cacheRoot, 0700))
+	cacheRoot, err = filepath.EvalSymlinks(cacheRoot)
+	must(t, err)
 	root, err := os.MkdirTemp(cacheRoot, "local-test-")
 	must(t, err)
 	t.Cleanup(func() {

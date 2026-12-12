@@ -8,30 +8,28 @@ tab to see the change. Restarting the program restores the original notes.
 
 ## Build
 
-The Truss Go release is pending. The Weft and pgserver Go modules are
-available from the normal Go proxy. From the Truss root in a fresh
-development checkout, use the local Truss Go module.
+Run these commands from this example directory on Linux amd64, Linux arm64
+with glibc, or macOS arm64. Use Go 1.27.5, Bun, and Rust installed through
+rustup. The example pins the published Truss Go release candidate, Weft,
+and pgserver. Go downloads them from the public module proxy.
 
 ```sh
-python3 scripts/build-go-runtime.py
-python3 scripts/build-go-runtime.py --check
-mise exec go@1.27.5 -- go work init ./hosts/go ./examples/go-graph
-mise exec go@1.27.5 -- go work edit \
-  -replace=github.com/DocumentDrivenDX/truss/hosts/go@v0.1.0=./hosts/go
-cd examples/go-graph
+export GOWORK=off GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org
+git clone --depth 1 --branch v0.4.60 https://github.com/DocumentDrivenDX/weft.git ../weft
+WEFT="$(cd ../weft && pwd)"
 ```
 
-Set `WEFT` to a matching Weft checkout with `copy.list` and the copy-only feature.
-Build the browser module with Weft's pinned Rust toolchain and wasm-bindgen,
-then stage it alongside PGlite 0.5.10. Go embeds the entire site.
+Build the copy-only browser module with Weft's pinned Rust toolchain, then
+stage it alongside PGlite 0.5.10. Go embeds the entire site.
 
 ```sh
-(cd "$WEFT" && cargo build --locked -p weft-wasm --release \
+(cd "$WEFT" && rustup target add wasm32-unknown-unknown && \
+  cargo build --locked -p weft-wasm --release \
   --target wasm32-unknown-unknown --features copy-only)
-cargo install wasm-bindgen-cli --version 0.2.105 --locked
+(cd "$WEFT" && cargo install wasm-bindgen-cli --version 0.2.105 --locked)
 bun install --frozen-lockfile --ignore-scripts
 ./stage.sh "$WEFT/target/wasm32-unknown-unknown/release/weft_wasm.wasm"
-mise exec go@1.27.5 -- env CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o go-graph .
+CGO_ENABLED=0 go build -mod=readonly -trimpath -ldflags='-s -w' -o go-graph .
 ./go-graph -dir "$HOME/.fieldnotes" -port 7341
 ```
 

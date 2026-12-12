@@ -3,7 +3,7 @@ module example.org/go-graph
 go 1.24.0
 
 require (
-	github.com/DocumentDrivenDX/truss/hosts/go v0.1.0
+	github.com/DocumentDrivenDX/truss/hosts/go v0.1.0-rc.1
 	github.com/jackc/pgx/v5 v5.7.6
 )
 

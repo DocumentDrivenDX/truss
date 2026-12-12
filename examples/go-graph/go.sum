@@ -1,5 +1,7 @@
 github.com/DocumentDrivenDX/pgserver/go v0.1.0 h1:C1m9PLGmURk/YvydLQskB/IogqOIQye5ukY3dbZayCE=
 github.com/DocumentDrivenDX/pgserver/go v0.1.0/go.mod h1:uK2SSHNXVGvDGTH9UjStGDd55Jj+ggxQCIqqgbw09bk=
+github.com/DocumentDrivenDX/truss/hosts/go v0.1.0-rc.1 h1:3GUgBB9TeuCyzB98pfeOYok4Dc7JQyRAVgZaC4mBmUk=
+github.com/DocumentDrivenDX/truss/hosts/go v0.1.0-rc.1/go.mod h1:iBRyUMtrYM+gzUalPUeXFfUdxNYCji4XjRPMyfQwdNU=
 github.com/DocumentDrivenDX/weft/bindings/go v0.4.60 h1:1iUErOLS+SVPAFSrzYGMZm0ob1FChDzdnRVbrngdP6k=
 github.com/DocumentDrivenDX/weft/bindings/go v0.4.60/go.mod h1:mzzVF1qgR/LMVZehr56eLs4C6b5GgcRghJl1JP1P8dE=
 github.com/davecgh/go-spew v1.1.0/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=
