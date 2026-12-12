@@ -105,7 +105,11 @@ revision. Obtain resume positions from `feed.read_after`.
 
 ### Reads
 
-Current-state reads run in the caller's transaction and see its uncommitted writes.
+Current-state reads run in the caller's transaction, including a read-only transaction, and see its uncommitted writes.
+
+Resolving a type or relationship takes no row lock only in a read-only transaction. There, `group_type_reference` and `group_relationship_reference` call `read_type_reference` and `read_relationship_reference`, which read `schema_head` and `module_access` with no `FOR SHARE`, because PostgreSQL rejects that lock (SQLSTATE 25006). A graph read in a read-write transaction still takes `FOR SHARE NOWAIT` through the locking routines, and a write does too. Weft calls the locking names; it does not need a new function name.
+
+Graph reads accept READ COMMITTED only. REPEATABLE READ and SERIALIZABLE are refused `authorization_denied` (SQLSTATE 0A000, catalog authorization requires READ COMMITTED) before any row is read. Under READ COMMITTED a catalog acceptance can commit between the statements of one read. A read-only read records the catalog revision on its first catalog statement. Edge, neighbourhood, feed and history compare it with `schema_head` at the end of the row read, and only while the transaction is read-only. An empty setting counts as unset, so a later read-write read or write on the same connection is not refused. When the recorded revision differs, the read raises SQLSTATE 55P03 (`catalog changed`). Weft 0.4.59 is unchanged and classifies that SQLSTATE by the statement that raised it. `edge.read_by_key` and `edges.neighborhood` are `busy` with detail `55P03`. `feed.read_after` is `catalog_changed` with detail `55P03`. `history.revisions` is `history_unavailable` with reason `observation` when the events statement raises it. If the acceptance commits before the object statement, `object.read_by_key` returns the complete current value, including the new field. A change during the object or key statement itself still raises 55P03 and is `invalid` with detail `observation`. If the acceptance lands after a feed page and an events call then raises, the feed is `invalid` with detail `history_unavailable:observation`. The read does not return Ok with a field that belonged to neither revision. Retrying is the caller's choice. In a read-only transaction, a neighbourhood read over all relationships looks up each definition_pin after the rows, so if a relationship's definition changes in between, the edges carry the newer pin with the rows read before the change.
 
 | Operation (Python name) | Input | Value |
 |---|---|---|
@@ -146,9 +150,13 @@ entities it changes.
   position never skips a transaction that committed late.
 - A position is an opaque string (ADR-011 D6). A transaction's `position`
   resumes immediately after that transaction. The page's `next` resumes after
-  the scanned range and can advance on an empty page. Reuse positions with the
-  same document filter and installation. A writer revision cannot be supplied
-  as `after`.
+  the scanned range and can advance on an empty page. A page that reaches the
+  end of the range stops just past the last committed writer below the reader's
+  snapshot xmin, and never behind `after`: PostgreSQL can reissue higher xids,
+  up to that xmin, after a crash. Reuse positions with the same document filter
+  and installation. A writer revision cannot be supplied as `after`, and neither
+  can a query's `QueryReadPosition.completedBeforeXid`: it is a lower bound on
+  what the query saw, not a feed position.
 - This read registers nothing and acknowledges nothing; retention is the
   installation's (FEAT-009 open question 6).
 
@@ -253,9 +261,10 @@ bytes and the general history API preserve the original before-image.
 - Every read returns exact values (CONTRACT-010): strings as `TextValue`
   `string`, never a host `str`, so a node read, an edge read, history and the
   feed compare equal. Decimals and timestamps keep their exact text and offset.
-- Acceptance coverage: `test_graph_interface_native.py` (AC1–AC10 including
+- Acceptance coverage: `test_graph_interface_native.py` (AC1–AC10 and AC12, including
   catalog evolution, orphan prevention, chained operations, multi-module
-  isolation and AC6 omission of unreadable relationships),
+  isolation, AC6 omission of unreadable relationships, and object, edge,
+  neighbourhood, history and feed reads in a read-only transaction),
   `test_graph_acceptance_native.py` (AC1 enforcement report for a bounded
   association, AC5 concurrent identical requests, AC6 across two relationships,
   AC9 rollback, AC10 decimal, timestamp with offset and integer beyond 2^53) and
@@ -376,3 +385,12 @@ Tests cite these IDs with `@covers`.
   for the module reader and writer roles and their caller, every routine the
   graph operations run lies inside the closure it inspects, and a widened grant,
   a table privilege, a missing module grant or an altered routine is reported.
+- **AC12** `object.read_by_key`, `edge.read_by_key`, `edges.neighborhood`,
+  `history.revisions` and `feed.read_after` succeed in a read-only transaction
+  and return the committed object, edge, incident edge, revision and feed page.
+  The feed reports an edge change as the edge type. When the catalog head
+  changes between the statements of one of these reads, the edge and
+  neighbourhood refuse as `busy` (detail `55P03`), the feed refuses as
+  `catalog_changed` (detail `55P03`), and history is `history_unavailable`
+  (reason `observation`). The object read returns the complete current value.
+  A later read-write read and write on the same connection still succeed.

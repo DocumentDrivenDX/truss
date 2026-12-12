@@ -75,7 +75,9 @@ BEGIN
   IF NOT truss.runtime_can_read(selected.document_id,selected.module) THEN
    RAISE EXCEPTION 'current feed module reader required' USING ERRCODE='P1403';END IF;
  END LOOP;
- next_xid:=frontier;
+ -- A crash can reuse xids below the snapshot xmin that are above every commit, so resume after the last one.
+ next_xid:=greatest(lower_xid,coalesce((SELECT j.xid::text::numeric+1 FROM truss.journal j
+ WHERE j.xid<frontier::text::xid8 ORDER BY j.xid DESC LIMIT 1),lower_xid));
  FOR writer IN SELECT DISTINCT j.xid FROM truss.journal j
   WHERE j.xid>=lower_xid::text::xid8 AND j.xid<frontier::text::xid8
    AND (j.entity_kind='o' AND EXISTS(SELECT 1 FROM truss.type_def t WHERE t.type_id=j.entity_type AND t.document_id=ANY(documents))
@@ -106,9 +108,9 @@ BEGIN
   page_items:=array_append(page_items,item);
  END LOOP;
  transactions:=to_jsonb(page_items);
- IF captured_revision IS DISTINCT FROM (SELECT rev FROM truss.schema_head WHERE id=1) THEN RAISE EXCEPTION 'feed context changed' USING ERRCODE='55P03';END IF;
  result:=convert_to(jsonb_build_object('transactions',transactions,'next','truss-graph-feed/0.1:'||next_xid::text)::text,'UTF8');
  IF octet_length(result)>maximum_bytes THEN RAISE EXCEPTION 'whole feed page exceeds byte limit' USING ERRCODE='54000';END IF;
+ PERFORM truss.runtime_require_catalog_revision(captured_revision);
  RETURN result;
 END;
 $$;
@@ -267,18 +269,22 @@ REVOKE ALL ON FUNCTION truss.runtime_graph_edge_row(truss.edge) FROM PUBLIC;
 CREATE FUNCTION truss.graph_edge_by_key(selected_document text,selected_module text,selected_relationship text,key_text text,expected_release text,expected_digest text) RETURNS bytea
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET row_security=off SET TimeZone='UTC' SET bytea_output=hex AS $$
 DECLARE installation truss.catalog_runtime_installation%ROWTYPE;relation truss.rel_def%ROWTYPE;selected truss.edge%ROWTYPE;
+ captured_revision int;row jsonb;
 BEGIN
  PERFORM truss.runtime_person(false);
  SELECT * INTO STRICT installation FROM truss.runtime_current_installation();
  IF installation.release_id IS DISTINCT FROM expected_release OR installation.release_sha256 IS DISTINCT FROM expected_digest THEN
   RAISE EXCEPTION 'selected installed runtime required' USING ERRCODE='0A000';END IF;
+ captured_revision:=(SELECT rev FROM truss.schema_head WHERE id=1);
  IF key_text IS NULL OR octet_length(key_text) NOT BETWEEN 1 AND 4096 THEN RAISE EXCEPTION 'bounded edge key required' USING ERRCODE='22023';END IF;
  SELECT * INTO relation FROM truss.rel_def WHERE document_id=selected_document AND module=selected_module AND rel_id=selected_relationship AND retired_rev IS NULL;
  IF NOT FOUND OR relation.assoc_type_id IS NULL THEN RAISE EXCEPTION 'association relationship required' USING ERRCODE='22023';END IF;
  IF NOT truss.runtime_can_read(relation.document_id,relation.module) THEN RAISE EXCEPTION 'current graph reader required' USING ERRCODE='P1403';END IF;
  SELECT * INTO selected FROM truss.edge WHERE rel_type_id=relation.rel_type_id AND order_key=key_text;
- IF NOT FOUND THEN RETURN NULL;END IF;
- RETURN convert_to(truss.runtime_graph_edge_row(selected)::text,'UTF8');
+ IF NOT FOUND THEN PERFORM truss.runtime_require_catalog_revision(captured_revision); RETURN NULL;END IF;
+ row:=truss.runtime_graph_edge_row(selected);
+ PERFORM truss.runtime_require_catalog_revision(captured_revision);
+ RETURN convert_to(row::text,'UTF8');
 END;
 $$;
 REVOKE ALL ON FUNCTION truss.graph_edge_by_key(text,text,text,text,text,text) FROM PUBLIC;
@@ -291,12 +297,13 @@ CREATE FUNCTION truss.graph_incident_edges(node_id bigint,node_type int,directio
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET row_security=off SET TimeZone='UTC' SET bytea_output=hex AS $$
 DECLARE installation truss.catalog_runtime_installation%ROWTYPE;node_owner truss.type_def%ROWTYPE;selected truss.edge%ROWTYPE;
  rows jsonb;page_items jsonb[]:='{}';item jsonb;item_bytes int;item_sep int;accepted int:=0;accepted_body int:=0;wrapper int;counted int:=0;more boolean:=false;
- after_doc text;after_mod text;after_rel text;after_key text;result bytea;
+ after_doc text;after_mod text;after_rel text;after_key text;result bytea;captured_revision int;
 BEGIN
  PERFORM truss.runtime_person(false);
  SELECT * INTO STRICT installation FROM truss.runtime_current_installation();
  IF installation.release_id IS DISTINCT FROM expected_release OR installation.release_sha256 IS DISTINCT FROM expected_digest THEN
   RAISE EXCEPTION 'selected installed runtime required' USING ERRCODE='0A000';END IF;
+ captured_revision:=(SELECT rev FROM truss.schema_head WHERE id=1);
  IF direction NOT IN ('out','in','both') OR direction IS NULL
   OR maximum_edges IS NULL OR maximum_edges NOT BETWEEN 1 AND 1000
   OR maximum_bytes IS NULL OR maximum_bytes NOT BETWEEN 1 AND 16777216 THEN
@@ -341,6 +348,7 @@ BEGIN
  rows:=to_jsonb(page_items);
  result:=convert_to(jsonb_build_object('edges',rows,'more',more)::text,'UTF8');
  IF octet_length(result)>maximum_bytes THEN RAISE EXCEPTION 'neighborhood page exceeds byte limit' USING ERRCODE='54000';END IF;
+ PERFORM truss.runtime_require_catalog_revision(captured_revision);
  RETURN result;
 END;
 $$;
@@ -468,7 +476,6 @@ BEGIN
   after_xid:=first_event.xid;after_seq:=(items->-1->>'seq')::bigint;
  END LOOP;
  PERFORM truss.runtime_history_entity(selection,expected_release,expected_digest);
- IF captured_revision IS DISTINCT FROM (SELECT rev FROM truss.schema_head WHERE id=1) THEN RAISE EXCEPTION 'history catalog changed' USING ERRCODE='55P03';END IF;
  -- Weft reads before.updatedAt to date deletions. The complete original
  -- group has already passed history validation, so project the journal clock
  -- only in the response used for graph decoding.
@@ -488,6 +495,7 @@ BEGIN
  IF missing_event THEN RAISE EXCEPTION 'retained history unavailable' USING ERRCODE='P1010';END IF;
  result:=convert_to(jsonb_build_object('outcome','events','safeWatermarkXid',frontier::text,'events',events)::text,'UTF8');
  IF octet_length(result)>maximum_bytes THEN RAISE EXCEPTION 'entity events exceed bound' USING ERRCODE='54000';END IF;
+ PERFORM truss.runtime_require_catalog_revision(captured_revision);
  RETURN result;
 END;
 $$;

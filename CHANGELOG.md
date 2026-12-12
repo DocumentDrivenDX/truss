@@ -6,12 +6,17 @@ as `truss-toolkit`, which is retired.
 
 ## Unreleased
 
+- Graph object, edge, neighborhood, history and feed reads can run in read-only
+  PostgreSQL transactions.
 - **Existing installations.** The next release is 0.1.0. Pull request 74 changed
   the disk format, and the runtime refuses databases installed by 0.0.58. As with
   the 0.0.57 and 0.0.58 releases, provision a fresh database, install the new
   runtime, register the catalog and reload data from its source. An existing
   installation has no supported in-place upgrade command. The graph change-time
   and page-size changes ship together.
+- The graph feed's `next` position stops after the last committed writer, so a
+  reader no longer skips a later write that reuses a transaction number after a
+  server crash. Polls in read-only transactions were exposed to this.
 - Graph history and feed results expose `changed_at`, sampled while the change
   is written. Object and association deletes use the delete journal time and
   still return the previous values. Attribute reads through `Revision.committed_at`
@@ -23,6 +28,21 @@ as `truss-toolkit`, which is retired.
 - Graph feed, neighborhood and entity-event reads accumulate a page in linear
   time. Each item is measured once, and the page is serialized once. Page bytes,
   cuts and refusals are unchanged.
+- Graph object, edge, neighbourhood, history and feed reads succeed in a
+  read-only transaction. Object and history reads already did. The read-only
+  feed used to report an edge change as a node change of the association
+  record. Edge and neighbourhood reads resolve a type or relationship through
+  catalog reference routines that take no row lock, and only in a read-only
+  transaction; a read-write graph read still takes `FOR SHARE` on the catalog
+  head. A read whose catalog changes between its statements refuses rather
+  than returning a value with a field missing. An empty leftover of that
+  revision setting is unset, and the comparison runs only in a read-only
+  transaction, so a later read or write on the same connection still succeeds.
+  An object read returns the complete current value when the acceptance
+  commits before that statement, and history reports the events call as
+  unavailable. This ships in 0.1.0 with the
+  disk-format change: an existing database is still provisioned fresh, with
+  no in-place upgrade.
 
 - Lakebase install refusal (`third_party_grant`, `databricks_gateway`) diagnosed: platform event triggers
   grant every new schema, table and sequence to four platform roles. No Truss behavior changes; the

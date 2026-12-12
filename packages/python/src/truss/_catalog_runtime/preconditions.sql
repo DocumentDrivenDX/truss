@@ -297,10 +297,36 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_evaluate_preconditions(jsonb,bytea) FROM PUBLIC;
 
+CREATE FUNCTION truss.read_relationship_reference(selected_document text,selected_module text,selected_relationship text,expected_release text,expected_digest text) RETURNS bytea
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET row_security=off AS $$
+DECLARE relation truss.rel_def%ROWTYPE;owner record;pin text;encoded bytea;
+BEGIN
+ PERFORM truss.read_group_context(expected_release,expected_digest);
+ IF selected_document IS NULL OR selected_module IS NULL OR selected_relationship IS NULL OR octet_length(selected_document) NOT BETWEEN 1 AND 4096 OR octet_length(selected_module) NOT BETWEEN 1 AND 4096 OR octet_length(selected_relationship) NOT BETWEEN 1 AND 4096 THEN RAISE EXCEPTION 'qualified bounded relationship selection required' USING ERRCODE='22023';END IF;
+ IF NOT truss.runtime_can_read(selected_document,selected_module) THEN RETURN NULL;END IF;
+ SELECT * INTO relation FROM truss.rel_def WHERE document_id=selected_document AND module=selected_module AND rel_id=selected_relationship AND retired_rev IS NULL;
+ IF NOT FOUND THEN RETURN NULL;END IF;
+ FOR owner IN SELECT DISTINCT t.document_id,t.module FROM truss.rel_endpoint e JOIN truss.type_def t ON t.type_id=e.source_type OR t.type_id=e.target_type WHERE e.rel_type_id=relation.rel_type_id LOOP
+  IF NOT truss.runtime_can_read(owner.document_id,owner.module) THEN RETURN NULL;END IF;
+ END LOOP;
+ pin:=truss.runtime_relationship_pin(relation.rel_type_id);
+ encoded:=convert_to(jsonb_build_object('kind','relationship','definitionPin',pin,'relationshipId',relation.rel_type_id::text,'authoredIdentity',relation.rel_id,
+  'owner',jsonb_build_object('documentId',selected_document,'moduleId',selected_module))::text,'UTF8');
+ IF NOT truss.runtime_can_read(selected_document,selected_module) THEN RETURN NULL;END IF;
+ FOR owner IN SELECT DISTINCT t.document_id,t.module FROM truss.rel_endpoint e JOIN truss.type_def t ON t.type_id=e.source_type OR t.type_id=e.target_type WHERE e.rel_type_id=relation.rel_type_id LOOP
+  IF NOT truss.runtime_can_read(owner.document_id,owner.module) THEN RETURN NULL;END IF;
+ END LOOP;
+ RETURN encoded;
+END;
+$$;
+REVOKE ALL ON FUNCTION truss.read_relationship_reference(text,text,text,text,text) FROM PUBLIC;
+
 CREATE FUNCTION truss.group_relationship_reference(selected_document text,selected_module text,selected_relationship text,expected_release text,expected_digest text) RETURNS bytea
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET row_security=off AS $$
 DECLARE relation truss.rel_def%ROWTYPE;owner record;pin text;encoded bytea;
 BEGIN
+ IF current_setting('transaction_read_only')='on' THEN
+  RETURN truss.read_relationship_reference(selected_document,selected_module,selected_relationship,expected_release,expected_digest); END IF;
  PERFORM truss.group_context(expected_release,expected_digest);
  IF selected_document IS NULL OR selected_module IS NULL OR selected_relationship IS NULL OR octet_length(selected_document) NOT BETWEEN 1 AND 4096 OR octet_length(selected_module) NOT BETWEEN 1 AND 4096 OR octet_length(selected_relationship) NOT BETWEEN 1 AND 4096 THEN RAISE EXCEPTION 'qualified bounded relationship selection required' USING ERRCODE='22023';END IF;
  IF NOT truss.runtime_can_read(selected_document,selected_module) THEN RETURN NULL;END IF;

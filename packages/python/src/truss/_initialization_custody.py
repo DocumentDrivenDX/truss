@@ -15,7 +15,7 @@ from jsonschema.exceptions import ValidationError
 
 PROFILE='truss-journal-horizon-initialization/0.1'
 POLICY='truss-journal-horizon-admission/0.1'
-GROUPS_SHA='8d213c5b1243b2839c1ca6a465a709f20b5e03048da184bd58dea87d04ec95dc'
+GROUPS_SHA='da501918dfa115af7ad4dffc46c2bb358978f718a4fe8f559bd7971d18d18d8d'
 SCHEMA_SHA='4e5cd88be2eff7152f744053323103dc758f9e3922cee780e5653ae64fc112c4'
 ZONES=('America/New_York','UTC')
 _FORMAT='YYYY-MM-DD"T"HH24:MI:SS.US"Z"'

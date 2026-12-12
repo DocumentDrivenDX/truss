@@ -127,6 +127,37 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_module_writer(text,text) FROM PUBLIC;
 
+-- Read-side catalog head. Graph reads accept READ COMMITTED only. A read takes
+-- no row lock only in a read-only transaction: PostgreSQL rejects FOR SHARE
+-- there (25006), and a read publishes no revision. A read-write graph read
+-- still takes FOR SHARE through group_context.
+CREATE FUNCTION truss.read_group_context_at_profile(expected_release text,expected_digest text,qualified_actor oid) RETURNS bytea
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET row_security=off SET TimeZone='UTC' SET bytea_output=hex AS $$
+DECLARE person oid;installation truss.catalog_runtime_installation%ROWTYPE;revision int;selected_profiles jsonb;
+BEGIN
+ person:=qualified_actor;
+ selected_profiles:=truss.runtime_group_profiles();
+ SELECT * INTO STRICT installation FROM truss.runtime_current_installation();
+ IF installation.release_id IS DISTINCT FROM expected_release OR installation.release_sha256 IS DISTINCT FROM expected_digest THEN
+  RAISE EXCEPTION 'selected installed group runtime required' USING ERRCODE='0A000'; END IF;
+ SELECT rev INTO STRICT revision FROM truss.schema_head WHERE id=1;
+ IF revision<1 THEN RAISE EXCEPTION 'accepted catalog required' USING ERRCODE='0A000'; END IF;
+ RETURN convert_to((selected_profiles||jsonb_build_object('layoutProfile',installation.layout_profile,
+  'authorizedScopeIdentity','truss-person:'||installation.installation_id||':'||person::text,
+  'catalogRevision',revision::text,'installationId',installation.installation_id::text,'sourceEpoch',installation.source_epoch::text,'historyProfile',
+   CASE WHEN truss.runtime_is_owned_profile(truss.runtime_group_profiles()->'mutationProfile') THEN 'truss-native-owned-create/0.1' ELSE 'truss-native-scalar-create/0.2' END))::text,'UTF8');
+END;
+$$;
+REVOKE ALL ON FUNCTION truss.read_group_context_at_profile(text,text,oid) FROM PUBLIC;
+
+CREATE FUNCTION truss.read_group_context(expected_release text,expected_digest text) RETURNS bytea
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET row_security=off SET TimeZone='UTC' SET bytea_output=hex AS $$
+BEGIN
+ RETURN truss.read_group_context_at_profile(expected_release,expected_digest,truss.runtime_person(false));
+END;
+$$;
+REVOKE ALL ON FUNCTION truss.read_group_context(text,text) FROM PUBLIC;
+
 CREATE FUNCTION truss.group_context_qualified_at_profile(expected_release text,expected_digest text,qualified_actor oid,temporal_profile boolean) RETURNS bytea
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET row_security=off SET TimeZone='UTC' SET bytea_output=hex AS $$
 DECLARE person oid;installation truss.catalog_runtime_installation%ROWTYPE;revision int;selected_profiles jsonb;
@@ -875,10 +906,40 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.apply_create_group(bytea,bytea,bytea,bytea,text,text) FROM PUBLIC;
 
+CREATE FUNCTION truss.read_type_reference(selected_document text,selected_module text,selected_record text,expected_release text,expected_digest text) RETURNS bytea
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET row_security=off AS $$
+DECLARE context jsonb;person oid;policy truss.module_access%ROWTYPE;selected_type truss.type_def%ROWTYPE;source_pin record;
+BEGIN
+ context:=convert_from(truss.read_group_context(expected_release,expected_digest),'UTF8')::jsonb;
+ IF selected_document IS NULL OR selected_module IS NULL OR selected_record IS NULL
+ OR octet_length(selected_document) NOT BETWEEN 1 AND 4096 OR octet_length(selected_module) NOT BETWEEN 1 AND 4096
+ OR octet_length(selected_record) NOT BETWEEN 1 AND 4096 THEN
+  RAISE EXCEPTION 'bounded qualified type selection required' USING ERRCODE='22023'; END IF;
+ person:=truss.runtime_person(false);
+ SELECT * INTO policy FROM truss.module_access WHERE document_id=selected_document AND module=selected_module;
+ IF NOT FOUND OR NOT EXISTS(WITH RECURSIVE memberships(role_oid) AS (
+  SELECT person UNION SELECT m.roleid FROM pg_auth_members m JOIN memberships p ON m.member=p.role_oid)
+  SELECT 1 FROM pg_roles r JOIN memberships m ON m.role_oid=r.oid WHERE r.rolname::text IN(policy.reader_role,policy.writer_role)) THEN RETURN NULL; END IF;
+ SELECT * INTO selected_type FROM truss.type_def WHERE document_id=selected_document AND module=selected_module
+  AND element=selected_record AND kind='record' AND retired_rev IS NULL AND NOT provisional;
+ IF NOT FOUND THEN RETURN NULL; END IF;
+ SELECT * INTO STRICT source_pin FROM truss.runtime_owned_definition_metadata('type',selected_type.type_id);
+ person:=truss.runtime_person(false);
+ IF NOT EXISTS(WITH RECURSIVE memberships(role_oid) AS (
+  SELECT person UNION SELECT m.roleid FROM pg_auth_members m JOIN memberships p ON m.member=p.role_oid)
+  SELECT 1 FROM pg_roles r JOIN memberships m ON m.role_oid=r.oid WHERE r.rolname::text IN(policy.reader_role,policy.writer_role)) THEN RETURN NULL; END IF;
+ RETURN convert_to(jsonb_build_object('kind','type','definitionPin',source_pin.definition_pin,'typeId',selected_type.type_id::text,
+  'authoredIdentity',selected_type.element,'owner',jsonb_build_object('documentId',selected_document,'moduleId',selected_module))::text,'UTF8');
+END;
+$$;
+REVOKE ALL ON FUNCTION truss.read_type_reference(text,text,text,text,text) FROM PUBLIC;
+
 CREATE FUNCTION truss.group_type_reference(selected_document text,selected_module text,selected_record text,expected_release text,expected_digest text) RETURNS bytea
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET row_security=off AS $$
 DECLARE context jsonb;person oid;policy truss.module_access%ROWTYPE;selected_type truss.type_def%ROWTYPE;source_pin record;
 BEGIN
+ IF current_setting('transaction_read_only')='on' THEN
+  RETURN truss.read_type_reference(selected_document,selected_module,selected_record,expected_release,expected_digest); END IF;
  context:=convert_from(truss.group_context(expected_release,expected_digest),'UTF8')::jsonb;
  IF selected_document IS NULL OR selected_module IS NULL OR selected_record IS NULL
  OR octet_length(selected_document) NOT BETWEEN 1 AND 4096 OR octet_length(selected_module) NOT BETWEEN 1 AND 4096
