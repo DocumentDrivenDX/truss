@@ -79,6 +79,9 @@ try {
   assert.equal(await title(page),'The ridge trail revisited')
   assert.match(await page.textContent('#status'),/3 changes/)
   assert.equal(await page.locator('#list a').count(),7)
+  await page.setViewportSize({width:390,height:844})
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  assert.equal(await page.locator('#list section').filter({hasText:'Estuary'}).locator('a').count(),4)
   await page.getByRole('link',{name:'The new footbridge'}).click()
   await page.getByRole('heading',{name:'The new footbridge'}).waitFor()
   await page.click('#revise')
@@ -121,6 +124,28 @@ try {
   await full
   assert.equal(await title(second),'The ridge trail revisited')
   await stop()
+  // A former leader can reject the first query during a handover. The offline
+  // copy must survive that refusal and remain readable after the retry.
+  assert.deepEqual(await second.evaluate(async () => {
+    const {LeaderChangedError,PGliteWorker} = await import('/vendor/worker/index.js')
+    const {read,withCopy} = await import('/copy.js')
+    const query = PGliteWorker.prototype.query
+    let interrupted = false
+    PGliteWorker.prototype.query = function (...args) {
+      if (!interrupted) {
+        interrupted = true
+        return Promise.reject(new LeaderChangedError())
+      }
+      return query.apply(this,args)
+    }
+    try {
+      const id = (await (await fetch('/workspace')).text()).trim()
+      const copy = await withCopy(id,read)
+      return [interrupted,copy.docs.get('Highlands/1')?.title,Boolean(copy.position)]
+    } finally {
+      PGliteWorker.prototype.query = query
+    }
+  }),[true,'The ridge trail revisited',true])
   await second.reload()
   await ready(second)
   assert.equal(await title(second),'The ridge trail revisited')

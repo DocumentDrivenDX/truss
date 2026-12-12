@@ -15,8 +15,8 @@ and pgserver. Go downloads them from the public module proxy.
 
 ```sh
 export GOWORK=off GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org
-git clone --depth 1 --branch v0.4.60 https://github.com/DocumentDrivenDX/weft.git ../weft
-WEFT="$(cd ../weft && pwd)"
+git clone --depth 1 --branch v0.4.60 https://github.com/DocumentDrivenDX/weft.git .weft
+WEFT="$(cd .weft && pwd)"
 ```
 
 Build the copy-only browser module with Weft's pinned Rust toolchain, then

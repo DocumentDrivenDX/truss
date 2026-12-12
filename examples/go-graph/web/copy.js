@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-import { PGliteWorker } from './vendor/worker/index.js'
+import { LeaderChangedError, PGliteWorker } from './vendor/worker/index.js'
 import init, {compile_truss_copy_json, check_truss_copy_json} from './vendor/weft_wasm.js'
 
 const stringify = JSON.stringify
 const ready = init()
+class CopyFormatError extends Error {}
 
 async function run(tx, op, input = {}) {
   const request = {protocol:'weft-copy/0.1', operation:'copy.' + op, input}
@@ -16,12 +17,13 @@ async function run(tx, op, input = {}) {
     statements.push({rows})
   }
   const answer = JSON.parse(check_truss_copy_json(stringify(plan.program), stringify({statements})))
+  if (answer.code === 'format_mismatch') throw new CopyFormatError('Copy format changed')
   if (answer.outcome !== 'ok') throw Error(stringify(answer))
   return answer.value
 }
 
 // One shared instance per workspace. Release every tab's proxy on a format reset.
-let db
+let db, initialized
 const reset = new BroadcastChannel('fieldnotes-reset')
 reset.onmessage = () => db?.close()
 
@@ -29,21 +31,37 @@ async function open(name) {
   if (!db || db.closed) {
     const worker = new Worker('/worker.js',{type:'module'})
     db = new PGliteWorker(worker,{dataDir:'idb://' + name})
+    initialized = false
     await Promise.race([db.waitReady, new Promise((_,reject) => {
       worker.onmessage = e => { if (e.data.failure) reject(Error(e.data.failure)) }
       worker.onerror = e => reject(Error(e.message))
     })])
+  }
+  if (!initialized) {
     await run(db,'schema')
+    initialized = true
   }
   await run(db,'position')
+}
+
+async function openAfterHandover(name) {
+  const deadline = Date.now() + 5000
+  for (;;) {
+    try { return await open(name) }
+    catch (error) {
+      if (!(error instanceof LeaderChangedError) || Date.now() >= deadline) throw error
+      await new Promise(resolve => setTimeout(resolve, 50))
+    }
+  }
 }
 
 export async function withCopy(id, action) {
   await ready
   const name = 'fieldnotes-' + id
   return navigator.locks.request(name, async () => {
-    try { await open(name) }
-    catch {
+    try { await openAfterHandover(name) }
+    catch (error) {
+      if (!(error instanceof CopyFormatError)) throw error
       reset.postMessage(name)
       await db?.close()
       // PGlite 0.5.10 uses the IDBFS mount path as its IndexedDB name.
@@ -54,7 +72,7 @@ export async function withCopy(id, action) {
         req.onerror = () => reject(req.error)
         req.onblocked = () => reject(Error('Close the other tabs and try again.'))
       })
-      await open(name)
+      await openAfterHandover(name)
     }
     return action(db)
   })
@@ -75,7 +93,11 @@ async function transfer(tx, full) {
     const response = await fetch('/sync?after=' + encodeURIComponent(after), {signal:ctrl.signal})
     if (response.status === 409 && after) throw restart
     if (!response.ok) throw Error('Source unavailable')
-    if (!after) await run(tx,'clear')
+    if (!after) {
+      clearTimeout(timer)
+      await run(tx,'clear')
+      arm()
+    }
     let buffer = '', count = 0, end
     // Aim for 256 KiB. A larger item travels alone, well below Weft’s 8 MiB limit.
     const encoder = new TextEncoder()
@@ -83,7 +105,9 @@ async function transfer(tx, full) {
     let items = [], bytes = 0
     async function flush() {
       if (!items.length) return
+      clearTimeout(timer)
       await run(tx,'apply',{items})
+      arm()
       count += items.length
       items = []
       bytes = 0

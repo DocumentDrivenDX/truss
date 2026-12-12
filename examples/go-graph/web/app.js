@@ -22,13 +22,15 @@ function render() {
   $('page').hidden = !doc
   if (!doc) return
   for (const project of projects) {
-    $('list').append(el('h2',project))
+    const section = el('section','')
+    section.append(el('h2',project))
     for (const [address,d] of docs) if (d.project === project) {
       const a = el('a',d.title)
       a.href = '#' + address
       if (current === address) a.setAttribute('aria-current','page')
-      $('list').append(a)
+      section.append(a)
     }
+    $('list').append(section)
   }
   $('project').textContent = doc.project
   $('number').textContent = '0' + current.split('/')[1]
