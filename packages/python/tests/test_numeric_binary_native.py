@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 """Original numeric_send byte correspondence, not protected scalar admission."""
 import struct
-from test_numeric_witness_native import NumericWitnessNativeTests, ROOT
+import test_numeric_witness_native
+from test_numeric_witness_native import ROOT
 
-class NumericBinaryNativeTests(NumericWitnessNativeTests):
+class NumericBinaryNativeTests(test_numeric_witness_native.NumericWitnessNativeTests):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()

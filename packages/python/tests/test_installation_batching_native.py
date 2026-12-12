@@ -18,7 +18,7 @@ from test_installation_batching_observer import (
     _write_exclusive,
     observe_baseline,
 )
-from test_psycopg_host_native import PsycopgHostNativeTests
+import test_psycopg_host_native
 from truss import Error, Ok, PsycopgProfile, psycopg_host
 from truss._installation_privileges import (
     InstallationRoles,
@@ -56,15 +56,15 @@ class _CountingCursor:
 class InstallationBatchingNativeTests(unittest.TestCase):
     """Run only under the existing owned PostgreSQL 18.6 fixture runner."""
 
-    run_pg = classmethod(PsycopgHostNativeTests.run_pg.__func__)
-    setUpClass = classmethod(PsycopgHostNativeTests.setUpClass.__func__)
-    tearDownClass = classmethod(PsycopgHostNativeTests.tearDownClass.__func__)
-    tearDown = PsycopgHostNativeTests.tearDown
+    run_pg = classmethod(test_psycopg_host_native.PsycopgHostNativeTests.run_pg.__func__)
+    setUpClass = classmethod(test_psycopg_host_native.PsycopgHostNativeTests.setUpClass.__func__)
+    tearDownClass = classmethod(test_psycopg_host_native.PsycopgHostNativeTests.tearDownClass.__func__)
+    tearDown = test_psycopg_host_native.PsycopgHostNativeTests.tearDown
     selected_profile = PsycopgProfile(server=180006)
 
     def setUp(self):
-        PsycopgHostNativeTests.setUp(self)
-        self.tx = PsycopgHostNativeTests.begin(self)
+        test_psycopg_host_native.PsycopgHostNativeTests.setUp(self)
+        self.tx = test_psycopg_host_native.PsycopgHostNativeTests.begin(self)
         self.suffix = uuid4().hex[:10]
         self.owner = f"batch_owner_{self.suffix}"
         self.client = f"batch_client_{self.suffix}"

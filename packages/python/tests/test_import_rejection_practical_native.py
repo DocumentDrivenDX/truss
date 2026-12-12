@@ -3,10 +3,10 @@
 from truss import Ok
 from truss.groups import GroupSuccess
 from truss.imports import ImportCreated,ImportRejected
-from test_import_runtime_native import ImportRuntimeTests
+import test_import_runtime_native
 
-class ImportRejectionPracticalTests(ImportRuntimeTests):
-    for _name in tuple(n for n in dir(ImportRuntimeTests) if n.startswith('test_')):
+class ImportRejectionPracticalTests(test_import_runtime_native.ImportRuntimeTests):
+    for _name in tuple(n for n in dir(test_import_runtime_native.ImportRuntimeTests) if n.startswith('test_')):
         locals()[_name]=None
 
     def test_secondary_key_conflict_preserves_prior_and_following_records(self):

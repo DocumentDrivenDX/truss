@@ -93,6 +93,11 @@ def pytest_collection_modifyitems(config, items):
     umf_access = None
     for item in items:
         module = item.module.__name__.split('.')[-1]
+        test_class = getattr(item, 'cls', None)
+        if test_class is not None and test_class.__module__.split('.')[-1] != module:
+            raise pytest.UsageError(
+                f'{item.nodeid}: collected test class is defined in '
+                f'{test_class.__module__}; import its module instead of the class')
         if module in SLOW_MODULES or any(item.nodeid.endswith(key) for key in SLOW_TESTS):
             item.add_marker(pytest.mark.slow)
         if module in TEMPORAL_OWNER_MODULES:

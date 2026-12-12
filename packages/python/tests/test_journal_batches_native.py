@@ -6,11 +6,11 @@ import json
 from truss import Ok, Error
 from truss.contracts import MapValue, TextValue
 from truss.groups import RequestNone, UpdateObject, AuthoredValue, StoredObjectReference, GroupSuccess
-from test_bulk_create_sql_native import BulkUpdateSqlTests
+import test_bulk_create_sql_native
 
 
-class JournalBatchTests(BulkUpdateSqlTests):
-    for _name in tuple(n for n in dir(BulkUpdateSqlTests) if n.startswith('test_')):
+class JournalBatchTests(test_bulk_create_sql_native.BulkUpdateSqlTests):
+    for _name in tuple(n for n in dir(test_bulk_create_sql_native.BulkUpdateSqlTests) if n.startswith('test_')):
         locals()[_name] = None
 
     def expected_history_record(self, image, identity):

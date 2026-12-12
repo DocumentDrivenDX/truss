@@ -5,10 +5,10 @@ from truss import Ok,ObjectFound
 from truss.contracts import TextValue,MapValue
 from truss.groups import AuthoredValue,CreateObject,RootlessOwnership,GroupSuccess,GroupFailed,UpdateObject,StoredObjectReference,RequestNone
 from truss.imports import ImportReported,ImportCreated
-from test_numeric_facets_native import NumericFacetTests
+import test_numeric_facets_native
 
-class DateDecimalTests(NumericFacetTests):
-    for name in tuple(n for n in dir(NumericFacetTests) if n.startswith('test_')):locals()[name]=None
+class DateDecimalTests(test_numeric_facets_native.NumericFacetTests):
+    for name in tuple(n for n in dir(test_numeric_facets_native.NumericFacetTests) if n.startswith('test_')):locals()[name]=None
 
     def fields(self,source):
         super().fields(source);source['umf']='0.10.0'

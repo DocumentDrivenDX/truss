@@ -3,10 +3,10 @@
 import psycopg
 from truss import Ok,ModuleAccessGrant,CatalogRuntimeConfiguration,adopt_psycopg_host,create_reference_assembly
 from truss.groups import GroupSuccess,RequestNone
-from test_group_create_native import PublicCreateGroupTests
+import test_group_create_native
 
-class AtomicGroupSurfaceTests(PublicCreateGroupTests):
-    for _name in tuple(n for n in dir(PublicCreateGroupTests) if n.startswith('test_')):
+class AtomicGroupSurfaceTests(test_group_create_native.PublicCreateGroupTests):
+    for _name in tuple(n for n in dir(test_group_create_native.PublicCreateGroupTests) if n.startswith('test_')):
         locals()[_name]=None
 
     def test_private_steps_refused_and_public_group_still_commits(self):
