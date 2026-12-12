@@ -27,6 +27,12 @@ let db, initialized
 const reset = new BroadcastChannel('fieldnotes-reset')
 reset.onmessage = () => db?.close()
 
+async function persist(db, action) {
+  const result = await db.transaction(action)
+  await db.syncToFs()
+  return result
+}
+
 async function open(name) {
   if (!db || db.closed) {
     const worker = new Worker('/worker.js',{type:'module'})
@@ -38,7 +44,7 @@ async function open(name) {
     })])
   }
   if (!initialized) {
-    await run(db,'schema')
+    await persist(db,tx => run(tx,'schema'))
     initialized = true
   }
   await run(db,'position')
@@ -147,10 +153,10 @@ async function transfer(tx, full) {
 }
 
 export async function sync(db) {
-  try { return await db.transaction(tx => transfer(tx,false)) }
+  try { return await persist(db,tx => transfer(tx,false)) }
   catch (err) {
     if (err !== restart) throw err
-    return db.transaction(tx => transfer(tx,true))
+    return persist(db,tx => transfer(tx,true))
   }
 }
 
