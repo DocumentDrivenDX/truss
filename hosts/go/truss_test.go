@@ -7,9 +7,11 @@ package truss
 
 import (
 	"context"
+	"errors"
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -140,9 +142,106 @@ func TestInspectPreservesCallerTransaction(t *testing.T) {
 }
 
 func TestWeftProtocol(t *testing.T) {
-	// The C binding reports its newest protocol. The installation requests
-	// exercised above use the supported 0.1 protocol.
-	if got := WeftProtocol(); got != "truss-host/0.3" {
-		t.Fatalf("linked Weft protocol %q", got)
+	ctx := t.Context()
+	instance, err := defaultWeft.take(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer instance.Close(ctx)
+	result, err := instance.ExportedFunction("weft_truss_host_protocol").Call(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	protocol, err := readText(instance.Memory(), uint32(result[0]))
+	if err != nil || string(protocol) != Protocol {
+		t.Fatalf("embedded Weft protocol %q, err %v", protocol, err)
+	}
+}
+
+// Exercise the real check with a statement that writes and returns invalid text.
+type writingTx struct{ pgx.Tx }
+
+func (tx writingTx) Begin(ctx context.Context) (pgx.Tx, error) {
+	sp, err := tx.Tx.Begin(ctx)
+	return writingTx{sp}, err
+}
+
+func (tx writingTx) Query(ctx context.Context, _ string, args ...any) (pgx.Rows, error) {
+	return tx.Tx.Query(ctx, "INSERT INTO prior VALUES (2) RETURNING 'bad'::text,NULL::text,NULL::text,NULL::text,NULL::text,NULL::text,NULL::text", args...)
+}
+
+func TestFailedCheckUndoesWrite(t *testing.T) {
+	ctx := t.Context()
+	conn, err := pgx.Connect(ctx, databaseURL(t, "go_check", ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(ctx)
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, "CREATE TEMP TABLE prior(x int); INSERT INTO prior VALUES (1)"); err != nil {
+		t.Fatal(err)
+	}
+	got := RunOperation(ctx, writingTx{tx}, "installation.inspect", map[string]any{})
+	if got.Class != "execution_obligation" {
+		t.Fatalf("check: %+v", got)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var sum int
+	if err := conn.QueryRow(ctx, "SELECT sum(x) FROM prior").Scan(&sum); err != nil || sum != 1 {
+		t.Fatalf("after failed check sum=%d err=%v", sum, err)
+	}
+}
+
+type slowTx struct {
+	pgx.Tx
+	cancel context.CancelFunc
+}
+
+func (tx slowTx) Begin(ctx context.Context) (pgx.Tx, error) {
+	sp, err := tx.Tx.Begin(ctx)
+	return slowTx{sp, tx.cancel}, err
+}
+
+func (tx slowTx) Query(ctx context.Context, _ string, _ ...any) (pgx.Rows, error) {
+	if tx.cancel != nil {
+		defer time.AfterFunc(50*time.Millisecond, tx.cancel).Stop()
+	}
+	return tx.Tx.Query(ctx, "SELECT pg_sleep(5)")
+}
+
+func TestStatementCancellation(t *testing.T) {
+	url := databaseURL(t, "go_cancel", "")
+	checkInspect(t, defaultWeft)
+	for _, want := range []error{context.Canceled, context.DeadlineExceeded} {
+		t.Run(want.Error(), func(t *testing.T) {
+			db, err := pgx.Connect(t.Context(), url)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close(context.Background())
+			tx, err := db.Begin(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback(context.Background())
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			slow := slowTx{tx, cancel}
+			if want == context.DeadlineExceeded {
+				ctx, cancel = context.WithTimeout(t.Context(), 100*time.Millisecond)
+				defer cancel()
+				slow.cancel = nil
+			}
+			_, err = InspectInstallation(ctx, slow)
+			if !errors.Is(err, want) {
+				t.Fatalf("want %v, got %v", want, err)
+			}
+		})
 	}
 }

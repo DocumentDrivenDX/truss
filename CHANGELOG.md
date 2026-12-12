@@ -6,6 +6,8 @@ as `truss-toolkit`, which is retired.
 
 ## Unreleased
 
+- The experimental Go host runs Weft through embedded WebAssembly, accepts
+  pinned catalog bundles, and can replace and stream copy-store graphs.
 - Compiled queries require `umf-weft` 0.4.60. Upgrade with `umf-truss[query]`
   to keep compiled query support. Graph history reports a locked catalog as
   retryable.

@@ -10,6 +10,7 @@ from dataclasses import dataclass
 
 from psycopg import sql
 
+from ._installation_spec import installation_spec
 from ._installation_sql_batch import execute_ordered_ddl
 from .execution import Error, ExecutionFailure, _UnsupportedProfileIncompatibility
 from .psycopg_host import PsycopgHost
@@ -246,14 +247,7 @@ def finalize_installation_grants(cursor, report, roles, resolved_tolerated, inst
     from ._runtime_admission import person_entrypoints
     public_signatures = [entry['publicName']+'('+entry['signature'].split('(',1)[1]
         for entry in person_entrypoints()]
-    client_signatures = ('catalog_accept(bytea,bytea,bytea,bytea,bytea,text)',
-        'catalog_accept_preview(bytea,bytea,bytea,bytea,bytea,text)',
-        'catalog_accept_with_keys(bytea,bytea,bytea,bytea,bytea,text,bytea,boolean)',
-        'catalog_accept_with_keys(bytea,bytea,bytea,bytea,bytea,text,bytea,boolean,int,bytea)',
-        'catalog_report(int)','catalog_status()','catalog_view_basis(int,int,int)',
-        'reader_catalog_if_changed(int,int,text,text,text)','registrar_status(text,text)',
-        'person_runtime_status(text,text,jsonb)','admin_install_recovery()',
-        'grant_import_audit_access(text,text,text)','graph_reset_positions(text,text)')
+    client_signatures = installation_spec()['registrar']
     signatures = [*public_signatures, *client_signatures]
     allowed=[]
     public_oids=[]
@@ -350,7 +344,7 @@ def _verify_final_acl_rows(cursor, namespace, owner, client, installer, public_r
         expected.add(('routine',oid,0 if kind == 'public' else client,'EXECUTE',False))
     admin_oids = {
         oid for oid in _resolve_signatures(cursor,
-            ('admin_install_recovery()', 'grant_import_audit_access(text,text,text)'))
+            installation_spec()['administrator'])
         if oid is not None
     }
     for oid in admin_oids:
