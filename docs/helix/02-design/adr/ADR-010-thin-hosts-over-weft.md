@@ -110,6 +110,10 @@ drift and moves to Weft.
 | TypeScript (Bun, Node 22+) | `@documentdrivendx/truss` | `Bun.sql`, `pg` | `weft-wasm` |
 | Go | `truss` Go module | `pgx` v5 (text results) | Weft C ABI (`weft-ffi`, to be added in Weft) through cgo |
 
+[ADR-013](ADR-013-embedded-go-library.md) (proposed) changes the Go row: Weft runs as
+WebAssembly inside the Go process, because a cgo library cannot simply be imported by another
+project (condition 2 below).
+
 The interface shape is defined once in [CONTRACT-015](../contracts/CONTRACT-015-host-interface.md).
 Every host exposes the same operation set with platform-idiomatic naming. A
 support claim names the host, driver, PostgreSQL version and corpus receipt; no

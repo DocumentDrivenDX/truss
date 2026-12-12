@@ -162,26 +162,36 @@ an exact version. One file serves every platform, and a consumer needs no C or R
 The compiled code is cached in the user's cache directory.
 
 Cancelling the context stops a running call. The host sets how much memory an instance may use.
-The default is decided from measurements of representative calls: Weft needs much more memory than its input, and
-4 MiB of small values in one check of `graph.apply` failed near 240 MiB. It is not yet shown that a
-set of 16 MiB fits in any limit we would accept. Instances are never shared between goroutines. At
-most two idle ones are kept; one that trapped, failed, was cancelled or is large (over 32 MiB) is closed.
+The default is 512 MiB: Weft needs much more memory than its input, and a set of 16 MiB with many
+small items needs up to 422 MiB. Calls at the same time each use up to the limit. Instances
+are never shared between goroutines. At most two idle ones are kept; one that trapped, failed, was
+cancelled or is large (over 32 MiB) is closed.
 
 ### D3. Module path, versions and releases
 
 - The path stays `github.com/DocumentDrivenDX/truss/hosts/go`. Go requires the directory in
   the tag: `hosts/go/v<version>`, the same number as the `umf-truss` release it matches.
 - The module embeds a copy of the runtime release from
-  `packages/python/src/truss/_catalog_runtime`. A check fails when the two differ.
+  `packages/python/src/truss/_catalog_runtime`. A check fails when the two differ. Its file
+  `installation.json` is read by the Python installer and by Weft.
 - Generated files go into a release commit that only the tag points to. `main` has no build
   output.
 
 ### D4. Install and catalog acceptance without Python
 
+The release manifest pins `installation.json`. Python and the planned Weft installer share
+its ordered SQL units, preparation settings, relation inventory query and role grants.
+A unit with `startAt` starts at the first occurrence of that text, including the text itself.
+The two person entrypoint files still supply the public signatures.
+
 Installing, accepting and granting access become Weft pairs. The catalog arrives as a *bundle*,
 a file prepared by a developer and committed by the consumer, with the documents, the prepared
 input and the digest of its Truss release. Each consumer release ships the matching bundle;
 another is refused before any database is touched.
+
+**The first release installs only into a fresh database, with a superuser as installer, where no
+other role has been given rights.** That is what the private PostgreSQL of D5 gives. Anything else
+is refused and points to the Python installer, which handles a database shared with others.
 
 ### D5. The private PostgreSQL is an optional package, carried in the binary
 

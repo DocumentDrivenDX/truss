@@ -3,6 +3,7 @@
 import json
 from hashlib import sha256
 from psycopg import sql
+from ._installation_spec import installation_spec
 from ._server_profile import server_version_admitted
 from ._installation_privileges import installation_administrator_with_cursor
 
@@ -13,10 +14,7 @@ def canonical(value):
 
 # pg_get_* definitions resolve native identities independently of source SQL formatting.
 _STRUCTURE = {
- 'relations': """SELECT c.relname,c.relkind,c.relpersistence,c.relrowsecurity,c.relforcerowsecurity,
- c.reloptions,c.relispartition,pg_get_expr(c.relpartbound,c.oid),a.amname,t.spcname,pg_get_partkeydef(c.oid)
- FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace LEFT JOIN pg_am a ON a.oid=c.relam
- LEFT JOIN pg_tablespace t ON t.oid=c.reltablespace WHERE n.nspname='truss' ORDER BY c.relname""",
+ 'relations': installation_spec()['relations'],
  'inheritance': """SELECT cn.nspname,c.relname,pn.nspname,p.relname,i.inhseqno,i.inhdetachpending
  FROM pg_inherits i JOIN pg_class c ON c.oid=i.inhrelid JOIN pg_namespace cn ON cn.oid=c.relnamespace
  JOIN pg_class p ON p.oid=i.inhparent JOIN pg_namespace pn ON pn.oid=p.relnamespace

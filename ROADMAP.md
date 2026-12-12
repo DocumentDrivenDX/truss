@@ -19,3 +19,5 @@ Unbuilt work, in no committed order. Nothing here is supported today.
 - **Graph interface, later steps** (ADR-011, CONTRACT-016; Python host shipped in 0.0.57 over Weft's
   graph pairs): the Rust, TypeScript and Go hosts; pair an edge's two halves without relying on retained
   creation history; qualify on Lakebase.
+- **Embedded Go library** (ADR-013, proposed): Weft as WebAssembly, project replacement, change
+  copies for a browser, and an optional private PostgreSQL. ADR-013 describes the design and release checks.

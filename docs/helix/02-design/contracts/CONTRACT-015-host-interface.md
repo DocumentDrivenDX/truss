@@ -70,6 +70,19 @@ request ──compile──▶ program ──host executes──▶ results ─�
    - a continuation program, for operations whose next statements depend on
      earlier rows. The host repeats from step 2 with it.
 
+**When the savepoint ends.** By default each round runs in its own operation savepoint, which the
+host releases after the round, or rolls back when a statement failed (Weft CONTRACT-020 §2.3).
+Some hosts and operations keep one savepoint until the last check:
+
+- every host, for an operation with the obligation `checked_savepoint`;
+- a host whose checks can be cancelled or run out of memory, for every operation. That is the Go
+  host, where a call into Weft stops with its context or at its memory limit.
+
+Such a host opens the savepoint before the first round and after any `setup`, keeps it through
+every round and check, and releases it only when the final check returns `ok`. On any other end it
+rolls back to it and then releases it. A native error inside a round is rolled back to a savepoint
+of that round, so that a continuation program can still run.
+
 The host never edits, filters or reorders statements, parameters or rows. Each
 operation has a bounded number of continuation rounds, carried in the program.
 The host refuses with `execution_obligation` when that bound is exceeded.
@@ -121,7 +134,11 @@ or, for a failed statement:
 - Every cell is a string or `null`. SQL NULL becomes `null`.
 - The host never applies driver decoding to numbers, JSON or timestamps.
 - Statements after the first error are not executed. The host rolls back to the
-  operation savepoint and reports the error.
+  savepoint of the round and reports the error to the check.
+- **Commands, for the installing steps only** (Weft CONTRACT-020 §15). A command has `columns` 0 and
+  no `params`, and may hold several SQL statements, for example a release file. The host sends its
+  text unchanged, reads the result of every statement in it, and reports `{"rows": []}`. A row from
+  any of them is an `execution_obligation`.
 
 #### Outcome
 
@@ -142,6 +159,7 @@ Each host implements this adapter over its native driver:
 | Capability | Requirement |
 |---|---|
 | Parameterized execution | Positional text parameters; no persistent prepared statements required (FR-43) |
+| Commands with several statements | Only for the installing steps: the simple query protocol, on the same connection, with the text unchanged and every result read to the end |
 | Text results | Every column returned as text or NULL; the observed column count is reported |
 | Savepoints | Create, release and roll back to a named operation savepoint inside the caller's transaction |
 | Error classes | `native` with SQLSTATE, `transport_lost`, `cancelled`, `deadline` |
@@ -181,10 +199,10 @@ different `truss-host` protocol major version.
 
 ### `truss-host/0.3`
 
-**Status:** implemented by the Python host. The version belongs to each request, and a program echoes it. Weft
+**Status:** implemented by the Python and Go hosts. The version belongs to each request, and a program echoes it. Weft
 CONTRACT-020 §2.1 lists which operation accepts which version. A host that sends 0.1 and 0.2 stays
-as it is: it gets the same programs, and Weft refuses it only the three copy store operations and the fixed
-body check of `graph.closure.inspect`.
+as it is: it gets the same programs, and Weft refuses it only the three copy store operations, the three
+installing ones (§15) and the fixed body check of `graph.closure.inspect`.
 
 Before a host sends 0.3 with any operation it does all of the following, as Weft CONTRACT-020
 defines it:
@@ -195,6 +213,7 @@ defines it:
 | The obligation `checked_savepoint`, in place of `operation_savepoint` | §14 |
 | The cleanup after a refusal, an error or a stop, with the signal `transaction_unusable` | §14 |
 | The obligation `stream_rows`, with the row check as a third function | §14.2 |
+| Commands with several statements, if the host offers the installing steps | §15 |
 
 It also refuses a Weft binding that reports an older protocol. In these programs `setup` takes the
 place of a `truss.runtime_digest` that the host sets on its connection. For custody, CONTRACT-007
@@ -207,7 +226,7 @@ still wins: a host whose own savepoint encloses the operation runs the checks be
 | `installation.inspect` | `inspect_installation` | Slice 1: Weft operation and all four hosts |
 | `object.read` | `read_object` | Next; Weft engine read exists, Truss envelope to be added |
 | `catalog.view` | `view_catalog` | Planned; Python logic to move to Weft |
-| `catalog.accept` | `accept_catalog` | Planned; needs UMF admission through Weft |
+| `catalog.accept` | `accept_catalog` | Experimental in the Go bootstrap with a prepared bundle |
 | `group.apply` | `apply_group` | Planned; mutation, gated by installed closure qualification. CONTRACT-016 adds key-addressed put and delete |
 | `import.apply` | `import_objects` | Planned; mutation, gated as above |
 | `feed.read`, `feed.ack` | `read_feed`, `ack_feed` | Planned |
@@ -216,8 +235,8 @@ still wins: a host whose own savepoint encloses the operation runs the checks be
 | `edges.neighborhood` | `list_incident_edges` | Proposed (CONTRACT-016) |
 | `history.revisions` | `entity_revisions` | Proposed (CONTRACT-016) |
 | `feed.read_after` | `read_feed_after` | Proposed (CONTRACT-016) |
-| `graph.replace`, `graph.changes`, `graph.reset_positions` | `replace`, `changes`, `reset_positions` | Proposed (ADR-013) |
-| `installation.install`, `access.configure` | `install`, `configure_access` | Proposed (ADR-013) |
+| `graph.replace`, `graph.changes`, `graph.reset_positions` | `replace`, `changes`, `reset_positions` | Experimental in Go on copy stores (ADR-013) |
+| `installation.install`, `module_access.grant` | `install`, `configure_access` | Experimental in Go for a fresh private database (below) |
 
 Names are snake_case in Python and the Rust CLI, camelCase in TypeScript, and
 PascalCase in Go (`InspectInstallation`). The CLI subcommand is the kebab-case
@@ -246,6 +265,172 @@ form (`truss inspect-installation`).
   never becomes an "absent installation" claim.
 - **Non-claims:** the observation proves no readiness, reads no application
   data and validates no definition.
+
+### Go module
+
+**Status:** experimental (ADR-013). Go implements the API below, `InspectInstallation` and `RunOperation`.
+
+Package `truss` (`github.com/DocumentDrivenDX/truss/hosts/go`) works on the caller's `pgx`
+transaction and never begins or settles it. The transaction must be `READ COMMITTED`, and the
+session's time zone `UTC`.
+
+```go
+// OpenCatalog reads a prepared bundle, a file the consumer commits. ErrCatalogOutdated means
+// it was prepared for another Truss release. It needs no database.
+func OpenCatalog(bundle []byte, o CatalogOptions) (*Catalog, error)
+
+// WeftMemory is the most memory, in bytes, that one WebAssembly instance of Weft may use for
+// this catalog. 0 selects 512 MiB. Other limits must be 64 MiB to 4 GiB
+// inclusive and round down to 64 KiB pages.
+type CatalogOptions struct{ WeftMemory int64 }
+
+func NewGraph(c *Catalog) *Graph
+
+// Types as named in the UMF document. Numbers in a Value are text, never float64.
+type NodeType struct{ DocumentID, ModuleID, RecordID string }
+type LinkType struct{ DocumentID, ModuleID, RelationshipID string }
+type Value struct{ /* opaque */ }
+func String(s string) Value
+func Integer(s string) Value
+func Decimal(s string) Value
+func Timestamp(s string) Value
+func Date(s string) Value
+func Binary(b []byte) Value
+func Bool(b bool) Value
+func Null() Value
+func List(items []Value) Value
+func Map(entries []Field) Value
+// Kind names the CONTRACT-010 cell kind. Other accessors return their zero value
+// for a different kind. Text reads strings, integers, decimals, dates and timestamps.
+func (v Value) Kind() string
+func (v Value) Text() string
+func (v Value) Bool() bool
+func (v Value) Bytes() []byte
+func (v Value) Items() []Value
+func (v Value) Entries() []Field
+// JSON round trips use a single spelling for equal cells, including U+2028 and U+2029.
+func (v Value) MarshalJSON() ([]byte, error)
+func (v *Value) UnmarshalJSON(raw []byte) error
+
+type Field struct { Name string; Value Value }
+type Ref struct { Type NodeType; Key []Value }
+type LinkRef struct { Type LinkType; Key Value }
+type Node struct { Ref; Fields []Field; Version string } // Version: display only, ignored on writes
+type Link struct { LinkRef; Source, Target Ref; Fields []Field; Version string }
+
+// A Scope is one part of the graph, for example one project, with all its nodes and the links
+// that start at them. The catalog declares which key field holds Name.
+type Scope struct { Name string; Nodes []Node; Links []Link }
+
+type ReplaceOptions struct {
+	Remove     []string // stored scopes to delete; one that is not stored is ignored
+	AllowEmpty bool     // needed, with Remove, to store an empty graph
+}
+type ReplaceResult struct{ Created, Changed, Deleted, Unchanged int }
+
+// Replace makes the stored graph equal to scopes, the complete set. Call it only after every
+// scope was read successfully. It checks the whole result first and then writes only
+// differences. Unset values, duplicate field names and NULs in fields are invalid
+// and identify the item and field in the refusal. On *ReplaceError nothing has changed and tx is still usable. ErrBusy means
+// another writer is active; Replace never waits. Repeating a call is safe.
+func (g *Graph) Replace(ctx context.Context, tx pgx.Tx, scopes []Scope, o ReplaceOptions) (*ReplaceResult, error)
+
+type ReplaceError struct {
+	// "unlisted_scope", "empty", "duplicate", "wrong_scope", "missing_end", "too_large",
+	// "second_replace", "invalid", "multiplicity"
+	Reason string
+	Total  int // everything that was found; at most 100 scopes, nodes and links are listed
+	Scopes []string
+	Nodes  []RefusedNode
+	Links  []RefusedLink
+}
+
+// Fields names the fields that were refused, at most five. It is set only for "invalid".
+type RefusedNode struct { Ref; Fields []string }
+type RefusedLink struct { LinkRef; Fields []string }
+
+// Exactly one field is set.
+type Change struct { Node *Node; Link *Link; DeletedNode *Ref; DeletedLink *LinkRef }
+
+// MarshalJSON writes exactly one Weft copy.apply item (CONTRACT-020 §16).
+// Exactly one of node, link, deletedNode or deletedLink is present.
+// Keys are arrays of cells, types are triples and values are keyed by field name.
+func (c Change) MarshalJSON() ([]byte, error)
+
+// The callback must not use tx while the stream is open.
+// Changes calls each for everything that changed after a position, or for the whole graph when
+// after is empty. Everything is from one committed moment. Each type and key comes once, in no
+// promised order. A later answer may repeat an item but never misses one.
+//
+// The new position is returned only when the answer is complete. On any error, including one
+// returned by each, discard what was received, end tx and ask again with the old position. *StartOverError means: ask with an empty position, and keep the old copy
+// until the new one is complete. ErrNotReady means: no Replace has been committed yet.
+func (g *Graph) Changes(ctx context.Context, tx pgx.Tx, after string, each func(Change) error) (position string, err error)
+
+type StartOverError struct{ Reason string } // "epoch", "malformed", "future"
+
+// ResetPositions makes every position given out so far start over. On a PostgreSQL of your own,
+// the operator must call it after every restore, copy, rollback or promotion, before anyone
+// uses the database. Truss cannot detect these operations.
+// The login of tx must have the installation's registrar role and not be a superuser.
+func ResetPositions(ctx context.Context, tx pgx.Tx) error
+```
+
+Errors: `ErrBusy`, `ErrNotReady` and `ErrCatalogOutdated` work with `errors.Is`, the error types
+with `errors.As`. `*OutcomeError` carries every other code or class unchanged, so refused access
+and temporary failures stay distinct. `ErrTransactionUnusable` is joined to the first error when the
+cleanup could not be confirmed (Weft CONTRACT-020 §14); the caller must then roll back. Limits: 1 MiB for one node or link,
+counted as `Changes` sends it, and 16 MiB for one `Replace`. `Replace` and `Changes` work only on a
+store created with `key_reuse = allow`, where `Replace` is the only graph write. Cancelling `ctx` stops the running statement and the running Weft call.
+During a `Replace` or `ResetPositions` statement pgx closes the connection on cancellation.
+A cancelled `Changes` stream uses PostgreSQL statement cancellation and normally keeps the
+connection usable. If that fails the host closes the connection to bound the wait.
+
+**Installing.** The first release installs Truss only into a fresh database, with a superuser as
+installer, where no other role has been given rights. Anything else is refused before anything is written, and the error points to the
+installer of the Python package. The internal Go bootstrap installs the release, creates the
+private logins, accepts the catalog and grants access in one caller-owned transaction. It runs
+the deferred catalog completion check as the registrar before restoring the administrator.
+Installation preserves the session time zone and works with a non-UTC server default.
+A copy store that Python installed can be used from Go.
+
+**Weft's memory.** Each call has exclusive use of an instance. The host limits its linear
+memory with `CatalogOptions.WeftMemory`. Concurrent calls can each use the full limit.
+The host sets no concurrency limit. The default is 512 MiB (ADR-013 D2). A 16 MiB set of many small items can need 422 MiB. A trap or allocation failure returns
+`*OutcomeError` with class `execution_obligation` and nothing is stored. The host keeps up
+to two idle instances and closes any that trap, fail, are cancelled or exceed 32 MiB.
+
+#### Catalog bundle
+
+The consumer commits the bundle produced for its exact Truss release. Version 1 is one
+uncompressed byte stream with the following fields in order.
+
+| Field | Encoding |
+|---|---|
+| Format | The ASCII bytes `TRUSS-CATALOG/1` followed by one LF |
+| Truss release digest | 32 raw SHA-256 bytes of the verbatim `_catalog_runtime/manifest.json` embedded in the Go module. Verify the runtime files against the manifest as part of the release check. One of them is `_catalog_runtime/installation.json`, which the Python installer and Weft both read |
+| Prepared acceptance input | An unsigned 64-bit big-endian byte length followed by that many bytes of deterministic UTF-8 JSON: the object `{"input":…,"reportEvidence":…}` of Weft CONTRACT-020 §15. `input` is the input of `catalog.accept`, `reportEvidence` the evidence of its preparation |
+| UMF documents | An unsigned 64-bit big-endian document count followed by one unsigned 64-bit big-endian byte length and the verbatim source bytes for each document, in the order of its pin in the prepared input |
+| Bundle digest | 32 raw SHA-256 bytes of all preceding bytes, starting at the format line |
+
+Its `input` pins each document by its identity, revision and SHA-256. The count and
+order match the pins exactly. Each document identity occurs once, and each digest covers
+the original bytes. The bundle tool uses the consumer's explicit source order,
+the release's pinned preparation and the supplied acceptance settings. The same ordered
+sources, settings and release produce identical bytes on every build. File names, file
+metadata, absolute paths and the build time contribute no bytes. The tool preserves source
+encoding and line endings, and writes the prepared input as emitted by the pinned preparer.
+
+`OpenCatalog` checks the format, all lengths against the bytes remaining and the bundle
+digest through the exact end of the input. It rejects unknown formats, truncation, extra
+bytes and bad digests as `*OutcomeError` with code `invalid_input`. A bundle with valid
+framing and digest for a different release yields `ErrCatalogOutdated`. For a matching
+release it rejects malformed prepared input, duplicate or bad pins, document mismatches
+and inputs outside the release's acceptance limits as `invalid_input`. An invalid memory
+limit has the same code. The message identifies the failed check. These checks
+require no database or store directory. The resulting catalog owns the checked bytes.
+The digests bind bytes to the release and to one another. Weft still validates the
+prepared input and documents against the installation when accepting the catalog.
 
 ### Host CLI (every host)
 

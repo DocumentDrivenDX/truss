@@ -7,6 +7,7 @@ Ordinary-person catalog calls require READ COMMITTED, so authorization reads
 observe committed membership changes. Higher isolation returns a refusal.
 """
 from __future__ import annotations
+from ._installation_spec import installation_spec
 from ._catalog_source_reference import SOURCE_REFERENCE_FORMAT,compact_catalog_sources
 from dataclasses import dataclass, replace
 from hashlib import sha256
@@ -114,28 +115,16 @@ class PendingModuleAccessConfiguration:
     status: str = 'pending_commit'
 
 
-_PARTIAL_GROUP_FUNCTIONS = (
-    'group_create_metadata(bytea,bytea,text,text)',
-    'apply_create_group(bytea,bytea,bytea,bytea,text,text)',
-    'object_group_begin(bytea,bytea,bytea,text,text,bytea,boolean)',
-    'object_group_begin_prepared(bytea,bytea,bytea,text,text,bytea,boolean,jsonb)',
-    'group_condition_key_metadata(bytea,bytea,text,text)',
-    'object_group_metadata(uuid,int)', 'object_group_step(uuid,int,bytea)',
-    'object_group_finish(uuid)',
-)
-
-
-def _grant_application_writers(cursor):
+def _grant_functions(signatures, role):
     from psycopg import sql
-    cursor.execute('SELECT DISTINCT writer_role FROM truss.module_access',prepare=False)
-    for (role,) in cursor.fetchall():
-        cursor.execute(sql.SQL('GRANT EXECUTE ON FUNCTION truss.writer_schema_basis(bytea,bytea,text,text),truss.apply_group_prepared(bytea,bytea,bytea,text,text,jsonb) TO {}').format(sql.Identifier(role)),prepare=False)
+    functions = sql.SQL(',').join(sql.SQL('truss.' + signature) for signature in signatures)
+    return sql.SQL('GRANT EXECUTE ON FUNCTION {} TO {}').format(functions, role)
 
 
-def _close_partial_group_grants(cursor):
+def _close_partial_group_grants(cursor, signatures):
     """Installer-only closure of the obsolete partial SQL write surface."""
     from psycopg import sql
-    for signature in _PARTIAL_GROUP_FUNCTIONS:
+    for signature in signatures:
         cursor.execute("""SELECT a.grantee,r.rolname FROM pg_catalog.pg_proc p
             CROSS JOIN LATERAL pg_catalog.aclexplode(coalesce(p.proacl,pg_catalog.acldefault('f',p.proowner))) a
             LEFT JOIN pg_catalog.pg_roles r ON r.oid=a.grantee
@@ -191,11 +180,13 @@ def _verified_release():
     original=root.joinpath('manifest.json').read_bytes()
     manifest=json.loads(original)
     sources=[]
-    for name in ('layout.sql','temporal-storage.sql','lineage.sql','plan.sql','runtime.sql','source-references.sql','migrations.sql','barrier.sql','view.sql','scalars.sql','query-temporal.sql','temporal-profiles.sql','temporal-cells.sql','temporal-preparation.sql','containers.sql','read.sql','key-derivation.sql','keys.sql','definition-source.sql','groups.sql','reader.sql','key-read.sql','pages.sql','evolution.sql','operations.sql','ownership.sql','owned.sql','catalog-rebind-storage.sql','catalog-rebind.sql','catalog-key-backfill-storage.sql','catalog-key-backfill.sql','preconditions.sql','imports.sql','graph-copy.sql','feed.sql','history.sql','query-temporal-abi.sql','query.sql','query-export.sql','entity-query.sql','entity-times.sql','entity-load.sql','feed-receipts.sql','feed-custody.sql','traversal.sql','schema-cache.sql','preview.sql','load-audit-storage.sql','lifecycle.sql','load-audit-writer.sql','load-audit-reader.sql','import-batches.sql','group-audit-reader.sql','group-recovery.sql','query-selective.sql','query-temporal-sources.sql','query-temporal-cursor.sql','temporal-values.sql','person-entrypoints.sql','query-temporal-entrypoints.sql','temporal-values-entrypoints.sql','initialization-custody.sql','managed-grants.sql','audit-reader-accumulation.sql','graph.sql','graph-replace.sql','graph-changes.sql'):
+    for unit in installation_spec(manifest)['units']:
+        name=unit['file']
         raw=root.joinpath(name).read_bytes()
         if sha256(raw).hexdigest()!=manifest['files'][name]:raise ValueError('Catalog release source changed')
         source=raw.decode('utf-8')
-        if name in ('catalog-rebind.sql','catalog-key-backfill.sql'):source='-- Planned basis'+source.split('-- Planned basis',1)[1]
+        if unit['startAt'] is not None:
+            source=source[source.index(unit['startAt']):]
         sources.append(source)
     profiles=root.joinpath('group-profiles.json').read_bytes()
     if sha256(profiles).hexdigest()!=manifest['files']['group-profiles.json']:raise ValueError('Selected group profiles required')
@@ -663,10 +654,9 @@ class CatalogReferenceAssembly:
             for entry in person_entrypoints():
                 final_grants.append(sql.SQL('GRANT EXECUTE ON FUNCTION truss.{}({}) TO PUBLIC').format(
                     sql.Identifier(entry['publicName']),sql.SQL(entry['arguments'])))
-            for signature in ('catalog_accept(bytea,bytea,bytea,bytea,bytea,text)','catalog_accept_preview(bytea,bytea,bytea,bytea,bytea,text)','catalog_accept_with_keys(bytea,bytea,bytea,bytea,bytea,text,bytea,boolean)','catalog_accept_with_keys(bytea,bytea,bytea,bytea,bytea,text,bytea,boolean,int,bytea)','catalog_report(int)','catalog_status()','catalog_view_basis(int,int,int)','reader_catalog_if_changed(int,int,text,text,text)','registrar_status(text,text)','person_runtime_status(text,text,jsonb)','admin_install_recovery()','grant_import_audit_access(text,text,text)'):
-                final_grants.append(sql.SQL('GRANT EXECUTE ON FUNCTION truss.{} TO {}').format(sql.SQL(signature),sql.Identifier(roles.client)))
-            final_grants.append(sql.SQL('GRANT EXECUTE ON FUNCTION truss.graph_reset_positions(text,text) TO {}').format(sql.Identifier(roles.client)))
-            final_grants.append('GRANT EXECUTE ON FUNCTION truss.admin_install_recovery(),truss.grant_import_audit_access(text,text,text) TO CURRENT_USER')
+            spec = installation_spec(manifest)
+            final_grants.append(_grant_functions(spec['registrar'], sql.Identifier(roles.client)))
+            final_grants.append(_grant_functions(spec['administrator'], sql.SQL('CURRENT_USER')))
             final_grants.append("COMMENT ON SCHEMA truss IS 'Truss installed runtime: exact active release and layout from truss.runtime_current_installation()'")
             execute_ordered_ddl(cursor,final_grants)
             managed_grants=finalize_installation_grants(cursor,privileges,roles,
@@ -949,46 +939,16 @@ class CatalogReferenceAssembly:
                   WHERE document_id=%s AND module=%s''',(grant.document_id,grant.module_id),prepare=False)
                 if cursor.fetchone()!=(grant.reader_role,grant.writer_role):raise ValueError('Complete native module grant batch required')
             from psycopg import sql
+            spec = installation_spec()
             for grant in grants:
-                for role in (grant.reader_role,grant.writer_role):
+                for role in (grant.reader_role, grant.writer_role):
                     cursor.execute(sql.SQL('GRANT USAGE ON SCHEMA truss TO {}').format(sql.Identifier(role)),prepare=False)
-                    cursor.execute(sql.SQL('GRANT EXECUTE ON FUNCTION truss.traverse_objects(jsonb,jsonb,int,int,int,text,text),truss.get_object(text,text,text,bigint,int,text,text),truss.get_edge(text,text,text,bigint,int,text,text),truss.reached(bytea,int,text,text),truss.feed_reached(text,bytea,int,text,text),truss.import_context(text,text),truss.import_key_selection(text,text,text,text,text),truss.import_identity_key_selection(bytea,text,text),truss.import_object_identity(bytea,bytea,bytea,text,text),truss.import_edge_identity(bytea,text,text),truss.import_record_source(uuid,bytea,text),truss.runtime_owned_import_reference(bytea,text,text),truss.runtime_owned_import_record_source(uuid,int,bytea,text),truss.runtime_owned_import_record_sources(uuid,jsonb,text),truss.import_report_record_authority(bytea,text,text,text),truss.page_edges(text,text,text,jsonb,text,int,int,bytea,text,text) TO {}').format(sql.Identifier(role)),prepare=False)
-            for grant in grants:
-                for role in (grant.reader_role,grant.writer_role):
-                    for signature in ('reader_catalog(int,int,text,text)','accepted_document(text,int,text,text)',
-                                      'reader_catalog_if_changed(int,int,text,text,text)','registrar_status(text,text)',
-                                      'person_runtime_status(text,text,jsonb)','preview_group_conditions(bytea,bytea,text,text)',
-                                      'temporal_group_context(text,text)','temporal_import_context(text,text)','temporal_import_key_selection(text,text,text,text,text)',
-                                      'get_temporal_object(text,text,text,bigint,int,text,text)','page_temporal_objects(text,text,text,int,int,bytea,text,text)',
-                                      'lookup_temporal_key(text,text,text,text,bytea,bytea,bytea,int,text,text)','temporal_scope(text,text)',
-                                      'query_temporal_cursor_encode(jsonb,bytea,text,jsonb)','query_temporal_cursor_decode(jsonb,bytea,bytea)','query_temporal_binding(jsonb,int,int,int,text,text)','query_temporal_objects(jsonb,int,jsonb)','query_temporal_page_objects(jsonb,int,text,jsonb)','query_temporal_canonical_text(text,text)',
-                                      'query_binding(jsonb,int,int,int,text,text)','query_binding_if_changed(jsonb,int,int,int,text,text,text)','query_scope(jsonb)','query_objects(jsonb,int)','query_numeric_value(text,text)','query_timestamp_instant_key(text,text)','query_edges(jsonb,int)','query_page_objects(jsonb,int,text)','query_selected_objects(jsonb,int,jsonb)','query_seek_objects(jsonb,int,text,text,int)','query_export_objects(jsonb,int)','query_export_edges(jsonb,int)','query_export_page_objects(jsonb,int,text)','query_object_attribution(jsonb,int,bigint)','query_complete_related_keys(jsonb,int,int)','query_object_times(jsonb,int,bigint)','query_object_load_id(jsonb,int,bigint)',
-                                      'key_read_selection(text,text,text,text,bytea,text,text)',
-                                      'lookup_string_key(text,text,text,text,bytea,bytea,bytea,int,text,text)',
-                                      'page_objects(text,text,text,int,int,bytea,text,text)','read_history(jsonb,bytea,bigint,int,int,text,text)','lookup_import_source(jsonb,int,text,text)',
-                                      'graph_read_after(text,int,jsonb,int,text,text)','graph_edge_by_key(text,text,text,text,text,text)',
-                                      'graph_changes(text,text,text)',
-                                      'graph_incident_edges(bigint,int,text,int,jsonb,int,int,text,text)',
-                                      'graph_association_partner(text,text,text,text,text,text,text,text)','graph_entity_events(jsonb,int,int,text,text)'):
-                        cursor.execute(sql.SQL('GRANT EXECUTE ON FUNCTION truss.{} TO {}').format(sql.SQL(signature),sql.Identifier(role)),prepare=False)
-            for grant in grants:
-                for role in (grant.reader_role,grant.writer_role):
-                    cursor.execute(sql.SQL('GRANT EXECUTE ON FUNCTION truss.group_context(text,text) TO {}').format(sql.Identifier(role)),prepare=False)
-                    cursor.execute(sql.SQL('GRANT EXECUTE ON FUNCTION truss.group_type_reference(text,text,text,text,text) TO {}').format(sql.Identifier(role)),prepare=False)
-                    cursor.execute(sql.SQL('GRANT EXECUTE ON FUNCTION truss.group_relationship_reference(text,text,text,text,text) TO {}').format(sql.Identifier(role)),prepare=False)
-                    cursor.execute(sql.SQL('GRANT EXECUTE ON FUNCTION truss.catalog_revision(text,text,text) TO {}').format(sql.Identifier(role)),prepare=False)
-                    cursor.execute(sql.SQL('GRANT EXECUTE ON FUNCTION truss.prepare_group(bytea,bytea,text,text) TO {}').format(sql.Identifier(role)),prepare=False)
-                cursor.execute(sql.SQL('GRANT EXECUTE ON FUNCTION truss.apply_temporal_group(bytea,bytea,bytea,text,text),truss.apply_temporal_group_prepared(bytea,bytea,bytea,text,text,jsonb),truss.recover_temporal_group_request(bytea,bytea,bytea,text,text),truss.temporal_import_object_identity(bytea,bytea,bytea,text,text),truss.temporal_writer_schema_basis(bytea,bytea,text,text) TO {}').format(sql.Identifier(grant.writer_role)),prepare=False)
-                cursor.execute(sql.SQL('GRANT EXECUTE ON FUNCTION truss.apply_group(bytea,bytea,bytea,text,text),truss.recover_group_request(bytea,bytea,bytea,text,text) TO {}').format(sql.Identifier(grant.writer_role)),prepare=False)
-                for signature in (
-                    'graph_original_request(text,text,text)',
-                    'graph_replace(bytea,bytea,text,text)',
-                ):
-                    cursor.execute(sql.SQL('GRANT EXECUTE ON FUNCTION truss.{} TO {}').format(
-                        sql.SQL(signature),sql.Identifier(grant.writer_role)),prepare=False)
-                cursor.execute(sql.SQL('GRANT EXECUTE ON FUNCTION truss.batched_import_context(text,text),truss.build_import_records(bytea,text,text),truss.process_import_chunk(bytea,bytea,uuid,int,text,text),truss.validate_batched_import_report(bytea,bytea,bytea,text,text) TO {}').format(sql.Identifier(grant.writer_role)),prepare=False)
-            _grant_application_writers(cursor)
-            _close_partial_group_grants(cursor)
+                    cursor.execute(_grant_functions(spec['reader'], sql.Identifier(role)),prepare=False)
+                cursor.execute(_grant_functions(spec['writer'], sql.Identifier(grant.writer_role)),prepare=False)
+            cursor.execute('SELECT DISTINCT writer_role FROM truss.module_access',prepare=False)
+            for (role,) in cursor.fetchall():
+                cursor.execute(_grant_functions(spec['allWriters'], sql.Identifier(role)),prepare=False)
+            _close_partial_group_grants(cursor, spec['closedWriter'])
             cursor.execute("SELECT pg_catalog.set_config('search_path',%s,true)",(original_path,),prepare=False)
             if cursor.fetchone()[0]!=original_path:raise ValueError('Caller search path restoration failed')
             return PendingModuleAccessConfiguration(grants)

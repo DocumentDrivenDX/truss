@@ -9,7 +9,7 @@ passes the rows to Weft's check. Hosts hold no SQL, planning or decoding;
 | Host | Directory | Driver | Weft binding | CLI |
 |---|---|---|---|---|
 | Rust | `hosts/rust` | `tokio-postgres` | `weft-runtime` crate | `truss` |
-| Go | `hosts/go` | `pgx` v5 | `weft-ffi` static library through cgo | `truss-go` |
+| Go | `hosts/go` | `pgx` v5 | embedded WebAssembly via wazero (experimental) | `truss-go` |
 | TypeScript | `hosts/typescript` | `pg` | `weft-wasm` (`wasm-bindgen --target nodejs`) | `truss-ts` |
 | Python | `packages/python` | psycopg 3 (pg8000 legacy path) | `weft-sql` wheel | `truss-py` |
 
@@ -23,22 +23,53 @@ Exit codes: 0 ok, 1 error, 2 refused, 3 configuration or usage error.
 
 ## Weft checkout
 
-Hosts build against a Weft checkout linked at `.weft` in the repository root
+The Rust and TypeScript hosts build against a Weft checkout linked at `.weft` in the repository root
 (ignored by git):
 
 ```bash
 ln -s /path/to/weft .weft
 ```
 
-It must carry the `truss_host` operations and the `weft-ffi` crate (Weft
-v0.4.59 or later). CI checks out the revision named
+Use Weft v0.4.60 for the checked host operations. CI checks out the revision named
 by `WEFT_REF` in `.github/workflows/hosts.yml`.
 
-- Go: `(cd .weft && cargo build --release -p weft-ffi)` before `go build`.
+- Go uses the version of `github.com/DocumentDrivenDX/weft/bindings/go` in `go.mod`.
+  Until v0.4.60 is released, build it in a Weft checkout with
+  `scripts/build-go-weft-wasm.sh` there and point a local Go workspace replacement
+  at its `bindings/go` directory.
 - TypeScript: `sh hosts/typescript/scripts/build-weft.sh` (wasm-bindgen-cli
   0.2.105; set `WASM_BINDGEN` to its path).
 - Python: install a `umf-weft` wheel built from the checkout
   (`maturin build` in `crates/weft-python`).
+
+## Go runtime and catalog bundle (experimental)
+
+From the repository root, use a Python 3.11+ environment with this checkout's
+`packages/python` installed. Stage the runtime before building Go from source.
+The second command verifies the manifest hashes and compares the staged files
+without rewriting them. Only a release commit carries `hosts/go/release/`.
+
+```bash
+python3 scripts/build-go-runtime.py
+python3 scripts/build-go-runtime.py --check
+```
+
+The application developer uses the matching `umf-truss` Python preparer once
+per release or catalog change. Repeat `--document REVISION FILE` in source order.
+The document supplies its own ID. The default acceptance settings come from
+the runtime. An explicit `--configuration FILE` must match those settings.
+
+```bash
+python3 scripts/build-go-catalog.py -o catalog.bundle --document r1 hosts/go/testdata/docs.umf.json
+```
+
+Commit the bundle in the consuming application. Its Go code calls
+`truss.OpenCatalog(bundle, truss.CatalogOptions{})` without Python or a database.
+The Go tests need the matching Python package with `local,native` on `PATH`.
+They run the developer tool twice and compare a fresh Go installation with
+a separate Python installation. The experimental Go bootstrap creates
+roles, installs the release, accepts the bundle and grants module access in
+the caller's transaction. It is internal to the module.
 
 ## Tests
 

@@ -36,4 +36,6 @@ docs/**/evidence/
 # Host build output
 hosts/rust/target/
 hosts/typescript/weft/
-hosts/go/lib/
+/go.work
+/go.work.sum
+/hosts/go/release/

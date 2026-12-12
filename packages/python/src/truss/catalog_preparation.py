@@ -1,26 +1,13 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 """Public source-version-selected catalog preparation without a database."""
-from hashlib import sha256
-from importlib.resources import files
 import json
 from .preparation import CatalogDocument, PreparedAcceptance, PreparationRejected, _prepare_acceptance, MAX_DOCUMENT
-from ._catalog_source_reference import DATE10_PROFILE
+from ._installation_spec import installation_spec
 from ._catalog_report_semantics import canonical_numeric_free
 
 
 def _configuration(manifest=None):
-    root=files('truss').joinpath('_catalog_runtime')
-    if manifest is None:manifest=json.loads(root.joinpath('manifest.json').read_bytes())
-    raw=root.joinpath('preparation-baseline.json').read_bytes()
-    if sha256(raw).hexdigest()!=manifest['files']['preparation-baseline.json']:
-        raise ValueError('Original preparation baseline required')
-    configuration=json.loads(raw)
-    configuration['layoutProfile']=manifest['layoutProfile']
-    configuration['supportProfile']=dict(DATE10_PROFILE)
-    owner=json.loads(files('truss').joinpath('_umf_core10/producer-manifest.json').read_bytes())
-    configuration['validatorProfile']={'identity':'umf-core-document-validation',
-        'version':owner['revision'],'sha256':owner['bundleSha256']}
-    return configuration
+    return installation_spec(manifest)['settings']
 
 
 def prepare_catalog(documents: tuple[CatalogDocument, ...], *, source_version: str | None=None, bun_executable: str='bun') -> PreparedAcceptance:

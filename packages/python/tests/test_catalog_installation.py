@@ -8,6 +8,27 @@ from truss._catalog_installation import construct_provisional_catalog_layout,Cat
 
 
 class CatalogInstallationInputTests(unittest.TestCase):
+    def test_release_installs_every_sql_unit_once(self):
+        from importlib.resources import files
+        from truss._installation_spec import installation_spec
+        root = files('truss').joinpath('_catalog_runtime')
+        self.assertCountEqual([u['file'] for u in installation_spec()['units']],
+                              [p.name for p in root.iterdir() if p.name.endswith('.sql')])
+
+    def test_installation_settings_match_release_profiles(self):
+        from importlib.resources import files
+        from truss._catalog_source_reference import DATE10_PROFILE
+        from truss._installation_spec import installation_spec
+        root = files('truss')
+        producer = json.loads(root.joinpath('_umf_core10/producer-manifest.json').read_bytes())
+        release = json.loads(root.joinpath('_catalog_runtime/manifest.json').read_bytes())
+        settings = installation_spec()['settings']
+        self.assertEqual(settings['validatorProfile'], {
+            'identity': 'umf-core-document-validation',
+            'version': producer['revision'], 'sha256': producer['bundleSha256']})
+        self.assertEqual(settings['supportProfile']['sha256'], DATE10_PROFILE['sha256'])
+        self.assertEqual(settings['layoutProfile'], release['layoutProfile'])
+
     def test_statement_substitution_refuses_before_sql(self):
         class NoCalls:
             def run(self,*args,**kwargs):raise AssertionError('No SQL permitted')
