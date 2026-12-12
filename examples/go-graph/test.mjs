@@ -189,6 +189,62 @@ try {
   await ready(reopened)
   assert.equal(await title(reopened),'The ridge trail revisited')
   assert.equal(await reopened.getAttribute('#status','data-position'),saved)
+
+  // Fail the follower's IndexedDB open while a refresh waits for the takeover.
+  const follower = await context.newPage()
+  await follower.goto(url)
+  await ready(follower)
+  await follower.evaluate(() => {
+    window.takeover = new BroadcastChannel('test-takeover')
+    window.takeover.onmessage = () => { window.opening = true }
+  })
+  const worker = follower.workers().find(worker => new URL(worker.url()).pathname === '/worker.js')
+  assert(worker)
+  await worker.evaluate(() => {
+    const channel = new BroadcastChannel('test-takeover')
+    IDBFactory.prototype.open = () => {
+      const request = {}
+      channel.onmessage = () => {
+        channel.close()
+        request.onerror({
+          target:{error:new DOMException('Injected takeover failure','UnknownError')},
+          preventDefault() {}
+        })
+      }
+      channel.postMessage('opening')
+      return request
+    }
+  })
+  await reopened.close()
+  await follower.waitForFunction(() => window.opening,null,{timeout:10000})
+  await follower.evaluate(async () => {
+    const {PGliteWorker} = await import('/vendor/worker/index.js')
+    const prototype = PGliteWorker.prototype
+    const waitReady = Object.getOwnPropertyDescriptor(prototype,'waitReady')
+    Object.defineProperty(prototype,'waitReady',{...waitReady,get() {
+      Object.defineProperty(prototype,'waitReady',waitReady)
+      window.waitingForTakeover = true
+      return waitReady.get.call(this)
+    }})
+  })
+  await follower.click('#sync')
+  await follower.waitForFunction(() => window.waitingForTakeover,null,{timeout:10000})
+  await follower.evaluate(() => {
+    window.takeover.postMessage('fail')
+    window.takeover.close()
+  })
+  await follower.waitForFunction(() => !document.querySelector('#sync').disabled,null,{timeout:10000})
+  assert.match(await follower.textContent('#status'),/Injected takeover failure/)
+  const recovered = await context.newPage()
+  await recovered.goto(url)
+  await ready(recovered)
+  assert.equal(await title(recovered),'The ridge trail revisited')
+  assert.equal(await recovered.getAttribute('#status','data-position'),saved)
+  await follower.click('#sync')
+  await ready(follower)
+  assert.match(await follower.textContent('#status'),/Offline · saved copy/)
+  assert.equal(await title(follower),'The ridge trail revisited')
+  assert.equal(await follower.getAttribute('#status','data-position'),saved)
   console.log('All browser checks passed')
 } finally {
   await browser.close()

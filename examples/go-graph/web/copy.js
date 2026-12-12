@@ -23,9 +23,9 @@ async function run(tx, op, input = {}) {
 }
 
 // One shared instance per workspace. Release every tab's proxy on a format reset.
-let db, initialized
+let connection
 const reset = new BroadcastChannel('fieldnotes-reset')
-reset.onmessage = () => db?.close()
+reset.onmessage = () => connection?.db.close()
 
 async function persist(db, action) {
   const result = await transaction(db,action)
@@ -49,49 +49,68 @@ async function transaction(db, action) {
   }
 }
 
-async function open(name) {
-  if (!db || db.closed) {
-    const worker = new Worker('/worker.js',{type:'module'})
-    db = new PGliteWorker(worker,{dataDir:'idb://' + name})
-    initialized = false
-    try {
-      await Promise.race([db.waitReady, new Promise((_,reject) => {
-        worker.onmessage = e => { if (e.data.failure) reject(Error(e.data.failure)) }
-        worker.onerror = e => reject(Error(e.message))
-      })])
-    } catch (error) {
-      await db.close()
-      db = undefined
-      throw error
-    }
+function connect(name) {
+  const worker = new Worker('/worker.js',{type:'module'})
+  const db = new PGliteWorker(worker,{dataDir:'idb://' + name})
+  const failure = new AbortController()
+  // PGlite can leave its readiness and RPC promises pending if takeover fails.
+  function fail(message) {
+    failure.abort(Error(message))
+    void db.close()
   }
-  if (!initialized) {
-    await persist(db,tx => run(tx,'schema'))
-    initialized = true
+  worker.onmessage = e => { if (e.data.failure) fail(e.data.failure) }
+  worker.onerror = e => fail(e.message)
+  return {db, failed:failure.signal, initialized:false}
+}
+
+async function whileConnected({failed}, action) {
+  failed.throwIfAborted()
+  let abort
+  const failure = new Promise((_,reject) => {
+    abort = () => reject(failed.reason)
+    failed.addEventListener('abort',abort)
+  })
+  try {
+    return await Promise.race([failure,action()])
+  } finally {
+    failed.removeEventListener('abort',abort)
   }
-  await run(db,'position')
 }
 
 async function openAfterHandover(name) {
-  const deadline = Date.now() + 5000
-  for (;;) {
-    try { return await open(name) }
-    catch (error) {
-      if (!(error instanceof LeaderChangedError) || Date.now() >= deadline) throw error
-      await new Promise(resolve => setTimeout(resolve, 50))
+  if (!connection || connection.db.closed) connection = connect(name)
+  const current = connection
+  const {db,failed} = current
+  return whileConnected(current,async () => {
+    const deadline = Date.now() + 5000
+    for (;;) {
+      failed.throwIfAborted()
+      try {
+        await db.waitReady
+        if (!current.initialized) {
+          await persist(db,tx => run(tx,'schema'))
+          current.initialized = true
+        }
+        await run(db,'position')
+        return current
+      } catch (error) {
+        if (!(error instanceof LeaderChangedError) || Date.now() >= deadline) throw error
+        await new Promise(resolve => setTimeout(resolve, 50))
+      }
     }
-  }
+  })
 }
 
 export async function withCopy(id, action) {
   await ready
   const name = 'fieldnotes-' + id
   return navigator.locks.request(name, async () => {
-    try { await openAfterHandover(name) }
+    let current
+    try { current = await openAfterHandover(name) }
     catch (error) {
       if (!(error instanceof CopyFormatError)) throw error
       reset.postMessage(name)
-      await db?.close()
+      await connection?.db.close()
       // PGlite 0.5.10 uses the IDBFS mount path as its IndexedDB name.
       const file = (await indexedDB.databases()).find(d => d.name.endsWith('/' + name))
       if (file) await new Promise((resolve,reject) => {
@@ -100,9 +119,9 @@ export async function withCopy(id, action) {
         req.onerror = () => reject(req.error)
         req.onblocked = () => reject(Error('Close the other tabs and try again.'))
       })
-      await openAfterHandover(name)
+      current = await openAfterHandover(name)
     }
-    return action(db)
+    return whileConnected(current,() => action(current.db))
   })
 }
 
