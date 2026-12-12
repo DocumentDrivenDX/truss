@@ -9,7 +9,7 @@ tab to see the change. Restarting the program restores the original notes.
 ## Build
 
 Run these commands from this example directory on Linux amd64, Linux arm64
-with glibc, or macOS arm64. Use Go 1.27.5, Bun, and Rust installed through
+with glibc, or macOS arm64. Use Go 1.24.0 or later, Bun, and Rust installed through
 rustup. The example pins the published Truss Go release candidate, Weft,
 and pgserver. Go downloads them from the public module proxy.
 
@@ -23,15 +23,30 @@ Build the copy-only browser module with Weft's pinned Rust toolchain, then
 stage it alongside PGlite 0.5.10. Go embeds the entire site.
 
 ```sh
-(cd "$WEFT" && rustup target add wasm32-unknown-unknown && \
-  cargo build --locked -p weft-wasm --release \
+rustup toolchain install 1.90.0 --profile minimal --target wasm32-unknown-unknown
+(cd "$WEFT" && rustup run 1.90.0 cargo build --locked -p weft-wasm --release \
   --target wasm32-unknown-unknown --features copy-only)
-(cd "$WEFT" && cargo install wasm-bindgen-cli --version 0.2.105 --locked)
+(cd "$WEFT" && rustup run 1.90.0 cargo install wasm-bindgen-cli --version 0.2.105 --locked)
 bun install --frozen-lockfile --ignore-scripts
 ./stage.sh "$WEFT/target/wasm32-unknown-unknown/release/weft_wasm.wasm"
 CGO_ENABLED=0 go build -mod=readonly -trimpath -ldflags='-s -w' -o go-graph .
 ./go-graph -dir "$HOME/.fieldnotes" -port 7341
 ```
+
+Weft v0.4.60 pins Rust 1.90.0. `rustup run` selects its Cargo and Rust
+compiler even if another `rustc` appears first on `PATH`. Using the
+other compiler can fail with `can't find crate for core` for the WASM target.
+
+`stage.sh` also builds the empty browser database archive from the pinned
+PGlite package. The browser uses it only for a new copy. An existing copy
+opens its saved database and position.
+
+The PostgreSQL cache defaults to `$HOME/Library/Caches/truss` on macOS.
+Pass `-cache /path/to/private-cache` to choose a different local directory.
+On Linux the default is `$XDG_CACHE_HOME/truss`, or `$HOME/.cache/truss`
+when `XDG_CACHE_HOME` is unset. The cache and workspace must be distinct.
+Linux admits local ext4, XFS, Btrfs, ZFS, F2FS, tmpfs and OverlayFS, and
+refuses shared or unsupported mounts. The cache must permit execution.
 
 Open the printed loopback URL in Chromium. Wait for **Synced**, stop the
 program with Ctrl+C, and reload. The service worker caches the page and
