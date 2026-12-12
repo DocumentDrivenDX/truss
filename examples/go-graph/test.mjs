@@ -66,15 +66,26 @@ try {
   assert.equal(await title(page),'The ridge trail')
   // Do not run a read after this sync. PGlite's next BEGIN would flush the
   // committed state and hide a missing flush in sync().
-  const syncResponse = page.waitForResponse(r => new URL(r.url()).pathname === '/sync')
-  assert.equal(await page.evaluate(async () => {
+  const [count,body] = await page.evaluate(async () => {
     const {withCopy,sync} = await import('/copy.js')
     const id = (await (await fetch('/workspace')).text()).trim()
     if (!(await fetch('/revise',{method:'POST'})).ok) throw Error('Update failed')
-    return withCopy(id,sync)
-  }),3)
-  const lines = (await (await syncResponse).text()).trimEnd().split('\n')
-  const committed = JSON.parse(lines.at(-1)).position
+    const original = window.fetch
+    let body
+    window.fetch = async (url,options) => {
+      const response = await original(url,options)
+      if (new URL(response.url).pathname === '/sync') body = response.clone().text()
+      return response
+    }
+    try {
+      const count = await withCopy(id,sync)
+      return [count,await body]
+    } finally {
+      window.fetch = original
+    }
+  })
+  assert.equal(count,3)
+  const committed = JSON.parse(body.trimEnd().split('\n').at(-1)).position
   assert(committed)
   await Promise.all(context.pages().map(tab => tab.close()))
   page = await context.newPage()
