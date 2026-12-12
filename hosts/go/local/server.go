@@ -389,6 +389,8 @@ func prove(ctx context.Context, l launchRecord, boot string, expectedPID int) (_
 			return serverProof{}, refuse("unclear_state", l.socket())
 		case errors.Is(err, os.ErrNotExist), errors.Is(err, unix.ECONNREFUSED),
 			errors.Is(err, unix.ECONNRESET), errors.Is(err, unix.EPIPE), errors.Is(err, io.EOF),
+			// pgx reports a socket closed during the startup read as unexpected EOF.
+			errors.Is(err, io.ErrUnexpectedEOF),
 			errors.As(err, &pg) && postmasterStopping(pg):
 			return serverProof{}, errNotReady
 		default:
