@@ -56,7 +56,9 @@ class SourceInventoryNativeTests(base.PublicCreateGroupTests):
         signature = self.admin.execute("SELECT p.oid::regprocedure::text FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='truss' AND p.proname='query_objects'").fetchone()[0]
         # Signature comes only from the original independently inspected native
         # catalog, never a request. Mutation is confined to disposable DB txs.
+        answer = self.admin.execute("SELECT pg_get_functiondef('truss.graph_changes_answer(text,oid)'::regprocedure)").fetchone()[0]
         changes = (
+            ('parsed_body', sql.SQL(answer.replace('not_ready', 'changed'))),
             ('parallel', sql.SQL('ALTER FUNCTION {} PARALLEL SAFE').format(sql.SQL(signature))),
             ('namespace', sql.SQL('ALTER FUNCTION {} SET search_path=public,pg_catalog').format(sql.SQL(signature))),
             ('public_acl', sql.SQL('GRANT EXECUTE ON FUNCTION {} TO PUBLIC').format(sql.SQL(signature))),

@@ -30,6 +30,8 @@ SQL/clocks, admits unrelated relation drift or creates automatic maintenance.
 
 # Contract: Journal
 
+A copy store (CONTRACT-016, planned) has no journal. Everything below is about ordinary stores.
+
 ## Selected group audit and load-attempt projection
 
 `LoadAuditPage`, `LoadAuditCursor` and `LoadAuditUnavailable` carry the selected

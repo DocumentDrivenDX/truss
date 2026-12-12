@@ -14,6 +14,7 @@ DECLARE actor oid;installation truss.catalog_runtime_installation%ROWTYPE;
  edge_context jsonb;endpoint jsonb;operation_name text;actor_name text;group_action text;
  plan_row record;owner_candidate jsonb;owner_count int;scope_entry jsonb;image_map jsonb;projected_entries jsonb;projected_data jsonb;node jsonb;side text;key_entry record;key_values jsonb;key_rows jsonb;result_bytes bytea;
 BEGIN
+ PERFORM truss.runtime_require_history();
  actor:=truss.runtime_person(false);
  IF include_data IS NULL OR selected_attempt IS NULL OR maximum_events IS NULL OR maximum_events NOT BETWEEN 1 AND 4096 THEN
   RAISE EXCEPTION 'bounded complete mutation group required' USING ERRCODE='22023';END IF;

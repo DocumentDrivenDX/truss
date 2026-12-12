@@ -404,7 +404,7 @@ MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119. The schema name is a dep
 
 | Table | Rules | Source |
 |-------|-------|--------|
-| `setting` | Key/value deployment settings. `journal_mode` is `"engine"` (CONTRACT-002); `key_reuse` is `"forbid"` or `"allow"` (CONTRACT-004). | Proposed |
+| `setting` | Key/value deployment settings. `journal_mode` is `"engine"` (CONTRACT-002); `key_reuse` is `"forbid"` or `"allow"`, chosen at installation and never changed; `"allow"` makes the installation a copy store (CONTRACT-016, planned). | Proposed |
 | `module_access` | Optional. The reader and writer role of each UMF module, `module` the primary key. Empty by default and used only by the isolation layer (CONTRACT-005). | Proposed |
 | `schema_rev` | One row per accepted catalog revision: `rev` (primary key), `accepted_at`, `report`, and `origin`, a JSON object that records who or what accepted it, with the keys and rules of the journal's `origin` (CONTRACT-002). Revision 0 is the empty catalog and exists from the start. Immutable. | ADR-002 D1; Proposed |
 | `schema_head` | One row (`id` = 1) holding the current revision. Updated in place by every acceptance. | ADR-002 D10; SPIKE-003 |
@@ -454,7 +454,7 @@ No table other than `journal` is partitioned, and no operation adds a table, par
 - An object that lacks a key component has no `object_key` row for that key. It is not reachable by that key and the engine reports it.
 - `object_key` rows are written, updated and deleted by the same operation, in the same transaction, as the object, through the engine. A change to a key component changes `k`. Deleting an object deletes its key rows by the foreign key. *(ADR-002 D9; SPIKE-003)*
 - A key lookup is `object_key` joined to `object` on `(object_id, type_id)`.
-- A key value an object has held is written to `key_tombstone` in the same transaction as the delete, and also when a change of key component frees the old value. With `setting.key_reuse` `"forbid"` the value then stays reserved: an import skips it and a direct create is refused (CONTRACT-004). With `"allow"` the tombstone is still written and a create may reuse the value. The database cannot enforce a reservation by a constraint, so it is engine enforcement, and an unsupported delete outside the engine leaves no tombstone, which the enforcement report lists. *(Proposed)*
+- A key value an object has held is written to `key_tombstone` in the same transaction as the delete, and also when a change of key component frees the old value. With `setting.key_reuse` `"forbid"` the value then stays reserved: an import skips it and a direct create is refused (CONTRACT-004). With `"allow"`, a copy store, only `graph_replace` writes the graph; it writes no tombstone or reservation, and a value may return (CONTRACT-016, Copy stores). The database cannot enforce a reservation by a constraint, so it is engine enforcement, and an unsupported delete outside the engine leaves no tombstone, which the enforcement report lists. *(Proposed)*
 
 ### Key encoding profile refinement
 

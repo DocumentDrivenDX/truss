@@ -6,6 +6,8 @@ as `truss-toolkit`, which is retired.
 
 ## Unreleased
 
+- Experimental copy stores have a fixed catalog and keep one current row per
+  graph item. SQL can read a full copy or resume it from an opaque position.
 - Installation pins UTC for initialization and preserves the caller's time zone.
   An installation refusal names the PostgreSQL objects and roles involved.
 - Graph object, edge, neighborhood, history and feed reads can run in read-only

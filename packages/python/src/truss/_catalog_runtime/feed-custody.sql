@@ -150,6 +150,7 @@ DECLARE selected_page bytea; page jsonb; cursor jsonb; consumer truss.runtime_fe
  registration uuid; installation truss.catalog_runtime_installation%ROWTYPE; custody uuid; token text;
  stale truss.runtime_feed_source_custody%ROWTYPE;
 BEGIN
+ PERFORM truss.runtime_require_history();
  IF selected_consumer IS NULL OR octet_length(selected_consumer) NOT BETWEEN 1 AND 4096
   OR expected_prior IS NULL OR expected_target IS NULL OR selected_payload IS NULL
   OR octet_length(selected_payload)>16777216 OR expected_feed_sha !~ '^[0-9a-f]{64}$'
@@ -235,6 +236,7 @@ SET search_path=pg_catalog,pg_temp SET row_security=off AS $$
 DECLARE active truss.runtime_feed_source_custody%ROWTYPE; consumer truss.runtime_feed_consumer%ROWTYPE;
  checkpoint bytea; observed bytea; receipt truss.runtime_feed_ack_receipt%ROWTYPE; outcome text;
 BEGIN
+ PERFORM truss.runtime_require_history();
  SELECT * INTO STRICT active FROM truss.runtime_feed_source_custody WHERE custody_id=custody;
  IF active.backend_pid IS DISTINCT FROM pg_backend_pid()
   OR active.lock_key_a IS DISTINCT FROM selected_lock_key_a OR active.lock_key_b IS DISTINCT FROM selected_lock_key_b
@@ -289,6 +291,7 @@ RETURNS bytea LANGUAGE plpgsql VOLATILE SECURITY DEFINER
 SET search_path=pg_catalog,pg_temp SET row_security=off AS $$
 DECLARE active truss.runtime_feed_source_custody%ROWTYPE; result bytea;
 BEGIN
+ PERFORM truss.runtime_require_history();
  SELECT * INTO STRICT active FROM truss.runtime_feed_source_custody WHERE custody_id=custody FOR UPDATE;
  IF active.backend_pid IS DISTINCT FROM pg_backend_pid()
   OR active.lock_key_a IS DISTINCT FROM selected_lock_key_a OR active.lock_key_b IS DISTINCT FROM selected_lock_key_b
@@ -331,6 +334,7 @@ RETURNS bytea LANGUAGE plpgsql VOLATILE SECURITY DEFINER
 SET search_path=pg_catalog,pg_temp SET row_security=off AS $$
 DECLARE active truss.runtime_feed_source_custody%ROWTYPE; result bytea;
 BEGIN
+ PERFORM truss.runtime_require_history();
  SELECT * INTO STRICT active FROM truss.runtime_feed_source_custody WHERE custody_id=custody;
  IF active.backend_pid IS DISTINCT FROM pg_backend_pid()
   OR active.lock_key_a IS DISTINCT FROM selected_lock_key_a OR active.lock_key_b IS DISTINCT FROM selected_lock_key_b
@@ -363,6 +367,7 @@ RETURNS boolean LANGUAGE plpgsql VOLATILE SECURITY DEFINER
 SET search_path=pg_catalog,pg_temp SET row_security=off AS $$
 DECLARE active truss.runtime_feed_source_custody%ROWTYPE; current_checkpoint bytea; observed bytea; initial_xid xid8;
 BEGIN
+ PERFORM truss.runtime_require_history();
  initial_xid:=pg_current_xact_id_if_assigned();
  SELECT * INTO STRICT active FROM truss.runtime_feed_source_custody WHERE custody_id=custody FOR UPDATE;
  IF active.backend_pid IS DISTINCT FROM pg_backend_pid()

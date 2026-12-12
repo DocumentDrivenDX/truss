@@ -8,6 +8,7 @@ DECLARE actor oid;installation truss.catalog_runtime_installation%ROWTYPE;select
  item jsonb;owner jsonb;chunks jsonb;state_value text;all_count int;
  created_count int;skipped_count int;rejected_count int;load_created int;load_skipped int;load_rejected int;
 BEGIN
+ PERFORM truss.runtime_require_history();
  actor:=truss.runtime_person(false);
  IF selected_invocation IS NULL OR selected_chunk IS NULL OR selected_chunk<0 OR page_limit IS NULL OR page_limit NOT BETWEEN 1 AND 128 THEN
   RAISE EXCEPTION 'bounded import audit page required' USING ERRCODE='22023';END IF;
@@ -103,6 +104,7 @@ DECLARE actor oid;installation truss.catalog_runtime_installation%ROWTYPE;
  created_count int;skipped_count int;rejected_count int;observed_from timestamptz;observed_until timestamptz;
  release_check boolean;from_time timestamptz;until_time timestamptz;selected_owners jsonb;
 BEGIN
+ PERFORM truss.runtime_require_history();
  actor:=truss.runtime_person(false);
  IF NOT EXISTS(SELECT 1 FROM truss.runtime_import_audit_access a
    WHERE truss.runtime_audit_role_member(actor,a.auditor_oid)) THEN

@@ -53,6 +53,7 @@ DECLARE installation truss.catalog_runtime_installation%ROWTYPE;lower_xid numeri
  documents text[];selected record;transactions jsonb;page_items jsonb[]:='{}';item jsonb;item_bytes int;item_sep int;
  accepted int:=0;accepted_body int:=0;wrapper int;pos text;facts jsonb;found_count int:=0;result bytea;captured_revision int;
 BEGIN
+ PERFORM truss.runtime_require_history();
  PERFORM truss.runtime_person(false);
  SELECT * INTO STRICT installation FROM truss.runtime_current_installation();
  IF installation.release_id IS DISTINCT FROM expected_release OR installation.release_sha256 IS DISTINCT FROM expected_digest THEN
@@ -382,6 +383,7 @@ LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp SE
 DECLARE installation truss.catalog_runtime_installation%ROWTYPE;relation truss.rel_def%ROWTYPE;assoc_owner truss.type_def%ROWTYPE;
  target_type int;target_xid xid8;frontier xid8;selected truss.journal%ROWTYPE;event jsonb;image jsonb;key_prop int;item jsonb;found_key text;
 BEGIN
+ PERFORM truss.runtime_require_history();
  PERFORM truss.runtime_person(false);
  SELECT * INTO STRICT installation FROM truss.runtime_current_installation();
  IF installation.release_id IS DISTINCT FROM expected_release OR installation.release_sha256 IS DISTINCT FROM expected_digest THEN

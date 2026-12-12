@@ -4,6 +4,7 @@ CREATE FUNCTION truss.runtime_history_entity(selection jsonb,expected_release te
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE installation truss.catalog_runtime_installation%ROWTYPE;selected_type int;
 BEGIN
+ PERFORM truss.runtime_require_history();
  PERFORM truss.runtime_person(false);
  SELECT * INTO STRICT installation FROM truss.runtime_current_installation();
  IF installation.release_id IS DISTINCT FROM expected_release OR installation.release_sha256 IS DISTINCT FROM expected_digest
