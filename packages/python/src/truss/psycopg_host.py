@@ -129,7 +129,7 @@ def _fuse_admission(query):
 
 @dataclass(frozen=True)
 class PsycopgProfile:
-    psycopg: str = '3.3.7'
+    psycopg: str = '3.3.10'
     implementation: str = 'binary'
     libpq: int = 180006
     # Qualified baseline: servers of this major at or above this minor are admitted.
