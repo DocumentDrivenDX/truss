@@ -280,7 +280,7 @@ session's time zone `UTC`.
 func OpenCatalog(bundle []byte, o CatalogOptions) (*Catalog, error)
 
 // WeftMemory is the most memory, in bytes, that one WebAssembly instance of Weft may use for
-// this catalog. 0 selects 512 MiB. Other limits must be 64 MiB to 4 GiB
+// this catalog, also in package local. 0 selects 512 MiB. Other limits must be 64 MiB to 4 GiB
 // inclusive and round down to 64 KiB pages.
 type CatalogOptions struct{ WeftMemory int64 }
 
@@ -371,7 +371,7 @@ type StartOverError struct{ Reason string } // "epoch", "malformed", "future"
 
 // ResetPositions makes every position given out so far start over. On a PostgreSQL of your own,
 // the operator must call it after every restore, copy, rollback or promotion, before anyone
-// uses the database. Truss cannot detect these operations.
+// uses the database: Truss cannot detect these. Package local does it at each server start.
 // The login of tx must have the installation's registrar role and not be a superuser.
 func ResetPositions(ctx context.Context, tx pgx.Tx) error
 ```
@@ -387,7 +387,8 @@ A cancelled `Changes` stream uses PostgreSQL statement cancellation and normally
 connection usable. If that fails the host closes the connection to bound the wait.
 
 **Installing.** The first release installs Truss only into a fresh database, with a superuser as
-installer, where no other role has been given rights. Anything else is refused before anything is written, and the error points to the
+installer, where no other role has been given rights. The private PostgreSQL of package `local` is
+such a database. Anything else is refused before anything is written, and the error points to the
 installer of the Python package. The internal Go bootstrap installs the release, creates the
 private logins, accepts the catalog and grants access in one caller-owned transaction. It runs
 the deferred catalog completion check as the registrar before restoring the administrator.
@@ -431,6 +432,289 @@ limit has the same code. The message identifies the failed check. These checks
 require no database or store directory. The resulting catalog owns the checked bytes.
 The digests bind bytes to the release and to one another. Weft still validates the
 prepared input and documents against the installation when accepting the catalog.
+
+Package `local` (`.../hosts/go/local`) is optional. It runs a private PostgreSQL as a child
+process and owns the installation and the catalog. It is for graphs that can be rebuilt:
+
+```go
+type Options struct {
+	Dir     string // one per workspace, outside any repository; keep it when the scopes change
+	Catalog *truss.Catalog
+	Cache   string // unpacked server and compiled Weft; empty uses the user's cache directory
+}
+
+// Open starts or joins a private UTC server and honors ctx while waiting. A changed release,
+// catalog or PostgreSQL build gets a new store. An unusable store is rebuilt beside it.
+func Open(ctx context.Context, o Options) (*Store, error)
+
+func (s *Store) Graph() *truss.Graph
+func (s *Store) Read(ctx context.Context, f func(pgx.Tx) error) error  // read-only transaction
+func (s *Store) Write(ctx context.Context, f func(pgx.Tx) error) error // commits when f returns nil
+func (s *Store) Close() error                                          // the last user stops the server
+
+// Stop stops idle servers it can prove belong to dir and reports any it could not stop.
+func Stop(ctx context.Context, dir string) error
+
+type RefusedError struct{ Reason, Path string } // "root", "platform", "storage", "owner", "unclear_state", "in_use"
+
+var ErrLifecycleTimeout error // an internal lifecycle wait expired
+```
+
+#### Files and locks
+
+The store key is SHA-256 of the concatenated raw Truss release, bundle and embedded pgserver
+archive digests, in that order. Path digests and 128-bit random nonces use lowercase hex.
+Store numbers are positive decimal integers without leading zeros. Under the start lock,
+allocate one above the largest number in the final or temporary store names across `Dir`.
+
+| Path | Purpose |
+|---|---|
+| `<Cache>/postgres/<archive-digest>/` or `<Cache>/postgres/<archive-digest>-<nonce>/` | Verified server tree. `unpacked.json` records its archive digest, PostgreSQL version and file inventory |
+| `<Cache>/postgres/.unpack-<archive-digest>-<nonce>.tmp/` | Unpack here under `<Cache>/postgres/<archive-digest>.lock`. If no published tree verifies, publish to a fresh name and leave existing trees at their original paths for earlier launches |
+| `<Cache>/weft/` | Wazero compilation cache. An empty `Cache` uses the OS user cache directory's `truss` subdirectory |
+| `<Dir>/start.lock` | Exclusive lock for lifecycle operations across all generations |
+| `<Dir>/<key>.<n>/` | Published generation. `store.json` records its canonical path, key and number, the three digests, lock inodes, cluster system identifier, installation and accepted catalog identities |
+| `<Dir>/.store-<key>.<n>-<nonce>.tmp/` | Build a generation here. The store layout inside is the same |
+| `use.lock`, `server.lock` | Inside each store. Clients hold `use.lock` shared. `initdb` and postmasters inherit the exclusive `server.lock`, held until the last inheriting process exits |
+| `launch.json`, `serving.json` | Inside each store. The launch record gives its nonce, boot identity, canonical store path, data directory identity and verified program path and file identity. The socket and data directory paths are derived from the nonce and store path. The serving record gives the launch nonce, process birth identity and committed graph epoch |
+| `data/`, `runs/<launch-id>/server.log` | Inside each store. The PostgreSQL data and per-launch output |
+| `/tmp/truss-<nonce>/.s.PGSQL.5432` | Each launch gets a fresh private, caller-owned `0700` socket directory |
+
+Use `flock` on stable files. Take the start lock first, then any use or server lock, and take
+the archive lock for cache work. Wait with nonblocking attempts that honor `ctx` where
+supplied. Keep the archive lock through verification and startup when launching a
+server. Only the current lifecycle operator may launch or delete under the start lock.
+Hold an exclusive `server.lock` throughout any initialization, stale PID file removal or
+spawn. Pass the locked file description across exec to `initdb` and PostgreSQL. The parent
+closes its copy without unlocking it. The parent also calls `Wait` to reap each direct child.
+Before publishing a temporary store, shut down its bootstrap server and acquire its
+`server.lock` again. Initdb runs without a listening socket. Initialize with `--no-sync`
+and run `initdb --sync-only` under that lock after bootstrap shutdown and before publishing.
+
+Require caller-owned private store and cache paths on local filesystems. On Linux
+classify mounts by `statfs` and allow ext4, XFS, Btrfs, ZFS, F2FS, tmpfs and overlayfs.
+On macOS require `MNT_LOCAL` and allow APFS and HFS+. Refuse network filesystems and
+any filesystem outside these lists or without working locks, execution where needed,
+atomic rename and sync. All users of a data directory must see the same kernel lock
+on the same inode. Sharing a store directory between a container and its host is unsupported.
+
+Create both store lock files before initializing any data. Verify their identities
+before use. Compare the recorded lock inodes across boots. Use device and inode
+together for live file comparisons within one boot. A missing or replaced lock makes an
+existing store unusable. Build the server tree and fully installed store under their
+temporary names. Sync contents, rename on the same filesystem and sync the parent. Publish versioned JSON records the
+same way, using sibling `.<filename>-<nonce>.tmp` files. Keep lock inodes in place
+through the rename. Write the launch record before spawning, and the serving record after
+the epoch commit. Remove a bootstrap launch record after its server has ended and before
+publishing the store.
+
+#### Server settings and proof
+
+Run PostgreSQL in its own session (`setsid`), with stdin from `/dev/null` and output to
+its launch log. Initialize UTF-8 with locale `C`. Set `listen_addresses = ''` and use only
+the recorded Unix socket. Require `TimeZone = 'UTC'`, `full_page_writes = on` and
+`synchronous_commit = on`. The unpublished bootstrap server uses `fsync = off`. A
+published store always uses `fsync = on`. Pin UTC and synchronous commit on client connections and
+ignore ambient PostgreSQL settings such as `PGTZ`. Use database `truss_local`, bootstrap
+administrator `truss_local_admin` and non-superuser graph login `truss_local_graph`.
+A third login, `truss_local_registrar`, has the installation's registrar role and is not a
+superuser. It runs `ResetPositions`, which Truss refuses to the other two, and is never given
+to the caller. Use socket peer authentication with an explicit map from the caller's OS
+account to those roles. Give the graph role its access through Weft. Use the fixed administrator
+and the database implied by the launch phase for lifecycle checks, including against a different release.
+The temporary bootstrap launch uses the maintenance database `postgres` for lifecycle checks
+while the installer creates and works in `truss_local`.
+
+A held `server.lock` protects the data directory without proving who holds it. Before
+joining or signalling a server, verify all of the following against the current launch.
+
+- The private socket belongs to the postmaster in `data/postmaster.pid`. On Linux use
+  `SO_PEERCRED`. On macOS use `LOCAL_PEERPID`, which may identify a backend whose
+  parent must be the postmaster.
+- Verify caller UID and PID. On Linux use the boot ID and `/proc/<pid>/stat` start ticks
+  as birth identity. On macOS use the boot session ID and `P_starttime` from
+  `SysctlKinfoProc`. Compare the serving record's birth identity when present.
+  A missing process, different birth identity or zombie cannot prove a live match.
+- On Linux compare the file identity of `/proc/<pid>/exe` to the identity recorded
+  at launch. On macOS get the executable path via `proc_info` and verify the path
+  and file identity. Use this recorded identity when proving a live launch. Verify
+  an unpack before starting a new server from it. A replacement unpack has a fresh
+  path so that earlier live launches keep their original executable and libraries.
+  If its unpacked files are deleted while a server is live, graph writes fail until
+  all handles close and a subsequent Open starts a server from a verified unpack.
+  If the missing executable prevents process proof, Close cannot stop that server.
+- Check the canonical data path against PostgreSQL and the launch record. Compare
+  filesystem identity for the live launch on the same boot, and verify the installed
+  identities from `store.json` for a published store. A launch naming a different
+  data directory is foreign. Check effective PostgreSQL settings before joining.
+  A wrong answer fails proof. Return a query error unchanged.
+
+Signal through a verified pidfd on Linux. On macOS recheck birth identity immediately
+before `kill`. Once the server lock can be acquired, a managed server has ended. Remove
+its stale `postmaster.pid` before a new start only when the launch belongs to this
+directory and there is no conflicting live evidence. PID reuse alone is no conflict
+when the previous boot or process birth identity is known. Leave an ambiguous PID
+file in place and rebuild beside the store. Shutdown waits for the server lock to
+become available.
+
+#### Lifecycle and retention
+
+**Open.** Validate the catalog and prerequisites and take the start lock. Select the
+highest published number for the key whose store record names its actual path under
+the canonical `Dir`. Join a proved live server or restart the data under the server
+lock. Allow startup or shutdown to settle for up to 60 seconds, subject to `ctx`.
+A startup timeout leaves an existing generation in place. Internal lifecycle waits
+return `ErrLifecycleTimeout` when they expire, while caller deadlines retain their context errors.
+Contradictory identity evidence, or a previously serving launch still unreachable
+after the wait, is a proof failure.
+If no eligible store exists or the selected one is unusable, build beside it at a
+new number. If the selected store's server lock is held but its server cannot be
+proved, build beside it only if no other store of this key has a held server lock.
+Start that search only when the selected generation's server lock is held. Check
+the actual locks of other stores of that key, including foreign and temporary
+ones, without relying on their recorded identities. Return `unclear_state` if
+another server lock is held or its state cannot be established.
+
+If a postmaster spawned by this Open for the selected generation exits during startup
+and its server lock becomes available, retry once. If it exits again and releases the
+lock, build a replacement generation. If the replacement cannot start, clean it up and
+return the first startup error with its log path. This decision uses process exit and lock
+state. A launch record can mark an exited startup as broken for later retention.
+If a transient fault outlasts both starts and clears in time for the replacement,
+Open returns the new generation with an empty graph. The old store stays on disk
+under its original number until retention removes it.
+
+Initialize and start a fresh temporary store, then use Weft to install, accept the
+catalog and grant access. Verify installation and catalog identities, stop the
+bootstrap server, sync the finished data directory, write `store.json` and publish the store.
+Start its final postmaster.
+If that final launch fails before it can serve, stop the server with the proof and
+deadline rules below.
+Delete the new store under its locks using the retention procedure once both locks
+are available. Return the original start error without trying another number.
+
+For the same proved live launch, keep the epoch only when its serving record agrees
+with the database. Otherwise, if the record for this launch is absent, commit a new
+random epoch through `ResetPositions`, as the registrar login, under the start lock before writing
+`serving.json`. Leave `source_epoch` alone. A conflicting record makes the generation
+unusable under the rebuild rules above.
+Take the shared use lock before releasing the start lock and returning the handle.
+A stopped server can be restarted while older handles hold shared use locks. Old
+handles retain their old socket and may fail. Reopen for the new launch. Each handle
+has its own pool of at most four connections bound to that launch. When all four
+are occupied, further Read and Write calls wait for a connection or for their
+context to end. With PostgreSQL's standard 100 connection slots, 20 handles on one
+server can be busy at once, in one process or spread across up to 20 processes
+with one handle each. This leaves slots for lifecycle operations. A rebuilt store uses
+`key_reuse = allow` and `Changes` returns `ErrNotReady` until its first committed
+`Replace`. After a failed or cancelled attempt that spawned a server, try a proved
+shutdown of that server using a separate bounded cleanup deadline. If it cannot
+be stopped, leave its state for recovery. Report cancellation as a context error.
+
+**Close.** Close the handle to new work and drain its pool. Under the start lock, release the handle's
+shared use lock and try the exclusive use lock without waiting. If available, prove the
+current server, request fast shutdown and wait for the server lock. Return success if
+other users still hold the use lock or the server has already ended. Reclosing is harmless.
+
+**Stop.** Under the start lock, visit all exact store names in `Dir`, including temporary
+stores. For each, try the exclusive use lock, prove any live server, request fast shutdown
+and wait for the server lock. Skip a busy or unproved store, continue with the others
+and return the failures together so `errors.As` can find the typed reasons. A missing
+directory or an already ended server needs no work. Stop removes eligible empty drafts
+as described below and omits them from its failures. Stop starts no server and resets
+no epoch. After cancellation a signal already sent may still take effect.
+
+If the only client is killed with `SIGKILL`, PostgreSQL keeps running. A later `Open`
+and `Close` for the same `Dir` stops it, as does `Stop`. Consumers should call
+`local.Stop` from their own stop or cleanup command.
+
+**Retention.** On `Open` under the start lock, remove eligible unfinished directories.
+After successfully preparing the selected generation, keep the two newest complete
+generations across `Dir`, excluding foreign, known broken and abandoned stores.
+Keep the newest generation marked as having failed to start separately, and delete
+older marked generations when eligible under the same rules. After preparing the
+selected generation, Open makes one best-effort proof attempt per idle server with
+another store key, bounded by the caller's context. It signals only a proved
+server and proceeds without waiting for readiness or shutdown.
+Delete a published store only if
+its name and canonical store record verify, it is caller-owned, and both its use and
+server locks can be held exclusively. Before deletion, rename it to a fresh unfinished
+store name and sync `Dir`. Delete `data/` first and both lock files last, holding the
+locks throughout and syncing the store directory before unlinking the locks.
+To resume unfinished cleanup, check the exact temporary name,
+ownership and both locks. A former published store's record may still name the
+final path implied by its temporary name. A record naming a different `Dir` is foreign.
+Stop an abandoned bootstrap server only after obtaining its exclusive use lock and
+proving its identity. Remove caller-owned, exactly named temporary unpack directories
+under their archive lock. Retain damaged published archive trees when publishing a
+replacement. A live server in another Dir can still depend on the old tree when the
+cache is shared, even if every server lock in the current Dir is free. Launch or
+load server files only from final names.
+Never follow symlinks or recreate a missing lock for deletion. Under the start lock, an
+exactly named, caller-owned draft is removable if it is empty or contains only lock files
+that can all be held exclusively. This exception permits missing locks in those drafts.
+Skip busy, foreign or unverifiable entries, as well as the store abandoned by this
+`Open`. These exceptions can leave more than two directories. A failed build can clean
+its own temporary directory under the same locks. Remove a recorded socket directory
+only if it is empty, caller-owned and its server lock is held exclusively by the cleaner.
+
+| Kill after | Next `Open` |
+|---|---|
+| Taking the start lock, or unpacking before publication | Reacquires the lock and cleans eligible temporary files |
+| Starting `initdb` or the temporary postmaster, including during install, accept or grants | Skips temporary data. A held server lock protects it from cleanup. An idle, proved bootstrap server may be stopped before cleanup |
+| Publishing the store, before starting its final postmaster | Reuses the completed installation and starts the final server |
+| Recording launch intent or spawning, before the epoch commit | Uses the server lock to distinguish an ended launch from one still starting or running. Starts or adopts as proved, then commits a new epoch |
+| Committing the epoch before writing the serving record | On the proved live server commits another new epoch before serving |
+| Publishing the serving record, taking the use lock or returning a handle | Joins the same live launch with its recorded epoch. A killed client holds no use lock |
+| Draining or taking the exclusive use lock, before signalling | Joins the proved live server with its existing epoch |
+| Signalling shutdown, before the server lock becomes free | Waits if the socket is unready. After exit starts with a fresh epoch. A join before shutdown takes effect can lose its connection and must reopen |
+| Server exit, including midway through a multi-store `Stop` | Restarts an ended selected generation with a fresh epoch or joins a still-serving one |
+| Renaming a store for deletion or deleting its contents | Skips it during selection and resumes eligible unfinished cleanup. Once either lock file has been removed, the data are already gone and an empty draft is eligible for cleanup |
+
+`*RefusedError` reasons are `root` (effective UID zero), `platform` (no supported
+build and process proof), `storage` (safe local storage is unavailable), `owner`
+(wrong owner or unsafe permissions, including for `Open` on `Dir` or `Cache`),
+and `unclear_state` (missing or contradictory proof). `Open` uses `unclear_state`
+for the held-lock case above. `Stop` can also
+return `in_use` for a shared user. `Path` identifies the affected path. A refused
+directory or process is left alone. Context and operational errors retain their
+ordinary types.
+
+Truss stores and reports only the nodes and links it is given, not the documents behind them.
+
+Example:
+
+```go
+//go:embed docs.catalog
+var bundle []byte
+
+func open(ctx context.Context, workspaceDir string) (*local.Store, error) {
+	catalog, err := truss.OpenCatalog(bundle, truss.CatalogOptions{})
+	if err != nil {
+		return nil, err
+	}
+	return local.Open(ctx, local.Options{Dir: workspaceDir, Catalog: catalog})
+}
+
+// refresh stores a complete scan; removed names the projects the user took out.
+func refresh(ctx context.Context, store *local.Store, projects []truss.Scope, removed []string) error {
+	return store.Write(ctx, func(tx pgx.Tx) error {
+		_, err := store.Graph().Replace(ctx, tx, projects, truss.ReplaceOptions{Remove: removed})
+		return err
+	})
+}
+
+// sync streams to the page. The page commits rows and position together, only after finish.
+func sync(ctx context.Context, store *local.Store, held string, send func(truss.Change) error, finish func(position string) error) error {
+	return store.Read(ctx, func(tx pgx.Tx) error {
+		position, err := store.Graph().Changes(ctx, tx, held, send)
+		if err != nil {
+			return err // the page discards what it received; *truss.StartOverError: ask with ""
+		}
+		return finish(position)
+	})
+}
+```
 
 ### Host CLI (every host)
 

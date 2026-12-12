@@ -47,6 +47,30 @@ CLOSURE_MODE_READ = (
     ')""")',
     'if cursor.fetchone()[0]:',
 )
+# The local package provisions and proves its private PostgreSQL server. Its
+# graph operations still use the same Weft boundary as the other hosts.
+LOCAL_SERVER_PROOFS = {
+    ROOT / 'hosts/go/local/server.go': ((
+        "err = conn.QueryRow(ctx, `SELECT current_setting('data_directory') = $1",
+        "AND current_setting('unix_socket_directories') = $2 AND current_setting('listen_addresses') = ''",
+        "AND current_setting('port') = '5432' AND current_setting('TimeZone') = 'UTC'",
+        "AND (current_setting('fsync') = 'on' OR $3::boolean) AND current_setting('full_page_writes') = 'on'",
+        "AND current_setting('synchronous_commit') = 'on'`, l.data(), l.socket(), l.bootstrap).Scan(&settingsOK)",
+    ),),
+    ROOT / 'hosts/go/local/store.go': ((
+        'err := conn.QueryRow(ctx, `SELECT (pg_catalog.pg_control_system()).system_identifier::text,',
+        "i.installation_id::text, i.release_id, i.release_sha256, r.registration_id::text, encode(r.report_sha256, 'hex'), r.revision",
+        'FROM truss.catalog_runtime_installation i',
+        'JOIN truss.catalog_registration_request r ON r.installation_id = i.installation_id',
+        'JOIN truss.schema_head h ON h.rev = r.revision',
+        '''JOIN truss.setting s ON s.key = 'key_reuse' AND s.value = '"allow"'::jsonb''',
+        "WHERE r.request_key = 'setup'`).Scan(&i.System, &i.Installation, &i.Release, &i.ReleaseHash, &i.Registration, &i.Report, &i.Revision)",
+    ), (
+        'err := conn.QueryRow(ctx, "SELECT epoch::text FROM truss.graph_copy_state WHERE singleton").Scan(&epoch)',
+    ), (
+        '_, err = proof.conn.Exec(ctx, "CREATE DATABASE "+database)',
+    )),
+}
 FORBIDDEN = [
     (re.compile(r'pg_catalog|pg_class|pg_namespace|information_schema', re.I), 'system catalog name'),
     (re.compile(r'\brelkind\b|\bnspname\b|\brelname\b', re.I), 'catalog column'),
@@ -91,7 +115,7 @@ def main() -> int:
         graph_limit = GRAPH_SURFACE.get(path)
         if graph_limit is not None and len(lines) > graph_limit:
             failures.append(f'{path.relative_to(ROOT)}: {len(lines)} lines exceeds the thin-host limit {graph_limit}')
-        allowed_lines = set()
+        allowed_lines = exact_blocks(lines, LOCAL_SERVER_PROOFS.get(path, ()))
         if path == GRAPH_CLOSURE:
             allowed_lines = closure_literals(source) | exact_blocks(lines, (CLOSURE_MODE_READ,))
         for number, line in enumerate(lines, 1):
