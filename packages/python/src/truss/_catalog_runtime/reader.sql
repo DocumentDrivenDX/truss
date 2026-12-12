@@ -30,6 +30,25 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_can_read(text,text) FROM PUBLIC;
 
+-- Revision published by reader_catalog for this read-only transaction. A later
+-- statement of the same read compares it with schema_head and refuses when a
+-- catalog acceptance committed between them.
+CREATE FUNCTION truss.runtime_require_catalog_revision(captured int) RETURNS void
+LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE head int; observed text;
+BEGIN
+ SELECT rev INTO STRICT head FROM truss.schema_head WHERE id=1;
+ -- A finished transaction leaves the setting as an empty string, not NULL.
+ -- Only a read-only transaction publishes it, so a later read-write use of the
+ -- same connection does not compare that empty string with the catalog head.
+ observed:=CASE WHEN current_setting('transaction_read_only')='on' THEN nullif(current_setting('truss.graph_catalog_revision', true),'') END;
+ IF captured IS DISTINCT FROM head OR (observed IS NOT NULL AND observed IS DISTINCT FROM head::text) THEN
+  RAISE EXCEPTION 'catalog changed' USING ERRCODE='55P03';
+ END IF;
+END;
+$$;
+REVOKE ALL ON FUNCTION truss.runtime_require_catalog_revision(int) FROM PUBLIC;
+
 CREATE FUNCTION truss.reader_catalog(maximum_count int,maximum_bytes int,expected_release text,expected_digest text) RETURNS bytea
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET row_security=off AS $$
 DECLARE installation truss.catalog_runtime_installation%ROWTYPE;captured_revision int;modules jsonb:='[]';owner record;module jsonb;encoded bytea;definition_count int:=0;dependency record;
@@ -109,6 +128,9 @@ BEGIN
  IF octet_length(encoded)>maximum_bytes THEN RAISE EXCEPTION 'catalog byte limit' USING ERRCODE='54000';END IF;
  IF (SELECT rev FROM truss.schema_head WHERE id=1) IS DISTINCT FROM captured_revision THEN
   RAISE EXCEPTION 'catalog changed during reader observation' USING ERRCODE='55P03';END IF;
+ IF current_setting('transaction_read_only')='on' THEN
+  PERFORM pg_catalog.set_config('truss.graph_catalog_revision', captured_revision::text, true);
+ END IF;
  RETURN encoded;
 END;
 $$;

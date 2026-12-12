@@ -6,8 +6,8 @@ from datetime import datetime
 
 from truss import Ok
 from truss.contracts import TextValue
-from truss.graph import (DeleteEdge, DeleteObject, EdgePageResult, EdgeType, ExpectAbsent, ExpectAny, ExpectVersion, GraphApplied, GraphEdge,
-                         GraphInterface, GraphNotFound, GraphObject, GraphRefused, NodeRef, NodeType, PutEdge, PutObject, RevisionPage)
+from truss.graph import (DeleteEdge, DeleteObject, EdgePageResult, EdgeType, ExpectAbsent, ExpectAny, ExpectVersion, FeedPage, GraphApplied, GraphEdge,
+                         GraphInterface, GraphNotFound, GraphObject, GraphRefused, HistoryNotAvailable, NodeRef, NodeType, PutEdge, PutObject, RevisionPage)
 import test_object_mutations_native as object_tests
 
 NODE = NodeType('adoc', 'm', 'N')
@@ -1022,3 +1022,215 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
                          [(event.writer_xid, event.seq, event.sha256) for event in expected])
         self.assertEqual(self.entity_events(assembly, tx, entity, maximum_bytes=64), '54000')
         host.detach(); connection.rollback()
+
+    def open_read_only(self):
+        import psycopg
+        from truss import CatalogRuntimeConfiguration, adopt_psycopg_host, create_reference_assembly
+        params = psycopg.conninfo.conninfo_to_dict(self.info.connection_uri)
+        params['user'] = 'consumer'
+        connection = psycopg.connect(**params, autocommit=True, options='-c statement_timeout=10000')
+        self.addCleanup(connection.close)
+        connection.execute('BEGIN READ ONLY')
+        host = adopt_psycopg_host(connection, statement_timeout_ms=10000, operation_timeout_ms=30000)
+        self.addCleanup(host.detach)
+        self.consumer_connections.append((connection, host))
+        assembly = create_reference_assembly(CatalogRuntimeConfiguration(), host).value
+        adopted = host.adopt_transaction(access_mode='read_only')
+        self.assertIsInstance(adopted, Ok, repr(adopted))
+        return connection, host, assembly, adopted.value, self.graph(assembly)
+
+    def test_graph_reads_in_a_read_only_transaction(self):
+        """@covers CONTRACT-016-AC12"""
+        connection, host, assembly, tx = self.ready(add_graph, document_ids=('adoc',))
+        graph = self.graph(assembly)
+        applied = self.apply(graph, tx, self.put('a', name='n'), self.put('b'), self.link('e1', 'a', 'b'))
+        self.assertIsInstance(applied, GraphApplied, repr(applied))
+        host.detach(); connection.commit()
+        connection, host, assembly, tx, graph = self.open_read_only()
+        reads = (
+            ('object', lambda: graph.read_object_by_key(tx, node_type=NODE, key=('a',)), GraphObject),
+            ('edge', lambda: graph.read_edge_by_key(tx, edge_type=LINK, key=('e1',)), GraphEdge),
+            ('neighbour', lambda: graph.list_incident_edges(tx, node_type=NODE, key=('a',), edge_type=LINK), EdgePageResult),
+            ('history', lambda: graph.entity_revisions(tx, node_type=NODE, key=('a',)), RevisionPage),
+            ('feed', lambda: graph.read_feed_after(tx), FeedPage),
+        )
+        checks = {
+            'object': lambda value: self.assertEqual(dict(value.values)['name'].text, 'n'),
+            'edge': lambda value: self.assertEqual(value.key[0].text, 'e1'),
+            'neighbour': lambda value: self.assertEqual([edge.key[0].text for edge in value.edges], ['e1']),
+            'history': lambda value: self.assertGreaterEqual(len(value.revisions), 1),
+            'feed': lambda value: self.assertEqual(
+                [('EdgeType', change.type.relationship_id, change.key[0].text) if isinstance(change.type, EdgeType)
+                 else ('NodeType', change.type.record_id, change.key[0].text)
+                 for item in value.transactions for change in item.changes],
+                [('NodeType', 'N', 'a'), ('NodeType', 'N', 'b'), ('EdgeType', 'L', 'e1')]),
+        }
+        for name, call, kind in reads:
+            with self.subTest(read=name):
+                result = call()
+                self.assertIsInstance(result, Ok, repr(result))
+                self.assertIsInstance(result.value, kind, repr(result.value))
+                checks[name](result.value)
+        host.detach(); connection.rollback()
+
+    def test_one_connection_keeps_working_after_a_read_only_graph_read(self):
+        """A read-only graph read must leave the connection usable.
+
+        @covers CONTRACT-016-AC12
+        """
+        import psycopg
+        from truss import CatalogRuntimeConfiguration, adopt_psycopg_host, create_reference_assembly
+        connection, host, assembly, tx = self.ready(add_graph, document_ids=('adoc',))
+        graph = self.graph(assembly)
+        applied = self.apply(graph, tx, self.put('a', name='n'), self.put('b'), self.link('e1', 'a', 'b'))
+        self.assertIsInstance(applied, GraphApplied, repr(applied))
+        host.detach(); connection.commit()
+        params = psycopg.conninfo.conninfo_to_dict(self.info.connection_uri)
+        params['user'] = 'consumer'
+        held = psycopg.connect(**params, autocommit=True, options='-c statement_timeout=10000')
+        self.addCleanup(held.close)
+
+        def open_tx(read_only):
+            held.execute('BEGIN READ ONLY' if read_only else 'BEGIN')
+            adopted_host = adopt_psycopg_host(held, statement_timeout_ms=10000, operation_timeout_ms=30000)
+            self.addCleanup(adopted_host.detach)
+            adopted_assembly = create_reference_assembly(CatalogRuntimeConfiguration(), adopted_host).value
+            adopted = adopted_host.adopt_transaction(access_mode='read_only' if read_only else 'read_write')
+            self.assertIsInstance(adopted, Ok, repr(adopted))
+            return adopted_host, self.graph(adopted_assembly), adopted.value
+
+        try:
+            host, graph, tx = open_tx(True)
+            read = graph.read_edge_by_key(tx, edge_type=LINK, key=('e1',))
+            self.assertIsInstance(read, Ok, repr(read))
+            self.assertIsInstance(read.value, GraphEdge, repr(read.value))
+            host.detach(); held.rollback()
+
+            host, graph, tx = open_tx(False)
+            read = graph.read_object_by_key(tx, node_type=NODE, key=('a',))
+            self.assertIsInstance(read, Ok, repr(read))
+            self.assertIsInstance(read.value, GraphObject, repr(read.value))
+            written = self.apply(graph, tx, self.put('a', name='n2'))
+            self.assertIsInstance(written, GraphApplied, repr(written))
+            host.detach(); held.commit()
+
+            host, graph, tx = open_tx(True)
+            read = graph.read_object_by_key(tx, node_type=NODE, key=('a',))
+            self.assertIsInstance(read, Ok, repr(read))
+            self.assertIsInstance(read.value, GraphObject, repr(read.value))
+            self.assertEqual(dict(read.value.values)['name'].text, 'n2')
+            host.detach(); held.rollback()
+        finally:
+            if not held.closed:
+                held.rollback()
+
+    def _replace_edge_after_catalog_field(self, generation):
+        """Accept one new edge field and one new node field, then replace e1 and a."""
+        import copy, json, psycopg
+        from truss import CatalogDocument, CatalogRegistration
+        source = copy.deepcopy(json.loads(self.documents[0].content))
+        module = source['modules'][0]
+        edge_name = 'new' if generation == 0 else f'new{generation}'
+        node_name = 'nnew' if generation == 0 else f'nnew{generation}'
+        module['elements'].append({'id': f'E-{edge_name}', 'name': edge_name, 'kind': 'field', 'scalarType': 'string',
+                                   'nullability': 'absent-allowed', 'cardinality': 'one', 'extensions': {}})
+        module['elements'].append({'id': f'N-{node_name}', 'name': node_name, 'kind': 'field', 'scalarType': 'string',
+                                   'nullability': 'absent-allowed', 'cardinality': 'one', 'extensions': {}})
+        for element in module['elements']:
+            if element['id'] in ('E', 'N'):
+                element['members'].append({'module': 'm', 'element': element['id'] + '-' + edge_name if element['id'] == 'E' else element['id'] + '-' + node_name})
+        self.admin.execute(psycopg.sql.SQL('GRANT {} TO consumer WITH SET FALSE').format(
+            psycopg.sql.Identifier(self.installation.registrar_role)))
+        documents = (CatalogDocument('adoc', f'r-new-{generation}', json.dumps(source).encode()),)
+        reg_connection, reg_host, reg_assembly, reg_tx = self.consumer()
+        prepared = reg_assembly.prepare_catalog(documents, source_version='0.10.0',
+                                                bun_executable=os.environ.get('TRUSS_BUN_EXECUTABLE', 'bun'))
+        accepted = reg_assembly.accept_in_transaction(reg_tx, prepared, request_key=f'new-field-{generation}')
+        self.assertIsInstance(accepted, Ok, repr(accepted))
+        self.assertIsInstance(accepted.value, CatalogRegistration, repr(accepted.value))
+        reg_host.detach(); reg_connection.commit()
+        self.documents = tuple(document.document for document in prepared.documents)
+        write_connection, write_host, write_assembly, write_tx = self.consumer()
+        written = self.graph(write_assembly).apply(
+            write_tx, (self.put('a', name='n2', **{node_name: 'Z'}),
+                       self.link('e1', 'a', 'b', **{edge_name: 'Y'})),
+            actor='alice', now='2026-12-08T00:00:00Z')
+        write_host.detach()
+        self.assertIsInstance(written, Ok, repr(written))
+        self.assertIsInstance(written.value, GraphApplied, repr(written.value))
+        write_connection.commit()
+
+    def test_catalog_change_during_a_read_is_refused(self):
+        """A catalog acceptance between a read's statements must not drop a field.
+
+        The read fetches the catalog. Another session then accepts a new field and
+        replaces edge e1 so weight=5 becomes new='Y'. Edge, neighbourhood and feed
+        refuse. History is unavailable. The object read returns the complete new
+        value. @covers CONTRACT-016-AC12
+        """
+        from truss import host_operations as ho
+        connection, host, assembly, tx = self.ready(add_graph, document_ids=('adoc',))
+        graph = self.graph(assembly)
+        applied = self.apply(graph, tx, self.put('a', name='n'), self.put('b'),
+                             self.link('e1', 'a', 'b', weight=TextValue(kind='integer', text='5')))
+        self.assertIsInstance(applied, GraphApplied, repr(applied))
+        host.detach(); connection.commit()
+        reads = (
+            ('edge', lambda graph, tx: graph.read_edge_by_key(tx, edge_type=LINK, key=('e1',))),
+            ('neighbour', lambda graph, tx: graph.list_incident_edges(tx, node_type=NODE, key=('a',), edge_type=LINK)),
+            ('object', lambda graph, tx: graph.read_object_by_key(tx, node_type=NODE, key=('a',))),
+            ('history', lambda graph, tx: graph.entity_revisions(tx, node_type=NODE, key=('a',))),
+            ('feed', lambda graph, tx: graph.read_feed_after(tx)),
+        )
+        original = ho._execute_program
+        try:
+            for generation, (name, call) in enumerate(reads):
+                with self.subTest(read=name):
+                    connection, host, assembly, tx, graph = self.open_read_only()
+                    state = {'pending': False, 'sql': []}
+
+                    def patched(program, statement, control, propagate=(), state=state, generation=generation):
+                        def run(sql, params):
+                            state['sql'].append(' '.join(sql.split())[:160])
+                            if state['pending']:
+                                state['pending'] = False
+                                ho._execute_program = original
+                                try:
+                                    self._replace_edge_after_catalog_field(generation)
+                                finally:
+                                    ho._execute_program = patched
+                            if 'person_reader_catalog' in sql:
+                                state['pending'] = True
+                            return statement(sql, params)
+                        return original(program, run, control, propagate)
+
+                    ho._execute_program = patched
+                    try:
+                        result = call(graph, tx)
+                    finally:
+                        ho._execute_program = original
+                        host.detach(); connection.rollback()
+                    self.assertIsInstance(result, Ok, repr(result)[:800])
+                    # Weft 0.4.59 classifies SQLSTATE 55P03 by the statement that
+                    # raised it. Edge and neighbourhood raise in the row read
+                    # (busy). Feed raises in person_graph_read_after
+                    # (catalog_changed). History raises in the events call
+                    # (history_unavailable). The object statement reads the
+                    # current catalog with the values, so it returns the new field.
+                    if name == 'object':
+                        self.assertIsInstance(result.value, GraphObject, repr(result.value))
+                        values = dict(result.value.values)
+                        self.assertEqual((values['name'].text, values['nnew2'].text), ('n2', 'Z'))
+                    elif name == 'history':
+                        self.assertIsInstance(result.value, HistoryNotAvailable, repr(result.value))
+                        self.assertEqual(result.value.reason, 'observation')
+                    else:
+                        self.assertIsInstance(result.value, GraphRefused, repr(result.value))
+                        expected = {
+                            'edge': ('busy', '55P03'),
+                            'neighbour': ('busy', '55P03'),
+                            'feed': ('catalog_changed', '55P03'),
+                        }
+                        self.assertEqual((result.value.kind, result.value.detail), expected[name], repr(result.value))
+        finally:
+            ho._execute_program = original
