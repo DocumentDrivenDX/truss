@@ -6,6 +6,9 @@ as `truss-toolkit`, which is retired.
 
 ## Unreleased
 
+- Compiled queries require `umf-weft` 0.4.60. Upgrade with `umf-truss[query]`
+  to keep compiled query support. Graph history reports a locked catalog as
+  retryable.
 - The Python host can stream checked copy-store changes and verify the installed
   replacement, change-reader, and position-reset routines. Callback exceptions
   keep their original cause.

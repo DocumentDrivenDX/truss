@@ -201,7 +201,7 @@ baseline (`_migrations/<target>.json`), which the release manifest digests pin
 ### D9. 0.0.57 scope
 
 0.0.57 carries D2 to D8 for the Python host on PostgreSQL 18.6 (pgserver), on
-the Weft release that adds the operation pairs (expected `umf-weft` 0.4.59).
+the Weft release that adds the operation pairs (`umf-weft` 0.4.60).
 Lakebase is probed and reported, not claimed. The Rust, TypeScript and Go hosts
 follow operation by operation.
 

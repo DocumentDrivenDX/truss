@@ -1165,7 +1165,7 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
 
         The read fetches the catalog. Another session then accepts a new field and
         replaces edge e1 so weight=5 becomes new='Y'. Edge, neighbourhood and feed
-        refuse. History is unavailable. The object read returns the complete new
+        refuse. History reports busy. The object read returns the complete new
         value. @covers CONTRACT-016-AC12
         """
         from truss import host_operations as ho
@@ -1211,24 +1211,19 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
                         ho._execute_program = original
                         host.detach(); connection.rollback()
                     self.assertIsInstance(result, Ok, repr(result)[:800])
-                    # Weft 0.4.59 classifies SQLSTATE 55P03 by the statement that
-                    # raised it. Edge and neighbourhood raise in the row read
-                    # (busy). Feed raises in person_graph_read_after
-                    # (catalog_changed). History raises in the events call
-                    # (history_unavailable). The object statement reads the
-                    # current catalog with the values, so it returns the new field.
+                    # The row and history readers report retryable catalog locks as busy.
+                    # Feed reports catalog_changed. The object statement reads the
+                    # current catalog with the values and returns the new field.
                     if name == 'object':
                         self.assertIsInstance(result.value, GraphObject, repr(result.value))
                         values = dict(result.value.values)
                         self.assertEqual((values['name'].text, values['nnew2'].text), ('n2', 'Z'))
-                    elif name == 'history':
-                        self.assertIsInstance(result.value, HistoryNotAvailable, repr(result.value))
-                        self.assertEqual(result.value.reason, 'observation')
                     else:
                         self.assertIsInstance(result.value, GraphRefused, repr(result.value))
                         expected = {
                             'edge': ('busy', '55P03'),
                             'neighbour': ('busy', '55P03'),
+                            'history': ('busy', '55P03'),
                             'feed': ('catalog_changed', '55P03'),
                         }
                         self.assertEqual((result.value.kind, result.value.detail), expected[name], repr(result.value))

@@ -146,7 +146,7 @@ Truss-backed backend".
 
 - **Other features**: FEAT-001 (catalog), FEAT-003 (groups), FEAT-004 (journal
   and feed), FEAT-005 (reads), FEAT-008 (hosts).
-- **External**: Weft operation pairs and decoding (expected `umf-weft` 0.4.59);
+- **External**: Weft operation pairs and decoding (`umf-weft` 0.4.60);
   UMF's association record semantics.
 - **PRD requirements**: FR-58 to FR-64; FR-13, FR-17, FR-19, FR-20, FR-25, FR-43,
   FR-48, FR-51, FR-54.
