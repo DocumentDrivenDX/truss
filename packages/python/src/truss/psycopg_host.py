@@ -131,7 +131,7 @@ def _fuse_admission(query):
 class PsycopgProfile:
     psycopg: str = '3.3.10'
     implementation: str = 'binary'
-    libpq: int = 180006
+    libpq: int = 180007
     # Qualified baseline: servers of this major at or above this minor are admitted.
     server: int = SERVER_VERSION_NUM
 
