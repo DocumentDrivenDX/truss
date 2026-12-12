@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 """CONTRACT-016 graph interface over UMF records: key-addressed writes, reads and history."""
+import json
 import os
+from datetime import datetime
 
 from truss import Ok
 from truss.contracts import TextValue
@@ -116,16 +118,27 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
         graph = self.graph(assembly)
         first = self.apply(graph, tx, self.put('r', ExpectAny(), name='one'), request_id='req-1')
         self.assertFalse(first.replayed)
+        self.assertEqual(first.revision, connection.execute('SELECT pg_current_xact_id()::text').fetchone()[0])
         same_tx = self.apply(graph, tx, self.put('r', ExpectAny(), name='one'), request_id='req-1')
         self.assertTrue(same_tx.replayed)
+        self.assertEqual(same_tx.revision, first.revision)
         connection, host, assembly, tx, graph = self.committed(host, connection)
         replay = self.apply(graph, tx, self.put('r', ExpectAny(), name='one'), request_id='req-1')
         self.assertTrue(replay.replayed)
+        self.assertEqual(replay.revision, first.revision)
         self.assertEqual([(r.outcome, r.version, r.identity) for r in replay.results], [(r.outcome, r.version, r.identity) for r in first.results])
         self.assertEqual(graph.read_object_by_key(tx, node_type=NODE, key=('r',)).value.version, 1)
         changed = self.apply(graph, tx, self.put('r', ExpectAny(), name='other'), request_id='req-1')
         self.assertIsInstance(changed, GraphRefused)
         self.assertEqual(changed.kind, 'request_conflict')
+        baseline = graph.read_feed_after(tx).value.next
+        noop = self.apply(graph, tx, self.put('r', ExpectVersion(1), name='one'), request_id='req-noop')
+        self.assertEqual((noop.revision, noop.results[0].outcome, noop.results[0].version), ('', 'unchanged', 1))
+        connection, host, assembly, tx, graph = self.committed(host, connection)
+        noop_replay = self.apply(graph, tx, self.put('r', ExpectVersion(1), name='one'), request_id='req-noop')
+        self.assertTrue(noop_replay.replayed)
+        self.assertEqual((noop_replay.revision, noop_replay.results), ('', noop.results))
+        self.assertEqual(graph.read_feed_after(tx, after=baseline).value.transactions, ())
         host.detach(); connection.rollback()
 
     def test_revisions_newest_first_with_actor_and_delete(self):
@@ -137,7 +150,8 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
         connection, host, assembly, tx, graph = self.committed(host, connection)
         self.apply(graph, tx, self.put('h', ExpectVersion(1), name='two'), actor='bob')
         connection, host, assembly, tx, graph = self.committed(host, connection)
-        self.apply(graph, tx, DeleteObject(type=NODE, key=('h',)), actor='carol')
+        deleted = self.apply(graph, tx, DeleteObject(type=NODE, key=('h',)), actor='carol')
+        before_commit = connection.execute('SELECT clock_timestamp()').fetchone()[0]
         connection, host, assembly, tx, graph = self.committed(host, connection)
         page = graph.entity_revisions(tx, node_type=NODE, identity=identity).value
         self.assertIsInstance(page, RevisionPage)
@@ -147,6 +161,28 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
         self.assertEqual(dict(page.revisions[1].values)['name'], TextValue(kind='string', text='two'))
         self.assertNotIn('size', dict(page.revisions[1].values))
         self.assertTrue(all(r.database_role for r in page.revisions))
+        deletion, update, creation = page.revisions
+        journal_at = self.admin.execute(
+            "SELECT at FROM truss.journal WHERE entity_kind='o' AND entity_id=%s AND op='delete'",
+            (int(identity.id),),
+        ).fetchone()[0]
+        self.assertEqual(deletion.revision, deleted.revision)
+        self.assertEqual(creation.revision, created.revision)
+        self.assertEqual(datetime.fromisoformat(deletion.changed_at), journal_at)
+        self.assertLess(journal_at, before_commit)
+        from truss.history import HistoryEntity
+        entity = HistoryEntity(kind='object', document_id='adoc', module_id='m', definition_id='N', id=int(identity.id))
+        originals = {event['operation']: event for item in self.paged_events(assembly, tx, entity)
+                     if (event := json.loads(item.content))['operation'] in ('create', 'metadata', 'delete')}
+        self.assertEqual(creation.changed_at, originals['create']['after']['updatedAt'])
+        self.assertEqual(update.changed_at, originals['metadata']['after']['updatedAt'])
+        self.assertEqual(originals['delete']['before']['updatedAt'], update.changed_at)
+        self.assertLess(datetime.fromisoformat(update.changed_at), journal_at)
+        self.assertEqual(deletion.committed_at, deletion.changed_at)
+        feed = graph.read_feed_after(tx).value
+        change = next(c for t in feed.transactions for c in t.changes if c.operation == 'delete')
+        self.assertEqual(change.changed_at, deletion.changed_at)
+        self.assertEqual(change.at, change.changed_at)
         first = graph.entity_revisions(tx, node_type=NODE, identity=identity, limit=2).value
         self.assertEqual([r.version for r in first.revisions], [3, 2])
         rest = graph.entity_revisions(tx, node_type=NODE, identity=identity, limit=2, continuation=first.continuation).value
@@ -265,6 +301,7 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
         slow_assembly = create_reference_assembly(CatalogRuntimeConfiguration(), slow_host).value
         late = self.apply(self.graph(slow_assembly), slow_host.adopt_transaction().value, self.put('late', ExpectAbsent()))
         self.assertIsInstance(late, GraphApplied, repr(late))
+        self.assertNotEqual(late.revision, early.revision)
         connection, host, assembly, tx = self.consumer()
         graph = self.graph(assembly)
         middle = graph.read_feed_after(tx, after=start.next).value
@@ -275,6 +312,10 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
         graph = self.graph(assembly)
         rest = graph.read_feed_after(tx, after=middle.next).value
         self.assertEqual([[c.key[0].text for c in t.changes] for t in rest.transactions], [['late'], ['early']])
+        self.assertGreater(rest.transactions[0].changes[0].changed_at, rest.transactions[1].changes[0].changed_at)
+        by_position = graph.read_feed_after(tx, after=rest.transactions[0].position).value
+        self.assertEqual(by_position.transactions, rest.transactions[1:])
+        self.assertEqual(graph.read_feed_after(tx, after=late.revision).value.kind, 'invalid')
         one = graph.read_feed_after(tx, after=middle.next, limit=1).value
         self.assertEqual(len(one.transactions), 1)
         tail = graph.read_feed_after(tx, after=one.next).value
@@ -392,6 +433,7 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
         self.assertEqual([dict(r.values)['weight'].text for r in by_key.revisions], ['2', '2', '1'])
         self.assertTrue(all(r.source == a for r in by_key.revisions))
         deleted = self.apply(graph, tx, DeleteEdge(type=LINK, key=('e1',)), actor='dave')
+        before_commit = connection.execute('SELECT clock_timestamp()').fetchone()[0]
         self.assertEqual((deleted.results[0].identity, deleted.results[0].version), (edge.identity, 5))
         connection, host, assembly, tx, graph = self.committed(host, connection)
         self.assertIsInstance(graph.entity_revisions(tx, edge_type=LINK, key=('e1',)).value, GraphNotFound)
@@ -399,11 +441,20 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
             gone = graph.entity_revisions(tx, edge_type=LINK, identity=edge.identity, record_identity=record_identity).value
             self.assertEqual([(r.version, r.operation) for r in gone.revisions], [(5, 'delete'), (3, 'update'), (2, 'update'), (1, 'create')])
             self.assertEqual(dict(gone.revisions[0].values)['weight'].text, '2')
+        delete_times = self.admin.execute(
+            "SELECT at FROM truss.journal WHERE entity_id IN (%s, %s) AND op='delete'",
+            (int(edge.identity.id), int(edge.record_identity.id)),
+        ).fetchall()
+        self.assertEqual(len(delete_times), 2)
+        delete_time = max(at for at, in delete_times)
+        self.assertEqual(datetime.fromisoformat(gone.revisions[0].changed_at), delete_time)
+        self.assertLess(delete_time, before_commit)
         feed = graph.read_feed_after(tx, after=start).value
         edges = [change for t in feed.transactions for change in t.changes if type(change.type) is EdgeType]
         self.assertEqual([(e.key[0].text, e.operation, e.version, e.target, e.id) for e in edges],
                          [('e1', 'create', 1, b, edge.identity.id), ('e1', 'update', 2, b, edge.identity.id),
                           ('e1', 'update', 3, c, edge.identity.id), ('e1', 'delete', 5, c, edge.identity.id)])
+        self.assertEqual([e.changed_at for e in edges], [r.changed_at for r in reversed(gone.revisions)])
         nodes = [change for t in feed.transactions for change in t.changes if type(change.type) is NodeType]
         self.assertEqual(sorted(n.key[0].text for n in nodes), ['a', 'b', 'c'])
         host.detach(); connection.rollback()

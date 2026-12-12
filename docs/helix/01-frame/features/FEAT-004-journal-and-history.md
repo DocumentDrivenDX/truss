@@ -102,7 +102,7 @@ JNL-08. The lag of a downstream copy is observable from each consumer's recorded
 
 ## Constraints and Assumptions
 
-- `at` is the statement clock, not a commit time; as-of reads are by version.
+- `at` records the database wall-clock sample taken during the write. As-of reads use the version.
 - Retention periods and partition intervals belong to the deployment.
 
 ## Dependencies

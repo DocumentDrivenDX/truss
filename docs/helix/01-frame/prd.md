@@ -275,10 +275,10 @@ and journal behavior (ADR-011). Every other requirement applies unchanged.
 
 - **FR-58** — A UMF relationship with an association record is supported: each edge carries the association record's key and typed fields, its key is unique and database-enforced, and its endpoints, endpoint types and multiplicity are enforced as for any edge. *(P1)*
 - **FR-59** — A group can create-or-replace and delete objects and association edges addressed by type and key, each with an expectation of none, absent or exactly version n, mixed with existing operations; a refusal changes nothing and names the operation and the error kind. *(P1)*
-- **FR-60** — A group's result includes each entity's new version and the group's feed position, and request replay keeps FR-54 semantics. *(P1)*
+- **FR-60** — A group's result includes each entity's new version and a writer revision for a group that changed data. Request replay keeps FR-54 semantics. *(P1)*
 - **FR-61** — An object or association edge is read by key, and a node's incident association edges are listed by direction (out, in, both) for one relationship or every readable one, bounded, in byte order of key, with a continuation. *(P1)*
-- **FR-62** — An entity's history is read newest first as decoded revisions with version, operation, values, asserted actor, database role and commit time. *(P1)*
-- **FR-63** — Committed transactions are read after a position, whole and oldest first with decoded changes, never skipping a transaction that commits late, without registering a consumer. *(P1)*
+- **FR-62** — An entity's history is read newest first as decoded revisions with version, operation, values, asserted actor, database role, writer revision and change time (`changed_at`). *(P1)*
+- **FR-63** — Committed transactions are read after an opaque position, whole and in writer transaction order, with decoded changes and their change times (`changed_at`). A reader can resume without skipping a late commit and without registering a consumer. *(P1)*
 - **FR-64** — An application uses the graph interface on its own connection as a module writer or reader role; installation and catalog acceptance run only at provisioning. *(P1)*
 
 ### Non-functional requirements: proportional resource control

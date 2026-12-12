@@ -155,7 +155,7 @@ Defines the journal: the append-only record of every change to an object or an e
 | Column | Rules | Source |
 |--------|-------|--------|
 | `seq` | From `journal_seq`; unique with `at`. Assigned at insert. Not commit order. | SPIKE-002; Proposed |
-| `at` | The database clock when the statement ran (`clock_timestamp()`). Not a commit time. The partition key. | SPIKE-002 |
+| `at` | The database wall clock sampled during the write (`clock_timestamp()`). The partition key. | SPIKE-002 |
 | `xid` | The writing transaction (`pg_current_xact_id()`). | SPIKE-002 |
 | `entity_kind` | `o` for an object, `e` for an edge. | Proposed |
 | `entity_id`, `entity_type` | The record's id, and its `type_id` (object) or `rel_type_id` (edge). | Proposed |

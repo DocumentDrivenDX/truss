@@ -418,8 +418,9 @@ REVOKE ALL ON FUNCTION truss.person_graph_association_partner(writer_xid text, s
 --   {"outcome":"events","safeWatermarkXid":"<frontier>",
 --    "events":[{"contentBase64","sha256","writerXid","seq","version"},...]}
 -- Each event is the member read_history returns in a page: contentBase64 is the
--- original retained event bytes (truss-history-event), sha256 its lowercase hex
--- digest, writerXid/seq/version decimal strings. Events are ordered by
+-- retained event bytes (truss-history-event), with a graph-only delete clock
+-- projection for Weft 0.4.59. sha256 hashes the returned bytes.
+-- writerXid/seq/version are decimal strings. Events are ordered by
 -- (writerXid, seq) as integers. An entity with no retained events yields an
 -- empty array. There is no cursor: the result is complete or refused.
 -- The selection is the read_history E8 object {kind,documentId,moduleId,definitionId,id}.
@@ -429,7 +430,7 @@ REVOKE ALL ON FUNCTION truss.person_graph_association_partner(writer_xid text, s
 CREATE FUNCTION truss.graph_entity_events(selection jsonb,maximum_events int,maximum_bytes int,expected_release text,expected_digest text) RETURNS bytea
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET row_security=off SET TimeZone='UTC' SET bytea_output=hex AS $$
 DECLARE entity jsonb;frontier xid8;captured_revision int;after_xid xid8:='0';after_seq bigint:=0;first_event truss.journal%ROWTYPE;
- items jsonb;collected jsonb[]:='{}';total_events int:=0;total_bytes int:=0;result bytea;
+ items jsonb;collected jsonb[]:='{}';total_events int:=0;total_bytes int:=0;result bytea;events jsonb;missing_event boolean;
 BEGIN
  IF maximum_events IS NULL OR maximum_events NOT BETWEEN 1 AND 65536 OR maximum_bytes IS NULL OR maximum_bytes NOT BETWEEN 1 AND 16777216 THEN
   RAISE EXCEPTION 'bounded entity events request required' USING ERRCODE='22023';END IF;
@@ -451,7 +452,24 @@ BEGIN
  END LOOP;
  PERFORM truss.runtime_history_entity(selection,expected_release,expected_digest);
  IF captured_revision IS DISTINCT FROM (SELECT rev FROM truss.schema_head WHERE id=1) THEN RAISE EXCEPTION 'history catalog changed' USING ERRCODE='55P03';END IF;
- result:=convert_to(jsonb_build_object('outcome','events','safeWatermarkXid',frontier::text,'events',to_jsonb(collected))::text,'UTF8');
+ -- Weft reads before.updatedAt to date deletions. The complete original
+ -- group has already passed history validation, so project the journal clock
+ -- only in the response used for graph decoding.
+ SELECT coalesce(jsonb_agg(CASE WHEN j.op='delete' THEN
+  item.value||jsonb_build_object('contentBase64',replace(encode(projected.bytes,'base64'),chr(10),''),
+   'sha256',encode(sha256(projected.bytes),'hex')) ELSE item.value END ORDER BY item.ordinality),'[]'::jsonb),
+  coalesce(bool_or(j.seq IS NULL),false) INTO events,missing_event
+ FROM unnest(collected) WITH ORDINALITY AS item(value,ordinality)
+ LEFT JOIN truss.journal j ON j.entity_kind=(CASE entity->>'kind' WHEN 'object' THEN 'o' ELSE 'e' END)::char(1)
+  AND j.entity_type=(entity->>'typeId')::int AND j.entity_id=(entity->>'id')::bigint
+  AND j.xid=(item.value->>'writerXid')::xid8 AND j.seq=(item.value->>'seq')::bigint
+ LEFT JOIN LATERAL (
+  SELECT CASE WHEN j.op='delete' THEN convert_to(jsonb_set(
+   convert_from(decode(item.value->>'contentBase64','base64'),'UTF8')::jsonb,
+   '{before,updatedAt}',to_jsonb(to_char(j.at,'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')))::text,'UTF8') END AS bytes
+ ) projected ON true;
+ IF missing_event THEN RAISE EXCEPTION 'retained history unavailable' USING ERRCODE='P1010';END IF;
+ result:=convert_to(jsonb_build_object('outcome','events','safeWatermarkXid',frontier::text,'events',events)::text,'UTF8');
  IF octet_length(result)>maximum_bytes THEN RAISE EXCEPTION 'entity events exceed bound' USING ERRCODE='54000';END IF;
  RETURN result;
 END;
