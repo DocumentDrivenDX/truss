@@ -3,12 +3,12 @@ module example.org/go-graph
 go 1.24.0
 
 require (
-	github.com/DocumentDrivenDX/truss/hosts/go v0.1.0
+	github.com/DocumentDrivenDX/truss/hosts/go v0.1.1
 	github.com/jackc/pgx/v5 v5.7.6
 )
 
 require (
-	github.com/DocumentDrivenDX/pgserver/go v0.1.0 // indirect
+	github.com/DocumentDrivenDX/pgserver/go v0.1.1 // indirect
 	github.com/DocumentDrivenDX/weft/bindings/go v0.4.60 // indirect
 	github.com/jackc/pgpassfile v1.0.0 // indirect
 	github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 // indirect
