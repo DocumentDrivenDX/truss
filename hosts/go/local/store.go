@@ -536,6 +536,17 @@ func (s *Store) Write(ctx context.Context, f func(pgx.Tx) error) error {
 	return s.transaction(ctx, pgx.ReadWrite, f)
 }
 
+// grownBackendBytes is between a fresh backend (about 6 MB) and one whose
+// allocator kept the working set of a large read (about 70 MB). A read past
+// this limit closes that connection so the next read starts a small backend.
+// Writes keep their connection. An unreadable footprint keeps it too.
+const grownBackendBytes = 32 << 20
+
+func backendGrew(pid int) bool {
+	size, ok := processFootprint(pid)
+	return ok && size > grownBackendBytes
+}
+
 func (s *Store) transaction(ctx context.Context, mode pgx.TxAccessMode, f func(pgx.Tx) error) error {
 	s.mu.Lock()
 	if s.closed {
@@ -545,10 +556,28 @@ func (s *Store) transaction(ctx context.Context, mode pgx.TxAccessMode, f func(p
 	s.active.Add(1)
 	s.mu.Unlock()
 	defer s.active.Done()
-	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted, AccessMode: mode})
+	acquired, err := s.pool.Acquire(ctx)
 	if err != nil {
 		return err
 	}
+	recycle := false
+	defer func() {
+		if !recycle {
+			acquired.Release()
+			return
+		}
+		closeConn(acquired.Hijack())
+	}()
+	tx, err := acquired.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted, AccessMode: mode})
+	if err != nil {
+		return err
+	}
+	// Rollback runs first, then the footprint check, then release or close.
+	defer func() {
+		if mode == pgx.ReadOnly {
+			recycle = backendGrew(int(acquired.Conn().PgConn().PID()))
+		}
+	}()
 	defer func() {
 		cleanup, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
