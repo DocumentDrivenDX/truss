@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 """Installation admission refuses known preconditions before publishing DDL."""
+import json
 from copy import deepcopy
 from unittest.mock import patch
 
@@ -254,6 +255,193 @@ class InstallPreflightNativeTests(catalog_tests.PublicCatalogRuntimeTests):
         self.assertEqual(self.admin.execute(
             'SELECT installation_id,owner_oid,registrar_oid,release_id,release_sha256 '
             'FROM truss.catalog_runtime_installation WHERE singleton').fetchone(), before)
+
+
+    def _install_on(self, connection):
+        connection.execute('BEGIN')
+        host = adopt_psycopg_host(connection, statement_timeout_ms=10000,
+                                  operation_timeout_ms=30000)
+        try:
+            assembly = create_reference_assembly(CatalogRuntimeConfiguration(), host).value
+            tx = host.adopt_transaction().value
+            result = assembly.install_in_transaction(tx)
+            alive = connection.execute('SELECT 42').fetchone()
+            return result, alive
+        finally:
+            host.detach()
+            connection.rollback()
+
+    def _insert_receipt(self, *, target_release, target_sha256, target_layout_profile):
+        self.admin.execute("""
+            INSERT INTO truss.runtime_migration_receipt(
+                attempt_id,request_bytes,request_sha256,source_sha256,target_sha256,
+                target_release,target_layout_profile,target_configuration,
+                recipe_sha256,recipe_bytes,source_inventory_bytes,target_inventory_bytes,
+                step_evidence_bytes,preservation_bytes)
+            SELECT pg_catalog.gen_random_uuid(),
+                pg_catalog.decode('00','hex'),
+                encode(pg_catalog.sha256(pg_catalog.decode('00','hex')),'hex'),
+                pg_catalog.repeat('a',64),%s,
+                %s,
+                %s::pg_catalog.jsonb,'{}'::pg_catalog.jsonb,
+                pg_catalog.repeat('c',64),pg_catalog.decode('01','hex'),
+                pg_catalog.decode('02','hex'),pg_catalog.decode('03','hex'),
+                pg_catalog.decode('04','hex'),pg_catalog.decode('05','hex')
+        """, (target_sha256, target_release, json.dumps(target_layout_profile)))
+
+    def test_receipt_with_same_release_id_but_different_digest_or_layout_is_incompatible(self):
+        installed = self.assembly.install_in_transaction(self.tx)
+        self.assertIsInstance(installed, Ok, repr(installed))
+        self.installation = installed.value
+        self.host.detach()
+        self.admin.commit()
+        manifest, digest, _ = _release()
+
+        self._insert_receipt(
+            target_release=manifest['releaseId'],
+            target_sha256='b' * 64,
+            target_layout_profile=manifest['layoutProfile'],
+        )
+        result, _ = self._install_on(self.admin)
+        self.assertEqual(result, Ok(InstallRefused(code='incompatible',
+            object_class='relation', object_name='truss.runtime_migration_receipt')))
+
+        self._insert_receipt(
+            target_release=manifest['releaseId'],
+            target_sha256=digest,
+            target_layout_profile={'identity': 'truss-layout', 'version': '2.0', 'sha256': 'f' * 64},
+        )
+        result, _ = self._install_on(self.admin)
+        self.assertEqual(result, Ok(InstallRefused(code='incompatible',
+            object_class='relation', object_name='truss.runtime_migration_receipt')))
+
+    def test_migrated_installation_matching_running_release_is_already_installed(self):
+        installed = self.assembly.install_in_transaction(self.tx)
+        self.assertIsInstance(installed, Ok, repr(installed))
+        self.installation = installed.value
+        self.host.detach()
+        self.admin.commit()
+        manifest, digest, _ = _release()
+
+        # Simulate an older immutable genesis row followed by an intermediate
+        # receipt and a latest receipt matching the running release.
+        self.admin.execute('ALTER TABLE truss.catalog_runtime_installation DISABLE TRIGGER ALL')
+        self.admin.execute(
+            'UPDATE truss.catalog_runtime_installation SET release_id=%s, release_sha256=%s',
+            ('truss-catalog-runtime/0.75-candidate', '0' * 64),
+        )
+        self.admin.execute('ALTER TABLE truss.catalog_runtime_installation ENABLE TRIGGER ALL')
+        self._insert_receipt(
+            target_release='truss-catalog-runtime/0.75-mid',
+            target_sha256='1' * 64,
+            target_layout_profile=manifest['layoutProfile'],
+        )
+        self._insert_receipt(
+            target_release=manifest['releaseId'],
+            target_sha256=digest,
+            target_layout_profile=manifest['layoutProfile'],
+        )
+        self.assertEqual(self.admin.execute(
+            'SELECT release_id, release_sha256, layout_profile FROM truss.runtime_current_installation()'
+        ).fetchone(), (manifest['releaseId'], digest, manifest['layoutProfile']))
+
+        result, _ = self._install_on(self.admin)
+        self.assertEqual(result, Ok(InstallRefused(code='already_installed')))
+
+    def test_unreadable_receipt_table_is_refused_as_incompatible(self):
+        installed = self.assembly.install_in_transaction(self.tx)
+        self.assertIsInstance(installed, Ok, repr(installed))
+        self.installation = installed.value
+        self.host.detach()
+        self.admin.commit()
+
+        database = self.admin.execute('SELECT current_database()').fetchone()[0]
+        self.admin.execute('CREATE ROLE truss_receipt_unreadable_admin LOGIN CREATEROLE')
+        self.addCleanup(self.admin.execute, 'DROP ROLE IF EXISTS truss_receipt_unreadable_admin')
+        self.addCleanup(self.admin.execute, psycopg.sql.SQL(
+            'REVOKE ALL ON DATABASE {} FROM truss_receipt_unreadable_admin').format(
+                psycopg.sql.Identifier(database)))
+        self.admin.execute(psycopg.sql.SQL(
+            'GRANT CREATE ON DATABASE {} TO truss_receipt_unreadable_admin WITH GRANT OPTION').format(
+                psycopg.sql.Identifier(database)))
+        self.admin.execute(
+            'GRANT SELECT ON truss.catalog_runtime_installation TO truss_receipt_unreadable_admin')
+
+        parameters = psycopg.conninfo.conninfo_to_dict(self.info.connection_uri)
+        parameters['user'] = 'truss_receipt_unreadable_admin'
+        limited = psycopg.connect(**parameters, autocommit=True,
+                                  options='-c statement_timeout=10000')
+        self.addCleanup(limited.close)
+        result, alive = self._install_on(limited)
+        self.assertEqual(result, Ok(InstallRefused(code='incompatible',
+            object_class='relation', object_name='truss.runtime_migration_receipt')))
+        self.assertEqual(alive, (42,))
+
+    def test_receipt_inspection_is_passive_and_requires_plain_builtin_table(self):
+        installed = self.assembly.install_in_transaction(self.tx)
+        self.assertIsInstance(installed, Ok, repr(installed))
+        self.installation = installed.value
+        self.host.detach()
+        self.admin.commit()
+        manifest, digest, _ = _release()
+
+        self.admin.execute('CREATE TABLE public.receipt_marker_probe(executed boolean)')
+        self.admin.execute(
+            "CREATE FUNCTION public.receipt_marker_probe() RETURNS text LANGUAGE plpgsql VOLATILE AS "
+            "$$BEGIN INSERT INTO public.receipt_marker_probe VALUES(true); RETURN 'foreign'; END$$"
+        )
+        self.addCleanup(self.admin.execute, 'DROP TABLE IF EXISTS public.receipt_marker_probe')
+        self.addCleanup(self.admin.execute, 'DROP FUNCTION IF EXISTS public.receipt_marker_probe() CASCADE')
+
+        self.admin.execute('DROP TABLE truss.runtime_migration_receipt')
+        self.admin.execute('''CREATE VIEW truss.runtime_migration_receipt AS
+            SELECT public.receipt_marker_probe()::pg_catalog.text AS target_release,
+              'b'::pg_catalog.text AS target_sha256,
+              '{}'::pg_catalog.jsonb AS target_layout_profile,
+              pg_catalog.pg_current_xact_id() AS writer_xid''')
+        self.admin.execute('BEGIN')
+        host = adopt_psycopg_host(self.admin, statement_timeout_ms=10000,
+                                  operation_timeout_ms=30000)
+        assembly = create_reference_assembly(CatalogRuntimeConfiguration(), host).value
+        tx = host.adopt_transaction().value
+        result = assembly.install_in_transaction(tx)
+        host.detach()
+        probed = self.admin.execute('SELECT count(*) FROM public.receipt_marker_probe').fetchone()
+        self.admin.rollback()
+        self.assertEqual(result, Ok(InstallRefused(code='incompatible',
+            object_class='relation', object_name='truss.runtime_migration_receipt')))
+        self.assertEqual(probed, (0,))
+        self.admin.execute('DROP VIEW truss.runtime_migration_receipt')
+
+        self.admin.execute('CREATE FOREIGN DATA WRAPPER truss_receipt_fdw')
+        self.admin.execute('CREATE SERVER truss_receipt_server FOREIGN DATA WRAPPER truss_receipt_fdw')
+        self.addCleanup(self.admin.execute, 'DROP SERVER IF EXISTS truss_receipt_server CASCADE')
+        self.addCleanup(self.admin.execute, 'DROP FOREIGN DATA WRAPPER IF EXISTS truss_receipt_fdw CASCADE')
+        self.admin.execute('''CREATE FOREIGN TABLE truss.runtime_migration_receipt(
+            target_release pg_catalog.text, target_sha256 pg_catalog.text,
+            target_layout_profile pg_catalog.jsonb, writer_xid pg_catalog.xid8)
+            SERVER truss_receipt_server''')
+        result, _ = self._install_on(self.admin)
+        self.assertEqual(result, Ok(InstallRefused(code='incompatible',
+            object_class='relation', object_name='truss.runtime_migration_receipt')))
+        self.admin.execute('DROP FOREIGN TABLE truss.runtime_migration_receipt')
+
+        self.admin.execute('CREATE TABLE truss.runtime_migration_receipt(id int)')
+        result, _ = self._install_on(self.admin)
+        self.assertEqual(result, Ok(InstallRefused(code='incompatible',
+            object_class='column', object_name='truss.runtime_migration_receipt')))
+        self.admin.execute('DROP TABLE truss.runtime_migration_receipt')
+
+        self.admin.execute('''CREATE TABLE truss.runtime_migration_receipt(
+            target_release pg_catalog.text, target_sha256 pg_catalog.text,
+            target_layout_profile pg_catalog.jsonb, writer_xid pg_catalog.xid8)''')
+        self.admin.execute(
+            'INSERT INTO truss.runtime_migration_receipt VALUES (NULL, %s, %s::pg_catalog.jsonb, pg_catalog.pg_current_xact_id())',
+            (digest, json.dumps(manifest['layoutProfile'])),
+        )
+        result, _ = self._install_on(self.admin)
+        self.assertEqual(result, Ok(InstallRefused(code='incompatible',
+            object_class='relation', object_name='truss.runtime_migration_receipt')))
 
 
 if __name__ == '__main__':

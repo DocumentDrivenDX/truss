@@ -589,27 +589,34 @@ class CatalogReferenceAssembly:
                     return refuse('unauthorized')
             cursor.execute("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname='truss')",prepare=False)
             if cursor.fetchone()[0]:
-                cursor.execute("SELECT pg_catalog.to_regclass('truss.catalog_runtime_installation') IS NOT NULL",prepare=False)
-                if not cursor.fetchone()[0]:
-                    return refuse('incompatible',object_class='relation',object_name='truss.catalog_runtime_installation')
-                cursor.execute("""SELECT c.relkind,c.relpersistence,c.relrowsecurity,c.relforcerowsecurity,
-                    c.relhasrules,c.relispartition,
-                    EXISTS(SELECT 1 FROM pg_catalog.pg_inherits i WHERE i.inhparent=c.oid)
-                    FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
-                    WHERE n.nspname='truss' AND c.relname='catalog_runtime_installation'""",prepare=False)
-                relation=cursor.fetchone()
-                if (relation is None or relation!=('r','p',False,False,False,False,False)):
-                    return refuse('incompatible',object_class='relation',object_name='truss.catalog_runtime_installation')
-                cursor.execute("""SELECT a.attname,a.atttypid,a.attgenerated FROM pg_catalog.pg_attribute a
-                    JOIN pg_catalog.pg_class c ON c.oid=a.attrelid
-                    JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
-                    WHERE n.nspname='truss' AND c.relname='catalog_runtime_installation'
-                      AND a.attnum>0 AND NOT a.attisdropped""",prepare=False)
-                columns={row[0]:(row[1],row[2]) for row in cursor.fetchall()}
+                def plain_table_columns(relname):
+                    cursor.execute("""SELECT c.relkind,c.relpersistence,c.relrowsecurity,c.relforcerowsecurity,
+                        c.relhasrules,c.relispartition,
+                        EXISTS(SELECT 1 FROM pg_catalog.pg_inherits i WHERE i.inhparent=c.oid),
+                        CASE WHEN c.relkind='r' THEN pg_catalog.has_schema_privilege(%s,n.oid,'USAGE')
+                            AND pg_catalog.has_table_privilege(%s,c.oid,'SELECT') ELSE false END
+                        FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+                        WHERE n.nspname='truss' AND c.relname=%s""",(actor[0],actor[0],relname),prepare=False)
+                    relation=cursor.fetchone()
+                    if relation is None:
+                        return None
+                    if relation!=('r','p',False,False,False,False,False,True):
+                        return False
+                    cursor.execute("""SELECT a.attname,a.atttypid,a.attgenerated FROM pg_catalog.pg_attribute a
+                        JOIN pg_catalog.pg_class c ON c.oid=a.attrelid
+                        JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+                        WHERE n.nspname='truss' AND c.relname=%s
+                          AND a.attnum>0 AND NOT a.attisdropped""",(relname,),prepare=False)
+                    return {row[0]:(row[1],row[2]) for row in cursor.fetchall()}
+
                 cursor.execute("""SELECT 'pg_catalog.bool'::pg_catalog.regtype::oid,
                     'pg_catalog.text'::pg_catalog.regtype::oid,
-                    'pg_catalog.jsonb'::pg_catalog.regtype::oid""",prepare=False)
-                bool_oid,text_oid,jsonb_oid=cursor.fetchone()
+                    'pg_catalog.jsonb'::pg_catalog.regtype::oid,
+                    'pg_catalog.xid8'::pg_catalog.regtype::oid""",prepare=False)
+                bool_oid,text_oid,jsonb_oid,xid8_oid=cursor.fetchone()
+                columns=plain_table_columns('catalog_runtime_installation')
+                if columns is None or columns is False:
+                    return refuse('incompatible',object_class='relation',object_name='truss.catalog_runtime_installation')
                 if (not {'singleton','release_id','release_sha256','layout_profile'}<=set(columns)
                         or any(generated!='' for _,generated in columns.values())
                         or columns['singleton'][0]!=bool_oid
@@ -623,17 +630,35 @@ class CatalogReferenceAssembly:
                     return refuse('incompatible',object_class='column',object_name='truss.catalog_runtime_installation')
                 cursor.execute("SELECT release_id,release_sha256,layout_profile FROM ONLY truss.catalog_runtime_installation WHERE singleton",prepare=False)
                 installed=cursor.fetchmany(2)
-                if (len(installed)==1 and installed[0][0]==manifest['releaseId']
-                        and installed[0][1]==digest and installed[0][2]==manifest['layoutProfile']):
-                    # A database another release has moved forward is not this
-                    # release's installation to resume; refuse it as incompatible.
-                    cursor.execute("SELECT pg_catalog.to_regclass('truss.runtime_migration_receipt') IS NOT NULL",prepare=False)
-                    if cursor.fetchone()[0]:
-                        cursor.execute("SELECT EXISTS(SELECT 1 FROM truss.runtime_migration_receipt WHERE target_release<>%s)",(manifest['releaseId'],),prepare=False)
-                        if cursor.fetchone()[0]:
+                if len(installed)!=1:
+                    return refuse('incompatible',object_class='relation',object_name='truss.catalog_runtime_installation')
+                active=installed[0]
+                mismatch_object='truss.catalog_runtime_installation'
+                receipt_columns=plain_table_columns('runtime_migration_receipt')
+                if receipt_columns is False:
+                    return refuse('incompatible',object_class='relation',object_name='truss.runtime_migration_receipt')
+                if receipt_columns is not None:
+                    if (not {'target_release','target_sha256','target_layout_profile','writer_xid'}<=set(receipt_columns)
+                            or any(generated!='' for _,generated in receipt_columns.values())
+                            or receipt_columns['target_release'][0]!=text_oid
+                            or receipt_columns['target_sha256'][0]!=text_oid
+                            or receipt_columns['target_layout_profile'][0]!=jsonb_oid
+                            or receipt_columns['writer_xid'][0]!=xid8_oid):
+                        return refuse('incompatible',object_class='column',object_name='truss.runtime_migration_receipt')
+                    # Resolve the active release from genesis overlaid with the
+                    # latest migration receipt, matching runtime_current_installation().
+                    cursor.execute("""SELECT target_release,target_sha256,target_layout_profile,writer_xid
+                        FROM ONLY truss.runtime_migration_receipt ORDER BY writer_xid DESC NULLS FIRST LIMIT 1""",prepare=False)
+                    latest_receipt=cursor.fetchone()
+                    if latest_receipt is not None:
+                        if latest_receipt[3] is None:
                             return refuse('incompatible',object_class='relation',object_name='truss.runtime_migration_receipt')
+                        active=latest_receipt[:3]
+                        mismatch_object='truss.runtime_migration_receipt'
+                if (active[0]==manifest['releaseId']
+                        and active[1]==digest and active[2]==manifest['layoutProfile']):
                     return refuse('already_installed')
-                return refuse('incompatible',object_class='relation',object_name='truss.catalog_runtime_installation')
+                return refuse('incompatible',object_class='relation',object_name=mismatch_object)
             cursor.execute('SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_roles WHERE rolname=ANY(%s))',
                 ([roles.owner,roles.client],),prepare=False)
             if cursor.fetchone()[0]:
