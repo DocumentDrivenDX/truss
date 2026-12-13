@@ -207,7 +207,7 @@ func spawn(g generation, server, boot string, lock *os.File) (launchRecord, *chi
 		"-c", "listen_addresses=", "-c", "unix_socket_permissions=0700",
 		"-c", "hba_file=" + filepath.Join(l.data(), "pg_hba.conf"), "-c", "ident_file=" + filepath.Join(l.data(), "pg_ident.conf"),
 		"-c", "TimeZone=UTC", "-c", "fsync=" + fsync, "-c", "full_page_writes=on", "-c", "synchronous_commit=on",
-		"-c", "shared_buffers=8MB",
+		"-c", "shared_buffers=8MB", "-c", "io_method=sync",
 	}, lock, log)
 	if err == nil {
 		lock.Close()
@@ -410,7 +410,8 @@ func prove(ctx context.Context, l launchRecord, boot string, expectedPID int) (_
 		AND current_setting('port') = '5432' AND current_setting('TimeZone') = 'UTC'
 		AND (current_setting('fsync') = 'on' OR $3::boolean) AND current_setting('full_page_writes') = 'on'
 		AND current_setting('synchronous_commit') = 'on'
-		AND pg_size_bytes(current_setting('shared_buffers')) = 8388608`, l.data(), l.socket(), l.bootstrap).Scan(&settingsOK)
+		AND pg_size_bytes(current_setting('shared_buffers')) = 8388608
+		AND current_setting('io_method') = 'sync'`, l.data(), l.socket(), l.bootstrap).Scan(&settingsOK)
 	if err != nil {
 		return serverProof{}, err
 	}

@@ -174,7 +174,8 @@ func TestLocal(t *testing.T) {
 			AND current_setting('transaction_isolation') = 'read committed'
 			AND current_setting('TimeZone') = 'UTC' AND current_setting('fsync') = 'on'
 			AND current_setting('synchronous_commit') = 'on'
-			AND pg_size_bytes(current_setting('shared_buffers')) = 8388608`).Scan(&checked)
+			AND pg_size_bytes(current_setting('shared_buffers')) = 8388608
+			AND current_setting('io_method') = 'sync'`).Scan(&checked)
 		if err == nil && !checked {
 			err = errors.New("read-only session settings differ from the contract")
 		}
