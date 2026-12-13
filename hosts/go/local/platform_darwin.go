@@ -6,6 +6,7 @@ package local
 
 import (
 	"bytes"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"os"
@@ -76,6 +77,24 @@ func procPath(pid int) (string, error) {
 		return "", syscall.EINVAL
 	}
 	return string(path), nil
+}
+
+// processFootprint is the resident size from proc_taskinfo. On this platform
+// it stays within a few megabytes of the physical footprint and does not
+// include the dyld shared cache.
+func processFootprint(pid int) (uint64, bool) {
+	if pid <= 0 {
+		return 0, false
+	}
+	const procInfoCallPIDInfo, procPIDTaskInfo = 2, 4
+	var buf [256]byte
+	_, _, err := unix.Syscall6(unix.SYS_PROC_INFO, procInfoCallPIDInfo, uintptr(pid), procPIDTaskInfo,
+		0, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
+	if err != 0 {
+		return 0, false
+	}
+	// proc_taskinfo.pti_resident_size is the second uint64.
+	return binary.LittleEndian.Uint64(buf[8:16]), true
 }
 
 func programIdentity(pid int, program string) (fileID, error) {

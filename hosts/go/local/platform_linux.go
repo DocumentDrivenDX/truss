@@ -79,6 +79,33 @@ func processBirth(pid int) (string, error) {
 	return fields[19], nil
 }
 
+// processFootprint is RssAnon. It counts the backend's private allocations
+// and leaves shared_buffers out.
+func processFootprint(pid int) (uint64, bool) {
+	if pid <= 0 {
+		return 0, false
+	}
+	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/status", pid))
+	if err != nil {
+		return 0, false
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		if !strings.HasPrefix(line, "RssAnon:") {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			return 0, false
+		}
+		kb, err := strconv.ParseUint(fields[1], 10, 64)
+		if err != nil {
+			return 0, false
+		}
+		return kb * 1024, true
+	}
+	return 0, false
+}
+
 func programIdentity(pid int, _ string) (fileID, error) {
 	st, err := os.Stat(fmt.Sprintf("/proc/%d/exe", pid))
 	if err != nil {

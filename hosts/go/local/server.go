@@ -207,6 +207,7 @@ func spawn(g generation, server, boot string, lock *os.File) (launchRecord, *chi
 		"-c", "listen_addresses=", "-c", "unix_socket_permissions=0700",
 		"-c", "hba_file=" + filepath.Join(l.data(), "pg_hba.conf"), "-c", "ident_file=" + filepath.Join(l.data(), "pg_ident.conf"),
 		"-c", "TimeZone=UTC", "-c", "fsync=" + fsync, "-c", "full_page_writes=on", "-c", "synchronous_commit=on",
+		"-c", "shared_buffers=8MB", "-c", "io_method=sync",
 	}, lock, log)
 	if err == nil {
 		lock.Close()
