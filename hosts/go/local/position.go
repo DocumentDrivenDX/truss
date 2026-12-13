@@ -32,12 +32,14 @@ const (
 	pgControlOffSystemID         = 0
 	pgControlOffVersion          = 8
 	pgControlOffState            = 16
+	pgControlOffTime             = 24
 	pgControlOffCheckPoint       = 32
 	pgControlOffRedo             = 40
 	pgControlOffThisTLI          = 48
 	pgControlOffPrevTLI          = 52
 	pgControlOffFullPageWrites   = 56
 	pgControlOffNextXid          = 64
+	pgControlOffCheckPointTime   = 104
 	pgControlOffMinRecoveryPoint = 136
 	pgControlOffMinRecoveryTLI   = 144
 	pgControlOffBackupStartPoint = 152
@@ -54,12 +56,14 @@ type controlData struct {
 	systemID            uint64
 	version             uint32
 	state               uint32
+	time                int64
 	checkPoint          uint64
 	redo                uint64
 	thisTLI             uint32
 	prevTLI             uint32
 	fullPageWrites      bool
 	nextXid             uint64
+	checkPointTime      int64
 	minRecoveryPoint    uint64
 	minRecoveryPointTLI uint32
 	backupStartPoint    uint64
@@ -105,12 +109,14 @@ func parseControlData(raw []byte) (controlData, bool) {
 		systemID:            binary.LittleEndian.Uint64(raw[pgControlOffSystemID : pgControlOffSystemID+8]),
 		version:             version,
 		state:               binary.LittleEndian.Uint32(raw[pgControlOffState : pgControlOffState+4]),
+		time:                int64(binary.LittleEndian.Uint64(raw[pgControlOffTime : pgControlOffTime+8])),
 		checkPoint:          binary.LittleEndian.Uint64(raw[pgControlOffCheckPoint : pgControlOffCheckPoint+8]),
 		redo:                binary.LittleEndian.Uint64(raw[pgControlOffRedo : pgControlOffRedo+8]),
 		thisTLI:             binary.LittleEndian.Uint32(raw[pgControlOffThisTLI : pgControlOffThisTLI+4]),
 		prevTLI:             binary.LittleEndian.Uint32(raw[pgControlOffPrevTLI : pgControlOffPrevTLI+4]),
 		fullPageWrites:      raw[pgControlOffFullPageWrites] == 1,
 		nextXid:             binary.LittleEndian.Uint64(raw[pgControlOffNextXid : pgControlOffNextXid+8]),
+		checkPointTime:      int64(binary.LittleEndian.Uint64(raw[pgControlOffCheckPointTime : pgControlOffCheckPointTime+8])),
 		minRecoveryPoint:    binary.LittleEndian.Uint64(raw[pgControlOffMinRecoveryPoint : pgControlOffMinRecoveryPoint+8]),
 		minRecoveryPointTLI: binary.LittleEndian.Uint32(raw[pgControlOffMinRecoveryTLI : pgControlOffMinRecoveryTLI+4]),
 		backupStartPoint:    binary.LittleEndian.Uint64(raw[pgControlOffBackupStartPoint : pgControlOffBackupStartPoint+8]),
@@ -139,6 +145,14 @@ func cleanRestart(g generation, r storeRecord, boot string) restartProof {
 	if err != nil {
 		return restartProof{}
 	}
+	servingInfo, err := os.Lstat(filepath.Join(g.path, "serving.json"))
+	if err != nil || !servingInfo.Mode().IsRegular() {
+		return restartProof{}
+	}
+	servingUnix := servingInfo.ModTime().Unix()
+	if servingUnix <= 0 {
+		return restartProof{}
+	}
 	dataDir := filepath.Join(g.path, "data")
 	if !matchesDataIdentity(dataDir, prevLaunch.DataID, prevLaunch.Boot == boot) {
 		return restartProof{}
@@ -147,7 +161,7 @@ func cleanRestart(g generation, r storeRecord, boot string) restartProof {
 		return restartProof{}
 	}
 	ctrl, ok := readControlData(dataDir)
-	if !ok || !controlCleanShutdown(ctrl, sysID) {
+	if !ok || !controlCleanShutdown(ctrl, sysID) || ctrl.checkPointTime < servingUnix {
 		return restartProof{}
 	}
 	return restartProof{epoch: prevServing.Epoch, nextXid: ctrl.nextXid}
@@ -157,6 +171,9 @@ func controlCleanShutdown(c controlData, expectedSystemID uint64) bool {
 	return c.version == pgControlVersion18 &&
 		c.systemID == expectedSystemID &&
 		c.state == pgDBStateShutdowned &&
+		c.time > 0 &&
+		c.checkPointTime > 0 &&
+		c.time >= c.checkPointTime &&
 		c.checkPoint != 0 &&
 		c.redo != 0 &&
 		c.redo <= c.checkPoint &&

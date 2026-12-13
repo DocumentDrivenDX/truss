@@ -371,8 +371,9 @@ type StartOverError struct{ Reason string } // "epoch", "malformed", "future"
 
 // ResetPositions makes every position given out so far start over. On a PostgreSQL of your own,
 // the operator must call it after every restore, copy, rollback or promotion, before anyone
-// uses the database: Truss cannot detect these. Package local keeps the epoch only across a
-// proved clean restart of the same store and runs ResetPositions in every other start.
+// uses the database: Truss cannot detect these. Package local keeps the epoch across a proved
+// clean restart of the same store and resets otherwise; after an in-place restore, snapshot
+// rollback or offline pg_resetwal, delete <Dir>/<key>.<n>/serving.json while stopped to force a reset.
 // The login of tx must have the installation's registrar role and not be a superuser.
 func ResetPositions(ctx context.Context, tx pgx.Tx) error
 ```
@@ -604,15 +605,32 @@ pgserver archive digest), `data/` has the recorded identity (device and inode wi
 inode across boots), none of `postmaster.pid`, `recovery.signal`, `standby.signal`,
 `backup_label` or `tablespace_map` exist, and `data/global/pg_control` passes CRC-32C and
 reports PostgreSQL 18 `DB_SHUTDOWNED` on timeline 1 with matching `system_identifier`,
-`full_page_writes = on`, and zero recovery/backup points; after startup, confirm the live
-server is not in recovery, stays on timeline 1, has `pg_snapshot_xmin` at or above the
-control file's `nextXid` (and `last_replace_xid` strictly below it when set), and still holds
-the epoch from the previous `serving.json`. Otherwise — including first start, crash or
-unfinished recovery, copied or restored directory, mismatched identity, missing or unreadable
+`full_page_writes = on`, zero recovery/backup points, `pg_control` update time at or after its
+shutdown checkpoint time, and shutdown checkpoint time no earlier than `serving.json`'s
+modification time (whole seconds); after startup, confirm the live server is not in recovery,
+stays on timeline 1, agrees internally with that control file's `nextXid` (`pg_snapshot_xmin` at
+or above `nextXid`, and `last_replace_xid` strictly below it when set), and still holds the epoch
+from the previous `serving.json`. Otherwise — including first start, crash or unfinished recovery,
+a directory copied to a new path or `data/` replaced with a new inode, a data-only restore whose
+shutdown checkpoint predates `serving.json`, mismatched identity, missing or unreadable
 `serving.json` or `pg_control`, a different pgserver build, a live launch found without
-`serving.json`, or any doubt — commit a new random epoch through `ResetPositions`, as the
-registrar login, under the start lock before writing `serving.json`. Leave `source_epoch`
+`serving.json`, timeline 2 or later after archive recovery (which then resets on every later
+restart of that generation), or any doubt — commit a new random epoch through `ResetPositions`, as
+the registrar login, under the start lock before writing `serving.json`. Leave `source_epoch`
 alone. A conflicting record makes the generation unusable under the rebuild rules above.
+
+These checks cannot detect an in-place restore that preserves `data/`'s inode (for example
+`rsync -a --delete` or `cp -a` of a generation, or a same-second data-only restore), in-place
+overwrites inside `data/`, a volume or VM snapshot rollback (APFS, ZFS, LVM, Time Machine, VM
+rollback, or block-level volume clone), or an offline `pg_resetwal` (or other offline rewrite of
+`pg_control` to `DB_SHUTDOWNED` on timeline 1); on macOS without `fsync_writethrough`, power loss
+on a drive with a volatile write cache during the shutdown checkpoint is also unprovable. Those
+actions keep the previous epoch and can cause readers to miss changes silently unless the operator
+forces a new position: while the store is stopped (after `Close` or `Stop`) and before the next
+`Open`, delete `<Dir>/<key>.<n>/serving.json` in each generation directory so the next `Open`
+commits a fresh epoch through `ResetPositions` without rebuilding the store. Clean-restart
+position retention is natively tested on macOS arm64 and cross-compiled on Linux amd64/arm64
+(Linux native execution remains experimental until tested on Linux).
 Take the shared use lock before releasing the start lock and returning the handle.
 A stopped server can be restarted while older handles hold shared use locks. Old
 handles retain their old socket and may fail. Reopen for the new launch. Each handle

@@ -134,22 +134,40 @@ separate.
   archive build and data-directory identity (device and inode within a boot; inode across boots),
   has no `postmaster.pid` or recovery/backup signal files, and has a valid CRC-checked
   `global/pg_control` in `DB_SHUTDOWNED` on timeline 1 with matching `system_identifier`,
-  `full_page_writes = on`, and no pending recovery or backup bounds; after starting the server, it
-  confirms the live server is not in recovery, stays on timeline 1, did not move transaction IDs
-  backwards relative to the shutdown checkpoint or last replace, and still holds that epoch before
-  writing the new `serving.json`. A process joining that same proved live server also keeps the
-  epoch. In every other case — first start, crash or unfinished recovery, copied or restored
-  directory, different system identifier or data-directory identity, missing or unreadable
-  `serving.json` or control data, different pgserver build, a live server found without a serving
-  record because the starter was killed, or any doubt — `local` writes a new epoch through
+  `full_page_writes = on`, no pending recovery or backup bounds, `pg_control` update time at or
+  after its shutdown checkpoint time, and shutdown checkpoint time no earlier than `serving.json`'s
+  modification time (whole seconds); after starting the server, it confirms the live server is not
+  in recovery, stays on timeline 1, still holds that epoch, and agrees internally with its own
+  `pg_control` `nextXid` (`pg_snapshot_xmin >= nextXid`, and `last_replace_xid < nextXid` when set)
+  before writing the new `serving.json`. A process joining that same proved live server also keeps
+  the epoch. In every other checked case — first start, crash or unfinished recovery, a directory
+  copied to a new path or `data/` replaced with a new inode, a data-only restore whose shutdown
+  checkpoint predates `serving.json`, different system identifier or data-directory identity,
+  missing or unreadable `serving.json` or control data, different pgserver build, a live server
+  found without a serving record because the starter was killed, timeline 2 or later after archive
+  recovery (permanent for that generation), or any doubt — `local` writes a new epoch through
   `ResetPositions` before recording the server as serving.
+  **Limits of `local` detection:** without changing the on-disk format or consulting external state,
+  `local` cannot detect an in-place restore that preserves `data/`'s inode (for example
+  `rsync -a --delete` or `cp -a` of a generation, or a same-second data-only restore), in-place
+  overwrites inside `data/`, a volume or VM snapshot rollback (APFS, ZFS, LVM, Time Machine, VM
+  rollback, or block-level volume clone), or an offline `pg_resetwal` (or other offline rewrite of
+  `pg_control` back to `DB_SHUTDOWNED` on timeline 1); on macOS without `fsync_writethrough`, power
+  loss on a drive with a volatile write cache during the shutdown checkpoint is also outside this
+  proof. In those cases the epoch is kept and readers can miss changes silently unless the operator
+  forces a reset: while the store is stopped (after `Close` or `local.Stop`) and before the next
+  `Open`, delete `serving.json` in each generation directory (`<Dir>/<key>.<n>/serving.json`). The
+  next `Open` then commits a fresh epoch through `ResetPositions` without rebuilding the store.
+  Clean-restart position retention has been verified natively on macOS arm64 and cross-compiled on
+  Linux amd64 and arm64 (native Linux verification remains experimental until run on Linux).
 - **On a PostgreSQL the host brings**, the operator must call `ResetPositions` after every
   restore, copy, rollback or promotion, and before opening the database to anyone. Truss cannot
   detect these. Without the call a reader can keep wrong rows without an error. Rolling back a
   running virtual machine is not supported unless the host can do this first.
 
 With clean restarts keeping the epoch, `local` pays a full copy only when a reset is required
-(crash, recovery, copy/restore, rebuild or doubt). The existing `source_epoch` is left
+(crash, recovery, detected copy/replace, operator reset, rebuild or doubt). The existing
+`source_epoch` is left
 alone, because stored receipts and feeds are compared with it. The record of a deleted key is never
 removed in the first release, so a delete cannot be missed.
 

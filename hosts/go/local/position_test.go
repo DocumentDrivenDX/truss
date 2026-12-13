@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/DocumentDrivenDX/pgserver/go"
 	"github.com/DocumentDrivenDX/truss/hosts/go"
@@ -28,12 +29,14 @@ func syntheticControl(sysID uint64, mutate func([]byte)) []byte {
 	binary.LittleEndian.PutUint64(raw[pgControlOffSystemID:], sysID)
 	binary.LittleEndian.PutUint32(raw[pgControlOffVersion:], pgControlVersion18)
 	binary.LittleEndian.PutUint32(raw[pgControlOffState:], pgDBStateShutdowned)
+	binary.LittleEndian.PutUint64(raw[pgControlOffTime:], 1700000100)
 	binary.LittleEndian.PutUint64(raw[pgControlOffCheckPoint:], 0x01000080)
 	binary.LittleEndian.PutUint64(raw[pgControlOffRedo:], 0x01000060)
 	binary.LittleEndian.PutUint32(raw[pgControlOffThisTLI:], 1)
 	binary.LittleEndian.PutUint32(raw[pgControlOffPrevTLI:], 1)
 	raw[pgControlOffFullPageWrites] = 1
 	binary.LittleEndian.PutUint64(raw[pgControlOffNextXid:], 800)
+	binary.LittleEndian.PutUint64(raw[pgControlOffCheckPointTime:], 1700000100)
 	binary.LittleEndian.PutUint32(raw[pgControlOffMaxAlign:], pgMaxAlign)
 	binary.LittleEndian.PutUint64(raw[pgControlOffFloatFormat:], math.Float64bits(pgFloatFormatValue))
 	if mutate != nil {
@@ -86,6 +89,9 @@ func TestParseControlData(t *testing.T) {
 		{"zero checkpoint", func(b []byte) { binary.LittleEndian.PutUint64(b[pgControlOffCheckPoint:], 0) }},
 		{"redo after checkpoint", func(b []byte) { binary.LittleEndian.PutUint64(b[pgControlOffRedo:], 0x02000000) }},
 		{"nextXid too small", func(b []byte) { binary.LittleEndian.PutUint64(b[pgControlOffNextXid:], 2) }},
+		{"zero control time", func(b []byte) { binary.LittleEndian.PutUint64(b[pgControlOffTime:], 0) }},
+		{"zero checkpoint time", func(b []byte) { binary.LittleEndian.PutUint64(b[pgControlOffCheckPointTime:], 0) }},
+		{"control time before checkpoint time", func(b []byte) { binary.LittleEndian.PutUint64(b[pgControlOffTime:], 1700000099) }},
 		{"minRecoveryPoint set", func(b []byte) { binary.LittleEndian.PutUint64(b[pgControlOffMinRecoveryPoint:], 1) }},
 		{"minRecoveryPointTLI set", func(b []byte) { binary.LittleEndian.PutUint32(b[pgControlOffMinRecoveryTLI:], 1) }},
 		{"backupStartPoint set", func(b []byte) { binary.LittleEndian.PutUint64(b[pgControlOffBackupStartPoint:], 1) }},
@@ -266,9 +272,12 @@ func TestPositionAcrossRestart(t *testing.T) {
 		// Verify real pg_control after clean shutdown matches our parser and store record.
 		sysID, err := strconv.ParseUint(rec.Installed.System, 10, 64)
 		must(t, err)
+		servingInfo, err := os.Lstat(filepath.Join(gen.path, "serving.json"))
+		must(t, err)
 		ctrl, ok := readControlData(filepath.Join(gen.path, "data"))
-		if !ok || !controlCleanShutdown(ctrl, sysID) {
-			t.Fatalf("real clean shutdown pg_control failed verification: ok=%v ctrl=%+v", ok, ctrl)
+		if !ok || !controlCleanShutdown(ctrl, sysID) || ctrl.checkPointTime < servingInfo.ModTime().Unix() {
+			t.Fatalf("real clean shutdown pg_control failed verification: ok=%v ctrl=%+v servingUnix=%d",
+				ok, ctrl, servingInfo.ModTime().Unix())
 		}
 
 		// Reopen cleanly: epoch stays and old position returns no spurious changes.
@@ -663,5 +672,127 @@ func TestPositionAcrossRestart(t *testing.T) {
 		must(t, os.WriteFile(filepath.Join(gen.path, "data", "recovery.signal"), nil, 0600))
 		reopenExpectReset("archive recovery via recovery.signal")
 		reopenExpectReset("post-recovery timeline 2")
+	})
+
+	t.Run("shutdown checkpoint earlier than serving.json starts over", func(t *testing.T) {
+		o := baseOpts("checkpoint-time")
+		s, err := openTestStore(ctx, o)
+		must(t, err)
+		must(t, s.Write(ctx, func(tx pgx.Tx) error {
+			_, err := s.Graph().Replace(ctx, tx, []truss.Scope{{
+				Name:  "alpha",
+				Nodes: []truss.Node{docNode("alpha", "a.md", "A1")},
+			}}, truss.ReplaceOptions{})
+			return err
+		}))
+		_, pos, err := readChanges(t, ctx, s, "")
+		must(t, err)
+		before := snapshot(t, ctx, s)
+		gen := s.gen
+		must(t, s.Close())
+
+		// Simulate a data-only in-place restore whose shutdown checkpoint predates
+		// the current launch's serving.json, while keeping data/'s inode intact.
+		servingPath := filepath.Join(gen.path, "serving.json")
+		ctrl, ok := readControlData(filepath.Join(gen.path, "data"))
+		if !ok {
+			t.Fatal("could not read real pg_control")
+		}
+		newer := time.Unix(ctrl.checkPointTime+10, 0)
+		must(t, os.Chtimes(servingPath, newer, newer))
+
+		reopened, err := openTestStore(ctx, o)
+		must(t, err)
+		defer reopened.Close()
+		after := snapshot(t, ctx, reopened)
+		if reopened.gen != gen || after.graph == before.graph {
+			t.Fatalf("stale checkpoint time did not reset graph epoch: %v -> %v", before, after)
+		}
+		_, _, err = readChanges(t, ctx, reopened, pos)
+		wantStartOverEpoch(t, err)
+		must(t, reopened.Close())
+	})
+
+	t.Run("deleting serving.json while stopped forces reset after in-place restore", func(t *testing.T) {
+		o := baseOpts("inplace-reset")
+		s1, err := openTestStore(ctx, o)
+		must(t, err)
+		must(t, s1.Write(ctx, func(tx pgx.Tx) error {
+			_, err := s1.Graph().Replace(ctx, tx, []truss.Scope{{
+				Name:  "alpha",
+				Nodes: []truss.Node{docNode("alpha", "v1.md", "V1")},
+			}}, truss.ReplaceOptions{})
+			return err
+		}))
+		gen := s1.gen
+		must(t, s1.Close())
+
+		// Back up data/, launch.json and serving.json (including mtimes) at v1.
+		backupDir := filepath.Join(root, "inplace-backup")
+		copyTree(t, filepath.Join(gen.path, "data"), filepath.Join(backupDir, "data"))
+		backupLaunch, err := os.ReadFile(filepath.Join(gen.path, "launch.json"))
+		must(t, err)
+		backupServing, err := os.ReadFile(filepath.Join(gen.path, "serving.json"))
+		must(t, err)
+		backupServingInfo, err := os.Lstat(filepath.Join(gen.path, "serving.json"))
+		must(t, err)
+
+		// Reopen cleanly, write v2, capture a position after v2, then close cleanly.
+		s2, err := openTestStore(ctx, o)
+		must(t, err)
+		must(t, s2.Write(ctx, func(tx pgx.Tx) error {
+			_, err := s2.Graph().Replace(ctx, tx, []truss.Scope{{
+				Name:  "alpha",
+				Nodes: []truss.Node{docNode("alpha", "v1.md", "V1"), docNode("alpha", "v2.md", "V2")},
+			}}, truss.ReplaceOptions{})
+			return err
+		}))
+		_, posAfterV2, err := readChanges(t, ctx, s2, "")
+		must(t, err)
+		must(t, s2.Close())
+
+		// Restore data/ IN PLACE (preserving data/'s exact inode) and restore the
+		// older launch.json and serving.json with preserved mtime (simulating an
+		// in-place whole-generation restore or snapshot rollback).
+		dataDir := filepath.Join(gen.path, "data")
+		beforeDataInfo, err := os.Lstat(dataDir)
+		must(t, err)
+		entries, err := os.ReadDir(dataDir)
+		must(t, err)
+		for _, entry := range entries {
+			must(t, os.RemoveAll(filepath.Join(dataDir, entry.Name())))
+		}
+		copyTree(t, filepath.Join(backupDir, "data"), dataDir)
+		afterDataInfo, err := os.Lstat(dataDir)
+		must(t, err)
+		if identity(beforeDataInfo) != identity(afterDataInfo) {
+			t.Fatal("in-place restore test did not preserve data/ inode")
+		}
+		must(t, os.WriteFile(filepath.Join(gen.path, "launch.json"), backupLaunch, 0600))
+		must(t, os.WriteFile(filepath.Join(gen.path, "serving.json"), backupServing, 0600))
+		must(t, os.Chtimes(filepath.Join(gen.path, "serving.json"), backupServingInfo.ModTime(), backupServingInfo.ModTime()))
+
+		// Documented operator recovery step: delete serving.json while stopped.
+		must(t, os.Remove(filepath.Join(gen.path, "serving.json")))
+
+		// Reopen and advance past the old position's xid with several replaces:
+		// the old position must still be rejected with StartOverError{epoch},
+		// never silently accepted as caught up.
+		s3, err := openTestStore(ctx, o)
+		must(t, err)
+		defer s3.Close()
+		for i := range 8 {
+			name := "r" + strconv.Itoa(i) + ".md"
+			must(t, s3.Write(ctx, func(tx pgx.Tx) error {
+				_, err := s3.Graph().Replace(ctx, tx, []truss.Scope{{
+					Name:  "alpha",
+					Nodes: []truss.Node{docNode("alpha", "v1.md", "V1"), docNode("alpha", name, name)},
+				}}, truss.ReplaceOptions{})
+				return err
+			}))
+		}
+		_, _, err = readChanges(t, ctx, s3, posAfterV2)
+		wantStartOverEpoch(t, err)
+		must(t, s3.Close())
 	})
 }
