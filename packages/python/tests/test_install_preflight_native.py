@@ -210,6 +210,51 @@ class InstallPreflightNativeTests(catalog_tests.PublicCatalogRuntimeTests):
         host.detach()
         self.admin.rollback()
 
+    def test_database_moved_forward_by_a_newer_release_is_refused_as_incompatible(self):
+        installed = self.assembly.install_in_transaction(self.tx)
+        self.assertIsInstance(installed, Ok, repr(installed))
+        self.installation = installed.value
+        self.host.detach()
+        self.admin.commit()
+        before = self.admin.execute(
+            'SELECT installation_id,owner_oid,registrar_oid,release_id,release_sha256 '
+            'FROM truss.catalog_runtime_installation WHERE singleton').fetchone()
+        # Invented receipt: a release this build does not run moved the
+        # database forward.
+        self.admin.execute("""
+            INSERT INTO truss.runtime_migration_receipt(
+                attempt_id,request_bytes,request_sha256,source_sha256,target_sha256,
+                target_release,target_layout_profile,target_configuration,
+                recipe_sha256,recipe_bytes,source_inventory_bytes,target_inventory_bytes,
+                step_evidence_bytes,preservation_bytes)
+            SELECT pg_catalog.gen_random_uuid(),
+                pg_catalog.decode('00','hex'),
+                encode(pg_catalog.sha256(pg_catalog.decode('00','hex')),'hex'),
+                pg_catalog.repeat('a',64),pg_catalog.repeat('b',64),
+                'truss-catalog-runtime/99.0-invented',
+                '{}'::pg_catalog.jsonb,'{}'::pg_catalog.jsonb,
+                pg_catalog.repeat('c',64),pg_catalog.decode('01','hex'),
+                pg_catalog.decode('02','hex'),pg_catalog.decode('03','hex'),
+                pg_catalog.decode('04','hex'),pg_catalog.decode('05','hex')
+        """)
+        self.assertEqual(self.admin.execute(
+            'SELECT count(*) FROM truss.runtime_migration_receipt').fetchone(), (1,))
+
+        self.admin.execute('BEGIN')
+        host = adopt_psycopg_host(self.admin, statement_timeout_ms=10000,
+                                  operation_timeout_ms=30000)
+        self.addCleanup(host.detach)
+        assembly = create_reference_assembly(CatalogRuntimeConfiguration(), host).value
+        tx = host.adopt_transaction().value
+        result = assembly.install_in_transaction(tx)
+        self.assertEqual(result, Ok(InstallRefused(code='incompatible',
+            object_class='relation',object_name='truss.runtime_migration_receipt')))
+        host.detach()
+        self.admin.rollback()
+        self.assertEqual(self.admin.execute(
+            'SELECT installation_id,owner_oid,registrar_oid,release_id,release_sha256 '
+            'FROM truss.catalog_runtime_installation WHERE singleton').fetchone(), before)
+
 
 if __name__ == '__main__':
     import unittest

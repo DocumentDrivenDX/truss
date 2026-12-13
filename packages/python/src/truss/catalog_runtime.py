@@ -625,6 +625,13 @@ class CatalogReferenceAssembly:
                 installed=cursor.fetchmany(2)
                 if (len(installed)==1 and installed[0][0]==manifest['releaseId']
                         and installed[0][1]==digest and installed[0][2]==manifest['layoutProfile']):
+                    # A database another release has moved forward is not this
+                    # release's installation to resume; refuse it as incompatible.
+                    cursor.execute("SELECT pg_catalog.to_regclass('truss.runtime_migration_receipt') IS NOT NULL",prepare=False)
+                    if cursor.fetchone()[0]:
+                        cursor.execute("SELECT EXISTS(SELECT 1 FROM truss.runtime_migration_receipt WHERE target_release<>%s)",(manifest['releaseId'],),prepare=False)
+                        if cursor.fetchone()[0]:
+                            return refuse('incompatible',object_class='relation',object_name='truss.runtime_migration_receipt')
                     return refuse('already_installed')
                 return refuse('incompatible',object_class='relation',object_name='truss.catalog_runtime_installation')
             cursor.execute('SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_roles WHERE rolname=ANY(%s))',
