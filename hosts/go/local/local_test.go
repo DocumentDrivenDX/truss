@@ -234,20 +234,23 @@ func TestLocal(t *testing.T) {
 	must(t, err)
 	t.Logf("later start: %s", time.Since(start))
 	after := snapshot(t, ctx, reopened)
+	// Owner decision: keep the change position across a clean restart of the same store.
 	if err := reopened.Read(ctx, func(tx pgx.Tx) error {
-		_, err := reopened.Graph().Changes(ctx, tx, position, ignore)
-		return err
-	}); err == nil {
-		t.Fatal("restarted store accepted the old graph position")
-	} else {
-		var reset *truss.StartOverError
-		if !errors.As(err, &reset) || reset.Reason != "epoch" {
-			t.Fatalf("expected an epoch reset, got %v", err)
+		count := 0
+		_, err := reopened.Graph().Changes(ctx, tx, position, func(truss.Change) error {
+			count++
+			return nil
+		})
+		if err == nil && count != 0 {
+			return fmt.Errorf("expected 0 changes right after clean restart, got %d", count)
 		}
+		return err
+	}); err != nil {
+		t.Fatalf("cleanly restarted store refused the old graph position: %v", err)
 	}
 	must(t, reopened.Close())
-	if before.source != after.source || before.graph == after.graph || reopened.gen != s.gen {
-		t.Fatalf("restart changed the generation or source epoch, or retained the graph epoch: %v -> %v", before, after)
+	if before.source != after.source || before.graph != after.graph || reopened.gen != s.gen {
+		t.Fatalf("clean restart changed the generation, source epoch or graph epoch: %v -> %v", before, after)
 	}
 	if !t.Run("device renumbering", func(t *testing.T) {
 		for i := uint64(1); i <= 2; i++ {

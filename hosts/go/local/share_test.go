@@ -349,9 +349,10 @@ func restartWithOldHandle(t *testing.T, ctx context.Context, o Options, bundle s
 		t.Fatal("an old handle connected to the new launch")
 	}
 	must(t, s.Close())
+	// Owner decision: a clean fast shutdown (SIGINT) keeps the graph epoch on reopen.
 	b.send(t, "read")
-	if got := b.expect(t, "epoch "); got == before.graph {
-		t.Fatal("restart reused the old epoch")
+	if got := b.expect(t, "epoch "); got != before.graph {
+		t.Fatalf("clean fast shutdown changed the graph epoch: %s -> %s", before.graph, got)
 	}
 	b.send(t, "close")
 	b.expect(t, "closed")

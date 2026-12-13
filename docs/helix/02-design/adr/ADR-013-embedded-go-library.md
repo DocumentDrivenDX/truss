@@ -128,16 +128,28 @@ installation, the epoch and the protocol. Any other epoch, a malformed position 
 future is answered with *start over* and the reason. Refused access and temporary errors stay
 separate.
 
-- **`local`** writes a new epoch each time it starts a server: after it holds the start lock and
-  before anything is served. Only then does it record the server as serving. A process that
-  proves it is joining that same running server keeps the epoch. If it finds a server without
-  that record, because the starter was killed, it writes a new epoch.
+- **`local`** keeps the epoch across a proved clean restart of the same store (owner decision:
+  "Yes, keep it after a clean restart"): under the start lock and before clearing the prior
+  launch, it proves that the previous launch served a recorded epoch with the same pgserver
+  archive build and data-directory identity (device and inode within a boot; inode across boots),
+  has no `postmaster.pid` or recovery/backup signal files, and has a valid CRC-checked
+  `global/pg_control` in `DB_SHUTDOWNED` on timeline 1 with matching `system_identifier`,
+  `full_page_writes = on`, and no pending recovery or backup bounds; after starting the server, it
+  confirms the live server is not in recovery, stays on timeline 1, did not move transaction IDs
+  backwards relative to the shutdown checkpoint or last replace, and still holds that epoch before
+  writing the new `serving.json`. A process joining that same proved live server also keeps the
+  epoch. In every other case — first start, crash or unfinished recovery, copied or restored
+  directory, different system identifier or data-directory identity, missing or unreadable
+  `serving.json` or control data, different pgserver build, a live server found without a serving
+  record because the starter was killed, or any doubt — `local` writes a new epoch through
+  `ResetPositions` before recording the server as serving.
 - **On a PostgreSQL the host brings**, the operator must call `ResetPositions` after every
   restore, copy, rollback or promotion, and before opening the database to anyone. Truss cannot
   detect these. Without the call a reader can keep wrong rows without an error. Rolling back a
   running virtual machine is not supported unless the host can do this first.
 
-The cost for `local` is one full copy after each server start. The existing `source_epoch` is left
+With clean restarts keeping the epoch, `local` pays a full copy only when a reset is required
+(crash, recovery, copy/restore, rebuild or doubt). The existing `source_epoch` is left
 alone, because stored receipts and feeds are compared with it. The record of a deleted key is never
 removed in the first release, so a delete cannot be missed.
 

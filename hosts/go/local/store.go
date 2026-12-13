@@ -72,7 +72,7 @@ func checkPrerequisites(path string, uid int, bootIdentity func() (string, error
 	return boot, nil
 }
 
-// Open creates or restarts the private server and resets its graph positions.
+// Open creates or restarts the private server, keeping graph positions across a proved clean restart.
 func Open(ctx context.Context, o Options) (_ *Store, err error) {
 	boot, err := prerequisites(o.Dir)
 	if err != nil {
@@ -248,11 +248,13 @@ func openLaunch(ctx context.Context, g generation, r storeRecord, boot, cache, s
 			_ = shutdown(cleanup, g, r, boot)
 		}
 	}()
+	var restart restartProof
 	if lock != nil {
 		defer lock.Close()
 		if err := checkData(g); err != nil {
 			return nil, err
 		}
+		restart = cleanRestart(g, r, boot)
 		if err := clearLaunch(g, boot); err != nil {
 			return nil, err
 		}
@@ -289,7 +291,7 @@ func openLaunch(ctx context.Context, g generation, r storeRecord, boot, cache, s
 	defer live.close()
 	l := live.launchRecord
 	if !live.served {
-		if err := serve(ctx, g, l, live.serverProof, binding.Reset); err != nil {
+		if err := serve(ctx, g, l, live.serverProof, binding.Reset, restart); err != nil {
 			return nil, err
 		}
 	}
@@ -326,21 +328,30 @@ func checkData(g generation) error {
 	return nil
 }
 
-func serve(ctx context.Context, g generation, l launchRecord, proof serverProof, reset func(context.Context, pgx.Tx) error) error {
-	reg, err := connect(ctx, l, database, registrar, proof.pid, true)
+func serve(ctx context.Context, g generation, l launchRecord, proof serverProof, reset func(context.Context, pgx.Tx) error, restart restartProof) error {
+	keep, err := canKeepLiveEpoch(ctx, proof.conn, restart)
 	if err != nil {
 		return err
 	}
-	defer closeConn(reg)
-	if err := pgx.BeginTxFunc(ctx, reg, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
-		return reset(ctx, tx)
-	}); err != nil {
-		return fmt.Errorf("reset graph positions: %w", err)
+	if !keep {
+		reg, err := connect(ctx, l, database, registrar, proof.pid, true)
+		if err != nil {
+			return err
+		}
+		defer closeConn(reg)
+		if err := pgx.BeginTxFunc(ctx, reg, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+			return reset(ctx, tx)
+		}); err != nil {
+			return fmt.Errorf("reset graph positions: %w", err)
+		}
 	}
 	checkpoint("epoch")
 	epoch, err := readEpoch(ctx, proof.conn)
 	if err != nil {
 		return err
+	}
+	if keep && epoch != restart.epoch {
+		return refuse("unclear_state", g.path)
 	}
 	if err := record(filepath.Join(g.path, "serving.json"), servingRecord{1, l.Nonce, proof.birth, epoch}); err != nil {
 		return err
