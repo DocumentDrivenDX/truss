@@ -22,7 +22,9 @@ _STRUCTURE = {
  ORDER BY cn.nspname,c.relname,pn.nspname,p.relname,i.inhseqno""",
  'columns': """SELECT c.relname,a.attnum,a.attname,format_type(a.atttypid,a.atttypmod),
  a.attnotnull,a.attidentity,a.attgenerated,a.attisdropped,a.attstorage,a.attcompression,a.attndims,
- a.attoptions,cn.nspname,co.collname,pg_get_expr(d.adbin,d.adrelid)
+ (SELECT array_agg(o ORDER BY ord) FROM unnest(a.attoptions) WITH ORDINALITY AS u(o,ord)
+  WHERE o !~ '^pg_attver=[0-9]+$'),
+ cn.nspname,co.collname,pg_get_expr(d.adbin,d.adrelid)
  FROM pg_attribute a JOIN pg_class c ON c.oid=a.attrelid JOIN pg_namespace n ON n.oid=c.relnamespace
  LEFT JOIN pg_collation co ON co.oid=a.attcollation LEFT JOIN pg_namespace cn ON cn.oid=co.collnamespace
  LEFT JOIN pg_attrdef d ON d.adrelid=c.oid AND d.adnum=a.attnum

@@ -36,7 +36,7 @@ by `WEFT_REF` in `.github/workflows/hosts.yml`.
 - Go downloads the published `github.com/DocumentDrivenDX/weft/bindings/go`
   version pinned in `go.mod` from the normal Go proxy.
 - The experimental Go `local` package downloads the published
-  `github.com/DocumentDrivenDX/pgserver/go` v0.1.0 from the normal Go proxy.
+  `github.com/DocumentDrivenDX/pgserver/go` v0.1.1 from the normal Go proxy.
   That module supplies its fork license and notice, the PostgreSQL license,
   and the bundled components' third-party notices.
 - TypeScript: `sh hosts/typescript/scripts/build-weft.sh` (wasm-bindgen-cli

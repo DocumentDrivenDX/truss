@@ -6,7 +6,7 @@ catalog rows in one generic schema, so adding a type never adds a table, column 
 edges have per-property history in a journal, and committed changes are readable through an
 acknowledged change feed. Queries are SQL-like text compiled by [Weft](https://github.com/DocumentDrivenDX/weft).
 
-**Status: experimental.** PostgreSQL 18.6 tested (any 18.x at or above 18.6 admitted, ADR-012), Python 3.11 or newer, Linux and macOS (CI tests Linux).
+**Status: experimental.** PostgreSQL 18.7 tested (any 18.x at or above 18.6 admitted, ADR-012), Python 3.11 or newer, Linux and macOS (CI tests Linux).
 The Python package `umf-truss` (import name `truss`) is the product. Version: see
 [CHANGELOG](CHANGELOG.md).
 
@@ -19,13 +19,12 @@ database.
 
 ```sh
 python -m venv .venv && . .venv/bin/activate
-pip install "umf-truss[local,native,query]" \
-  --find-links https://github.com/DocumentDrivenDX/pgserver/releases/expanded_assets/pg18.6-pgv0.8.6-r2
+pip install "umf-truss[local,native,query]"
 ```
 
-- `local`: `pgserver-pg18` (`>=18.6.1,<19`, PostgreSQL 18.6+) so `truss.LocalPostgres` can start a private server on a
-  Unix socket. The wheels are GitHub release assets for now, hence `--find-links`; the line goes away when
-  they are on PyPI. Without `local`, connect to your own PostgreSQL 18.6+ (any 18.x at or above 18.6).
+- `local`: `pgserver-pg18` (`>=18.6.1,<19`; 18.7.0 on PyPI, PostgreSQL 18.7) so `truss.LocalPostgres`
+  can start a private server on a Unix socket. Without `local`, connect to your own PostgreSQL 18.6+
+  (any 18.x at or above 18.6).
 - `native`: `psycopg`, the supported driver. `query`: `umf-weft`, for relationship queries.
 - Python embeds V8 (`mini-racer`); Bun and Node are not needed to run Truss.
 

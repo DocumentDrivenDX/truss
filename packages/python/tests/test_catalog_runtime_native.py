@@ -733,7 +733,9 @@ class PublicCatalogRuntimeTests(unittest.TestCase):
        finally:
         connection.execute('ROLLBACK TO SAVEPOINT native_grantor');connection.execute('RELEASE SAVEPOINT native_grantor')
        self.assertEqual(exposed,inherit or set_role)
-       self.assertEqual(state,None if (inherit or set_role) else "XX000")
+       # PostgreSQL 18.6 returned XX000 here; 18.7 fixed it to 42501 (insufficient_privilege).
+       if inherit or set_role:self.assertIsNone(state)
+       else:self.assertIn(state,("42501","XX000"))
        self.assertEqual(admitted,not (inherit or set_role))
       finally:
        self.admin.execute('REVOKE grantor_path FROM consumer')

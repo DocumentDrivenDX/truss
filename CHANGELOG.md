@@ -7,15 +7,53 @@ source. Detailed per-release notes before 0.0.56 are in git history
 (`docs/helix/05-deploy/releases/`, tag `v0.0.55` and earlier). Releases up to 0.0.50 were also published
 as `truss-toolkit`, which is retired.
 
-## Unreleased
+## 0.1.1
 
-- **No upgrade path before 1.0.** The owner decided that before 1.0 Truss ships no upgrade path
-  between releases, superseding the earlier forward-migration decision. Moving to a new Truss
-  release may require provisioning a fresh database, installing the new runtime, registering the
-  catalog, and loading the data again from its source.
-- Added the [PostgreSQL security release runbook](docs/postgresql-security-release.md) covering
-  `pgserver` updates and tags, manual Go module tagging, Truss bundled runtime pins, and checks
-  while keeping the ADR-012 admission floor (`180006`) separate from the bundled server version.
+- **PostgreSQL 18.7 security patch release and PyPI-only install.** `pgserver-pg18` 18.7.0 is now
+  published on PyPI, so a fresh `pip install "umf-truss[local,native,query]"` installs PostgreSQL
+  18.7 directly from PyPI without `--find-links`. CI workflows and `scripts/truss-local` drop
+  `PIP_FIND_LINKS` / `--find-links`. The Go module updates `github.com/DocumentDrivenDX/pgserver/go`
+  from `v0.1.0` to `v0.1.1` (bundled PostgreSQL 18.7). Static structure verification
+  (`truss-migrate status` / `verify`) ignores PostgreSQL 18.7's internal per-DDL `pg_attver`
+  `pg_attribute.attoptions` marker while still checking all other column options.
+- **PostgreSQL 18 point releases from 18.6 accepted (ADR-012).** Every Python module, embedded SQL
+  routine, `LocalPostgres`, and test now admits any PostgreSQL 18 server at or above 18.6
+  (`>= 180006` and `< 190000`) and `pgserver-pg18>=18.6.1,<19`, reading the running server version
+  from PostgreSQL. The 18.6 admission floor, `_catalog_runtime/` files, and `release_sha256` remain
+  unchanged.
+- **Lighter Truss Go private PostgreSQL (`hosts/go/local`).** New private servers start with
+  `shared_buffers=8MB` and `io_method=sync`, and read-only transactions close connections whose
+  PostgreSQL backend footprint grows above 32 MiB so later small reads start a smaller backend.
+  `Open` and `Stop` still join and stop live 0.1.0 servers running with earlier settings.
+- **Graph change position preserved across clean restarts (`hosts/go/local`).** Proved clean
+  restarts of the same store generation keep the copy-store graph change epoch instead of forcing
+  downstream copies to restart from empty; any crash, recovery, or unproved disk state still resets
+  the epoch.
+- **Newer-database refusal.** Installation preflight resolves the active release from genesis and
+  the latest migration receipt and refuses a newer database as incompatible.
+- **No upgrade path before 1.0.** Until 1.0, Truss ships no upgrade path between releases; moving to
+  a new release may require a fresh database and loading the data again from its source. Added the
+  [PostgreSQL security release runbook](docs/postgresql-security-release.md).
+- **0.1.0 data compatibility (proven by test).**
+  - *Python (`umf-truss`) and external PostgreSQL installations:* **0.1.0 data works with 0.1.1.**
+    The catalog runtime SQL, manifest, and `release_sha256`
+    (`18a19dafbf622edebdebf82ee7a106c52c52a5bd1b26b159d854d3ff12e37f1d`) are unchanged from 0.1.0,
+    and PostgreSQL 18.6 and 18.7 share the PostgreSQL 18 on-disk format. Verified by opening a
+    `LocalPostgres` cluster created and populated by released `umf-truss` 0.1.0 + `pgserver-pg18`
+    18.6.1 (PostgreSQL 18.6) with `umf-truss` 0.1.1 + `pgserver-pg18` 18.7.0 (PostgreSQL 18.7) —
+    status, reads, Weft relationship queries, accepted-document lookups, new writes, and feed
+    delivery/acknowledgement on the existing 0.1.0 consumer all succeeded — and by connecting
+    `umf-truss` 0.1.1 to a live PostgreSQL 18.6 database installed by 0.1.0. External PostgreSQL
+    18.6+ databases accessed through `hosts/go` also share the identical catalog runtime bytes and
+    `release_sha256`.
+  - *Go private store (`hosts/go/local`):* **0.1.0 private-store data is not carried over and must
+    be reloaded from its source.** Because `hosts/go/local` hashes the embedded `pgserver` archive
+    digest into the store generation key (ADR-013 D5), moving from `pgserver/go` `v0.1.0`
+    (PostgreSQL 18.6) to `v0.1.1` (PostgreSQL 18.7) automatically opens a fresh empty PostgreSQL
+    18.7 generation. Verified by opening a directory populated by `hosts/go@v0.1.0` with 0.1.1:
+    `Changes` returns `truss: no committed replacement` until `Replace` reloads the graph, and
+    previous 0.1.0 change positions return `StartOverError` (`epoch`) so copy consumers start from
+    an empty position.
 
 ## 0.1.0
 
