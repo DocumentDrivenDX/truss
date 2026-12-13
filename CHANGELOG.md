@@ -34,12 +34,12 @@ as `truss-toolkit`, which is retired.
 - **No upgrade path before 1.0.** Until 1.0, Truss ships no upgrade path between releases; moving to
   a new release may require a fresh database and loading the data again from its source. Added the
   [PostgreSQL security release runbook](docs/postgresql-security-release.md).
-- **0.1.0 data compatibility (proven by test).**
+- **0.1.0 data compatibility (checked by hand; not covered by CI).**
   - *Python (`umf-truss`) and external PostgreSQL installations:* **0.1.0 data works with 0.1.1.**
     The catalog runtime SQL, manifest, and `release_sha256`
     (`18a19dafbf622edebdebf82ee7a106c52c52a5bd1b26b159d854d3ff12e37f1d`) are unchanged from 0.1.0,
-    and PostgreSQL 18.6 and 18.7 share the PostgreSQL 18 on-disk format. Verified by opening a
-    `LocalPostgres` cluster created and populated by released `umf-truss` 0.1.0 + `pgserver-pg18`
+    and PostgreSQL 18.6 and 18.7 share the PostgreSQL 18 on-disk format. Checked by hand by opening
+    a `LocalPostgres` cluster created and populated by released `umf-truss` 0.1.0 + `pgserver-pg18`
     18.6.1 (PostgreSQL 18.6) with `umf-truss` 0.1.1 + `pgserver-pg18` 18.7.0 (PostgreSQL 18.7) —
     status, reads, Weft relationship queries, accepted-document lookups, new writes, and feed
     delivery/acknowledgement on the existing 0.1.0 consumer all succeeded — and by connecting
@@ -50,10 +50,10 @@ as `truss-toolkit`, which is retired.
     be reloaded from its source.** Because `hosts/go/local` hashes the embedded `pgserver` archive
     digest into the store generation key (ADR-013 D5), moving from `pgserver/go` `v0.1.0`
     (PostgreSQL 18.6) to `v0.1.1` (PostgreSQL 18.7) automatically opens a fresh empty PostgreSQL
-    18.7 generation. Verified by opening a directory populated by `hosts/go@v0.1.0` with 0.1.1:
-    `Changes` returns `truss: no committed replacement` until `Replace` reloads the graph, and
-    previous 0.1.0 change positions return `StartOverError` (`epoch`) so copy consumers start from
-    an empty position.
+    18.7 generation. Checked by hand by opening a directory populated by `hosts/go@v0.1.0` with
+    0.1.1: `Changes` returns `truss: no committed replacement` until `Replace` reloads the graph,
+    and previous 0.1.0 change positions return `StartOverError` (`epoch`) so copy consumers start
+    from an empty position.
 
 ## 0.1.0
 

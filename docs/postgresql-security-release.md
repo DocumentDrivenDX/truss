@@ -83,18 +83,17 @@ admission floor:
   - `packages/python/pyproject.toml` already allows `pgserver-pg18>=18.6.1,<19`;
     do not replace that range with an exact pin. Change `psycopg[binary]` and
     `PsycopgProfile.libpq` only if updating `psycopg` as well.
-  - While CI and `scripts/truss-local` pull `pgserver-pg18` wheels from GitHub
-    release assets, update `PIP_FIND_LINKS` in `.github/workflows/ci.yml`,
-    `.github/workflows/hosts.yml`, `.github/workflows/nightly.yml`,
-    `.github/workflows/release.yml`, and the default URL in
-    `scripts/truss-local`, or drop `--find-links` / `PIP_FIND_LINKS` once
-    `pgserver-pg18` installs cleanly from PyPI alone.
-- **Docs naming the tested minor or wheel URL**
+  - CI workflows and `scripts/truss-local` install `pgserver-pg18` directly
+    from PyPI without `PIP_FIND_LINKS` or `--find-links` (optional
+    `TRUSS_PGSERVER_FIND_LINKS` remains available for local overrides). Once
+    step 1 publishes the new `pgserver-pg18` version to PyPI, fresh installs
+    pick it up automatically.
+- **Docs naming the tested minor**
   - Once CI tests the new minor, update `README.md`,
     `packages/python/README.md`, `AGENTS.md`, `hosts/README.md`, `ROADMAP.md`,
-    `website/content/start.md`, `website/layouts/home.html`, and
-    `CHANGELOG.md`. Keep the tested minor distinct from the ADR-012 18.6+
-    admission floor.
+    `website/content/_index.md`, `website/content/start.md`,
+    `website/layouts/home.html`, and `CHANGELOG.md`. Keep the tested minor
+    distinct from the ADR-012 18.6+ admission floor.
 
 ## 4. Run Truss checks
 

@@ -17,33 +17,34 @@ Until 1.0 there is no upgrade path between Truss releases; moving to a new
 release may require provisioning a fresh database, installing the new runtime,
 registering the catalog, and loading the data again from its source.
 
-Compatibility of 0.1.0 data with 0.1.1 was tested directly before release:
+Compatibility of 0.1.0 data with 0.1.1 was checked by hand before release (no
+committed CI test covers cross-version data):
 
 - **Python (`umf-truss`) and external PostgreSQL 18.6+ databases: 0.1.0 data
   works with 0.1.1.** The installed SQL, catalog runtime manifest, and
   `release_sha256`
   (`18a19dafbf622edebdebf82ee7a106c52c52a5bd1b26b159d854d3ff12e37f1d`) are
   unchanged from 0.1.0 (`truss-catalog-runtime/0.76-candidate`), and PostgreSQL
-  18.6 and 18.7 share the PostgreSQL 18 cluster format. Verified by creating and
-  populating a `LocalPostgres` cluster with released `umf-truss==0.1.0` and
-  `pgserver-pg18==18.6.1` (PostgreSQL 18.6), then opening the same directory
-  with `umf-truss==0.1.1` and `pgserver-pg18==18.7.0` (PostgreSQL 18.7):
-  installation identity, release hash, catalog revision, key lookups, Weft
-  relationship queries, accepted-document lookups, new atomic writes, and feed
-  delivery/acknowledgement on the existing 0.1.0 consumer all succeeded.
-  Connecting `umf-truss==0.1.1` to a live PostgreSQL 18.6 database installed by
-  0.1.0 also succeeded. All 78 embedded catalog runtime files in
+  18.6 and 18.7 share the PostgreSQL 18 cluster format. Checked by hand by
+  creating and populating a `LocalPostgres` cluster with released
+  `umf-truss==0.1.0` and `pgserver-pg18==18.6.1` (PostgreSQL 18.6), then opening
+  the same directory with `umf-truss==0.1.1` and `pgserver-pg18==18.7.0`
+  (PostgreSQL 18.7): installation identity, release hash, catalog revision, key
+  lookups, Weft relationship queries, accepted-document lookups, new atomic
+  writes, and feed delivery/acknowledgement on the existing 0.1.0 consumer all
+  succeeded. Connecting `umf-truss==0.1.1` to a live PostgreSQL 18.6 database
+  installed by 0.1.0 also succeeded. All 78 embedded catalog runtime files in
   `hosts/go/release/` match `hosts/go/v0.1.0` byte for byte.
 - **Go private embedded store (`hosts/go/local`): 0.1.0 data is not carried over
   and must be reloaded from its source.** Because `hosts/go/local` hashes
   `pgserver.SHA256()` into the store generation key (ADR-013 D5), bumping
   `github.com/DocumentDrivenDX/pgserver/go` from `v0.1.0` (PostgreSQL 18.6) to
   `v0.1.1` (PostgreSQL 18.7) opens a fresh empty PostgreSQL 18.7 generation.
-  Verified by opening a directory populated by `hosts/go@v0.1.0` with 0.1.1:
-  `Changes` returns `truss: no committed replacement` until the application
-  reloads the graph with `Replace`, and after reload a 0.1.0 change position
-  returns `StartOverError` (`truss: restart with an empty position: epoch`) so
-  copy consumers restart from an empty position.
+  Checked by hand by opening a directory populated by `hosts/go@v0.1.0` with
+  0.1.1: `Changes` returns `truss: no committed replacement` until the
+  application reloads the graph with `Replace`, and after reload a 0.1.0 change
+  position returns `StartOverError` (`truss: restart with an empty position:
+  epoch`) so copy consumers restart from an empty position.
 
 ## 1. Prepare and compare the Go release tree
 
@@ -86,9 +87,10 @@ git push origin refs/tags/v0.1.1
 The `v*` tag triggers `.github/workflows/release.yml`. It runs CI, checks the
 tag against `packages/python/pyproject.toml` and `CHANGELOG.md`, builds and
 attests `umf_truss-0.1.1-py3-none-any.whl` and `umf_truss-0.1.1.tar.gz`,
-smoke-tests the wheel from PyPI (no `--find-links`) on Python 3.11 and 3.13,
-publishes to PyPI via Trusted Publishing, and creates the GitHub Release with
-`SHA256SUMS` and the `CHANGELOG.md` notes.
+smoke-tests the locally built wheel (installing dependencies from PyPI without
+`--find-links`) on Python 3.11 and 3.13, publishes to PyPI via Trusted
+Publishing, and creates the GitHub Release with `SHA256SUMS` and the
+`CHANGELOG.md` notes.
 
 Verify the published PyPI files against the GitHub Release hashes, install from
 PyPI alone (no `--find-links`), confirm `pgserver-pg18` 18.7.x and PostgreSQL
