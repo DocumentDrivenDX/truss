@@ -70,6 +70,17 @@ LOCAL_SERVER_PROOFS = {
     ), (
         '_, err = proof.conn.Exec(ctx, "CREATE DATABASE "+database)',
     )),
+    ROOT / 'hosts/go/local/position.go': ((
+        'err := conn.QueryRow(ctx, `SELECT NOT pg_catalog.pg_is_in_recovery()',
+        'AND c.timeline_id = 1 AND c.prev_timeline_id = 1',
+        'AND pg_catalog.pg_snapshot_xmin(pg_catalog.pg_current_snapshot()) >= $2::text::xid8',
+        'AND NOT s.writing',
+        'AND s.epoch::text = $1',
+        'AND (s.last_replace_xid IS NULL OR s.last_replace_xid < $2::text::xid8)',
+        'FROM pg_catalog.pg_control_checkpoint() c',
+        'CROSS JOIN truss.graph_copy_state s',
+        'WHERE s.singleton`, restart.epoch, strconv.FormatUint(restart.nextXid, 10)).Scan(&ok)',
+    ),),
 }
 FORBIDDEN = [
     (re.compile(r'pg_catalog|pg_class|pg_namespace|information_schema', re.I), 'system catalog name'),

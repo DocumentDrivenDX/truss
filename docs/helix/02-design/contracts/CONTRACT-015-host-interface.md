@@ -371,7 +371,9 @@ type StartOverError struct{ Reason string } // "epoch", "malformed", "future"
 
 // ResetPositions makes every position given out so far start over. On a PostgreSQL of your own,
 // the operator must call it after every restore, copy, rollback or promotion, before anyone
-// uses the database: Truss cannot detect these. Package local does it at each server start.
+// uses the database: Truss cannot detect these. Package local keeps the epoch across a proved
+// clean restart of the same store and resets otherwise; after an in-place restore, snapshot
+// rollback or offline pg_resetwal, delete <Dir>/<key>.<n>/serving.json while stopped to force a reset.
 // The login of tx must have the installation's registrar role and not be a superuser.
 func ResetPositions(ctx context.Context, tx pgx.Tx) error
 ```
@@ -594,10 +596,41 @@ Delete the new store under its locks using the retention procedure once both loc
 are available. Return the original start error without trying another number.
 
 For the same proved live launch, keep the epoch only when its serving record agrees
-with the database. Otherwise, if the record for this launch is absent, commit a new
-random epoch through `ResetPositions`, as the registrar login, under the start lock before writing
-`serving.json`. Leave `source_epoch` alone. A conflicting record makes the generation
-unusable under the rebuild rules above.
+with the database. When starting a stopped generation under the start lock and exclusive
+server lock, keep the previous epoch only when a clean restart of the same store is proved
+(owner decision: "Yes, keep it after a clean restart"): before clearing the previous launch
+and spawning PostgreSQL, `store.json` matches the current pgserver archive digest, `launch.json`
+and `serving.json` are valid for the previous launch (not failed, program matches the same
+pgserver archive digest), `data/` has the recorded identity (device and inode within a boot;
+inode across boots), none of `postmaster.pid`, `recovery.signal`, `standby.signal`,
+`backup_label` or `tablespace_map` exist, and `data/global/pg_control` passes CRC-32C and
+reports PostgreSQL 18 `DB_SHUTDOWNED` on timeline 1 with matching `system_identifier`,
+`full_page_writes = on`, zero recovery/backup points, `pg_control` update time at or after its
+shutdown checkpoint time, and shutdown checkpoint time no earlier than `serving.json`'s
+modification time (whole seconds); after startup, confirm the live server is not in recovery,
+stays on timeline 1, agrees internally with that control file's `nextXid` (`pg_snapshot_xmin` at
+or above `nextXid`, and `last_replace_xid` strictly below it when set), and still holds the epoch
+from the previous `serving.json`. Otherwise — including first start, crash or unfinished recovery,
+a directory copied to a new path or `data/` replaced with a new inode, a data-only restore whose
+shutdown checkpoint predates `serving.json`, mismatched identity, missing or unreadable
+`serving.json` or `pg_control`, a different pgserver build, a live launch found without
+`serving.json`, timeline 2 or later after archive recovery (which then resets on every later
+restart of that generation), or any doubt — commit a new random epoch through `ResetPositions`, as
+the registrar login, under the start lock before writing `serving.json`. Leave `source_epoch`
+alone. A conflicting record makes the generation unusable under the rebuild rules above.
+
+These checks cannot detect an in-place restore that preserves `data/`'s inode (for example
+`rsync -a --delete` or `cp -a` of a generation, or a same-second data-only restore), in-place
+overwrites inside `data/`, a volume or VM snapshot rollback (APFS, ZFS, LVM, Time Machine, VM
+rollback, or block-level volume clone), or an offline `pg_resetwal` (or other offline rewrite of
+`pg_control` to `DB_SHUTDOWNED` on timeline 1); on macOS without `fsync_writethrough`, power loss
+on a drive with a volatile write cache during the shutdown checkpoint is also unprovable. Those
+actions keep the previous epoch and can cause readers to miss changes silently unless the operator
+forces a new position: while the store is stopped (after `Close` or `Stop`) and before the next
+`Open`, delete `<Dir>/<key>.<n>/serving.json` in each generation directory so the next `Open`
+commits a fresh epoch through `ResetPositions` without rebuilding the store. Clean-restart
+position retention is natively tested on macOS arm64 and cross-compiled on Linux amd64/arm64
+(Linux native execution remains experimental until tested on Linux).
 Take the shared use lock before releasing the start lock and returning the handle.
 A stopped server can be restarted while older handles hold shared use locks. Old
 handles retain their old socket and may fail. Reopen for the new launch. Each handle
@@ -667,8 +700,8 @@ only if it is empty, caller-owned and its server lock is held exclusively by the
 | Committing the epoch before writing the serving record | On the proved live server commits another new epoch before serving |
 | Publishing the serving record, taking the use lock or returning a handle | Joins the same live launch with its recorded epoch. A killed client holds no use lock |
 | Draining or taking the exclusive use lock, before signalling | Joins the proved live server with its existing epoch |
-| Signalling shutdown, before the server lock becomes free | Waits if the socket is unready. After exit starts with a fresh epoch. A join before shutdown takes effect can lose its connection and must reopen |
-| Server exit, including midway through a multi-store `Stop` | Restarts an ended selected generation with a fresh epoch or joins a still-serving one |
+| Signalling shutdown, before the server lock becomes free | Waits if the socket is unready. After a clean exit keeps the epoch when proved, otherwise starts with a fresh epoch. A join before shutdown takes effect can lose its connection and must reopen |
+| Server exit, including midway through a multi-store `Stop` | Restarts an ended selected generation (keeping the epoch only if clean shutdown is proved, otherwise committing a fresh epoch) or joins a still-serving one |
 | Renaming a store for deletion or deleting its contents | Skips it during selection and resumes eligible unfinished cleanup. Once either lock file has been removed, the data are already gone and an empty draft is eligible for cleanup |
 
 `*RefusedError` reasons are `root` (effective UID zero), `platform` (no supported
