@@ -10,7 +10,7 @@ tab to see the change. Restarting the program restores the original notes.
 
 Run these commands from this example directory on Linux amd64, Linux arm64
 with glibc, or macOS arm64. Use Go 1.24.0 or later, Bun, and Rust installed through
-rustup. The example pins the published Truss Go release candidate, Weft,
+rustup. The example uses Truss Go v0.1.0, Weft,
 and pgserver. Go downloads them from the public module proxy.
 
 ```sh
