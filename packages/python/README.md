@@ -1,19 +1,18 @@
 # umf-truss: the Truss Python package
 
-`umf-truss` (import `truss`) is Truss: an embeddable, property-oriented graph store on PostgreSQL 18.6
-whose types come from UMF documents. It is experimental. See the [repository README](../../README.md)
+`umf-truss` (import `truss`) is Truss: an embeddable, property-oriented graph store on PostgreSQL 18
+(18.7 tested; any 18.x at or above 18.6 admitted) whose types come from UMF documents. It is experimental. See the [repository README](../../README.md)
 for the install command and a five-minute quickstart, and [CHANGELOG](../../CHANGELOG.md) for versions.
 
 ```sh
-pip install "umf-truss[local,native,query]" \
-  --find-links https://github.com/DocumentDrivenDX/pgserver/releases/expanded_assets/pg18.6-pgv0.8.6-r2
+pip install "umf-truss[local,native,query]"
 ```
 
 | Extra | Adds |
 | --- | --- |
 | `native` | `psycopg` 3.3, the supported PostgreSQL driver |
 | `query` | `umf-weft`, for Weft query compilation |
-| `local` | `pgserver-pg18` (PostgreSQL 18.6), `LocalPostgres` and the `truss-local-postgres` command |
+| `local` | `pgserver-pg18` (PostgreSQL 18.7 on PyPI; `>=18.6.1,<19`), `LocalPostgres` and the `truss-local-postgres` command |
 | `typed-sdk` | experimental: `truss.access`, needs umf-access 0.10.11 (not yet published) |
 | `experimental-pg8000` | experimental pg8000 driver |
 
@@ -23,7 +22,7 @@ receipts, replay, imports and dry runs).
 
 ## Local PostgreSQL
 
-`LocalPostgres(directory)` is a context manager that owns one PostgreSQL 18.6 cluster in `directory`
+`LocalPostgres(directory)` is a context manager that owns one PostgreSQL 18 cluster in `directory`
 with a private Unix socket (no TCP listener). It starts and stops the server; it never installs Truss
 or upgrades data. `runtime.info.connection_uri` is the connection URI. `initdb` can take over a minute on
 a slow disk: set `TRUSS_LOCAL_TIMEOUT_S` (default 300) to allow longer. A killed process can leave a

@@ -55,8 +55,8 @@ catalog compatible.
   runtime (`SHOW server_version` / `SHOW server_version_num`) rather than comparing against a fixed
   version string.
 - Every other member of the psycopg tuple stays exact: psycopg version, implementation and libpq.
-- Admission is not a test claim. A minor is *tested* only when CI ran it. Tested: pgserver 18.6.
-  Admitted, not run natively: later 18.x minors, including 18.7. Managed services stay unclaimed
+- Admission is not a test claim. A minor is *tested* only when CI ran it. Tested: pgserver 18.7
+  (previously 18.6). Admitted, not run natively: later 18.x minors. Managed services stay unclaimed
   until probed there.
 
 ### Amendment — extend floor admission across all surfaces (2026-12-12)

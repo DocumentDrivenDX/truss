@@ -7,11 +7,10 @@ number: "03"
 
 ```sh
 python -m venv .venv && . .venv/bin/activate
-pip install "umf-truss[local,native,query]" \
-  --find-links https://github.com/DocumentDrivenDX/pgserver/releases/expanded_assets/pg18.6-pgv0.8.6-r2
+pip install "umf-truss[local,native,query]"
 ```
 
-Requires Python 3.11 or newer. The `local` extra brings PostgreSQL 18.6 (`pgserver-pg18`), whose wheels are GitHub release assets for now, hence `--find-links`. Python embeds V8; Bun and Node are not needed.
+Requires Python 3.11 or newer. The `local` extra brings PostgreSQL 18.7 (`pgserver-pg18` from PyPI; any PostgreSQL 18.6+ is admitted). Python embeds V8; Bun and Node are not needed.
 
 ## Run the quickstart
 
