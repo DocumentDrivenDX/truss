@@ -11,5 +11,6 @@ The documents that govern the code. Start at the [repository README](../../READM
   `packages/postgresql`; `contracts/*.json` and `models/` are schemas and UMF models read by code.
 
 Technical designs, user stories, test plans, spikes, handoff audits and run evidence were removed
-from the tree; they remain in git history. What is built is in [CHANGELOG](../../CHANGELOG.md); what is
-not is in [ROADMAP](../../ROADMAP.md).
+from the tree; they remain in git history. Operational runbooks sit under `docs/` (including the
+[PostgreSQL security release runbook](../postgresql-security-release.md)). What is built is in
+[CHANGELOG](../../CHANGELOG.md); what is not is in [ROADMAP](../../ROADMAP.md).

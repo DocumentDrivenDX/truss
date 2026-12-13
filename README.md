@@ -10,6 +10,11 @@ acknowledged change feed. Queries are SQL-like text compiled by [Weft](https://g
 The Python package `umf-truss` (import name `truss`) is the product. Version: see
 [CHANGELOG](CHANGELOG.md).
 
+Before 1.0 there is no upgrade path between Truss releases. Moving to a new release may require
+provisioning a fresh database, installing the new runtime, registering the catalog, and loading the
+data again from its source. Normal UMF schema changes still use catalog acceptance on the same
+database.
+
 ## Install
 
 ```sh

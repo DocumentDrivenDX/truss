@@ -31,7 +31,7 @@ not a cross-calendar qualification by themselves.
 
 ## Managed platform grantee policy — 2026-10-22
 
-This amendment refines fresh installation and latest-only migration under FR-41,
+This amendment refines fresh installation and installation verification under FR-41,
 FR-43/44/48 and ADR-008. It selects an ordinary managed deployment trust boundary;
 actual managed-service support requires its own original native evidence.
 
@@ -84,11 +84,9 @@ actual managed-service support requires its own original native evidence.
   effects and preserve platform grants. Apply this guard to every public or
   internal bootstrap route that can install the affected profile; a top-level
   guard alone does not cover directly reachable helpers.
-- Exact forward migration adds the metadata carrier and required routines;
-  existing admitted installations receive the empty strict policy. Preserve
-  historical source/recipe/receipt bytes and qualify every lineage path. An
-  unpublished combined target may be recaptured; it cannot relabel a published
-  source or acquire historical evidence by sharing its release label.
+- Under the 2026-12-12 owner decision, there is no pre-1.0 upgrade path. The
+  tolerated-grantee policy is set at fresh installation, with an empty strict
+  policy by default.
 
 An observation has exactly `class`, `objectOid`, `name`, `detail`, `column`,
 `granteeOid`, `grantorOid`, `privilege`, `grantOption`, `phase`, `grantee` and
@@ -141,73 +139,20 @@ role, including a platform role the operator did not name. The test-fixture shap
 18.6; a full install on a real Lakebase project is not yet qualified, so ROADMAP keeps managed
 services as not qualified.
 
-## Latest-only forward migration contract — 2026-10-21
+## No upgrade path before 1.0 — 2026-12-12
 
-The [PRD decision](../../01-frame/prd.md#owner-decision--forward-migrations-to-the-latest-release-2026-10-21)
-and ADR-008 supersede fresh-only release restrictions for the new migration
-lineage. Older proposals below apply only where consistent with this amendment
-and the trusted embedding host boundary. No pre-0.10 adapter is required.
+The [PRD decision](../../01-frame/prd.md#owner-decision--no-upgrade-path-before-10-2026-12-12)
+and ADR-008 supersede the 2026-10-09 shipped-migrations decision and the
+2026-10-21 forward-migrations decision. Before 1.0 there is no upgrade path
+between Truss releases. A new Truss release may require provisioning a fresh
+database, installing the new runtime, registering the catalog, and loading the
+data again from its source.
 
-- **RM-01 route identity:** identify source and target by exact manifests and
-  installed definitions, including routines, constraints, indexes, grants and
-  retained encodings. Equal `releaseId` or layout version is insufficient. The
-  first source is v0.0.44; the target is the exact migration-enabled current
-  release, frozen before qualification. Altered or unrecognized sources refuse.
-- **RM-02 execution:** latest administrative tooling alone executes immutable,
-  ordered forward recipes under quiescence and common writer/installer exclusion.
-  The tool owns a dedicated transaction; do not wrap it in an application outer
-  transaction. Source verification, all steps, preservation verification and
-  target/receipt publication are atomic for the initial transactional route.
-  Source installations without a migration ledger initialize it in that same
-  transaction. Fresh installation creates empty migration state, not a receipt.
-- **RM-03 preservation:** retain original documents/extensions, graph and catalog
-  IDs, exact values/keys, retained data, ownership, journal/history, registration
-  reports, request replay identity/outcomes, import provenance/audit, feed positions,
-  enrollment and acknowledgments. Preserve sequence high-water marks and recovery
-  references. Never fabricate changes, reset horizons or reinterpret old evidence
-  as a new mutation. Declare and independently verify any conversion.
-- **RM-04 settlement:** reuse existing installed-target host recovery custody.
-  Expose status/verify/prepare/apply/reconcile/receipt through the Python
-  `RuntimeMigrations` administrative binding and `truss-migrate` CLI. The legacy
-  `upgrade_in_transaction` must refuse caller-owned settlement and direct users
-  to the separately owned session. Persist original attempt identity before submission. Unknown commit
-  closes readiness and reconciles that attempt without executing recipes again.
-  Same settled request returns its original result plus fresh target verification;
-  changed request/recipe or native drift refuses. A later migration does not erase
-  original results; an old receipt alone cannot prove current target readiness.
-- **RM-05 runtime admission:** the latest runtime checks the exact active tuple
-  before application effects. The migration excludes old writers and never
-  publishes intermediate readiness. After commit, old-runtime entry points must
-  reject the upgraded installation; test actual predecessor wheels. Recapture
-  caches/query bindings and re-enroll optional security profiles where their exact
-  tuple changes. Do not grant bypass rights or silently discard registrations.
-- **RM-06 future releases:** retain a path from every admitted lineage source to
-  latest in the latest tooling. Chained recipes operate on data only; intermediate
-  application runtimes are never launched. Applied recipes are immutable; repairs
-  append forward steps. Package-only updates with identical installed meaning
-  require compatibility evidence, not an invented database migration.
-  Retained query/disclosure consumer archives are part of that installed meaning.
-  A compiler distribution, version, wheel or native-module change can require an
-  explicit preserving archive transition even when native SQL is unchanged.
-  Replacing the current cohort selection must not strand a registered archive.
-  Original identities remain migration inputs; they do not require perpetually
-  supporting earlier application runtimes or silently rewriting old evidence.
-- **RM-07 release gate:** a populated predecessor-to-latest test and all prior
-  lineage-to-latest paths block release, including skip-release chains. Test
-  rollback, concurrency, drift, lost acknowledgment and recovery. New schema or
-  encoding changes require explicit preservation/conversion and forward recovery.
-
-Truss owns recipes, verification, orchestration and publication; UMF owns reused
-metadata semantics and SQL generation; Weft owns compilation. Reuse the actual
-trusted host and administrative services. Unrelated complete protected-security
-work, formal proofs and custom transport instrumentation are not prerequisites.
-Optional activated profiles must either have a qualified transition or cause an
-explicit pre-effect refusal with the original installation intact. The initial
-release must list its supported profile scope.
-
-The exact first recipe and source/target preservation evidence are delivery
-outputs of the restoration plan.
-Current released upgrade refusal remains factual until those gates pass.
+Fresh installation still refuses an existing database with a `truss` schema,
+application startup never upgrades or resets a database, and an installation
+that does not match the packaged runtime is refused. Normal UMF catalog
+revisions remain DDL-free under ADR-002. Earlier draft migration sections below
+(`LM-01` to `LM-05`) are not pre-1.0 release commitments.
 
 
 ## Current release resource selection — owner decision 2026-10-11
@@ -325,21 +270,19 @@ Tooling MUST inspect the target schema before executing fresh bootstrap. An empt
 
 Transactional DDL and initial rows install atomically. Steps that cannot run transactionally are explicit ordered obligations with cleanup evidence; the default fresh bootstrap has no concurrent-index build. All statements use safely quoted identifiers; schema substitution MUST operate on typed model/policy identifiers, not textual replacement across SQL/function bodies. A success marker is written only after the installed inventory/check passes. Failed installation returns its stage and rollback outcome; it never claims the layout is ready.
 
-### Shipped layout migration system and consumer deployment
+### Layout upgrades and consumer deployment (superseded before 1.0)
 
-The owner requires Truss to ship migrations, with infrequent use expected. Physical layout/runtime upgrades belong to Truss administrative tooling; normal UMF catalog revisions remain DDL-free under ADR-002. The tooling exposes version/status inspection, an inert explicit upgrade plan, invoked application, original-attempt reconciliation and independent verification. Exact published command/package names follow B-014; the system itself is required rather than a deferred consumer responsibility.
+The 2026-12-12 owner decision supersedes the earlier requirement to ship
+database upgrades before 1.0. Before 1.0 there is no upgrade path between Truss
+releases, and a new release may require provisioning a fresh database and
+loading the data again from its source. Normal UMF catalog revisions remain
+DDL-free under ADR-002.
 
-A consumer's migration runner may invoke the shipped tooling as a deployment step and record its confirmed result. Fresh installation keeps the existing dedicated installer-owned administrative transaction; it does not adopt the consumer's already-open transaction. Transactional upgrade steps likewise declare ownership, exclusion and termination in their selected procedure. A framework that wraps every migration in one outer transaction must run this deployment step outside that wrapper. A successful framework history entry cannot replace Truss's committed marker/archive/parity evidence. A later consumer deployment failure does not imply rollback of a Truss upgrade that already committed.
-
-Ship one exact UMF-generated fresh-layout DDL artifact with digest and a versioned ordered upgrade manifest. Each supported upgrade edge identifies its original source layout/bundle/inventory/profile, target equivalents, immutable step identity and bytes/digests, preconditions, data/codec/history treatment, administrative authority, transactional boundaries, writer-fencing/downtime requirements, validation and recovery procedure. Never derive a step by comparing version numbers alone. Unknown source, changed step bytes, incomplete native state or unsupported path refuses before upgrade effects. A caller cannot insert arbitrary SQL into a registered migration plan.
-
-Current marker/archive and original bootstrap/administrative attempt recovery supply installation provenance. Retain ordered immutable migration input/result evidence under an explicit layout-migration domain and qualify its exact storage/initializer in the UMF model before installation. Existing key-profile migration receipts keep their distinct domain; matching migration labels do not make them layout-upgrade evidence. An exact already-applied step is a no-op only after committed original-attempt/target correspondence and current native parity. A ledger row or marker version alone cannot hide missing routines, grants or data conversion.
-
-The default upgrade profile uses transactional DDL/data changes and holds the selected installation/catalog/security/configuration exclusions against old writers through publication. Preserve original retained IDs, history/report/configuration bytes, epoch identity unless an explicit lifecycle transition is required, and all outstanding receipt/feed/recovery protections. Recollect complete target objects, transitive callable/privilege dependencies and data-conversion invariants before target marker publication. Publish runtime readiness only after original confirmed commit and committed target admission. Unknown commit keeps admission closed until reconciliation; retry retains the same attempt and never blindly repeats DDL or issues another epoch.
-
-Nontransactional/online/multiphase steps require a separately selected durable progress/cleanup/recovery profile; the default system refuses them. Downgrade has no implicit inverse or generic down script: only an explicitly qualified reverse edge can be applied, otherwise refuse and leave the original installed state. Recovery from a failed transactional step is observed rollback; restore is a deployment action with its own epoch/incarnation admission, not a claimed migration rollback.
-
-Version compatibility remains CONTRACT-001's declared layout-major rule: an implementation refuses a different major. Within a major, the release still declares exact supported layout/runtime/corpus/profile ranges and upgrade edges; same major is not permission to execute against unknown routines/codecs. The post-install/post-upgrade verifier runs without modifying state and reports actual current correspondence or explicit unavailable/drift. Native PostgreSQL and Lakebase deployment qualification remain separate; current native 0.16/core 0.6 candidates are not a stable published layout.
+Fresh installation keeps its dedicated installer-owned administrative
+transaction and never silently migrates or resets an existing database. An
+existing installation that does not match the packaged runtime is refused.
+The draft `LM-01` to `LM-05` layout-migration sections below are retained as
+design notes only and are not a pre-1.0 commitment.
 
 ### LM-01 candidate manifest and planner wire
 

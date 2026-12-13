@@ -37,7 +37,9 @@ catalog compatible.
 
 - The qualified floor is PostgreSQL 18.6 (`server_version_num >= 180006` and `< 190000`, anchored in
   `_profiles/local-postgres-runtime.json`, `_catalog_runtime/manifest.json`, and the query ABI
-  manifests).
+  manifests). It is separate from newer PostgreSQL 18.x security releases carried by the Go embedded
+  runtime (`hosts/go`) or installed via `pgserver-pg18>=18.6.1,<19`, and is not bumped on minor
+  point releases (see [PostgreSQL security release runbook](../../../postgresql-security-release.md)).
 - Every PostgreSQL server-version check across Python modules, embedded SQL, and tests — including
   the host profile, the catalog runtime installer, the installed runtime's install routine,
   `truss-migrate`, and the security, preparation, action-store, source-census, and
