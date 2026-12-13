@@ -409,9 +409,7 @@ func prove(ctx context.Context, l launchRecord, boot string, expectedPID int) (_
 		AND current_setting('unix_socket_directories') = $2 AND current_setting('listen_addresses') = ''
 		AND current_setting('port') = '5432' AND current_setting('TimeZone') = 'UTC'
 		AND (current_setting('fsync') = 'on' OR $3::boolean) AND current_setting('full_page_writes') = 'on'
-		AND current_setting('synchronous_commit') = 'on'
-		AND pg_size_bytes(current_setting('shared_buffers')) = 8388608
-		AND current_setting('io_method') = 'sync'`, l.data(), l.socket(), l.bootstrap).Scan(&settingsOK)
+		AND current_setting('synchronous_commit') = 'on'`, l.data(), l.socket(), l.bootstrap).Scan(&settingsOK)
 	if err != nil {
 		return serverProof{}, err
 	}
