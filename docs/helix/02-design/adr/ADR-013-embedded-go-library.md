@@ -288,7 +288,46 @@ sends several parts and one item of the maximum size, and is cancelled once duri
 | Later start | 2 s |
 | Full load, and refresh with ten changes, 300 nodes and 1,600 links | 2 s each |
 | Go memory kept after a full load | 150 MB |
-| Peak memory of one full load and full copy | 600 MB, with Go, Weft's checks, PostgreSQL and the browser measured separately |
+| Peak memory on first start, including one full load and full browser copy | 1,200 MB simultaneous total for Go, native PostgreSQL and Chromium including PGlite, with Weft included in the process that runs it |
+
+### 0.1.0 release evidence
+
+An external consumer used the published Go release candidate with module
+checksum verification. It passed on macOS arm64 and Linux amd64 with the
+browser, and on Linux arm64 through the native Go example without a browser.
+These platform trials cover the candidate Go module. The browser example was
+subsequently tested on Linux amd64 with its memory and takeover fixes.
+
+The PostgreSQL 18.7 replacement trial opened a separate generation while the
+18.6 server kept serving all 1,900 items. The new generation refused reads
+before replacement and returned all 1,900 items after a 1.523 s rebuild.
+This trial used a local 18.7 build and exercised replacement of a rebuildable
+store.
+
+The Linux amd64 measurements used disk-backed temporary storage and kept the
+sampled one-minute load below 8. Memory figures use decimal MB.
+
+| Check | Result |
+|---|---|
+| Added to a stripped binary | 19.87 MB including the empty browser database archive, under 20 MB |
+| First start, empty caches | 9.271 s to open, 11.272 s including the full replacement |
+| Later start | 0.386 s to open, 1.515 s including the unchanged replacement |
+| Full load | 1.6–2.0 s against 2 s. Exact observed range was 1.588–2.001 s, with one sample 0.001 s over |
+| Refresh with ten changes | 0.952–1.788 s against 2 s |
+| Go memory kept after a full load | 24.2 MB live heap after GC, 91.9 MB process PSS |
+| First-start peak, full load and full copy | 954.6 MB simultaneous PSS with the empty database archive, against 1,200 MB. The earlier candidate sample reached 1,190.0 MB |
+
+The earlier 1,190.0 MB run measured separate PSS peaks of 148.7 MB for Go,
+140.7 MB for native PostgreSQL and 924.5 MB for Chromium including PGlite.
+The archive run measured 220.1 MB median PSS for empty Chromium and a
+642.2 MB browser peak opening empty PGlite. The existing-copy run peaked
+at 866.0 MB total, with separate peaks of 103.9 MB for Go, 126.0 MB for
+native PostgreSQL and 636.1 MB for Chromium. Separate peaks can occur at
+different times. Weft's observed linear-memory capacity was 24.90 MB per
+Go instance and 10.09 MB in the browser after applying the full copy.
+Those figures are part of their hosts' memory and are not added to the PSS
+total. Cancelling during a Weft check returned no position and the retry
+returned all 1,900 items.
 
 ## Validation
 
