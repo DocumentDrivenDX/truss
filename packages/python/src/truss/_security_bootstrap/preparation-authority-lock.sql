@@ -8,7 +8,7 @@ LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
 AS $$
 BEGIN
-  IF pg_catalog.current_setting('server_version_num') <> '180006'
+  IF pg_catalog.current_setting('server_version_num')::pg_catalog.int4 NOT BETWEEN 180006 AND 189999
      OR pg_catalog.current_setting('transaction_isolation') <> 'read committed'
      OR pg_catalog.current_setting('transaction_read_only') <> 'off' THEN
     RAISE EXCEPTION 'fresh writable preparation authority transaction required'

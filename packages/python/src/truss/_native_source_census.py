@@ -16,7 +16,7 @@ from ._native_deadline import NativeOperationDeadline
 
 MAXIMUM_IMAGE=16777216
 CHUNK_BYTES=4096
-SOURCE_SHA256='494a647e449032e21ebc5e2eb9903619b9385bf99cbde72c63923da44ee23465'
+SOURCE_SHA256='4d9e41e1dc2ab1237c840b98316a4522c018f6736b319de9e86501c0064e5466'
 # Separate explicit observer profile, never the ordinary/default text profile.
 CENSUS_LIMITS=NativeTextLimits(columns=3,rows=4096,cell_bytes=8192,
     result_bytes=41943040,wire_bytes=41943040,messages=8192,reads=32768,

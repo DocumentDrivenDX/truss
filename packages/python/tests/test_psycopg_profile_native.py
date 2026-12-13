@@ -3,6 +3,7 @@
 from unittest import mock
 import psycopg
 from truss import PsycopgProfile, adopt_psycopg_host, Ok, Error
+from truss._server_profile import server_version_admitted
 import test_psycopg_host_native as base
 
 class CurrentPsycopgProfileTests(base.PsycopgHostNativeTests):
@@ -12,7 +13,7 @@ class CurrentPsycopgProfileTests(base.PsycopgHostNativeTests):
 
     def test_selected_profile_retained(self):
         self.assertIs(self.host.profile,self.selected_profile)
-        self.assertEqual(self.connection.info.server_version,180006)
+        self.assertTrue(server_version_admitted(self.connection.info.server_version))
 
     def test_wrong_profile_refuses_before_attachment(self):
         self.host.detach()

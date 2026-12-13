@@ -13,6 +13,7 @@ from .psycopg_host import PsycopgHost
 from ._installation_privileges import (installation_administrator_with_cursor,
     require_empty_managed_grants_with_cursor)
 from .catalog_runtime import _release, _pin_cursor
+from ._server_profile import server_version_admitted
 
 _SOURCES = ('guard.sql','claims.sql','capacity.sql')
 _HOMES = ('policy_generation_guard','policy_publication_claim','policy_publication_capacity')
@@ -40,7 +41,8 @@ def bootstrap_security_homes_in_transaction(host, transaction, *, installation_i
         original_path=cursor.fetchone()[0]
         cursor.execute("SELECT pg_catalog.set_config('search_path','pg_catalog, pg_temp',true)",prepare=False)
         cursor.execute("SELECT pg_catalog.current_setting('server_version_num'),pg_catalog.current_setting('transaction_isolation'),pg_catalog.current_setting('transaction_read_only')",prepare=False)
-        if cursor.fetchone() != (manifest['postgresVersion'],'read committed','off'):
+        state=cursor.fetchone()
+        if state is None or not server_version_admitted(state[0],manifest['postgresVersion']) or state[1:] != ('read committed','off'):
             raise ValueError('Original read-write read-committed supported server required')
         # Serializes participating installation work; not a complete authority fence.
         cursor.execute('SELECT rev FROM truss.schema_head WHERE id=1 FOR UPDATE',prepare=False)

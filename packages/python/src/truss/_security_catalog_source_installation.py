@@ -17,6 +17,7 @@ from ._security_catalog_mapping import map_catalog_dependencies
 from ._security_catalog_assessment import capture_accepted_catalog
 from ._installation_privileges import installation_administrator_with_cursor,require_empty_managed_grants_with_cursor
 from .catalog_runtime import _release,_pin_cursor
+from ._server_profile import server_version_admitted
 
 @dataclass(frozen=True,slots=True)
 class PendingCatalogSourceMarker:
@@ -89,7 +90,8 @@ def bootstrap_catalog_source_marker_in_transaction(host,transaction,mapping):
   if len(paths)!=1 or type(paths[0][0]) is not str:raise ValueError('Original installer search path required')
   original_path=paths[0][0]
   cursor.execute("SELECT pg_catalog.current_setting('transaction_isolation'),pg_catalog.current_setting('transaction_read_only'),pg_catalog.current_setting('server_version_num')",prepare=False)
-  if cursor.fetchmany(2)!=[('read committed','off',manifest['postgresVersion'])]:raise ValueError('Original read-write read-committed catalog server required')
+  state=cursor.fetchmany(2)
+  if len(state)!=1 or state[0][:2]!=('read committed','off') or not server_version_admitted(state[0][2],manifest['postgresVersion']):raise ValueError('Original read-write read-committed catalog server required')
   cursor.execute("SELECT pg_catalog.set_config('search_path','pg_catalog, pg_temp',true)",prepare=False)
   if cursor.fetchmany(2)!=[('pg_catalog, pg_temp',)]:raise ValueError('Pinned installer search path required')
   release=files('truss').joinpath('_catalog_runtime','manifest.json').read_bytes()

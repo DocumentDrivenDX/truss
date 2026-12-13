@@ -169,7 +169,7 @@ ALLOWED = {
     # Published installation recipe data and its digest only.
     '_installation_spec': {'hashlib','importlib.resources','json'},
     '_runtime_profile': {'json', 'importlib.resources'},
-    '_server_profile': {'truss._runtime_profile'},
+    '_server_profile': {'re', 'truss._runtime_profile'},
     # Native host owns random session-liveness markers; secrets never grants ACK authority.
     'psycopg_host': {'secrets', 'inspect', 'truss._operation_ordinal', 'truss._runtime_profile', 'truss._server_profile', 'dataclasses', 'threading', 'time', 'uuid', 'weakref', 're', 'psycopg', 'psycopg.rows', 'psycopg.types.string', 'truss.execution', 'truss.host_operations'},
     '_psycopg_census_cut': {'inspect','truss._psycopg_epoch_cut','truss._psycopg_source_census'},
@@ -278,6 +278,38 @@ ALLOWED = {
 
 ALLOWED['psycopg_host'].add('truss._runtime_admission')
 ALLOWED['cli'].update({'truss.migrations','truss.recovery_registry','dataclasses','os','contextlib'})
+for _module in (
+    'local_runtime',
+    '_action_role_installation',
+    '_action_store',
+    '_action_subject_installation',
+    '_catalog_installation',
+    '_current_query_sources',
+    '_installed_admission_inventory',
+    '_native_source_observation',
+    '_preparation_catalog_cut',
+    '_preparation_data_claim',
+    '_preparation_selection',
+    '_preparation_source_epoch',
+    '_psycopg_epoch_cut',
+    '_scram_preparation_login',
+    '_security_authority_change',
+    '_security_catalog_read_cut_installation',
+    '_security_catalog_source_epoch',
+    '_security_catalog_source_installation',
+    '_security_catalog_subject_installation',
+    '_security_data_writer',
+    '_security_graph_epoch_read',
+    '_security_graph_subject_installation',
+    '_security_home_installation',
+    '_security_mapping',
+    '_security_preparation_authority',
+    '_security_publication_registration',
+    '_security_publication_settlement',
+    '_security_relationship_epoch_read',
+    '_security_source_epoch_installation',
+):
+    ALLOWED[_module].add('truss._server_profile')
 
 
 def inspect_sources(source: Path):

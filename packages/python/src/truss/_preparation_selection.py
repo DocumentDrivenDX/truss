@@ -12,6 +12,7 @@ from psycopg.types.string import StrDumper, TextLoader
 from uuid import uuid4
 from ._preparation_program import OriginalPreparationProgram, _json, _verify_home, _artifact, _encode
 from ._preparation_compiler_replay import replay_preparation_program
+from ._server_profile import server_version_admitted
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,8 +54,9 @@ def diagnose_preparation_selection(connection, *, program_id, native_module_path
     with connection.cursor(row_factory=tuple_row) as cursor:
         cursor.execute(context_sql)
         original_context = cursor.fetchone()
-        if original_context[:6] != ('180006','repeatable read', 'on', 'UTF8', True, True):
-            raise ValueError('Excluded PG18.6 superuser RR/read-only UTF8 diagnostic required')
+        if (original_context is None or not server_version_admitted(original_context[0])
+                or original_context[1:6] != ('repeatable read', 'on', 'UTF8', True, True)):
+            raise ValueError('Excluded PG18.6+ superuser RR/read-only UTF8 diagnostic required')
         cursor.execute('SELECT owner_oid FROM truss.catalog_runtime_installation WHERE singleton')
         owners = cursor.fetchmany(2)
         if len(owners) != 1:

@@ -51,7 +51,12 @@ class LocalInstallCliTests(unittest.TestCase):
         first, second = reports
         self.assertEqual(first['scope'], 'local_truss_candidate')
         self.assertEqual(first['trussInstallation'], 'installed')
-        self.assertEqual(first['serverVersion'], '18.6')
+        installed_version = subprocess.check_output(
+            [str(Path(str(importlib.resources.files('pgserver'))) / 'pginstall/bin/postgres'), '--version'],
+            text=True, timeout=30,
+        ).strip().split()[-1]
+        self.assertEqual(first['serverVersion'], installed_version)
+        self.assertEqual(second['serverVersion'], installed_version)
         self.assertEqual(first['port'], 5432)
         self.assertEqual(second['port'], first['port'])
         self.assertEqual(first['socketDirectory'], second['socketDirectory'])

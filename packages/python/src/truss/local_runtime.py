@@ -15,6 +15,7 @@ import threading
 from urllib.parse import quote
 
 from ._runtime_profile import RUNTIME_DISTRIBUTION, RUNTIME_VERSION, SERVER_VERSION
+from ._server_profile import runtime_version_admitted, server_version_admitted
 
 
 class LocalRuntimeError(RuntimeError):
@@ -168,8 +169,11 @@ class LocalPostgres:
         try:
             import fasteners
             runtime_version = importlib.metadata.version(RUNTIME_DISTRIBUTION)
-            if runtime_version != RUNTIME_VERSION:
-                raise LocalRuntimeError(f'Expected pinned {RUNTIME_DISTRIBUTION}=={RUNTIME_VERSION}')
+            if not runtime_version_admitted(runtime_version):
+                next_major = int(RUNTIME_VERSION.split('.')[0]) + 1
+                raise LocalRuntimeError(
+                    f'Expected {RUNTIME_DISTRIBUTION}>={RUNTIME_VERSION},<{next_major}; got {runtime_version}'
+                )
         except (ImportError, importlib.metadata.PackageNotFoundError) as error:
             raise LocalRuntimeError('Install umf-truss[local] for the local runtime') from error
 
@@ -226,7 +230,9 @@ class LocalPostgres:
 
             version = self._run('psql', self._uri(), '-X', '-A', '-t',
                                 '-v', 'ON_ERROR_STOP=1', '-c', 'SHOW server_version').stdout.strip()
-            if version != SERVER_VERSION:
+            version_num = self._run('psql', self._uri(), '-X', '-A', '-t',
+                                    '-v', 'ON_ERROR_STOP=1', '-c', 'SHOW server_version_num').stdout.strip()
+            if not server_version_admitted(version_num):
                 raise LocalRuntimeError(f'Unqualified bundled PostgreSQL version: {version}')
             actual_data_directory = self._run(
                 'psql', self._uri(), '-X', '-A', '-t', '-v', 'ON_ERROR_STOP=1',

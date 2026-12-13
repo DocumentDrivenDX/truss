@@ -8,7 +8,7 @@ Unbuilt work, in no committed order. Nothing here is supported today.
 - **Temporal values and bulk job control**: shipped as experimental; native coverage is partial.
 - **Protected admission**: ordinary-person admission and the complete installed security profile
   (the former security prototype was removed; its design record is in git history).
-- **Other PostgreSQL versions**: only 18.6 is supported.
+- **Other PostgreSQL versions**: only PostgreSQL 18 (18.6+, ADR-012; 18.6 tested) is supported; other major versions are not.
 - **Packaging**: move `docs/helix/02-design/contracts/bindings` (TypeScript source) into a package.
 - **Managed services** (hosted PostgreSQL such as Lakebase) are not qualified.
 - **Thin hosts, later slices** (ADR-010): `object.read`, `catalog.view`, `catalog.accept`,

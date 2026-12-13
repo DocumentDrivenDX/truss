@@ -9,11 +9,12 @@ import psycopg
 from psycopg import pq
 from truss.execution import Ok, Error, TransactionHandle
 from truss.psycopg_host import adopt_psycopg_host, PsycopgProfile
+from truss._server_profile import server_version_admitted
 
 
 def postgres_bin_for_profile(profile):
-    if profile.server != 180006:
-        raise ValueError('Native tests require PostgreSQL18.6')
+    if not server_version_admitted(profile.server):
+        raise ValueError('Native tests require PostgreSQL18.6+')
     variable = 'TRUSS_CENSUS_POSTGRES_BIN'
     return Path(os.environ[variable])
 

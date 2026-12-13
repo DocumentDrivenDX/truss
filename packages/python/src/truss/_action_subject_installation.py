@@ -13,6 +13,7 @@ from .execution import Error, ExecutionFailure
 from .catalog_runtime import _pin_cursor
 from ._installation_privileges import installation_administrator_with_cursor, require_empty_managed_grants_with_cursor
 from ._security_catalog_subject_installation import _text_rows
+from ._server_profile import server_version_admitted
 
 
 
@@ -45,7 +46,8 @@ def bootstrap_action_subjects_in_transaction(host, transaction, *, bindings, wit
         from ._current_query_protection import require_unprotected_configuration
         require_unprotected_configuration(cursor,allow_uninstalled=True)
         cursor.fetchone()
-        if _text_rows(cursor, "SELECT pg_catalog.current_setting('server_version_num'),pg_catalog.current_setting('transaction_isolation'),pg_catalog.current_setting('transaction_read_only')", limit=1) != [('180006', 'read committed', 'off')]:
+        state = _text_rows(cursor, "SELECT pg_catalog.current_setting('server_version_num'),pg_catalog.current_setting('transaction_isolation'),pg_catalog.current_setting('transaction_read_only')", limit=1)
+        if len(state) != 1 or not server_version_admitted(state[0][0]) or state[0][1:] != ('read committed', 'off'):
             raise ValueError('Original native action Subject installation context required')
         installed = _text_rows(cursor, 'SELECT installation_id::text,owner_oid::text FROM truss.catalog_runtime_installation WHERE singleton FOR SHARE NOWAIT', limit=1)
         if len(installed) != 1:

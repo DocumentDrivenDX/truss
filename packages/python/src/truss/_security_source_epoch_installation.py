@@ -14,6 +14,7 @@ from .psycopg_host import PsycopgHost
 from .catalog_runtime import _release,_pin_cursor
 from ._installation_privileges import installation_administrator_with_cursor, require_empty_managed_grants_with_cursor
 from ._psycopg_epoch_cut import _DDLBarrierComparison
+from ._server_profile import server_version_admitted
 
 _FUNCTIONS=(
  ('immutability.sql','runtime_immutable_source_epoch','','2279','false'),
@@ -97,7 +98,7 @@ def bootstrap_source_epoch_infrastructure_in_transaction(host,transaction,*,inst
   if len(paths)!=1:raise ValueError('Original source epoch caller path required')
   cursor.execute("SELECT pg_catalog.set_config('search_path','pg_catalog, pg_temp',true)",prepare=False)
   settings=_text_rows(cursor,"SELECT pg_catalog.current_setting('server_version_num')::text,pg_catalog.current_setting('transaction_isolation')::text,pg_catalog.current_setting('transaction_read_only')::text,pg_catalog.current_setting('event_triggers')::text",limit=1)
-  if settings!=[('180006','read committed','off','on')]:raise ValueError('Supported read-write read-committed source epoch server required')
+  if len(settings)!=1 or not server_version_admitted(settings[0][0]) or settings[0][1:]!=('read committed','off','on'):raise ValueError('Supported read-write read-committed source epoch server required')
   cursor.execute('SELECT rev FROM truss.schema_head WHERE id=1 FOR UPDATE NOWAIT',prepare=False)
   if len(cursor.fetchmany(2))!=1:raise ValueError('Original source epoch installation head required')
   cursor.execute('SELECT installation_id::text,owner_oid FROM truss.catalog_runtime_installation WHERE singleton FOR SHARE NOWAIT',prepare=False)

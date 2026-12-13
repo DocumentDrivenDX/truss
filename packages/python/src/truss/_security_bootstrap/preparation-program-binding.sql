@@ -10,7 +10,7 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE a truss.preparation_attempt_anchor%ROWTYPE;
  p truss.preparation_program_registration%ROWTYPE;
 BEGIN
- IF current_setting('server_version_num')<>'180006'
+ IF current_setting('server_version_num')::int NOT BETWEEN 180006 AND 189999
   OR current_setting('transaction_isolation')<>'repeatable read'
   OR current_setting('transaction_read_only')<>'off'
   OR current_setting('role')<>'none'

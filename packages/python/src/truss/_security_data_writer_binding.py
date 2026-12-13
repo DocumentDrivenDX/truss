@@ -2,7 +2,7 @@
 """Selected native writer metadata checks, not an issuer or DDL lifetime proof."""
 from hashlib import sha256
 
-_BODY_SHA256='8c3c1418af9cd20ee7c85cee8babdc74cc0e16f7391b1c91074994cc9e54c1c1'
+_BODY_SHA256='f1068acd04315ad42daafbea05620e160d008e4a534a439bbb35d9a8866bec06'
 
 def _require_guard_function(cursor,owner_oid,name,result_type,body_sha256):
     cursor.execute("""SELECT p.oid,p.proowner,l.lanname,l.lanpltrusted,
@@ -50,7 +50,7 @@ def require_data_writer_homes(cursor,owner_oid,identity,profile,home_oids):
         if actual!=expected:raise ValueError('Original always-on statement writer triggers required')
 
 
-_ROUTINE_BODY_SHA256='63273fb8fbbf98276d3c3637d92b9537648a6e724209f5b5e5e748f01171fddb'
+_ROUTINE_BODY_SHA256='864efc9bac5d9d5100a055f8d719f7dcf253bdf0d4a9a66a7bed4371540c32e5'
 
 def require_routine_source_hooks(cursor,owner_oid,hook_owner_oid):
     cursor.execute("SELECT pg_catalog.current_setting('event_triggers')",prepare=False)

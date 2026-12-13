@@ -653,7 +653,10 @@ Separate original UMF7c0f0c98 key encoder3.0.0 now supports exact0.8 sources thr
 The private `truss-preparation-authority-exclusion/0.1-candidate` component
 implements a distinct zero-argument native `acquire_preparation_authority_lock()`
 issuer. A trusted privileged installer fixes its original source, ABI, excluded
-owner and one ordinary executor ACL. It admits only PostgreSQL18.6 READ COMMITTED
+owner and one ordinary executor ACL. It admits PostgreSQL 18.6+ (any 18.x at or
+above the 18.6 floor per ADR-012; owner decision: "We need to stop ourselves from
+blocking on such trivial minor point releases as postgres 18.6 vs 18.7.") READ
+COMMITTED
 read/write execution and takes NOWAIT native SHARE cuts over `module_access`,
 `pg_authid` and `pg_auth_members`. It acquires no catalog head or business data
 lock; original source/head admission must precede this authority level. The
@@ -699,7 +702,7 @@ composed before issuing any lease.
 
 
 The separate `acquire_preparation_data_authority_lock()` is now implemented for
-PG18.6 RR/read-write/no-SET-ROLE contexts. It takes native module/role SHARE cuts
+PostgreSQL 18.6+ (any 18.x >= 18.6 per ADR-012) RR/read-write/no-SET-ROLE contexts. It takes native module/role SHARE cuts
 and bounded policy-row SHARE locks; it neither checks current permission nor
 issues a lease. Native coordinator-disconnect testing confirms data-owned cuts
 continue blocking revocation through the original data transaction's actual
@@ -710,7 +713,7 @@ records native anchor/permit/selection/finalization gates and the nine qualified
 conditional proof queries; complete preparation admission remains unavailable.
 
 
-The owner-private PG18.6 `require_preparation_peer_xid` component additionally
+The owner-private PostgreSQL 18.6+ (any 18.x >= 18.6 per ADR-012) `require_preparation_peer_xid` component additionally
 requires native `pg_xact_status(xid8)` to report in-progress and compares the
 actual same-database live peer xid32. The native xid8 implementation validates
 against the allocator and retained history; snapshot xmax is not substituted

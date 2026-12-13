@@ -10,6 +10,7 @@ from unittest.mock import patch
 import psycopg
 from truss import Ok, Error, adopt_psycopg_host
 from truss._operation_ordinal import OperationOrdinalIssuer
+from truss._server_profile import server_version_admitted
 import truss.psycopg_host as host_module
 
 class SemanticOrdinalTests(unittest.TestCase):
@@ -34,8 +35,8 @@ class SemanticOrdinalTests(unittest.TestCase):
                    '-o', f"-h '' -k {cls.socket}", 'start')
         with psycopg.connect(host=str(cls.socket), user='postgres', dbname=cls.database) as conn:
             actual = conn.execute('SHOW server_version_num').fetchone()[0]
-            if actual != '180006':
-                raise RuntimeError(f'Expected PostgreSQL 180006, got {actual}')
+            if not server_version_admitted(actual):
+                raise RuntimeError(f'Expected PostgreSQL 18.6+, got {actual}')
 
     @classmethod
     def cleanup_owned_server(cls):

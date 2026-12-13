@@ -18,6 +18,7 @@ import fasteners
 import pg8000.native
 import pgserver
 from truss._runtime_profile import SERVER_VERSION
+from truss._server_profile import server_version_admitted
 
 
 _lifecycle_lock = threading.RLock()
@@ -74,9 +75,9 @@ class WorkerCluster:
                         raise RuntimeError('Worker maintenance setting did not reload')
                     time.sleep(0.02)
                 self.baseline = inventory(admin)
-                self.settings = dict(admin.run("SELECT name, setting FROM pg_settings WHERE name IN ('listen_addresses','port','unix_socket_directories','server_version','autovacuum')"))
-                if self.settings['listen_addresses'] != '' or self.settings['server_version'] != SERVER_VERSION or self.settings['autovacuum'] != 'off':
-                    raise RuntimeError(f'Expected socket-only PostgreSQL{SERVER_VERSION} worker')
+                self.settings = dict(admin.run("SELECT name, setting FROM pg_settings WHERE name IN ('listen_addresses','port','unix_socket_directories','server_version','server_version_num','autovacuum')"))
+                if self.settings['listen_addresses'] != '' or not server_version_admitted(self.settings['server_version_num']) or self.settings['autovacuum'] != 'off':
+                    raise RuntimeError(f'Expected socket-only PostgreSQL>={SERVER_VERSION} worker, got {self.settings["server_version"]}')
                 socket_directory = Path(self.settings['unix_socket_directories']).resolve()
                 if socket_directory != self.root / 'data':
                     raise RuntimeError('Worker socket directory must belong to its short owned path')

@@ -18,9 +18,9 @@ pip install "umf-truss[local,native,query]" \
   --find-links https://github.com/DocumentDrivenDX/pgserver/releases/expanded_assets/pg18.6-pgv0.8.6-r2
 ```
 
-- `local`: `pgserver-pg18` (PostgreSQL 18.6) so `truss.LocalPostgres` can start a private server on a
+- `local`: `pgserver-pg18` (`>=18.6.1,<19`, PostgreSQL 18.6+) so `truss.LocalPostgres` can start a private server on a
   Unix socket. The wheels are GitHub release assets for now, hence `--find-links`; the line goes away when
-  they are on PyPI. Without `local`, connect to your own PostgreSQL 18.6.
+  they are on PyPI. Without `local`, connect to your own PostgreSQL 18.6+ (any 18.x at or above 18.6).
 - `native`: `psycopg`, the supported driver. `query`: `umf-weft`, for relationship queries.
 - Python embeds V8 (`mini-racer`); Bun and Node are not needed to run Truss.
 

@@ -58,7 +58,7 @@ Adopt UMF CONTRACT-902/903/904 into Truss's protected native execution boundary.
 
 ## Scope and Boundaries
 
-One admitted PostgreSQL store, namespace and accepted model revision. Python3.11 first under ADR-003; pure core/TypeScript stays host-I/O-free. The native proof profile is explicitly pinned to the adopted PostgreSQL/runtime/layout/driver release; earlier pgserver17.11 component evidence does not qualify a newer profile or bulk execution. Host supplies authenticated human/service, connections and queue scheduling. Complete native admission/installation, original authority and dependency closure remain required before any effects. Existing synthetic components are not exemptions.
+One admitted PostgreSQL store, namespace and accepted model revision. Python3.11 first under ADR-003; pure core/TypeScript stays host-I/O-free. The native proof profile pins the adopted runtime/layout/driver release and admits PostgreSQL 18 at or above the 18.6 floor (`>= 180006` and `< 190000`, ADR-012; owner decision: "We need to stop ourselves from blocking on such trivial minor point releases as postgres 18.6 vs 18.7."); earlier major-version evidence such as pgserver 17.11 does not qualify a newer major profile or bulk execution. Host supplies authenticated human/service, connections and queue scheduling. Complete native admission/installation, original authority and dependency closure remain required before any effects. Existing synthetic components are not exemptions.
 
 ## Normative Surface
 

@@ -7,6 +7,7 @@ Never serialize credentials or expose driver errors through this boundary.
 """
 from dataclasses import dataclass, field
 import psycopg
+from ._server_profile import server_version_admitted
 
 
 @dataclass(frozen=True, slots=True)
@@ -40,8 +41,10 @@ class ScramPreparationLogin:
                     current_user::text,session_user::text,pg_catalog.current_database()::text,
                     r.rolcanlogin,r.rolsuper,r.rolcreaterole,r.rolcreatedb,r.rolreplication,r.rolbypassrls
                     FROM pg_catalog.pg_roles r WHERE r.rolname=session_user""", prepare=False)
-                if cursor.fetchmany(2) != [('180006', self.native_login, self.native_login,
-                        self.database, True, False, False, False, False, False)]:
+                rows = cursor.fetchmany(2)
+                if (len(rows) != 1 or not server_version_admitted(rows[0][0])
+                        or rows[0][1:] != (self.native_login, self.native_login,
+                        self.database, True, False, False, False, False, False)):
                     raise ValueError('Original ordinary SCRAM login context required')
             return connection
         except BaseException as error:

@@ -19,6 +19,7 @@ from .execution import Error, ExecutionFailure
 from .psycopg_host import PsycopgHost
 from ._current_query_originals import CurrentQueryOriginals, check_query_originals
 from ._current_disclosure_originals import CurrentDisclosureOriginals, check_disclosure_originals
+from ._server_profile import server_version_admitted
 
 _PROFILE = 'truss-current-query-sources/0.1-candidate'
 _QUERY_PROFILE = 'truss-current-query-sources/0.2-candidate'
@@ -154,8 +155,9 @@ def _capture_current_query_sources(cursor):
 def capture_current_query_sources_with_cursor(cursor):
     """Capture originals under native cuts; preserve the caller search path."""
     _pin_cursor(cursor)
-    if _text_rows(cursor, "SELECT pg_catalog.current_setting('server_version_num')::pg_catalog.text,pg_catalog.current_setting('transaction_isolation')::pg_catalog.text,pg_catalog.current_setting('transaction_read_only')::pg_catalog.text", limit=1) != [('180006','read committed','off')]:
-        raise ValueError('Current-query capture requires PG18.6 read-write READ COMMITTED')
+    state = _text_rows(cursor, "SELECT pg_catalog.current_setting('server_version_num')::pg_catalog.text,pg_catalog.current_setting('transaction_isolation')::pg_catalog.text,pg_catalog.current_setting('transaction_read_only')::pg_catalog.text", limit=1)
+    if len(state) != 1 or not server_version_admitted(state[0][0]) or state[0][1:] != ('read committed', 'off'):
+        raise ValueError('Current-query capture requires PG18.6+ read-write READ COMMITTED')
     prior = _text_rows(cursor, "SELECT pg_catalog.current_setting('search_path')::pg_catalog.text", limit=1)
     if len(prior) != 1:
         raise ValueError('Original source capture search path required')
