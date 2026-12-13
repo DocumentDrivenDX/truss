@@ -18,6 +18,7 @@ from ._security_relationship_source import snapshot_relationship_security_source
 from ._security_catalog_assessment import capture_accepted_catalog
 from ._psycopg_epoch_cut import _EpochComparison
 from ._owner_evidence_json import decode_owner_evidence_json
+from ._server_profile import server_version_admitted
 
 _TABLES=('source_epoch_current','source_epoch_registry','installation_archive','policy_generation_guard')
 
@@ -76,7 +77,8 @@ def bootstrap_relationship_epoch_read_cut_in_transaction(host,transaction,*,exec
   cursor.execute("SELECT pg_catalog.set_config('search_path','pg_catalog, pg_temp',true)",prepare=False)
   from ._current_query_protection import require_unprotected_configuration
   require_unprotected_configuration(cursor,allow_uninstalled=True)
-  if _text_rows(cursor,"SELECT pg_catalog.current_setting('server_version_num')::pg_catalog.text",limit=1)!=[('180006',)]:raise ValueError('Original supported graph epoch installer required')
+  version=_text_rows(cursor,"SELECT pg_catalog.current_setting('server_version_num')::pg_catalog.text",limit=1)
+  if len(version)!=1 or not server_version_admitted(version[0][0]):raise ValueError('Original supported graph epoch installer required')
   target=_text_rows(cursor,'SELECT installation_id::pg_catalog.text,owner_oid::pg_catalog.text FROM truss.catalog_runtime_installation WHERE singleton FOR SHARE NOWAIT',limit=1)
   if len(target)!=1:raise ValueError('Original graph epoch installation required')
   actor=installation_administrator_with_cursor(cursor,int(target[0][1]))

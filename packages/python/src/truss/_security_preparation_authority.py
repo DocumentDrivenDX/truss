@@ -16,6 +16,7 @@ from .psycopg_host import PsycopgHost
 from .catalog_runtime import _pin_cursor
 from ._installation_privileges import installation_administrator_with_cursor
 from ._security_catalog_subject_installation import _text_rows
+from ._server_profile import server_version_admitted
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,7 +81,8 @@ def verify_preparation_mint_exclusion_with_cursor(cursor, caller_oid, issuer_own
 
 def _data_identity(cursor):
     _native_path(cursor)
-    if _text_rows(cursor, "SELECT pg_catalog.current_setting('server_version_num')::text,pg_catalog.current_setting('transaction_isolation')::text,pg_catalog.current_setting('transaction_read_only')::text,pg_catalog.current_setting('role')::text", limit=1) != [('180006', 'repeatable read', 'off', 'none')]:
+    state = _text_rows(cursor, "SELECT pg_catalog.current_setting('server_version_num')::text,pg_catalog.current_setting('transaction_isolation')::text,pg_catalog.current_setting('transaction_read_only')::text,pg_catalog.current_setting('role')::text", limit=1)
+    if len(state) != 1 or not server_version_admitted(state[0][0]) or state[0][1:] != ('repeatable read', 'off', 'none'):
         raise ValueError('Original writable RR preparation context required')
     rows = _text_rows(cursor, """SELECT a.datid::text,a.usesysid::text,a.pid::text,
         a.backend_start::text,a.xact_start::text,pg_catalog.pg_current_xact_id()::text,
@@ -247,7 +249,8 @@ def _bootstrap_lock(host, transaction, executor_role, kind):
         _native_path(cursor)
         from ._current_query_protection import require_unprotected_configuration
         require_unprotected_configuration(cursor,allow_uninstalled=True)
-        if _text_rows(cursor, "SELECT pg_catalog.current_setting('server_version_num')::text,pg_catalog.current_setting('transaction_isolation')::text,pg_catalog.current_setting('transaction_read_only')::text", limit=1) != [('180006', 'read committed', 'off')]:
+        state = _text_rows(cursor, "SELECT pg_catalog.current_setting('server_version_num')::text,pg_catalog.current_setting('transaction_isolation')::text,pg_catalog.current_setting('transaction_read_only')::text", limit=1)
+        if len(state) != 1 or not server_version_admitted(state[0][0]) or state[0][1:] != ('read committed', 'off'):
             raise ValueError('Original fresh preparation lock installation required')
         target = _text_rows(cursor, 'SELECT installation_id::text,owner_oid::text FROM truss.catalog_runtime_installation WHERE singleton FOR SHARE NOWAIT', limit=1)
         if len(target) != 1:

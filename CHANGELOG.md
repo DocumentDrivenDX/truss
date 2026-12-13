@@ -1,9 +1,21 @@
 # Changelog
 
 Versions of the Python package `umf-truss` and, starting with 0.1.0, the Go module
-`github.com/DocumentDrivenDX/truss/hosts/go`. Detailed per-release notes before 0.0.56 are in git history
+`github.com/DocumentDrivenDX/truss/hosts/go`. Before 1.0 there is no upgrade path between Truss
+releases; moving to a new release may require a fresh database and loading the data again from its
+source. Detailed per-release notes before 0.0.56 are in git history
 (`docs/helix/05-deploy/releases/`, tag `v0.0.55` and earlier). Releases up to 0.0.50 were also published
 as `truss-toolkit`, which is retired.
+
+## Unreleased
+
+- **No upgrade path before 1.0.** The owner decided that before 1.0 Truss ships no upgrade path
+  between releases, superseding the earlier forward-migration decision. Moving to a new Truss
+  release may require provisioning a fresh database, installing the new runtime, registering the
+  catalog, and loading the data again from its source.
+- Added the [PostgreSQL security release runbook](docs/postgresql-security-release.md) covering
+  `pgserver` updates and tags, manual Go module tagging, Truss bundled runtime pins, and checks
+  while keeping the ADR-012 admission floor (`180006`) separate from the bundled server version.
 
 ## 0.1.0
 

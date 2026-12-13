@@ -22,6 +22,19 @@ kind: product
 
 # Product Requirements Document
 
+## Owner decision — no upgrade path before 1.0, 2026-12-12
+
+Before 1.0 there is no upgrade path between Truss releases. A new Truss release
+may require provisioning a fresh database, installing the new runtime,
+registering the catalog, and loading the data again from its source.
+
+Normal consumer UMF schema evolution still uses catalog acceptance on the same
+database and does not require physical migrations. Fresh installation still
+refuses an existing installation, application startup never migrates or resets
+a database, and a runtime that does not match an existing installation refuses
+it. This decision supersedes the 2026-10-09 shipped-migrations decision and the
+2026-10-21 forward-migrations decision.
+
 ## Owner decision — a design realized by thin hosts over Weft, 2026-12-03
 
 Truss is a design: contracts, installed database routines and a conformance
@@ -79,10 +92,6 @@ Embedded execution supports engine-owned callback transactions and adoption of c
 
 ADR-005 durable complete-result receipts, ADR-006 exact numeric carriers with lossless JavaScript convenience, and ADR-007 reconstructable history are selected. Catalog acceptance uses a separate immutable complete-report home in the same transaction as catalog/journal effects, publishing the head only after report completion. Very short/zero local history retention is allowed subject to required durable handoff and consumer/receipt protections; history unavailable is explicit when required retained/archive evidence is absent. Exact deployment/profile selection and implementation qualification remain separate.
 
-
-## Owner decision — shipped migrations, 2026-10-09
-
-Truss ships a versioned migration system for occasional changes to its own fixed physical layout, native routines, policy installation and storage/codec protocols. Normal consumer UMF schema evolution uses catalog acceptance and does not require physical migrations. The migration system is a first-release toolkit deliverable: inspect installed version, plan supported upgrades, explicitly apply them with original-attempt recovery, and verify the resulting installation. Consumers can invoke it from deployment/migration orchestration; importing Truss or opening an application connection never applies an upgrade automatically. Supported source/target layout pairs and any downtime requirements are published with the release. Unknown drift, unsupported upgrade/downgrade or incomplete native parity prevents runtime readiness.
 
 ## Query and execution ownership — owner direction, 2026-10-11
 
@@ -418,43 +427,3 @@ exclude custom instrumentation and mandatory formal/receiver qualification from
 release gates; see the explicit scope amendment in CONTRACT-013. Historical
 component claims without retained evidence remain unverified. Existing implemented
 gateway/authority components must be reused rather than replaced.
-
-## Owner decision — forward migrations to the latest release, 2026-10-21
-
-This decision supersedes the 2026-10-18 withdrawal of predecessor installation
-upgrades. Truss supports one application runtime: the latest release. Previous
-releases are supported solely by migrating their databases forward to the latest.
-There is no obligation to keep older runtimes, APIs, compiler cohorts or source
-admission paths operational. Retaining migration recipes and preservation tests
-must not create permanent old-runtime compatibility branches.
-
-UMF 0.10.0 is the initial migration baseline; pre-0.10 compatibility is excluded.
-The first qualified path starts at Truss v0.0.44 and ends at the migration-enabled
-current release. Subsequent releases MUST preserve a forward path from every
-installation admitted to this migration lineage. Skipping releases MUST work
-through the latest migration tooling, using immutable ordered recipes as needed,
-without running intermediate application versions. No age-based migration expiry
-or reset requirement is implied. Future source-format changes require explicit
-conversion and retained-meaning preservation before release.
-
-Every future release MUST classify changes to installed routines, storage,
-privileges, encodings and metadata meaning. It MUST ship and qualify the required
-forward path, or prove that the exact existing installation requires no migration.
-A release that strands an admitted database MUST NOT ship. Unknown, modified or
-unsupported source installations refuse without effects; failure or uncertain
-commit must preserve recovery custody. Migration MUST preserve existing data,
-accepted source bytes, unknown extension content, identities, history, receipts,
-feed continuation and acknowledgments, or provide an explicit verified semantic
-conversion. Successful upgrade admits only the latest runtime; old runtimes must
-refuse before application effects.
-
-Operators invoke migrations explicitly with administrative authority. Fresh
-installation continues to refuse existing data; application startup does not
-upgrade, reset or rewrite a database. Live catalog evolution and historical reads
-remain supported by the latest runtime. Downgrades and parallel old-runtime
-operation are excluded. Recovery uses a forward fix or a tested backup restore;
-a restored older database is eligible for migration, not supported old-runtime
-operation. Historical release claims retain their original scope.
-
-See the restoration plan for implementation gates. This decision
-specifies required behavior; it does not claim that migration tooling is shipped.

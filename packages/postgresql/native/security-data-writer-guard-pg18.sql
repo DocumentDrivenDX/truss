@@ -20,7 +20,8 @@ BEGIN
     OR TG_WHEN NOT IN ('BEFORE','AFTER') OR TG_OP NOT IN ('INSERT','UPDATE','DELETE','TRUNCATE')
     OR TG_NARGS OPERATOR(pg_catalog.<>) 3
     OR TG_RELID OPERATOR(pg_catalog.<>) TG_ARGV[2]::pg_catalog.oid
-    OR pg_catalog.current_setting('server_version_num') OPERATOR(pg_catalog.<>) '180006'
+    OR pg_catalog.current_setting('server_version_num')::pg_catalog.int4 OPERATOR(pg_catalog.<) 180006
+    OR pg_catalog.current_setting('server_version_num')::pg_catalog.int4 OPERATOR(pg_catalog.>=) 190000
     OR pg_catalog.current_setting('transaction_isolation') OPERATOR(pg_catalog.<>) 'read committed'
     OR pg_catalog.current_setting('transaction_read_only') OPERATOR(pg_catalog.<>) 'off'
  THEN RAISE EXCEPTION 'Unsupported original data writer scope' USING ERRCODE='42501'; END IF;

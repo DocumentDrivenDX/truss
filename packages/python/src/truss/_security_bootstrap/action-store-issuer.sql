@@ -30,7 +30,7 @@ SET search_path=pg_catalog,pg_temp SET TimeZone='UTC' AS $$
 DECLARE r truss.action_store_registration%ROWTYPE;installed truss.catalog_runtime_installation%ROWTYPE;
  source truss.source_epoch_registry%ROWTYPE; actor oid;
 BEGIN
- IF current_setting('server_version_num')<>'180006' OR current_setting('transaction_isolation')<>'read committed'
+ IF current_setting('server_version_num')::int NOT BETWEEN 180006 AND 189999 OR current_setting('transaction_isolation')<>'read committed'
   OR current_setting('transaction_read_only')<>'off' OR current_setting('role')<>'none'
   OR current_user::text IS DISTINCT FROM session_user::text THEN
   RAISE EXCEPTION 'original native store registration context required' USING ERRCODE='55000';
@@ -95,7 +95,7 @@ SET search_path=pg_catalog,pg_temp SET TimeZone='UTC' AS $$
 DECLARE r truss.action_store_registration%ROWTYPE;installed truss.catalog_runtime_installation%ROWTYPE;
  matched boolean; executor oid; recovery boolean;
 BEGIN
- IF current_setting('server_version_num')<>'180006' OR current_setting('transaction_isolation')<>'read committed'
+ IF current_setting('server_version_num')::int NOT BETWEEN 180006 AND 189999 OR current_setting('transaction_isolation')<>'read committed'
   OR current_setting('transaction_read_only')<>'off' OR current_setting('role')<>'none' OR original_key IS NULL OR octet_length(original_key) NOT BETWEEN 1 AND 256 THEN
   RAISE EXCEPTION 'original bounded store observation context required' USING ERRCODE='55000';END IF;
  LOCK TABLE truss.source_epoch_current,truss.source_epoch_registry IN SHARE MODE NOWAIT;
@@ -145,7 +145,7 @@ RETURNS void LANGUAGE plpgsql VOLATILE SECURITY DEFINER
 SET search_path=pg_catalog,pg_temp AS $$
 DECLARE enrolled oid[];executor oid;recovery boolean;
 BEGIN
- IF current_setting('server_version_num')<>'180006' OR current_setting('transaction_isolation')<>'repeatable read'
+ IF current_setting('server_version_num')::int NOT BETWEEN 180006 AND 189999 OR current_setting('transaction_isolation')<>'repeatable read'
   OR current_setting('transaction_read_only')<>'off' OR current_setting('role')<>'none' THEN
   RAISE EXCEPTION 'original data store source cut required' USING ERRCODE='55000';END IF;
  LOCK TABLE ONLY truss.action_store_registration IN SHARE MODE NOWAIT;

@@ -15,6 +15,7 @@ from .catalog_runtime import _pin_cursor
 from ._installation_privileges import installation_administrator_with_cursor
 from ._security_catalog_assessment import SOURCE_TABLES
 from ._security_catalog_subject_installation import _text_rows
+from ._server_profile import server_version_admitted
 
 _TABLES=('source_epoch_current','source_epoch_registry',*SOURCE_TABLES,'installation_archive')
 
@@ -22,7 +23,7 @@ def acquire_preparation_catalog_cut_with_cursor(cursor):
     raw=files('truss').joinpath('_security_bootstrap','preparation-catalog-cut.sql').read_bytes()
     body=raw.decode().split('AS $$',1)[1].split('$$;',1)[0]
     identity=_text_rows(cursor,"SELECT pg_catalog.current_setting('server_version_num'),pg_catalog.current_setting('transaction_isolation'),pg_catalog.current_setting('transaction_read_only'),pg_catalog.current_setting('role'),session_user::text,current_user::text",limit=1)
-    if len(identity)!=1 or identity[0][:4]!=('180006','repeatable read','off','none') or identity[0][4]!=identity[0][5]:
+    if len(identity)!=1 or not server_version_admitted(identity[0][0]) or identity[0][1:4]!=('repeatable read','off','none') or identity[0][4]!=identity[0][5]:
         raise ValueError('Original ordinary RR preparation session required')
     original=_text_rows(cursor,"""SELECT p.oid::text,p.proowner::text,n.nspowner::text,p.prosrc,
         p.prosecdef::text,p.provolatile::text,p.proparallel::text,p.prorettype::text,
@@ -89,7 +90,7 @@ def bootstrap_preparation_catalog_cut_in_transaction(host,transaction,*,executor
         from ._current_query_protection import require_unprotected_configuration
         require_unprotected_configuration(cursor,allow_uninstalled=True)
         state=_text_rows(cursor,"SELECT pg_catalog.current_setting('server_version_num'),pg_catalog.current_setting('transaction_isolation'),pg_catalog.current_setting('transaction_read_only')",limit=1)
-        if state!=[('180006','read committed','off')]:raise ValueError('Original preparation cut installation transaction required')
+        if len(state)!=1 or not server_version_admitted(state[0][0]) or state[0][1:]!=('read committed','off'):raise ValueError('Original preparation cut installation transaction required')
         installed=_text_rows(cursor,'SELECT installation_id::text,owner_oid::text FROM truss.catalog_runtime_installation WHERE singleton FOR SHARE NOWAIT',limit=1)
         if len(installed)!=1:raise ValueError('Original catalog installation required')
         owner_oid=int(installed[0][1]);installation_administrator_with_cursor(cursor,owner_oid)

@@ -13,7 +13,7 @@ from .execution import Error, ExecutionFailure
 from .psycopg_host import PsycopgHost
 from .catalog_runtime import _pin_cursor
 
-_SOURCE_SHA256 = '494a647e449032e21ebc5e2eb9903619b9385bf99cbde72c63923da44ee23465'
+_SOURCE_SHA256 = '4d9e41e1dc2ab1237c840b98316a4522c018f6736b319de9e86501c0064e5466'
 _MAX_IMAGE = 16777216
 _CHUNK = 4096
 

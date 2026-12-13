@@ -8,6 +8,7 @@ source census, shared roles and authorization facts remain separate producers.
 from dataclasses import dataclass
 from hashlib import sha256
 from .psycopg_host import PsycopgHost, PsycopgProfile
+from ._server_profile import server_version_admitted
 
 
 @dataclass(frozen=True)
@@ -28,8 +29,9 @@ def _run_fenced_epoch_operation(host, transaction, comparison, callback):
         raise ValueError('Qualified epoch-cut host profile required')
     selected=(native_profile.psycopg,native_profile.implementation,native_profile.libpq,native_profile.server)
     if (tuple(type(v) for v in selected)!=(str,str,int,int)
-            or selected!=('3.3.10','binary',180007,180006)):
-        raise ValueError('Qualified PostgreSQL18.6 epoch-cut profile required')
+            or selected[:3]!=('3.3.10','binary',180007)
+            or not server_version_admitted(selected[3])):
+        raise ValueError('Qualified PostgreSQL18.6+ epoch-cut profile required')
     installation, epoch, incarnation, profile, evidence = (
         comparison.installation, comparison.epoch, comparison.incarnation,
         comparison.profile, comparison.evidence)

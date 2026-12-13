@@ -42,13 +42,26 @@ class CatalogInstallationInputTests(unittest.TestCase):
             construct_provisional_catalog_layout(NoCalls())
 
     def test_other_native_major_refuses_before_begin(self):
+        for version in ('160015', '180005', '190000'):
+            class Port:
+                _transaction_status=b'I'
+                def run(self,sql):
+                    if not sql.startswith('SELECT pg_catalog.jsonb_build_object('):raise AssertionError('No transaction SQL permitted')
+                    return [[json.dumps({'version':version})]]
+            with self.subTest(version=version), self.assertRaisesRegex(ValueError,r'PostgreSQL18\.6\+'):
+                construct_provisional_catalog_layout(Port())
+
+    def test_later_minor_admitted_past_version_check(self):
+        from truss._catalog_installation import prepare_provisional_catalog_construction
+        from truss._construction_recovery import ProvisionalConstructionRecovery
         class Port:
             _transaction_status=b'I'
             def run(self,sql):
                 if not sql.startswith('SELECT pg_catalog.jsonb_build_object('):raise AssertionError('No transaction SQL permitted')
-                return [[json.dumps({'version':'160015'})]]
-        with self.assertRaisesRegex(ValueError,'PostgreSQL18.6'):
-            construct_provisional_catalog_layout(Port())
+                return [[json.dumps({'version':'180007'})]]
+        recovery=ProvisionalConstructionRecovery()
+        ref=prepare_provisional_catalog_construction(Port(),recovery)
+        self.assertEqual(json.loads(recovery.inspect(ref).original.target)['version'],'180007')
 
     def test_caller_runtime_transaction_not_adopted(self):
         class NoCalls:

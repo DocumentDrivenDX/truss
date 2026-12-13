@@ -11,7 +11,8 @@ DECLARE observed_generation bigint; observed_source_generation bigint;
 BEGIN
  IF TG_EVENT NOT IN ('ddl_command_start','ddl_command_end')
     OR TG_TAG NOT IN ('CREATE FUNCTION','ALTER FUNCTION','DROP FUNCTION')
-    OR pg_catalog.current_setting('server_version_num') OPERATOR(pg_catalog.<>) '180006'
+    OR pg_catalog.current_setting('server_version_num')::pg_catalog.int4 OPERATOR(pg_catalog.<) 180006
+    OR pg_catalog.current_setting('server_version_num')::pg_catalog.int4 OPERATOR(pg_catalog.>=) 190000
     OR pg_catalog.current_setting('transaction_isolation') OPERATOR(pg_catalog.<>) 'read committed'
     OR pg_catalog.current_setting('transaction_read_only') OPERATOR(pg_catalog.<>) 'off'
  THEN RAISE EXCEPTION 'Unsupported routine DDL guard scope' USING ERRCODE='42501'; END IF;

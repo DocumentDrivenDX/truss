@@ -22,6 +22,7 @@ from ._security_source_epoch_installation import (PendingSourceEpochInfrastructu
 from ._security_catalog_source_binding import derive_catalog_source_epoch_profile
 from ._psycopg_epoch_cut import _EpochComparison,_DDLBarrierComparison
 from ._psycopg_fact_cut import _prepare_fenced_fact_cut,_FactRelationComparison,_FactColumnComparison
+from ._server_profile import server_version_admitted
 
 @dataclass(frozen=True,slots=True)
 class PendingCatalogSourceEpoch:
@@ -60,7 +61,8 @@ def issue_initial_catalog_source_epoch_in_transaction(host,transaction,*,mapping
   prior=_text_rows(cursor,"SELECT pg_catalog.current_setting('search_path')::pg_catalog.text",limit=1)
   if len(prior)!=1 or type(prior[0][0]) is not str:raise ValueError('Original source factory caller path required')
   cursor.execute("SELECT pg_catalog.set_config('search_path','pg_catalog, pg_temp',true)",prepare=False)
-  if _text_rows(cursor,"SELECT pg_catalog.current_setting('server_version_num')::text,pg_catalog.current_setting('transaction_isolation')::text,pg_catalog.current_setting('transaction_read_only')::text,pg_catalog.current_setting('event_triggers')::text",limit=1)!=[('180006','read committed','off','on')]:raise ValueError('Original supported source factory transaction required')
+  state=_text_rows(cursor,"SELECT pg_catalog.current_setting('server_version_num')::text,pg_catalog.current_setting('transaction_isolation')::text,pg_catalog.current_setting('transaction_read_only')::text,pg_catalog.current_setting('event_triggers')::text",limit=1)
+  if len(state)!=1 or not server_version_admitted(state[0][0]) or state[0][1:]!=('read committed','off','on'):raise ValueError('Original supported source factory transaction required')
   cursor.execute('SELECT installation_id::text,owner_oid FROM truss.catalog_runtime_installation WHERE singleton FOR SHARE NOWAIT',prepare=False)
   installed=cursor.fetchmany(2)
   if len(installed)!=1 or installed[0][0]!=marker.installation_id:raise ValueError('Original source factory installation required')

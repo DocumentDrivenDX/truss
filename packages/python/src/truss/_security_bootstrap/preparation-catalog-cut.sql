@@ -8,7 +8,7 @@ LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
 AS $$
 BEGIN
- IF current_setting('server_version_num') IS DISTINCT FROM '180006'
+ IF current_setting('server_version_num')::int NOT BETWEEN 180006 AND 189999
   OR current_setting('transaction_isolation') IS DISTINCT FROM 'repeatable read'
   OR current_setting('transaction_read_only') IS DISTINCT FROM 'off'
   OR current_setting('role') IS DISTINCT FROM 'none' THEN

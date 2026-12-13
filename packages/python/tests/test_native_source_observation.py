@@ -51,11 +51,17 @@ class NativeSourceObservationTests(unittest.TestCase):
         for raw in ('-0','+1','01','2147483648',True):
             with self.assertRaises(ValueError):_signed(raw)
     def test_release_is_bounded_and_scanned_before_verifier_or_return(self):
-        for raw in (b'{"releaseId":"x","releaseId":"y"}',b'{"opaque":"'+b'x'*4_000_001+b'"}'):
+        for version in ('180006','180007'):
+            for raw in (b'{"releaseId":"x","releaseId":"y"}',b'{"opaque":"'+b'x'*4_000_001+b'"}'):
+                cursor=SimpleNamespace(_deadline=SimpleNamespace(check=lambda:None),execute=lambda *args,**kwargs:None)
+                package=SimpleNamespace(joinpath=lambda path:SimpleNamespace(read_bytes=lambda:raw))
+                with patch('truss._native_source_observation._text_rows',side_effect=[[(version,'read committed','off')],[('public',)]]),patch('truss._native_source_observation.verify_held_accepted_catalog_source_cut'),patch('truss._native_source_observation.files',return_value=package),patch('truss._native_source_observation._release',side_effect=AssertionError('Manifest must be scanned before release use')):
+                    with self.assertRaises(ValueError):capture_native_source_observation_with_cursor(cursor,b'{"modules":[{"documentJson":"{}"}]}')
+        for bad_version in ('180005','190000'):
             cursor=SimpleNamespace(_deadline=SimpleNamespace(check=lambda:None),execute=lambda *args,**kwargs:None)
-            package=SimpleNamespace(joinpath=lambda path:SimpleNamespace(read_bytes=lambda:raw))
-            with patch('truss._native_source_observation._text_rows',side_effect=[[('180006','read committed','off')],[('public',)]]),patch('truss._native_source_observation.verify_held_accepted_catalog_source_cut'),patch('truss._native_source_observation.files',return_value=package),patch('truss._native_source_observation._release',side_effect=AssertionError('Manifest must be scanned before release use')):
-                with self.assertRaises(ValueError):capture_native_source_observation_with_cursor(cursor,b'{"modules":[{"documentJson":"{}"}]}')
+            with patch('truss._native_source_observation._text_rows',return_value=[(bad_version,'read committed','off')]):
+                with self.assertRaisesRegex(ValueError,r'PostgreSQL18\.6\+'):
+                    capture_native_source_observation_with_cursor(cursor,b'{"modules":[{"documentJson":"{}"}]}')
     def test_output_inherits_exact_owner_capacity(self):
         for raw in (b'{"a":1,"a":2}',b'{"x":'+b'1'*513+b'}',b' '*4_000_001):
             with self.assertRaises(ValueError):_bounded(raw)

@@ -11,6 +11,7 @@ from unittest.mock import patch
 import psutil
 
 from truss import LocalPostgres
+from truss._server_profile import server_version_admitted
 
 
 def query(runtime, sql):
@@ -47,8 +48,10 @@ class LocalRuntimeNativeIsolationTests(unittest.TestCase):
                     with LocalPostgres(long_dir) as second:
                         first_socket_dir = first.info.socket_directory
                         second_socket_dir = second.info.socket_directory
-                        self.assertEqual(first.info.server_version, '18.6')
-                        self.assertEqual(second.info.server_version, '18.6')
+                        self.assertEqual(first.info.server_version, query(first, 'SHOW server_version'))
+                        self.assertEqual(second.info.server_version, query(second, 'SHOW server_version'))
+                        self.assertEqual(first.info.server_version, second.info.server_version)
+                        self.assertTrue(server_version_admitted(query(first, 'SHOW server_version_num')))
                         self.assertEqual(first.info.port, second.info.port)
                         self.assertEqual(first.info.port, 5432)
                         self.assertNotEqual(first.info.socket_directory, second.info.socket_directory)

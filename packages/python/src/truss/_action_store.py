@@ -16,6 +16,7 @@ from .catalog_runtime import _release,_pin_cursor
 from ._preparation_source_epoch import _context,_restore,_runtime_inventory
 from ._action_identity_codec import encode_action_store_identity,encode_action_tenant_identity,encode_action_namespace_epoch
 from ._security_catalog_subject_installation import _text_rows
+from ._server_profile import server_version_admitted
 
 _PROFILE='truss.action-store/native-pg18/0.1'
 _COLUMNS=(('singleton',16),('control_id',20),('logical_store_id',2950),('store_identity',17),('tenant_identity',17),('executor_oids',1028),('guard_epoch',2950),('epoch_identity',17),('registration_key',17),('installation_id',2950),('source_installation_id',25),('database_oid',26),('schema_oid',26),('postmaster_started_at',1184),('source_epoch',25),('source_incarnation',25),('source_profile_bytes',17),('source_evidence_bytes',17),('runtime_release_id',25),('runtime_release_sha256',17),('issuer_xid',5069),('issuer_actor_oid',26),('issued_at',1184),('initial_receipt_bytes',17),('profile_id',25))
@@ -248,7 +249,8 @@ def verify_action_store_enrollment_context_with_cursor(cursor,store_context,inst
     committed; long-lived receipts do not depend on retained CLOG history.
     """
     store_context=_capture_action_store_context(store_context)
-    if _text_rows(cursor,"SELECT pg_catalog.current_setting('server_version_num'),pg_catalog.current_setting('transaction_isolation'),pg_catalog.current_setting('transaction_read_only'),pg_catalog.current_setting('role')",limit=1)!=[('180006','read committed','off','none')]:
+    state=_text_rows(cursor,"SELECT pg_catalog.current_setting('server_version_num'),pg_catalog.current_setting('transaction_isolation'),pg_catalog.current_setting('transaction_read_only'),pg_catalog.current_setting('role')",limit=1)
+    if len(state)!=1 or not server_version_admitted(state[0][0]) or state[0][1:]!=('read committed','off','none'):
         raise ValueError('Original native administrative enrollment context required')
     if not store_context.binding_matches:raise ValueError('Original unfenced store comparison required')
     cursor.execute('LOCK TABLE ONLY truss.action_store_registration IN SHARE MODE NOWAIT', prepare=False)

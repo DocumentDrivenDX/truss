@@ -112,7 +112,8 @@ owner members.
 
 Fresh installation requires a database without a `truss` schema. Installing a new wheel never
 migrates or resets an existing database; an installation that does not match the packaged runtime is
-refused.
+refused. Before 1.0 there is no upgrade path between Truss releases, so moving to a new release may
+require a fresh database and loading the data again from its source.
 
 The local launcher can install or confirm a current installation:
 

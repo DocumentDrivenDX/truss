@@ -12,6 +12,7 @@ from .catalog_runtime import _release
 from ._owner_evidence_json import decode_owner_evidence_json
 from ._security_catalog_assessment import capture_accepted_catalog,SOURCE_TABLES,verify_held_accepted_catalog_source_cut
 from ._security_catalog_subject_installation import _text_rows
+from ._server_profile import server_version_admitted
 
 VERSION='truss.native-source.inventory/0.2-candidate'
 ASSESSMENT='truss.accepted-catalog-assessment/0.2-candidate'
@@ -92,8 +93,9 @@ def capture_native_source_observation_with_cursor(cursor,accepted_request):
         if type(module) is not dict or type(module.get('documentJson')) is not str or type(decode_owner_evidence_json(module['documentJson'].encode())) is not dict:
             raise ValueError('Strict original model objects required')
     cursor._deadline.check()
-    if _text_rows(cursor,"SELECT current_setting('server_version_num')::text,current_setting('transaction_isolation')::text,current_setting('transaction_read_only')::text",limit=1)!=[('180006','read committed','off')]:
-        raise ValueError('Selected PostgreSQL18.6 read-committed observation required')
+    state=_text_rows(cursor,"SELECT current_setting('server_version_num')::text,current_setting('transaction_isolation')::text,current_setting('transaction_read_only')::text",limit=1)
+    if len(state)!=1 or not server_version_admitted(state[0][0]) or state[0][1:]!=('read committed','off'):
+        raise ValueError('Selected PostgreSQL18.6+ read-committed observation required')
     prior=_text_rows(cursor,"SELECT current_setting('search_path')::text",limit=1)
     if len(prior)!=1:raise ValueError('Original observation search path required')
     cursor.execute("SELECT pg_catalog.set_config('search_path','pg_catalog, pg_temp',true)",prepare=False)

@@ -77,14 +77,12 @@ CNF-06. An implementation reads UMF so that it accepts and rejects the same docu
 
 CNF-07. The internal physical layout is a versioned UMF artifact that generates reproducible bootstrap SQL. Every physical object is accounted for, unsupported generation is reported, and catalog/behavior parity must pass before it replaces the SQL baseline (FR-56).
 
-CNF-08. Truss supports the latest runtime only. Previous releases are supported
-by forward database migration to latest. From the UMF 0.10 migration baseline,
-each future release preserves an executable path for every admitted installation,
-including skipped releases, without intermediate application runtimes or permanent
-old-runtime support. Explicit administrative migration preserves data and retained
-meaning, qualifies rollback/uncertain settlement, and rejects old runtimes after
-upgrade. Populated source-to-latest qualification blocks release. Pre-0.10
-compatibility and downgrade operation are excluded (PRD owner decision 2026-10-21).
+CNF-08. Before 1.0 there is no upgrade path between Truss releases. Truss
+supports the latest runtime on a fresh installation and refuses an incompatible
+existing database rather than upgrading it in place. Moving to a new release may
+require provisioning a fresh database, registering the catalog, and loading the
+data again from its source. This supersedes the 2026-10-21 forward-migration
+decision (PRD owner decision 2026-12-12).
 
 ### Non-Functional Requirements
 

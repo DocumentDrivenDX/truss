@@ -17,6 +17,7 @@ from ._installation_privileges import installation_administrator_with_cursor, re
 from ._security_catalog_source_installation import _catalog_mapping_snapshot
 from ._security_catalog_assessment import capture_accepted_catalog
 from ._security_catalog_subject_helpers import verify_catalog_subject_helpers_with_cursor
+from ._server_profile import server_version_admitted
 
 
 @dataclass(frozen=True,slots=True)
@@ -70,7 +71,8 @@ def bootstrap_catalog_subjects_in_transaction(host,transaction,*,mapping,binding
   cursor.execute("SELECT pg_catalog.set_config('search_path','pg_catalog, pg_temp',true)",prepare=False)
   from ._current_query_protection import require_unprotected_configuration
   require_unprotected_configuration(cursor,allow_uninstalled=True)
-  if _text_rows(cursor,"SELECT pg_catalog.current_setting('server_version_num')::text,pg_catalog.current_setting('transaction_isolation')::text,pg_catalog.current_setting('transaction_read_only')::text",limit=1)!=[('180006','read committed','off')]:raise ValueError('Original supported Subject installation transaction required')
+  state=_text_rows(cursor,"SELECT pg_catalog.current_setting('server_version_num')::text,pg_catalog.current_setting('transaction_isolation')::text,pg_catalog.current_setting('transaction_read_only')::text",limit=1)
+  if len(state)!=1 or not server_version_admitted(state[0][0]) or state[0][1:]!=('read committed','off'):raise ValueError('Original supported Subject installation transaction required')
   cursor.execute('SELECT rev FROM truss.schema_head WHERE id=1 FOR UPDATE NOWAIT',prepare=False)
   if len(cursor.fetchmany(2))!=1:raise ValueError('Original Subject installation head required')
   cursor.execute('SELECT installation_id::text,owner_oid FROM truss.catalog_runtime_installation WHERE singleton FOR SHARE NOWAIT',prepare=False)
@@ -200,7 +202,8 @@ def bootstrap_role_catalog_cut_issuer_in_transaction(host,transaction,*,executor
   cursor.execute("SELECT pg_catalog.set_config('search_path','pg_catalog, pg_temp',true)",prepare=False)
   from ._current_query_protection import require_unprotected_configuration
   require_unprotected_configuration(cursor,allow_uninstalled=True)
-  if _text_rows(cursor,"SELECT pg_catalog.current_setting('server_version_num')::pg_catalog.text,pg_catalog.current_setting('transaction_isolation')::pg_catalog.text,pg_catalog.current_setting('transaction_read_only')::pg_catalog.text",limit=1)!=[('180006','read committed','off')]:raise ValueError('Original supported role cut installation transaction required')
+  state=_text_rows(cursor,"SELECT pg_catalog.current_setting('server_version_num')::pg_catalog.text,pg_catalog.current_setting('transaction_isolation')::pg_catalog.text,pg_catalog.current_setting('transaction_read_only')::pg_catalog.text",limit=1)
+  if len(state)!=1 or not server_version_admitted(state[0][0]) or state[0][1:]!=('read committed','off'):raise ValueError('Original supported role cut installation transaction required')
   target=_text_rows(cursor,'SELECT installation_id::pg_catalog.text,owner_oid::pg_catalog.text FROM truss.catalog_runtime_installation WHERE singleton FOR SHARE NOWAIT',limit=1)
   if len(target)!=1:raise ValueError('Original role cut installation required')
   installation_administrator_with_cursor(cursor,int(target[0][1]))
@@ -266,7 +269,8 @@ def bootstrap_owned_action_role_cut_in_transaction(host,transaction):
   cursor.execute("SELECT pg_catalog.set_config('search_path','pg_catalog,pg_temp',true)",prepare=False);cursor.fetchone()
   from ._current_query_protection import require_unprotected_configuration
   require_unprotected_configuration(cursor)
-  if _text_rows(cursor,"SELECT pg_catalog.current_setting('server_version_num'),pg_catalog.current_setting('transaction_isolation'),pg_catalog.current_setting('transaction_read_only')",limit=1)!=[('180006','read committed','off')]:
+  state=_text_rows(cursor,"SELECT pg_catalog.current_setting('server_version_num'),pg_catalog.current_setting('transaction_isolation'),pg_catalog.current_setting('transaction_read_only')",limit=1)
+  if len(state)!=1 or not server_version_admitted(state[0][0]) or state[0][1:]!=('read committed','off'):
    raise ValueError('Supported original action cut installation transaction required')
   target=_text_rows(cursor,'SELECT installation_id::text,owner_oid::text FROM truss.catalog_runtime_installation WHERE singleton FOR SHARE NOWAIT',limit=1)
   if len(target)!=1 or not installation_administrator_with_cursor(cursor,int(target[0][1]))[2]:

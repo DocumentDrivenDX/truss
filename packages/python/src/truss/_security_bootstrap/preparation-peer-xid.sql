@@ -11,7 +11,7 @@ DECLARE
  full_xid pg_catalog.numeric;
  peer_xid pg_catalog.numeric;
 BEGIN
- IF pg_catalog.current_setting('server_version_num') IS DISTINCT FROM '180006'
+ IF pg_catalog.current_setting('server_version_num')::pg_catalog.int4 NOT BETWEEN 180006 AND 189999
   OR pg_catalog.current_setting('transaction_isolation') IS DISTINCT FROM 'read committed'
   OR pg_catalog.current_setting('transaction_read_only') IS DISTINCT FROM 'off'
   OR pg_catalog.current_setting('role') IS DISTINCT FROM 'none'

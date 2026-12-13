@@ -12,7 +12,7 @@ DECLARE r truss.preparation_attempt_anchor%ROWTYPE;
  d pg_catalog.pg_stat_activity%ROWTYPE; a pg_catalog.pg_stat_activity%ROWTYPE;
  observation pg_catalog.jsonb;
 BEGIN
- IF current_setting('server_version_num')<>'180006'
+ IF current_setting('server_version_num')::int NOT BETWEEN 180006 AND 189999
   OR current_setting('transaction_isolation')<>'read committed'
   OR current_setting('transaction_read_only')<>'off' OR current_setting('role')<>'none'
   OR NOT EXISTS(SELECT 1 FROM pg_catalog.pg_roles WHERE rolname=session_user AND rolsuper)
@@ -59,7 +59,7 @@ CREATE FUNCTION truss.check_preparation_attempt_coordinator(original_anchor pg_c
 RETURNS pg_catalog.bool LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE r truss.preparation_attempt_anchor%ROWTYPE; actual pg_catalog.pg_stat_activity%ROWTYPE;
 BEGIN
- IF current_setting('server_version_num')<>'180006' OR current_setting('transaction_isolation')<>'read committed'
+ IF current_setting('server_version_num')::int NOT BETWEEN 180006 AND 189999 OR current_setting('transaction_isolation')<>'read committed'
   OR current_setting('transaction_read_only')<>'off' OR current_setting('role')<>'none' THEN
   RAISE EXCEPTION 'original coordinator context required' USING ERRCODE='55000';END IF;
  SELECT * INTO r FROM ONLY truss.preparation_attempt_anchor WHERE anchor_id=original_anchor AND anchor_nonce=original_nonce;
@@ -79,7 +79,7 @@ CREATE FUNCTION truss.check_preparation_attempt_data(original_anchor pg_catalog.
 RETURNS pg_catalog.bool LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE r truss.preparation_attempt_anchor%ROWTYPE; d pg_catalog.pg_stat_activity%ROWTYPE; a pg_catalog.pg_stat_activity%ROWTYPE;
 BEGIN
- IF current_setting('server_version_num')<>'180006' OR current_setting('transaction_isolation')<>'repeatable read'
+ IF current_setting('server_version_num')::int NOT BETWEEN 180006 AND 189999 OR current_setting('transaction_isolation')<>'repeatable read'
   OR current_setting('transaction_read_only')<>'off' OR current_setting('role')<>'none' THEN
   RAISE EXCEPTION 'original data anchor context required' USING ERRCODE='55000';END IF;
  PERFORM truss.acquire_action_store_source_cut();

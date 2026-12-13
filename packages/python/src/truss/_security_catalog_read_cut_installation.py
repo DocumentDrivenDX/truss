@@ -9,6 +9,7 @@ from .psycopg_host import PsycopgHost
 from .catalog_runtime import _pin_cursor
 from ._installation_privileges import installation_administrator_with_cursor, require_empty_managed_grants_with_cursor
 from ._security_catalog_subject_installation import _text_rows
+from ._server_profile import server_version_admitted
 
 
 def verify_held_catalog_read_table_cut_with_cursor(cursor):
@@ -67,7 +68,8 @@ def bootstrap_catalog_read_table_cut_issuer_in_transaction(host,transaction,*,ex
   cursor.execute("SELECT pg_catalog.set_config('search_path','pg_catalog, pg_temp',true)",prepare=False)
   from ._current_query_protection import require_unprotected_configuration
   require_unprotected_configuration(cursor,allow_uninstalled=True)
-  if _text_rows(cursor,"SELECT pg_catalog.current_setting('server_version_num')::pg_catalog.text,pg_catalog.current_setting('transaction_isolation')::pg_catalog.text,pg_catalog.current_setting('transaction_read_only')::pg_catalog.text",limit=1)!=[('180006','read committed','off')]:raise ValueError('Original supported catalog read table cut installation transaction required')
+  state=_text_rows(cursor,"SELECT pg_catalog.current_setting('server_version_num')::pg_catalog.text,pg_catalog.current_setting('transaction_isolation')::pg_catalog.text,pg_catalog.current_setting('transaction_read_only')::pg_catalog.text",limit=1)
+  if len(state)!=1 or not server_version_admitted(state[0][0]) or state[0][1:]!=('read committed','off'):raise ValueError('Original supported catalog read table cut installation transaction required')
   target=_text_rows(cursor,'SELECT installation_id::pg_catalog.text,owner_oid::pg_catalog.text FROM truss.catalog_runtime_installation WHERE singleton FOR SHARE NOWAIT',limit=1)
   if len(target)!=1:raise ValueError('Original catalog read table cut installation required')
   installation_administrator_with_cursor(cursor,int(target[0][1]))

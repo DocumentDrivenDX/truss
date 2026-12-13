@@ -13,6 +13,7 @@ from .execution import Error, ExecutionFailure
 from .psycopg_host import PsycopgHost
 from .catalog_runtime import _pin_cursor
 from ._installation_privileges import installation_administrator_with_cursor
+from ._server_profile import server_version_admitted
 
 _FIELDS=('modules','policyJson','ontologyJson','queryProfileJson','bindingJson',
          'backendId','backendVersion','targetProfile','readProfile')
@@ -126,7 +127,8 @@ def prepare_security_mapping_in_transaction(host,transaction,*,boundary,installa
         if len(installation)!=1 or installation[0][0].encode('utf8')!=installation_identity:raise ValueError('Original mapping installation required')
         installation_administrator_with_cursor(cursor,installation[0][1])
         cursor.execute("SELECT pg_catalog.current_setting('server_version_num'),pg_catalog.current_setting('transaction_isolation'),pg_catalog.current_setting('transaction_read_only')",prepare=False)
-        if cursor.fetchmany(2)!=[('180006','read committed','off')]:raise ValueError('Original read-write read-committed mapping cut required')
+        state=cursor.fetchmany(2)
+        if len(state)!=1 or not server_version_admitted(state[0][0]) or state[0][1:]!=('read committed','off'):raise ValueError('Original read-write read-committed mapping cut required')
         cursor.execute('SELECT rev FROM truss.schema_head WHERE id=1 FOR SHARE',prepare=False)
         if len(cursor.fetchmany(2))!=1:raise ValueError('Original mapping head required')
         expected=(installation_identity,boundary.original_profile,expected_generation)

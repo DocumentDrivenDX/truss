@@ -16,6 +16,7 @@ from .psycopg_host import PsycopgHost
 from .catalog_runtime import _pin_cursor
 from ._installation_privileges import installation_administrator_with_cursor
 from ._security_data_writer_binding import require_data_writer_homes, require_routine_source_hooks
+from ._server_profile import server_version_admitted
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,7 +48,8 @@ def _write_data_in_transaction(host, transaction, *, installation_identity,
         cursor.execute("SELECT pg_catalog.current_setting('search_path')",prepare=False);original_path=cursor.fetchone()[0]
         cursor.execute("SELECT pg_catalog.set_config('search_path','pg_catalog, pg_temp',true)",prepare=False)
         cursor.execute("SELECT pg_catalog.current_setting('server_version_num'),pg_catalog.current_setting('transaction_isolation'),pg_catalog.current_setting('transaction_read_only')",prepare=False)
-        if cursor.fetchone()!=('180006','read committed','off'):raise ValueError('Original supported read-write read-committed data writer transaction required')
+        state=cursor.fetchone()
+        if state is None or not server_version_admitted(state[0]) or state[1:]!=('read committed','off'):raise ValueError('Original supported read-write read-committed data writer transaction required')
         cursor.execute('SELECT installation_id::text,owner_oid FROM truss.catalog_runtime_installation FOR SHARE',prepare=False)
         original=cursor.fetchmany(2)
         if len(original)!=1 or original[0][0].encode('utf8')!=installation_identity:

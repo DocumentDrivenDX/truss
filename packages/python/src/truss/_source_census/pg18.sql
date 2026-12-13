@@ -100,7 +100,8 @@ SELECT 'pg_transform'::pg_catalog.text AS section, (SELECT pg_catalog.jsonb_agg(
  pg_catalog.max(count) AS largest_section,pg_catalog.sum(count) AS total_rows
  FROM measured
 )
-SELECT CASE WHEN pg_catalog.current_setting('server_version_num') OPERATOR(pg_catalog.=) '180006'
+SELECT CASE WHEN pg_catalog.current_setting('server_version_num')::pg_catalog.int4 OPERATOR(pg_catalog.>=) 180006
+ AND pg_catalog.current_setting('server_version_num')::pg_catalog.int4 OPERATOR(pg_catalog.<) 190000
  AND largest_section OPERATOR(pg_catalog.<=) 8192 AND total_rows OPERATOR(pg_catalog.<=) 100000
  AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_foreign_data_wrapper)
  AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_foreign_server)

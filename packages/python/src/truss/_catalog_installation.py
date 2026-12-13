@@ -14,6 +14,7 @@ from ._construction_recovery import ConstructionOriginal,ProvisionalConstruction
 from ._installation_definition_release import DEFINITIONS_SHA256,DEFINITION_QUERY_SHA256
 from ._installation_statement_release import STATEMENTS_SHA256,SOURCE_MANIFEST_SHA256
 from ._installation_metadata import prepare_metadata,execute_metadata,validate_metadata_preflight
+from ._server_profile import server_version_admitted
 
 
 @dataclass(frozen=True,slots=True)
@@ -81,7 +82,7 @@ def _definition_baseline(original_statements):
         raise ValueError('Independent original definition baseline required')
     profile=json.loads(original);statements=json.loads(original_statements)
     if (profile['interface']!='truss-selected-native-definition-baseline/0.1.0' or profile['installationReady'] is not False
-        or profile['independentRollbackConfirmed'] is not True or profile['nativeVersion']!='180006'
+        or profile['independentRollbackConfirmed'] is not True or not server_version_admitted(profile['nativeVersion'])
         or profile['statementReleaseSha256']!=sha256(original_statements).hexdigest()
         or profile['modelSha256']!=statements['modelSha256'] or profile['ownerExportSha256']!=statements['ownerExportSha256']
         or profile['querySha256']!=sha256(query).hexdigest()):
@@ -131,8 +132,8 @@ def prepare_provisional_catalog_construction(connection,recovery,*,metadata=Fals
     if getattr(connection,'_transaction_status',None)!=b'I':
         raise ValueError('Original idle installer-owned administrative connection required')
     target=_native_text(connection,_TARGET)
-    if json.loads(target)['version']!=profile['nativeVersion']:
-        raise ValueError('Selected PostgreSQL18.6 source compilation profile required')
+    if not server_version_admitted(json.loads(target)['version'], profile['nativeVersion']):
+        raise ValueError('Selected PostgreSQL18.6+ source compilation profile required')
     recipe,input_bytes=prepare_metadata(target) if metadata else (b'',b'')
     return recovery.reserve(ConstructionOriginal(connection,original,target,definitions,
         recipe,input_bytes,160 if metadata else 128))
@@ -175,8 +176,8 @@ def execute_provisional_catalog_construction(recovery,reference):
             raise ValueError('Original idle installer-owned administrative connection required')
         target=retained.target
         version=json.loads(target)['version']
-        if type(version) is not str or not version.isascii() or not version.isdigit() or version!=definition_profile['nativeVersion']:
-            raise ValueError('Selected PostgreSQL18.6 source compilation profile required')
+        if not server_version_admitted(version, definition_profile['nativeVersion']):
+            raise ValueError('Selected PostgreSQL18.6+ source compilation profile required')
         begun=False;primary=None;cleanup=None;observed=b'';restored=False;prior_namespace=None
         definition_observed=b'';metadata_observed=b''
         attempt=_construction_attempt(definitions)

@@ -11,6 +11,7 @@ import shutil
 
 from truss import LocalPostgres, LocalRuntimeError
 from truss._runtime_profile import RUNTIME_DISTRIBUTION, SERVER_VERSION
+from truss._server_profile import server_version_admitted
 
 
 def query(runtime, sql):
@@ -21,15 +22,49 @@ def query(runtime, sql):
 
 class LocalRuntimeTests(unittest.TestCase):
     def test_retired_pgserver_version_refuses_before_startup(self):
-        from unittest.mock import patch
-        with tempfile.TemporaryDirectory() as parent:
+        for version in ('0.1.4+truss.pg16.15', '18.6.0', '19.0.0'):
+            with self.subTest(version=version), tempfile.TemporaryDirectory() as parent:
+                directory = Path(parent) / 'data'
+                with patch('truss.local_runtime.importlib.metadata.version', return_value=version), patch('pgserver.get_server') as start:
+                    with self.assertRaisesRegex(LocalRuntimeError, r'Expected pgserver-pg18>=18\.6\.1,<19'):
+                        with LocalPostgres(directory):
+                            self.fail('Unqualified runtime admitted')
+                    start.assert_not_called()
+                    self.assertFalse(directory.exists())
+
+    def test_later_minor_pgserver_version_admitted_and_reads_installed_server_version(self):
+        with tempfile.TemporaryDirectory(prefix='truss-python-later-minor-', dir='/tmp') as parent:
             directory = Path(parent) / 'data'
-            with patch('truss.local_runtime.importlib.metadata.version', return_value='0.1.4+truss.pg16.15'), patch('pgserver.get_server') as start:
-                with self.assertRaisesRegex(LocalRuntimeError, 'Expected pinned pgserver-pg18'):
-                    with LocalPostgres(directory):
-                        self.fail('Retired runtime admitted')
-                start.assert_not_called()
-                self.assertFalse(directory.exists())
+            runtime = LocalPostgres(directory)
+            real_run = runtime._run
+            def fake_run(command, *arguments, **kwargs):
+                if command == 'psql' and arguments and arguments[-1] == 'SHOW server_version':
+                    return subprocess.CompletedProcess([command, *arguments], 0, '18.7\n', '')
+                if command == 'psql' and arguments and arguments[-1] == 'SHOW server_version_num':
+                    return subprocess.CompletedProcess([command, *arguments], 0, '180007\n', '')
+                return real_run(command, *arguments, **kwargs)
+            with patch('truss.local_runtime.importlib.metadata.version', return_value='18.7.0'), patch.object(runtime, '_run', side_effect=fake_run):
+                with runtime:
+                    self.assertEqual(runtime.info.runtime_version, '18.7.0')
+                    self.assertEqual(runtime.info.server_version, '18.7')
+
+    def test_unqualified_bundled_server_version_refuses(self):
+        for version, version_num in (('18.5', '180005'), ('19.0', '190000')):
+            with self.subTest(version=version), tempfile.TemporaryDirectory(prefix='truss-python-bad-ver-', dir='/tmp') as parent:
+                directory = Path(parent) / 'data'
+                runtime = LocalPostgres(directory)
+                real_run = runtime._run
+                def fake_run(command, *arguments, **kwargs):
+                    if command == 'psql' and arguments and arguments[-1] == 'SHOW server_version':
+                        return subprocess.CompletedProcess([command, *arguments], 0, version + '\n', '')
+                    if command == 'psql' and arguments and arguments[-1] == 'SHOW server_version_num':
+                        return subprocess.CompletedProcess([command, *arguments], 0, version_num + '\n', '')
+                    return real_run(command, *arguments, **kwargs)
+                with patch.object(runtime, '_run', side_effect=fake_run):
+                    with self.assertRaisesRegex(LocalRuntimeError, 'Unqualified bundled PostgreSQL version'):
+                        with runtime:
+                            self.fail('Unqualified bundled server version admitted')
+                self.assertFalse((directory / 'postmaster.pid').exists())
 
     def test_retained_commit_and_exception_cleanup(self):
         with tempfile.TemporaryDirectory(prefix='truss-python-runtime-', dir='/tmp') as parent:
@@ -38,7 +73,8 @@ class LocalRuntimeTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'caller failure'):
                 with runtime:
                     package_version = importlib.metadata.version(RUNTIME_DISTRIBUTION)
-                    expected = SERVER_VERSION
+                    expected = query(runtime, 'SHOW server_version')
+                    self.assertTrue(server_version_admitted(query(runtime, 'SHOW server_version_num')))
                     self.assertEqual(runtime.info.server_version, expected)
                     self.assertEqual(runtime.info.runtime_version, package_version)
                     self.assertEqual(runtime.info.truss_installation, 'not_checked')

@@ -13,7 +13,7 @@ UMF documents. The shipped product is the Python package `umf-truss` (`packages/
   platform. Never start PostgreSQL on TCP; `LocalPostgres` uses a private Unix socket.
 
 ## Supported database
-PostgreSQL 18.6 is the tested server (ADR-012 admits later 18.x minors on the host and catalog runtime path): `pgserver-pg18` for local use (the wheels are public GitHub release assets at
+PostgreSQL 18.6 is the tested server (ADR-012 admits any PostgreSQL 18.x at or above 18.6 across all runtime, local `pgserver-pg18>=18.6.1,<19`, and internal paths): `pgserver-pg18` for local use (the wheels are public GitHub release assets at
 `https://github.com/DocumentDrivenDX/pgserver/releases/expanded_assets/pg18.6-pgv0.8.6-r2`; pass them
 with `--find-links` until they are on PyPI) or a host-supplied connection. The host owns any pool.
 

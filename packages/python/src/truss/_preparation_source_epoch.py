@@ -20,6 +20,7 @@ from ._security_source_epoch_installation import (
     PendingSourceEpochInfrastructure, _sources, _verify,
 )
 from ._psycopg_epoch_cut import _EpochComparison
+from ._server_profile import server_version_admitted
 
 _PROFILE = 'truss.preparation-catalog-metadata-source/0.1'
 
@@ -229,7 +230,8 @@ def _context(cursor):
     cursor.execute("SELECT pg_catalog.set_config('search_path','pg_catalog, pg_temp',true)", prepare=False)
     cursor.fetchmany(2)
     cursor.execute("SELECT pg_catalog.current_setting('server_version_num'),pg_catalog.current_setting('transaction_isolation'),pg_catalog.current_setting('transaction_read_only'),pg_catalog.current_setting('event_triggers')", prepare=False)
-    if cursor.fetchmany(2) != [('180006', 'read committed', 'off', 'on')]: raise ValueError('PG18.6 direct source installer transaction required')
+    settings = cursor.fetchmany(2)
+    if len(settings) != 1 or not server_version_admitted(settings[0][0]) or settings[0][1:] != ('read committed', 'off', 'on'): raise ValueError('PG18.6+ direct source installer transaction required')
     _lock(cursor)
     cursor.execute('SELECT installation_id::pg_catalog.text,owner_oid FROM truss.catalog_runtime_installation WHERE singleton FOR SHARE NOWAIT', prepare=False)
     rows = cursor.fetchmany(2)

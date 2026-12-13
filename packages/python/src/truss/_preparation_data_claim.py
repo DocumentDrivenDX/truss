@@ -11,6 +11,7 @@ from ._security_catalog_subject_installation import _text_rows
 from .catalog_runtime import _pin_cursor
 from .execution import Error, ExecutionFailure
 from .psycopg_host import PsycopgHost
+from ._server_profile import server_version_admitted
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,7 +42,7 @@ def _current_data(cursor, observed):
         session_user::pg_catalog.text,current_user::pg_catalog.text,
         pg_catalog.pg_backend_pid()::pg_catalog.text,
         pg_catalog.pg_current_xact_id()::pg_catalog.text""", limit=1)
-    if (len(rows) != 1 or rows[0][:4] != ('180006', 'repeatable read', 'off', 'none')
+    if (len(rows) != 1 or not server_version_admitted(rows[0][0]) or rows[0][1:4] != ('repeatable read', 'off', 'none')
             or rows[0][4] != rows[0][5]):
         raise ValueError('Original writable native RR data transaction required')
     return int(rows[0][6]), rows[0][7]
