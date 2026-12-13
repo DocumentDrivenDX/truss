@@ -1,13 +1,16 @@
 # Changelog
 
-Versions of the Python package `umf-truss`. Detailed per-release notes before 0.0.56 are in git history
+Versions of the Python package `umf-truss` and, starting with 0.1.0, the Go module
+`github.com/DocumentDrivenDX/truss/hosts/go`. Detailed per-release notes before 0.0.56 are in git history
 (`docs/helix/05-deploy/releases/`, tag `v0.0.55` and earlier). Releases up to 0.0.50 were also published
 as `truss-toolkit`, which is retired.
 
-## Unreleased
+## 0.1.0
 
 - The experimental Go graph example streams a small graph to an offline
-  PGlite copy shared by browser tabs.
+  PGlite copy shared by browser tabs. It starts new browser copies from a
+  prebuilt empty database to reduce first-start memory and preserves the
+  saved copy when a tab fails to take over.
 - The experimental Go local package can install into and manage a private
   PostgreSQL for rebuildable graph stores. Processes can share a proved launch
   and recover a workspace after an interrupted startup or shutdown.
@@ -27,14 +30,11 @@ as `truss-toolkit`, which is retired.
   graph item. SQL can read a full copy or resume it from an opaque position.
 - Installation pins UTC for initialization and preserves the caller's time zone.
   An installation refusal names the PostgreSQL objects and roles involved.
-- Graph object, edge, neighborhood, history and feed reads can run in read-only
-  PostgreSQL transactions.
-- **Existing installations.** The next release is 0.1.0. Pull request 74 changed
-  the disk format, and the runtime refuses databases installed by 0.0.58. As with
-  the 0.0.57 and 0.0.58 releases, provision a fresh database, install the new
-  runtime, register the catalog and reload data from its source. An existing
-  installation has no supported in-place upgrade command. The graph change-time
-  and page-size changes ship together.
+- **Existing installations.** The installed SQL and disk format changed since
+  0.0.58. Provision a fresh database, install the new runtime, register the
+  catalog and reload the data from its source. The runtime refuses the old
+  installation and has no supported in-place upgrade command. Start consumers
+  at a new feed or copy position after rebuilding.
 - The graph feed's `next` position stops after the last committed writer, so a
   reader no longer skips a later write that reuses a transaction number after a
   server crash. Polls in read-only transactions were exposed to this.
@@ -60,10 +60,8 @@ as `truss-toolkit`, which is retired.
   revision setting is unset, and the comparison runs only in a read-only
   transaction, so a later read or write on the same connection still succeeds.
   An object read returns the complete current value when the acceptance
-  commits before that statement, and history reports the events call as
-  unavailable. This ships in 0.1.0 with the
-  disk-format change: an existing database is still provisioned fresh, with
-  no in-place upgrade.
+  commits before that statement. History reports a locked catalog as retryable
+  and uses history-unavailable when the requested history is gone.
 
 - Lakebase install refusal (`third_party_grant`, `databricks_gateway`) diagnosed: platform event triggers
   grant every new schema, table and sequence to four platform roles. No Truss behavior changes; the
