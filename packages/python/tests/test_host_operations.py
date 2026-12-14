@@ -124,10 +124,10 @@ class ProgramLoopTests(unittest.TestCase):
         ])
 
         requests.clear()
-        for operation in ('graph.replace', 'graph.changes', 'graph.reset_positions'):
+        for operation in ('graph.replace', 'graph.apply_batch', 'graph.changes', 'graph.reset_positions'):
             ops._drive(operation, {}, pair, execute)
         ops._drive('graph.closure.inspect', {'fixed_body': {'routine': 'graph_changes_answer'}}, pair, execute)
-        self.assertEqual([item['protocol'] for item in requests], ['truss-host/0.3'] * 4)
+        self.assertEqual([item['protocol'] for item in requests], ['truss-host/0.3'] * 5)
 
         class Connection:
             def execute(self, *args, **kwargs):
@@ -135,7 +135,7 @@ class ProgramLoopTests(unittest.TestCase):
         saved = ops._weft_pair
         ops._weft_pair = lambda operation: None
         try:
-            missing = ops.run_operation(Connection(), 'graph.replace', {})
+            missing = ops.run_operation(Connection(), 'graph.apply_batch', {})
         finally:
             ops._weft_pair = saved
         self.assertEqual(missing['class'], 'execution_obligation')

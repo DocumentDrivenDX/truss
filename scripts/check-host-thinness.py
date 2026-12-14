@@ -134,7 +134,8 @@ def main() -> int:
                 continue
             if path == GRAPH_CLOSURE and (
                 line.lstrip().startswith('#')
-                or line.strip() == "GRAPH_ENTRY_ROUTINES = (*_ORDINARY_GRAPH_ENTRIES, 'person_graph_replace', _CHANGES_ENTRY, _RESET_ENTRY)"
+                or line.strip() == "_BATCH_ENTRY = 'person_graph_apply_batch'"
+                or line.strip() == "GRAPH_ENTRY_ROUTINES = (*_ORDINARY_GRAPH_ENTRIES, 'person_graph_replace', _BATCH_ENTRY, _CHANGES_ENTRY, _RESET_ENTRY)"
             ):
                 continue
             rules = FORBIDDEN + (GRAPH_FORBIDDEN if graph_limit is not None else [])

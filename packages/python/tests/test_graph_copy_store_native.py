@@ -137,7 +137,8 @@ ALWAYS_REFUSED = (
 )
 GUARDED = (*OPEN_WHILE_WRITING, *ALWAYS_REFUSED, 'graph_copy_state')
 
-START_REPLACE = 'UPDATE truss.graph_copy_state SET writing=true,last_replace_xid=pg_current_xact_id()'
+START_REPLACE = ('UPDATE truss.graph_copy_state SET writing=true,write_xid=pg_current_xact_id(),'
+                 'last_replace_xid=greatest(last_replace_xid,pg_current_xact_id())')
 END_REPLACE = 'UPDATE truss.graph_copy_state SET writing=false'
 
 
@@ -451,9 +452,10 @@ def assert_other_write_paths_refuse(database, writer, writer_role, model, before
         runtime_owned_import_record_source=(missing, 0, b'{}', 'probe'),
         runtime_owned_import_record_sources=(missing, Jsonb([{'operationIndex': 0, 'originalRecordBase64': 'e30='}]), 'probe'),
     )
-    assert {name for name, _ in granted_writers} == probes.keys() | {'graph_replace'}
+    copy_writers = {'graph_replace', 'graph_apply_batch'}
+    assert {name for name, _ in granted_writers} == probes.keys() | copy_writers
     for name, types in granted_writers:
-        if name == 'graph_replace':
+        if name in copy_writers:
             continue
         args = probes[name]
         assert len(types) == len(args), (name, types)

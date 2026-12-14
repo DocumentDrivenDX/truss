@@ -6,6 +6,7 @@ from psycopg import sql
 from ._installation_spec import installation_spec
 from ._server_profile import server_version_admitted
 from ._installation_privileges import installation_administrator_with_cursor
+from ._graph_copy_boundary import copy_write_boundary, copy_write_boundary_problems
 
 
 def canonical(value):

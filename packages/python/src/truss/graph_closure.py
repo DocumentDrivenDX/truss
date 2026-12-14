@@ -33,6 +33,7 @@ from dataclasses import dataclass
 from hashlib import sha256
 
 from .host_operations import run_operation
+from ._graph_copy_boundary import copy_write_boundary_problems
 
 # Person wrappers the graph interface's operations call (truss.graph and the
 # assembly operations it composes). Every overload of each name is included.
@@ -46,7 +47,8 @@ _ORDINARY_GRAPH_ENTRIES = (
 
 _RESET_ENTRY = 'person_graph_reset_positions'
 _CHANGES_ENTRY = 'person_graph_changes'
-GRAPH_ENTRY_ROUTINES = (*_ORDINARY_GRAPH_ENTRIES, 'person_graph_replace', _CHANGES_ENTRY, _RESET_ENTRY)
+_BATCH_ENTRY = 'person_graph_apply_batch'
+GRAPH_ENTRY_ROUTINES = (*_ORDINARY_GRAPH_ENTRIES, 'person_graph_replace', _BATCH_ENTRY, _CHANGES_ENTRY, _RESET_ENTRY)
 
 # CONTRACT-016 admission. These values are independent of the generated
 # baseline. The digests are for pg_get_functiondef under pg_catalog, pg_temp.
@@ -167,6 +169,9 @@ def inspect_graph_closure(connection, *, reader_roles: tuple[str, ...], writer_r
         payload['fixed_body'] = _FIXED_BODY
     report = _inspect(connection, payload)
     routines, problems = set(report['routines']), list(report['problems'])
+
+    if _BATCH_ENTRY in entries:
+        problems.extend(copy_write_boundary_problems(connection, profile['inventory']))
 
     if reset:
         # Weft has two role slots. Reuse one to check the registrar ACL for

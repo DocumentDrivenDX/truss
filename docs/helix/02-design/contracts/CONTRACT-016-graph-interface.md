@@ -205,8 +205,9 @@ and the two new tables are not used. Its one other change is that `key_reuse` is
 | `epoch uuid` | From `gen_random_uuid()`, at installation and at each reset |
 | `scopes jsonb` | `{"<type id>":"<scope property id>"}`, one entry for each node type |
 | `modules jsonb` | `[{"documentId":…,"moduleId":…,"write":true}]`, every module a caller needs |
-| `last_replace_xid xid8` | Transaction of the last replace; null before the first |
-| `writing boolean` | True only while `graph_replace` writes; false at first |
+| `last_replace_xid xid8` | Greatest xid of a successful copy write, including no-ops. Null before the first write |
+| `write_xid xid8` | Top-level xid of the most recent successful copy write or the active writer while the guard is open |
+| `writing boolean` | True while a copy writer is applying its checked plan. Initially false |
 
 `truss.graph_copy_item` has one row for each key that was ever stored:
 
@@ -236,7 +237,8 @@ its `vocabularies` is `{"truss.graph": {"version": "0.1.0"}}` and the `extension
 
 In a copy store a trigger after `UPDATE` of `truss.schema_head`, named to run after
 `runtime_type_schema_capture`, locks the state row and refuses `0A000` when `last_replace_xid` is
-set. So the catalog is fixed after the first replace. Otherwise it reads the current documents and
+set. So the catalog is fixed after the first committed graph write, whether Replace changes data
+or a batch write is a no-op. Otherwise it reads the current documents and
 refuses `22023` with the qualified record or relationship and the violated rule in DETAIL unless
 all of this holds:
 
@@ -261,19 +263,20 @@ One trigger function, `runtime_copy_guard`, with `ENABLE ALWAYS` triggers before
 
 | Tables | Refused |
 |---|---|
-| `object`, `edge`, `object_key_bucket`, `key_bucket_guard`, `graph_copy_item` | `TRUNCATE` always. Other writes unless `writing` is true and `last_replace_xid` is the current transaction |
+| `object`, `edge`, `object_key_bucket`, `key_bucket_guard`, `graph_copy_item` | `TRUNCATE` always. Other writes unless `writing` is true and `write_xid` is the current transaction |
 | `object_key_reservation_bucket`, `runtime_object_attempt`, `runtime_create_group`, `record_source`, `runtime_import_source`, `journal` | Always. The journal and its installed partitions each have a statement guard. Creating another partition requires installing its statement guard in the same transaction |
 | `graph_copy_state` | Everything but these four changes of its row, each with no other column changed |
 
 1. `epoch`, while `writing` is false: the reset.
 2. `scopes` and `modules`, while `last_replace_xid` is null: catalog acceptance.
-3. `writing` to true, together with `last_replace_xid` from another value to the current transaction:
-   the start of a replace.
-4. `writing` to false, while `last_replace_xid` is the current transaction: its end.
+3. A writer opens the guard by setting `writing` to true, assigning its top-level xid to
+   `write_xid` and advancing `last_replace_xid` to the greater of its old value and that xid.
+4. The active writer closes the guard by clearing `writing` with the same `write_xid`.
 
-`graph_replace` does 3 before its first write and 4 after its last; an error undoes both. A flag
-that was left true opens nothing in a later transaction. A later replace can take the writer lock,
-start with its own transaction ID and clear the stale flag. No role but the owner has a privilege
+Both writers open the guard before their first write and close it after their last. An error
+undoes both. A later writer takes the writer lock and sets its own xid before it can write
+through a stale flag. A separate row trigger refuses physical graph rows written by nested
+trigger statements. The writer explicitly deletes the object key before deleting its object. No role but the owner has a privilege
 on any of these tables or on a partition, which the closure check already requires. So no other
 routine can write the graph, also not in the same transaction. One that refuses earlier with an
 error of its own keeps it. In an ordinary store only the two new tables are guarded, and refuse
@@ -399,7 +402,7 @@ that when escaped. With 100,000 bytes for the rest, base64 and its line ends wri
 |---|---|---|---|
 | 1 | `too_large` | `original_set` is over 16,777,216 bytes, checked before it is parsed | nothing |
 | 2 | `busy` | `pg_try_advisory_xact_lock(1953658227,1735549296)` is false | nothing |
-| 3 | `second_replace` | `last_replace_xid` is the current transaction | nothing |
+| 3 | `second_replace` | `write_xid` is the current transaction | nothing |
 | 4 | `invalid` | An unknown type; a key or value that the catalog refuses; a field that is undeclared, or required and missing, or a key field in `values`; an end of a type that the relationship does not allow (`fields` has `source` or `target`); a link key outside 1 to 2,688 UTF-8 bytes, the bound for the edge key index; a key whose `key_bytes` would be over 1,048,576 bytes in `object_key_bucket` | nodes, links |
 | 5 | `duplicate` | A scope name twice in `scopes`, or also in `remove`; a node type and key twice; a link type and key twice, in any scopes | scopes, nodes, links |
 | 6 | `wrong_scope` | The scope field of a node, or of the source key of a link, is not the name of its scope | nodes, links |
@@ -409,7 +412,8 @@ that when escaped. With 100,000 bytes for the rest, base64 and its line ends wri
 | 10 | `multiplicity` | A node has fewer links of a relationship than its minimum or more than its maximum, counted as `runtime_graph_validate_object_qualified` counts | nodes |
 | 11 | `too_large` | An item is over the limit, with the version it would get | nodes, links |
 
-After check 2 it locks `schema_head` `FOR SHARE NOWAIT`, before it reads the graph. It then requires,
+After check 2 it locks `schema_head` `FOR SHARE NOWAIT` and the copy-state row
+`FOR NO KEY UPDATE NOWAIT` before it reads the graph. It then requires,
 once and not for each item, `runtime_module_writer` for every module with `write` and
 `runtime_can_read` for the others. Values are made canonical with `canonical_authored_object_cell`
 and checked with `valid_property_value`; keys are checked and encoded with
@@ -432,8 +436,8 @@ This step never opens the state row's write guard.
 
 **Writing:**
 
-1. `set_config('synchronous_commit','on',true)`; in the state row, `last_replace_xid` and `writing`.
-   This happens also when nothing differs.
+1. Set `synchronous_commit` to `on` and open the shared copy writer guard. This also happens
+   when nothing differs.
 2. New objects and their keys, then new edges.
 3. Changed objects, then changed edges. A changed link keeps its ids, also when its ends change.
 4. Deleted links, each with its edge row before its object. Then deleted nodes.
@@ -490,7 +494,7 @@ items before them, divided by 262,144 and rounded down.
 
 - **Position**: `truss-graph-copy/0.1:<installation id>:<epoch>:<xid>`, where `<xid>` is
   the lesser of `pg_snapshot_xmin(pg_current_snapshot())` and `last_replace_xid + 1`. A crash can
-  let PostgreSQL reuse transaction numbers after the last durable replace. The position is opaque
+  let PostgreSQL reuse transaction numbers above the durable copy-write high-water mark. The position is opaque
   to callers.
 - **Without `after_position`** (null): `item` of every live row, no deletes.
 - **With it**: `item` of every row with `xid >= <xid>`. The transaction of the old position is
@@ -539,6 +543,40 @@ works in a `READ ONLY` transaction. Besides it, `graph_changes` and its wrapper 
   prints them, so `graph_changes(text, text, text)` and `graph_changes_answer(text, oid)`. These are
   not the identity arguments of the baseline, which include argument names. Functions and
   operators in the lists have the same form, and all names there have their schema.
+
+#### Bounded write for copy stores
+
+`graph.apply_batch` puts or deletes a bounded set of nodes and links in one caller-owned
+transaction. Each qualified, canonical key can occur once. Puts replace all declared values
+and, for a link, both endpoints. Omitted keys are untouched. Each link must end at live nodes in
+the resulting graph, and each surviving endpoint must satisfy its catalog multiplicity at every
+commit. A batch can use nodes committed by earlier batches or put in the same batch. This
+operation shares Replace's exact values, retained key spelling, versions and item format.
+See the [batch write proposal](../graph-copy-batch-write.md) for the wire shape, ordered
+checks, authorization and work bounds.
+
+ApplyBatch and Replace share the copy writer lock and write guard. At most one successful graph
+write of either kind is allowed per transaction. Both writers use `write_xid` to detect a
+second write, including Replace's existing `second_replace` check. Both writers advance
+`last_replace_xid` as a durable high-water mark and write each changed item's actual xid.
+The catalog freezes and Changes becomes ready after the first committed graph write.
+During a multi-batch load each Changes answer describes a committed graph, including any
+committed subset of the load.
+
+A refusal comes back as a bounded UTF-8 object with `outcome`, `reason`, `diagnostics`
+and `truncated`. Each diagnostic identifies a request array and a zero-based index.
+Validation diagnostics name up to five fields in byte order. Multiplicity diagnostics
+identify the affected relationship and its source or target side. The reply is capped
+at 64 KiB and 100 entries. Native authorization and lock errors retain Replace's SQLSTATE
+mappings. The wrapper calls `require_person_invocation` in write mode and uses the complete
+copy-catalog grants.
+
+The installed copy-store closure checks the Batch wrapper, its reachable routines and
+implicit trigger routines. Admission also compares the installed guard attachments,
+copy-state and item columns, and key, endpoint and xid indexes to the pinned release.
+Changes keeps its fixed-body check. The caller-facing operation requires a Weft
+compile/check pair that calls `person_graph_apply_batch` once under the host savepoint
+and checks the bounded result. Weft 0.4.60 does not ship that pair.
 
 ## Implementation notes (2026-12-08, updated 2026-12-11)
 

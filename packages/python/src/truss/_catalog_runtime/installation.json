@@ -266,6 +266,10 @@
       "startAt": null
     },
     {
+      "file": "graph-apply-batch.sql",
+      "startAt": null
+    },
+    {
       "file": "graph-changes.sql",
       "startAt": null
     }
@@ -405,6 +409,7 @@
     "recover_group_request(bytea,bytea,bytea,text,text)",
     "graph_original_request(text,text,text)",
     "graph_replace(bytea,bytea,text,text)",
+    "graph_apply_batch(bytea,text,text)",
     "batched_import_context(text,text)",
     "build_import_records(bytea,text,text)",
     "process_import_chunk(bytea,bytea,uuid,int,text,text)",

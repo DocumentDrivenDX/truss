@@ -623,6 +623,16 @@
       "volatility": "v"
     },
     {
+      "name": "graph_apply_batch",
+      "publicName": "person_graph_apply_batch",
+      "signature": "truss.graph_apply_batch(bytea,text,text)",
+      "arguments": "original_batch bytea, expected_release text, expected_digest text",
+      "mode": "write",
+      "result": "bytea",
+      "set": false,
+      "volatility": "v"
+    },
+    {
       "name": "graph_changes",
       "publicName": "person_graph_changes",
       "signature": "truss.graph_changes(text,text,text)",

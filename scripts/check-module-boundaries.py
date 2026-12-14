@@ -20,7 +20,8 @@ ALLOWED = {
     'migrations': {'__future__','base64','dataclasses','typing','uuid','json','hashlib','psycopg','truss._migration_recipe','truss._migration_verify','truss._migration_execute','truss._installation_privileges'},
     '_initialization_custody': {'dataclasses','hashlib','importlib.resources','json','re','uuid','jsonschema','jsonschema.exceptions','truss._migration_verify'},
     '_migration_recipe': {'truss._initialization_custody','functools','hashlib','importlib.resources','json','truss.catalog_preparation'},
-    '_migration_verify': {'truss._installation_spec','truss._server_profile','truss._initialization_custody','hashlib','json','psycopg','truss._installation_privileges'},
+    '_migration_verify': {'truss._installation_spec','truss._server_profile','truss._initialization_custody','hashlib','json','psycopg','truss._installation_privileges','truss._graph_copy_boundary'},
+    '_graph_copy_boundary': set(),
     '_migration_execute': {'json','hashlib','time','psycopg','truss._migration_verify'},
     '_runtime_admission': {'functools','hashlib','importlib.resources','json'},
 
@@ -141,7 +142,7 @@ ALLOWED = {
     'history': {'dataclasses','typing'},
     'feed': {'dataclasses','typing'},
     'graph': {'__future__','base64','dataclasses','typing','truss.contracts','truss.execution','truss.catalog_runtime','truss._group_runtime','truss.host_operations'},
-    'graph_closure': {'__future__','json','re','dataclasses','hashlib','truss._migration_recipe','truss.host_operations','truss.graph'},
+    'graph_closure': {'__future__','json','re','dataclasses','hashlib','truss._migration_recipe','truss.host_operations','truss.graph','truss._graph_copy_boundary'},
     'receipt_visibility': {'truss.contracts','dataclasses','typing'},
     'traversal': {'dataclasses','typing','truss.catalog_view','truss.object_read'},
     'edge_read': {'truss.contracts','dataclasses','typing'},
