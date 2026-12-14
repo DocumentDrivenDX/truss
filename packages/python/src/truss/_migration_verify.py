@@ -88,6 +88,38 @@ def structure(cursor):
     return result
 
 
+_COPY_WRITE_TABLES = frozenset({
+    'graph_copy_state', 'graph_copy_item', 'object', 'edge', 'object_key_bucket', 'key_bucket_guard',
+})
+_COPY_WRITE_INDEXES = frozenset({'graph_copy_item_pkey', 'graph_copy_item_xid', 'edge_in', 'edge_out'})
+
+
+def copy_write_boundary(inventory):
+    return {
+        'columns': [row for row in inventory['columns'] if row[0] in ('graph_copy_state', 'graph_copy_item')],
+        'indexes': [row for row in inventory['indexes'] if row[0] in _COPY_WRITE_INDEXES],
+        'triggers': [row for row in inventory['triggers'] if not row[3] and (
+            row[0] in _COPY_WRITE_TABLES or row[1].startswith('runtime_copy_')
+            or row[1] == 'runtime_type_schema_copy')],
+        'rules': [row for row in inventory['rules'] if row[0] in _COPY_WRITE_TABLES],
+        'policies': [row for row in inventory['policies'] if row[0] in _COPY_WRITE_TABLES],
+    }
+
+
+def copy_write_boundary_problems(connection, inventory):
+    # Admission needs the actual trigger attachments and index validity as well
+    # as Weft's static closure of the routines named in the release.
+    observed = {}
+    with connection.transaction(force_rollback=True), connection.cursor() as cursor:
+        cursor.execute("SET LOCAL search_path=pg_catalog,pg_temp", prepare=False)
+        for section in ('columns', 'indexes', 'triggers', 'rules', 'policies'):
+            cursor.execute(_STRUCTURE[section], prepare=False)
+            observed[section] = [list(row) for row in cursor.fetchall()]
+    expected = copy_write_boundary(inventory)
+    actual = copy_write_boundary(observed)
+    return [f'copy-store write {section} differ' for section in expected if expected[section] != actual[section]]
+
+
 def context(cursor):
     from ._installation_privileges import installation_grant_policy_with_cursor
     managed=installation_grant_policy_with_cursor(cursor)

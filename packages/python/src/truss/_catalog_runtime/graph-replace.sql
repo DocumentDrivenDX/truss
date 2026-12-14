@@ -22,6 +22,24 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_graph_replace_key(int,smallint,jsonb) FROM PUBLIC;
 
+CREATE FUNCTION truss.runtime_graph_copy_item_text(kind text,content jsonb,version bigint) RETURNS text
+LANGUAGE sql IMMUTABLE SET search_path=pg_catalog,pg_temp AS $$
+ SELECT jsonb_build_object(
+  CASE WHEN version IS NOT NULL THEN kind WHEN kind='node' THEN 'deletedNode' ELSE 'deletedLink' END,
+  CASE WHEN version IS NOT NULL THEN content||jsonb_build_object('version',version::text) ELSE content END)::text;
+$$;
+REVOKE ALL ON FUNCTION truss.runtime_graph_copy_item_text(text,jsonb,bigint) FROM PUBLIC;
+
+CREATE FUNCTION truss.runtime_graph_copy_key_namespace(record_type int,key_number smallint) RETURNS bytea
+LANGUAGE sql STABLE SET search_path=pg_catalog,pg_temp AS $$
+ SELECT convert_to(jsonb_build_object('profile','truss-string-key-namespace/0.2',
+  'installationId',i.installation_id::text,'sourceEpoch',i.source_epoch::text,'typeId',record_type::text,
+  'keyNumber',key_number::text,'definitionPin',m.definition_pin,'encoding','umf-key-tuple-v1')::text,'UTF8')
+ FROM truss.runtime_current_installation() i
+ CROSS JOIN LATERAL truss.runtime_owned_definition_metadata('key',record_type,key_number::int) m;
+$$;
+REVOKE ALL ON FUNCTION truss.runtime_graph_copy_key_namespace(int,smallint) FROM PUBLIC;
+
 CREATE FUNCTION truss.runtime_graph_replace_refusal(reason text) RETURNS jsonb
 LANGUAGE sql IMMUTABLE SET search_path=pg_catalog,pg_temp AS $$
  SELECT jsonb_build_object('outcome','refused','reason',reason,'total','0','scopes','[]'::jsonb,'nodes','[]'::jsonb,'links','[]'::jsonb);
@@ -229,7 +247,7 @@ BEGIN
    CASE WHEN NOT coalesce(j.live,false) THEN 1 WHEN previous-'version'=content THEN old_version ELSE old_version+1 END AS version
   FROM joined j
  ), plan_items AS MATERIALIZED (
-  SELECT p.*,jsonb_build_object(kind,content||jsonb_build_object('version',version::text))::text AS item_text
+  SELECT p.*,truss.runtime_graph_copy_item_text(kind,content,version) AS item_text
   FROM plans p
  ), issues AS MATERIALIZED (
   SELECT * FROM early
@@ -248,8 +266,7 @@ BEGIN
   SELECT jsonb_build_object('kind',o.kind,'change','deleted','typeId',o.type_id,'keyBytes',encode(o.key_bytes,'hex'),
    'recordTypeId',CASE WHEN o.kind='node' THEN o.type_id ELSE r.assoc_type_id END,
    'objectId',o.object_id::text,'edgeId',o.edge_id::text,'version',(o.version+1)::text,
-   'item',jsonb_build_object(CASE o.kind WHEN 'node' THEN 'deletedNode' ELSE 'deletedLink' END,
-    jsonb_build_object('type',o.content->'type','key',o.content->'key'))::text) AS detail
+   'item',truss.runtime_graph_copy_item_text(o.kind,jsonb_build_object('type',o.content->'type','key',o.content->'key'),NULL)) AS detail
   FROM old_items o LEFT JOIN truss.rel_def r ON o.kind='link' AND r.rel_type_id=o.type_id
   WHERE NOT EXISTS(SELECT FROM plan_items p WHERE (p.kind,p.type_id,p.key_bytes)=(o.kind,o.type_id,o.key_bytes))
  ), differences AS (
@@ -340,7 +357,6 @@ BEGIN
       'source',truss.runtime_graph_replace_node_ref(src.type_id,src.props),
       'target',truss.runtime_graph_replace_node_ref(tgt.type_id,tgt.props)) ELSE '{}'::jsonb END)::text
      IS DISTINCT FROM d.item END
-
  ) THEN RAISE EXCEPTION 'copy-store writes differ from checked plan' USING ERRCODE='55000'; END IF;
 END;
 $$;
@@ -375,12 +391,14 @@ REVOKE ALL ON FUNCTION truss.runtime_graph_replace_verify(jsonb,int,xid8) FROM P
 
 -- Replace feeds whole sets to these phases. Batch feeds one checked item
 -- at a time so old values and retained spellings never accumulate.
-CREATE FUNCTION truss.runtime_graph_copy_put_records(changes jsonb,revision int) RETURNS void
+CREATE FUNCTION truss.runtime_graph_copy_put_records(changes jsonb,revision int) RETURNS bigint[]
 LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,pg_temp AS $$
+DECLARE objects bigint; keys bigint; updates bigint;
 BEGIN
  INSERT INTO truss.object(id,type_id,props,rev,ver)
   SELECT d.object_id,d.record_type,d.props,revision,d.version FROM truss.runtime_graph_replace_delta(changes) d
   WHERE d.change='created';
+ GET DIAGNOSTICS objects=ROW_COUNT;
 
  INSERT INTO truss.key_bucket_guard(namespace_sha256,key_sha256)
   SELECT DISTINCT sha256(d.namespace_bytes),sha256(d.key_transport) FROM truss.runtime_graph_replace_delta(changes) d
@@ -389,51 +407,72 @@ BEGIN
   SELECT d.record_type,d.key_num,d.object_id,d.namespace_bytes,d.key_transport,
    convert_to('{"profile":"truss-graph-copy-key/0.1"}','UTF8') FROM truss.runtime_graph_replace_delta(changes) d
   WHERE d.change='created';
+ GET DIAGNOSTICS keys=ROW_COUNT;
 
  WITH delta AS MATERIALIZED (SELECT * FROM truss.runtime_graph_replace_delta(changes) WHERE change='changed')
  UPDATE truss.object o SET props=d.props,rev=revision,ver=d.version,updated_at=clock_timestamp()
   FROM delta d
   WHERE (o.id,o.type_id)=(d.object_id,d.record_type);
-
+ GET DIAGNOSTICS updates=ROW_COUNT;
+ RETURN ARRAY[objects,keys,updates];
 END;
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_graph_copy_put_records(jsonb,int) FROM PUBLIC;
 
-CREATE FUNCTION truss.runtime_graph_copy_put_edges(changes jsonb,revision int) RETURNS void
+CREATE FUNCTION truss.runtime_graph_copy_put_edges(changes jsonb,revision int) RETURNS bigint[]
 LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,pg_temp AS $$
+DECLARE inserts bigint; updates bigint;
 BEGIN
  INSERT INTO truss.edge(id,rel_type_id,source_id,source_type,target_id,target_type,order_key,rev)
   SELECT d.edge_id,d.type_id,d.source_id,d.source_type,d.target_id,d.target_type,
    d.item::jsonb#>>'{link,key,0,text}',revision FROM truss.runtime_graph_replace_delta(changes) d
   WHERE d.kind='link' AND d.change='created';
+ GET DIAGNOSTICS inserts=ROW_COUNT;
 
  WITH delta AS MATERIALIZED (SELECT * FROM truss.runtime_graph_replace_delta(changes) WHERE change='changed' AND kind='link')
  UPDATE truss.edge e SET source_id=d.source_id,source_type=d.source_type,
   target_id=d.target_id,target_type=d.target_type,rev=revision,updated_at=clock_timestamp()
   FROM delta d WHERE e.id=d.edge_id;
-
+ GET DIAGNOSTICS updates=ROW_COUNT;
+ RETURN ARRAY[inserts,updates];
 END;
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_graph_copy_put_edges(jsonb,int) FROM PUBLIC;
 
-CREATE FUNCTION truss.runtime_graph_copy_delete_edges(changes jsonb) RETURNS void
-LANGUAGE sql VOLATILE SET search_path=pg_catalog,pg_temp AS $$
+CREATE FUNCTION truss.runtime_graph_copy_delete_edges(changes jsonb) RETURNS bigint
+LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,pg_temp AS $$
+DECLARE deleted bigint;
+BEGIN
  WITH delta AS MATERIALIZED (SELECT * FROM truss.runtime_graph_replace_delta(changes) WHERE change='deleted' AND kind='link')
  DELETE FROM truss.edge e USING delta d
   WHERE e.id=d.edge_id;
+ GET DIAGNOSTICS deleted=ROW_COUNT;
+ RETURN deleted;
+END;
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_graph_copy_delete_edges(jsonb) FROM PUBLIC;
 
-CREATE FUNCTION truss.runtime_graph_copy_delete_records(changes jsonb,item_kind text) RETURNS void
-LANGUAGE sql VOLATILE SET search_path=pg_catalog,pg_temp AS $$
+CREATE FUNCTION truss.runtime_graph_copy_delete_records(changes jsonb,item_kind text) RETURNS bigint[]
+LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,pg_temp AS $$
+DECLARE keys bigint; objects bigint;
+BEGIN
+ WITH delta AS MATERIALIZED (SELECT * FROM truss.runtime_graph_replace_delta(changes) WHERE change='deleted' AND kind=item_kind)
+ DELETE FROM truss.object_key_bucket b USING delta d
+  WHERE (b.object_id,b.type_id)=(d.object_id,d.record_type);
+ GET DIAGNOSTICS keys=ROW_COUNT;
  WITH delta AS MATERIALIZED (SELECT * FROM truss.runtime_graph_replace_delta(changes) WHERE change='deleted' AND kind=item_kind)
  DELETE FROM truss.object o USING delta d
   WHERE (o.id,o.type_id)=(d.object_id,d.record_type);
+ GET DIAGNOSTICS objects=ROW_COUNT;
+ RETURN ARRAY[keys,objects];
+END;
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_graph_copy_delete_records(jsonb,text) FROM PUBLIC;
 
-CREATE FUNCTION truss.runtime_graph_copy_write_items(changes jsonb,writer_xid xid8) RETURNS void
-LANGUAGE sql VOLATILE SET search_path=pg_catalog,pg_temp AS $$
+CREATE FUNCTION truss.runtime_graph_copy_write_items(changes jsonb,writer_xid xid8) RETURNS bigint
+LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,pg_temp AS $$
+DECLARE written bigint;
+BEGIN
  INSERT INTO truss.graph_copy_item(kind,type_id,key_bytes,live,object_id,edge_id,version,xid,item)
   SELECT d.kind,d.type_id,d.key_bytes,d.change<>'deleted',
    CASE WHEN d.change<>'deleted' THEN d.object_id END,CASE WHEN d.change<>'deleted' THEN d.edge_id END,
@@ -441,6 +480,9 @@ LANGUAGE sql VOLATILE SET search_path=pg_catalog,pg_temp AS $$
   ON CONFLICT(kind,type_id,key_sha256) DO UPDATE SET
    live=excluded.live,object_id=excluded.object_id,edge_id=excluded.edge_id,version=excluded.version,
    xid=excluded.xid,item=excluded.item;
+ GET DIAGNOSTICS written=ROW_COUNT;
+ RETURN written;
+END;
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_graph_copy_write_items(jsonb,xid8) FROM PUBLIC;
 
@@ -469,12 +511,8 @@ BEGIN
    (nn.ids->>(d."targetTypeId"::text||':'||d."targetKeyBytes"))::bigint AS new_target
   FROM delta d CROSS JOIN new_nodes nn
  ), namespaces AS MATERIALIZED (
-  SELECT k.*,convert_to(jsonb_build_object('profile','truss-string-key-namespace/0.2',
-   'installationId',s.installation_id::text,'sourceEpoch',s.source_epoch::text,'typeId',k."recordTypeId"::text,
-   'keyNumber',k."keyNumber"::text,'definitionPin',m.definition_pin,'encoding','umf-key-tuple-v1')::text,'UTF8') AS bytes
+  SELECT k.*,truss.runtime_graph_copy_key_namespace(k."recordTypeId",k."keyNumber") AS bytes
   FROM (SELECT DISTINCT "recordTypeId","keyNumber" FROM delta WHERE change<>'deleted') k
-  CROSS JOIN truss.runtime_current_installation() s
-  CROSS JOIN LATERAL truss.runtime_owned_definition_metadata('key',k."recordTypeId",k."keyNumber"::int) m
  )
  SELECT jsonb_agg(jsonb_build_object(
   'kind',d.kind,'change',d.change,'type_id',d."typeId",'record_type',d."recordTypeId",

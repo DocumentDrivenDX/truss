@@ -236,6 +236,7 @@ still wins: a host whose own savepoint encloses the operation runs the checks be
 | `history.revisions` | `entity_revisions` | Proposed (CONTRACT-016) |
 | `feed.read_after` | `read_feed_after` | Proposed (CONTRACT-016) |
 | `graph.replace`, `graph.changes`, `graph.reset_positions` | `replace`, `changes`, `reset_positions` | Experimental in Go on copy stores (ADR-013) |
+| `graph.apply_batch` | `apply_batch` | Installed database entry for copy stores. Host execution requires the Weft compile/check pair (CONTRACT-016) |
 | `installation.install`, `module_access.grant` | `install`, `configure_access` | Experimental in Go for a fresh private database (below) |
 
 Names are snake_case in Python and the Rust CLI, camelCase in TypeScript, and

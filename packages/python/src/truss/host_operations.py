@@ -25,7 +25,7 @@ import json
 PROTOCOL = 'truss-host/0.1'
 PROTOCOL_GRAPH = 'truss-host/0.2'
 PROTOCOL_V3 = 'truss-host/0.3'
-_COPY_OPERATIONS = frozenset({'graph.replace', 'graph.changes', 'graph.reset_positions'})
+_COPY_OPERATIONS = frozenset({'graph.replace', 'graph.apply_batch', 'graph.changes', 'graph.reset_positions'})
 _KNOWN_OBLIGATIONS = frozenset({
     'text_results', 'operation_savepoint', 'transaction_setup', 'checked_savepoint', 'stream_rows',
 })

@@ -58,7 +58,7 @@
     "import-batches.sql": "97cf1f1b1012864df0a95c12ba693c5a935a515047ca4533041ee4c8fc3e80a1",
     "group-audit-reader.sql": "32f271c4647c1b97496ab34aa7b22d83deb87972074b5853fb6db67a0fb3c452",
     "person-entrypoints.sql": "2c99d9894bf5ae278feb227419851107567e5ee0f2a1583e95113f68e29b5164",
-    "person-entrypoints.json": "4abb8e46e8dcd810f1ab0e58cce7dc09e94c69018541c62feb3d32861341f74a",
+    "person-entrypoints.json": "e778806823ecbd3fb985a353517fcff28aa8fd20452dd0d2cadd47638ad44157",
     "group-recovery.sql": "c9d821913c44243e555215f62fd04f77d61575d98088d07afb8a34ec4a53a2f3",
     "query-selective.sql": "81dab5e4cbbfaf21db7638ca8f389465f8a472e771167836b211a4b572ddfd5e",
     "managed-grants.sql": "0c14b6a10c896ca207604e0391fc5f3be8ba202705f77e42f69ab531626ca2ed",
@@ -85,10 +85,11 @@
     "../_temporal_owner/manifest.json": "dae529aaf65eb0550ed05687814a3466f1797d93e9078810028d2a233522ca2c",
     "../_temporal_owner/compiler.json": "91ca68809d0cdf3c2fe6bd7979b12763ffbaa5a2f9eec31298376479cbd314de",
     "graph.sql": "8400dc3831ff1665725fa3a9f36e43dbe6bd88650eb5b80268962594a09164f9",
-    "graph-copy.sql": "40411fee5d8f2092fafb6993a5748afb37fdc613f8bf367b1b42216b5d963db7",
-    "graph-replace.sql": "efa1b1c53e35fe7883bcad470b2685291fcaa3ba698203083df7c0a98b2dcfba",
+    "graph-copy.sql": "56f7a5f48f53e20747f5c67c3eb72a1d1a6441daf763088467e2eba1e6e3b7bd",
+    "graph-replace.sql": "2f79a56c6607f13f9d0b3563be918caa6722cbd737f340303f99bd1476cf38b1",
+    "graph-apply-batch.sql": "63bbbed8116c2cee6c098421c20ba41a6e36b45641166585c13f6b090bd76869",
     "graph-changes.sql": "f1844277913f3be8a1180944eb5f5733672f9b5be32c8aa72ef435aa8ce78575",
-    "installation.json": "8f12ee1b3b8ef0dfc80a30c898dfa78607bc8722a591f3df728fd8e57beae866"
+    "installation.json": "60284650f47d5719847a27ccc0195f6c138784d3a7d9d3a1164812b7720fece9"
   },
   "version": "0.76"
 }

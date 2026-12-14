@@ -129,6 +129,32 @@ CREATE TRIGGER runtime_copy_guard_truncate BEFORE TRUNCATE ON truss.graph_copy_s
  FOR EACH STATEMENT EXECUTE FUNCTION truss.runtime_copy_guard();
 ALTER TABLE truss.graph_copy_state ENABLE ALWAYS TRIGGER runtime_copy_guard_truncate;
 
+-- Physical graph DML is issued by the writer phases. Refuse extra rows
+-- written by nested trigger statements. Foreign-key checks may issue DML
+-- that touches no rows (keys and edges are explicitly removed by the writer).
+CREATE FUNCTION truss.runtime_graph_copy_nested_row() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET row_security=off AS $$
+BEGIN
+ IF truss.runtime_is_copy_store() THEN
+  RAISE EXCEPTION 'copy-store writes differ from checked plan' USING ERRCODE='55000';
+ END IF;
+ IF TG_OP='DELETE' THEN RETURN OLD; END IF;
+ RETURN NEW;
+END;
+$$;
+REVOKE ALL ON FUNCTION truss.runtime_graph_copy_nested_row() FROM PUBLIC;
+
+DO $$
+DECLARE table_name text;
+BEGIN
+ FOREACH table_name IN ARRAY ARRAY['object','edge','object_key_bucket','key_bucket_guard','graph_copy_item'] LOOP
+  EXECUTE format('CREATE TRIGGER runtime_graph_copy_nested_row BEFORE INSERT OR UPDATE OR DELETE ON truss.%I
+   FOR EACH ROW WHEN (pg_trigger_depth()>0) EXECUTE FUNCTION truss.runtime_graph_copy_nested_row()',table_name);
+  EXECUTE format('ALTER TABLE truss.%I ENABLE ALWAYS TRIGGER runtime_graph_copy_nested_row',table_name);
+ END LOOP;
+END;
+$$;
+
 CREATE FUNCTION truss.runtime_copy_catalog() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET row_security=off AS $$
 DECLARE state truss.graph_copy_state%ROWTYPE; new_scopes jsonb; new_modules jsonb; problem text;
