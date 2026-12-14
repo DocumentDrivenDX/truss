@@ -33,6 +33,7 @@ from dataclasses import dataclass
 from hashlib import sha256
 
 from .host_operations import run_operation
+from ._graph_copy_boundary import copy_write_boundary_problems
 
 # Person wrappers the graph interface's operations call (truss.graph and the
 # assembly operations it composes). Every overload of each name is included.
@@ -170,7 +171,6 @@ def inspect_graph_closure(connection, *, reader_roles: tuple[str, ...], writer_r
     routines, problems = set(report['routines']), list(report['problems'])
 
     if _BATCH_ENTRY in entries:
-        from ._migration_verify import copy_write_boundary_problems
         problems.extend(copy_write_boundary_problems(connection, profile['inventory']))
 
     if reset:

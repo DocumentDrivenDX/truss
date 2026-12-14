@@ -6,6 +6,7 @@ from psycopg import sql
 from ._installation_spec import installation_spec
 from ._server_profile import server_version_admitted
 from ._installation_privileges import installation_administrator_with_cursor
+from ._graph_copy_boundary import copy_write_boundary, copy_write_boundary_problems
 
 
 def canonical(value):
@@ -86,38 +87,6 @@ def structure(cursor):
     # Internal FK trigger names embed OIDs; constraint definitions already account for them.
     result['triggers']=[row for row in result['triggers'] if not row[3]]
     return result
-
-
-_COPY_WRITE_TABLES = frozenset({
-    'graph_copy_state', 'graph_copy_item', 'object', 'edge', 'object_key_bucket', 'key_bucket_guard',
-})
-_COPY_WRITE_INDEXES = frozenset({'graph_copy_item_pkey', 'graph_copy_item_xid', 'edge_in', 'edge_out'})
-
-
-def copy_write_boundary(inventory):
-    return {
-        'columns': [row for row in inventory['columns'] if row[0] in ('graph_copy_state', 'graph_copy_item')],
-        'indexes': [row for row in inventory['indexes'] if row[0] in _COPY_WRITE_INDEXES],
-        'triggers': [row for row in inventory['triggers'] if not row[3] and (
-            row[0] in _COPY_WRITE_TABLES or row[1].startswith('runtime_copy_')
-            or row[1] == 'runtime_type_schema_copy')],
-        'rules': [row for row in inventory['rules'] if row[0] in _COPY_WRITE_TABLES],
-        'policies': [row for row in inventory['policies'] if row[0] in _COPY_WRITE_TABLES],
-    }
-
-
-def copy_write_boundary_problems(connection, inventory):
-    # Admission needs the actual trigger attachments and index validity as well
-    # as Weft's static closure of the routines named in the release.
-    observed = {}
-    with connection.transaction(force_rollback=True), connection.cursor() as cursor:
-        cursor.execute("SET LOCAL search_path=pg_catalog,pg_temp", prepare=False)
-        for section in ('columns', 'indexes', 'triggers', 'rules', 'policies'):
-            cursor.execute(_STRUCTURE[section], prepare=False)
-            observed[section] = [list(row) for row in cursor.fetchall()]
-    expected = copy_write_boundary(inventory)
-    actual = copy_write_boundary(observed)
-    return [f'copy-store write {section} differ' for section in expected if expected[section] != actual[section]]
 
 
 def context(cursor):
