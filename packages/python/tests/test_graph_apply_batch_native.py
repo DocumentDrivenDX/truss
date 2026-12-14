@@ -378,6 +378,17 @@ def test_degree_probe_stops_at_the_planned_threshold(database):
             assert query['Plan']['Plans'][0]['Index Name'] == index
 
 
+def test_unbounded_sides_do_not_consume_the_affected_side_budget(database):
+    model = store.copy_model()
+    relationship = model['modules'][0]['relationships'][0]
+    relationship['sourceMultiplicity'].update(min=0, max='*')
+    relationship['targetMultiplicity'].update(min=0, max='*')
+    store.install_copy_store(database, model)
+    _, writer_role = store.module_roles(database)
+    with store.login(database, writer_role) as writer:
+        assert apply(writer, batch(puts=[node('alpha', 'unbounded')])) == counts(created=1)
+
+
 @pytest.mark.parametrize('locked', ['schema_head', 'graph_copy_state'])
 def test_copy_catalog_and_state_locks_are_nowait(database, roles, locked):
     with store.login(database, roles[1]) as writer, database.transaction():

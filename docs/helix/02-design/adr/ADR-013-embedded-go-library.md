@@ -180,7 +180,7 @@ never change. A store with `allow` is a copy store; `local` creates one.
   source, and writing it was the largest part of the work. Reading history or the feed is refused,
   not answered with nothing.
 - A returning key gets a new physical identity and starts at version 1.
-- `graph.replace` is the only way to write its graph, and the two new operations work on no other
+- `graph.replace` and the batch write are the ways to write its graph, and the two new operations work on no other
   store. The tables themselves refuse every other writer. So one size count covers every write.
 - After the first replace its catalog is fixed. Another catalog needs another store.
 
@@ -192,9 +192,8 @@ Replace remains the complete-set operation. The proposed design shares its write
 durability rules, and preserves Changes positions across both operations on the same
 installation. The [batch write proposal](../graph-copy-batch-write.md) specifies committed
 visibility during first load, the Go API and the release measurement at 25,000 and 100,000
-documents. The owner chooses whether the 1,200 MB first-start gate at those sizes
-includes a full browser copy or qualifies the native load with browser results
-reported separately.
+documents. The owner chose to apply the 1,200 MB gate to Truss and PostgreSQL server-side
+work at those sizes; the full browser copy is later work and is not part of this qualification.
 
 ### D2. Weft runs as WebAssembly inside the Go process
 
@@ -330,7 +329,7 @@ sends several parts and one item of the maximum size, and is cancelled once duri
 | Later start | 2 s |
 | Full load, and refresh with ten changes, 300 nodes and 1,600 links | 2 s each |
 | Go memory kept after a full load | 150 MB |
-| Peak memory on first start, including one full load and full browser copy | 1,200 MB simultaneous total for Go, native PostgreSQL and Chromium including PGlite, with Weft included in the process that runs it |
+| Peak memory on first start, server-side load | 1,200 MB simultaneous total for Go and native PostgreSQL, with Weft included in the process that runs it; browser copy at 25,000 and 100,000 documents is later work |
 
 ### 0.1.0 release evidence
 

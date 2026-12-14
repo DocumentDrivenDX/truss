@@ -216,7 +216,9 @@ BEGIN
    FROM truss.runtime_graph_batch_entries(items) a
    CROSS JOIN LATERAL (
     SELECT r.rel_type_id,s.outgoing FROM truss.rel_def r CROSS JOIN (VALUES (true),(false)) s(outgoing)
-    WHERE r.retired_rev IS NULL AND EXISTS (
+    WHERE r.retired_rev IS NULL AND CASE WHEN s.outgoing
+      THEN r.target_min<>0 OR r.target_max IS NOT NULL
+      ELSE r.source_min<>0 OR r.source_max IS NOT NULL END AND EXISTS (
      SELECT FROM truss.rel_endpoint p WHERE p.rel_type_id=r.rel_type_id
       AND CASE WHEN s.outgoing THEN p.source_type ELSE p.target_type END=a.type_id)
    ) e
@@ -230,7 +232,10 @@ BEGIN
   SELECT a.*,CASE WHEN outgoing THEN r.target_min ELSE r.source_min END AS minimum,
    CASE WHEN outgoing THEN r.target_max ELSE r.source_max END AS maximum,
    jsonb_build_array(r.document_id,r.module,r.rel_id) AS label
-  FROM affected a JOIN truss.rel_def r ON r.rel_type_id=a.rel_id WHERE r.retired_rev IS NULL
+  FROM affected a JOIN truss.rel_def r ON r.rel_type_id=a.rel_id
+  WHERE r.retired_rev IS NULL AND CASE WHEN a.outgoing
+   THEN r.target_min<>0 OR r.target_max IS NOT NULL
+   ELSE r.source_min<>0 OR r.source_max IS NOT NULL END
   ORDER BY a.causes[1],a.rel_id,a.outgoing,a.node_id
  LOOP
   IF budget=0 THEN RETURN truss.runtime_graph_batch_refusal('work_limit'); END IF;

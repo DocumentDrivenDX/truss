@@ -237,7 +237,8 @@ its `vocabularies` is `{"truss.graph": {"version": "0.1.0"}}` and the `extension
 
 In a copy store a trigger after `UPDATE` of `truss.schema_head`, named to run after
 `runtime_type_schema_capture`, locks the state row and refuses `0A000` when `last_replace_xid` is
-set. So the catalog is fixed after the first replace. Otherwise it reads the current documents and
+set. So the catalog is fixed after the first committed graph write, whether Replace changes data
+or a batch write is a no-op. Otherwise it reads the current documents and
 refuses `22023` with the qualified record or relationship and the violated rule in DETAIL unless
 all of this holds:
 
