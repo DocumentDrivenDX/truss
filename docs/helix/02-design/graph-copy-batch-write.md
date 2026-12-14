@@ -1,7 +1,9 @@
 # Bounded graph writes for copy stores
 
-**Status** Proposed from `origin/main` at `a2adb559`. This is a design and release
-verification plan. The operation and its measurements are pending implementation.
+**Status** Approved implementation and qualification scope from `origin/main` at
+`a2adb559`. The first load may become visible batch by batch. The 1,200 MB first-start
+limit applies to Truss and its PostgreSQL server-side work at 25,000 and 100,000 documents;
+the full browser copy at those sizes is later work. Other defaults below remain in force.
 
 ## Request and result
 
@@ -216,7 +218,7 @@ with room for a solo 1 MiB item and its wire/checking overhead; publish only aft
 the trailer and durable local finish. Use bounded queries for display. The example's
 current `read` accumulates every document and its adjacency in a JS map and is not
 the display path to qualify at these sizes. Include browser storage and transaction
-memory in the measurement. If the current PGlite backend or one-transaction apply
+memory in a later full browser qualification. If the current PGlite backend or one-transaction apply
 grows with graph size, the browser qualification path is a disk-backed unpublished
 generation with bounded local transactions and a durable pointer and position
 switch after the trailer. Changes still uses one primary snapshot and returns one
@@ -225,10 +227,11 @@ position. The owner chooses below whether browser qualification gates the releas
 Verify the native Changes plan spills ordered work and does not accumulate all
 part aggregates in memory, using disk-backed temporary storage. Bound PostgreSQL
 work memory and query concurrency in the measured configuration. Include Weft's
-actual live and retained linear memory, Go transport copies, browser buffers and
-PGlite's database work in the process totals. Treat the batch and part limits as
-bounds on individual work, with the combined **1,200 MB** limit decided by the
-end-to-end run.
+actual live and retained linear memory and Go transport copies in the server-side
+process totals. The browser process tree and storage remain unmeasured until the
+later full browser qualification. Treat the batch and part limits as bounds on
+individual work, with the combined **1,200 MB** server-side limit decided by the
+first-start run.
 
 ## Verification and release measurement
 
@@ -276,18 +279,17 @@ two proposed sizes.
 - Qualify fresh or rebuilt local generations. Rebuilding requires a fresh browser
   copy, and the first release includes no in-place upgrade or position carryover.
 
-## Open choices for the owner
+## Owner decisions
 
-1. Should a first load become visible batch by batch, as proposed, or should the
-   application publish a completed private generation? Store-wide atomic
-   publication needs a separate design.
-2. Which reading of the **1,200 MB** first-start gate applies?
-   - **End-to-end release gate.** Every cold run at 25,000 and 100,000 documents
-     must stay under 1,200 MB simultaneous PSS, including Go, native PostgreSQL
-     and Chromium/PGlite through a full browser copy. If the browser misses the
-     budget at either size, the batch-write release waits for a qualified destination.
-   - **Native release gate.** Every native cold run at both sizes must stay under
-     1,200 MB simultaneous Go and PostgreSQL PSS through the load. Run and report
-     the full browser copy separately, including the combined PSS. Browser support
-     at a size that misses the combined budget remains experimental and does not
-     gate the native batch-write release.
+1. A first load may become visible batch by batch, as proposed. Store-wide atomic
+   publication remains a separate design.
+2. The **1,200 MB** gate applies to Truss and PostgreSQL server-side work during
+   first loads at 25,000 and 100,000 documents. The full browser copy at those sizes
+   is later work and is not part of this qualification.
+3. Enforce positive minima at each commit; refuse a required component that cannot
+   be loaded in a sequence of valid bounded batches.
+4. Use convergent replay; absent deletes count as unchanged. Omit receipts and
+   freshness preconditions; the caller coordinates Replace and incremental writers.
+5. Require the same whole-catalog writer and value-reader grants as Replace.
+6. Qualify fresh or rebuilt local generations. Rebuilding requires a fresh browser
+   copy; no in-place upgrade or position carryover is included.
