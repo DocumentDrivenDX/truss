@@ -31,12 +31,12 @@ LANGUAGE sql IMMUTABLE SET search_path=pg_catalog,pg_temp AS $$
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_graph_batch_diagnostic(int,int,text[]) FROM PUBLIC;
 
-CREATE FUNCTION truss.runtime_graph_batch_refusal(reason text, diagnostics jsonb[] DEFAULT '{}',
+CREATE FUNCTION truss.runtime_graph_batch_refusal(reason text, diagnostics jsonb[] DEFAULT NULL,
  truncated boolean DEFAULT false) RETURNS bytea
 LANGUAGE plpgsql IMMUTABLE SET search_path=pg_catalog,pg_temp AS $$
 DECLARE entry jsonb; listed jsonb[]:='{}'; remaining int:=65536-128; bytes int;
 BEGIN
- FOREACH entry IN ARRAY diagnostics LOOP
+ FOREACH entry IN ARRAY coalesce(diagnostics,'{}') LOOP
   bytes:=octet_length(convert_to(entry::text,'UTF8'))+2;
   IF cardinality(listed)=100 THEN truncated:=true; EXIT; END IF;
   IF bytes>remaining THEN
@@ -54,8 +54,8 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_graph_batch_refusal(text,jsonb[],boolean) FROM PUBLIC;
 
-CREATE FUNCTION truss.runtime_graph_batch_values(record_type int, key_props int[], authored jsonb,
- OUT named jsonb, OUT props jsonb, OUT invalid text[])
+CREATE FUNCTION truss.runtime_graph_batch_values(record_type int, key_props int[], authored jsonb)
+RETURNS TABLE(named jsonb, props jsonb, invalid text[])
 LANGUAGE sql STABLE SET search_path=pg_catalog,pg_temp AS $$
  WITH cells AS MATERIALIZED (
   SELECT p.name,p.prop_id,p AS definition,
@@ -86,14 +86,15 @@ LANGUAGE sql VOLATILE SET search_path=pg_catalog,pg_temp AS $$
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_graph_batch_node_key(jsonb,jsonb) FROM PUBLIC;
 
-CREATE FUNCTION truss.runtime_graph_batch_lookup(item_kind text,item_type int,hash bytea,bytes bytea,
- OUT live boolean, OUT object_id bigint, OUT edge_id bigint)
+CREATE FUNCTION truss.runtime_graph_batch_lookup(item_kind text,item_type int,hash bytea,bytes bytea)
+RETURNS TABLE(live boolean,object_id bigint,edge_id bigint)
 LANGUAGE plpgsql STABLE SET search_path=pg_catalog,pg_temp AS $$
 DECLARE collision boolean;
 BEGIN
  SELECT c.live,c.object_id,c.edge_id,c.key_bytes IS DISTINCT FROM bytes INTO live,object_id,edge_id,collision
  FROM truss.graph_copy_item c WHERE (c.kind,c.type_id,c.key_sha256)=(item_kind,item_type,hash);
  IF collision THEN RAISE EXCEPTION 'copy-store key hash collision' USING ERRCODE='55000'; END IF;
+ RETURN NEXT;
 END;
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_graph_batch_lookup(text,int,bytea,bytea) FROM PUBLIC;
@@ -161,8 +162,8 @@ REVOKE ALL ON FUNCTION truss.runtime_graph_batch_render(jsonb,jsonb,bigint[],big
 -- The limit is on candidate rows, including those the plan already removes.
 -- Count and check the very same capped prefix from the directional index.
 -- A 2,049th incident row must survive because the entire batch names at most 2,048 keys.
-CREATE FUNCTION truss.runtime_graph_batch_incident(node_id bigint,outgoing boolean,named_edges jsonb,budget int,
- OUT scanned int,OUT survives boolean)
+CREATE FUNCTION truss.runtime_graph_batch_incident(node_id bigint,outgoing boolean,named_edges jsonb,budget int)
+RETURNS TABLE(scanned int,survives boolean)
 LANGUAGE plpgsql STABLE SET search_path=pg_catalog,pg_temp SET enable_bitmapscan=off AS $$
 DECLARE cap int:=least(budget,2049);
 BEGIN
@@ -173,6 +174,7 @@ BEGIN
   SELECT count(*),coalesce(bool_or(NOT named_edges ? e.id::text),false) INTO scanned,survives
   FROM (SELECT id FROM truss.edge WHERE target_id=node_id LIMIT cap) e;
  END IF;
+ RETURN NEXT;
 END;
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_graph_batch_incident(bigint,boolean,jsonb,int) FROM PUBLIC;
