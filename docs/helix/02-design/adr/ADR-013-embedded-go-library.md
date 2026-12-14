@@ -192,7 +192,9 @@ Replace remains the complete-set operation. The proposed design shares its write
 durability rules, and preserves Changes positions across both operations on the same
 installation. The [batch write proposal](../graph-copy-batch-write.md) specifies committed
 visibility during first load, the Go API and the release measurement at 25,000 and 100,000
-documents. The 1,200 MB simultaneous first-start limit includes a full browser copy at each size.
+documents. The owner chooses whether the 1,200 MB first-start gate at those sizes
+includes a full browser copy or qualifies the native load with browser results
+reported separately.
 
 ### D2. Weft runs as WebAssembly inside the Go process
 

@@ -552,8 +552,9 @@ See the [batch write proposal](../graph-copy-batch-write.md) for the wire shape,
 checks, authorization and work bounds.
 
 ApplyBatch and Replace share the copy writer lock and write guard. At most one successful graph
-write of either kind is allowed per transaction. The proposal gives the guard its own writer ID
-and uses the existing `last_replace_xid` column as the greatest durable copy-write ID. The
+write of either kind is allowed per transaction. Both writers use `write_xid` to detect a
+second write, including Replace's existing `second_replace` check. The proposal uses the
+existing `last_replace_xid` column as the greatest durable copy-write ID. The
 catalog freezes and Changes becomes ready after the first committed graph write. Changes
 retains the same snapshot, position and item protocol. During a multi-batch load each answer
 describes a committed graph, including any committed subset of the load. The proposal needs

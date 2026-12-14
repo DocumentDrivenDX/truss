@@ -64,9 +64,10 @@ Stop at the first failing stage. Keep all refusal paths before the write guard o
    and raise `55000` on a collision as Replace does. Compute final keys, bind ends to
    existing IDs or planned node inserts, and compute changes and versions.
    A link put may bind to a node put in this batch or a stored live node that the batch
-   leaves live. Refuse `missing_end` if either end is absent, tombstoned without a
-   put, or deleted in this batch. Refuse `has_edges` if a node delete would leave any
-   incident link alive, including one from another scope. Look for surviving incident
+   leaves live. Check all link puts first. Refuse `missing_end` if either end is
+   absent, tombstoned without a put, or deleted in this batch. Only if all link puts
+   pass, refuse `has_edges` if a node delete would leave any incident link alive,
+   including one from another scope. Look for surviving incident
    rows using the endpoint indexes and the planned link deletes and moves. The caller
    names those link changes explicitly.
 4. Check final multiplicity for every relevant side of a new node, and for the
@@ -85,13 +86,13 @@ Stop at the first failing stage. Keep all refusal paths before the write guard o
    needs more. A single high-degree operation can hit this limit.
 5. Render the final Changes item, including retained end spellings and final version,
    and enforce **1,048,576 UTF-8 bytes per item** on the exact stored text, including
-   tombstones. Cap the accumulated plan at **8 MiB** of prepared payload before
-   building a larger result. Charge canonical keys and endpoint identities, props
-   and rendered items against that cap as they are prepared, including repeated
-   references if they are materialized more than once. Match old items through
-   narrow indexed projections and compare old bodies one at a time. Use `too_large`
-   for byte and operation limits. These numerical batch limits are qualification
-   targets, pending measurement.
+   tombstones. The input limit caps submitted bytes. Stored endpoint spellings
+   and old bodies can be much larger than their references, so keep row IDs,
+   input indices and fixed-size key hashes in the plan. Compare full keys on
+   hash matches without accumulating copies. Fetch old bodies and resolve retained spellings,
+   canonicalize, render and compare one item at a time. Re-render checked items
+   on write under the same writer lock. Use `too_large` for byte and operation
+   limits. These numerical batch limits are qualification targets, pending measurement.
 
 Malformed wire input raises `22023`. Use Replace's authorization and busy mappings.
 Expected refusals return a reason and at most 100 diagnostic entries in array order,
@@ -126,7 +127,10 @@ re-pin affected installed definitions before exposing the Go method.
 
 Use the same lock for Replace, ApplyBatch and ResetPositions. Give the guard a
 `write_xid` column for the most recent successful copy operation's top-level xid,
-also used while the guard is open. Keep the existing physical column
+also used while the guard is open. Change `runtime_graph_replace_check` in
+`graph-replace.sql` to compare `state.write_xid` with
+`pg_current_xact_id_if_assigned()` for `second_replace`. ApplyBatch uses the same
+comparison for `second_write`. Keep the existing physical column
 `last_replace_xid` as a durable high-water mark of **both** writers. On entry set
 `writing=true`, set `write_xid` to the current xid and set the high-water mark to
 the greater of its old value and the current xid. On exit clear `writing`. The
@@ -213,10 +217,10 @@ the trailer and durable local finish. Use bounded queries for display. The examp
 current `read` accumulates every document and its adjacency in a JS map and is not
 the display path to qualify at these sizes. Include browser storage and transaction
 memory in the measurement. If the current PGlite backend or one-transaction apply
-grows with graph size, qualify a disk-backed unpublished browser generation with
-bounded local transactions and a durable pointer/position switch after the trailer,
-or leave browser support at these sizes experimental. This concerns the browser
-destination; Changes still uses one primary snapshot and returns one position.
+grows with graph size, the browser qualification path is a disk-backed unpublished
+generation with bounded local transactions and a durable pointer and position
+switch after the trailer. Changes still uses one primary snapshot and returns one
+position. The owner chooses below whether browser qualification gates the release.
 
 Verify the native Changes plan spills ordered work and does not accumulate all
 part aggregates in memory, using disk-backed temporary storage. Bound PostgreSQL
@@ -231,9 +235,9 @@ end-to-end run.
 | Area | Required coverage |
 |---|---|
 | Wire and identity | Exact cell values, qualified and composite keys, retained spelling across writers and resurrection, canonical duplicates across arrays, malformed and oversized input, byte/count/work boundaries, worst-case escaped diagnostics and exact-size Changes items |
-| Final graph | Omitted keys, other scopes and absent values; same-batch and prior-batch ends; missing, deleted and wrong-type ends; cross-scope incident links; parallel links, self-loops, old/new endpoints on moves, minima and maxima across batches, valid simultaneous swaps at a maximum, positive minimum with no valid split |
+| Final graph | Omitted keys, other scopes and absent values; same-batch and prior-batch ends; missing, deleted and wrong-type ends; simultaneous missing-end and surviving incident-link failures return `missing_end`; cross-scope incident links; parallel links, self-loops, old/new endpoints on moves, minima and maxima across batches, valid simultaneous swaps at a maximum, positive minimum with no valid split |
 | Atomicity and admission | Fault after each DML phase and during final comparison; savepoint reuse and rollback; cancellation; no-op and replay; denied rights including a nested value owner; ordinary stores; direct and other routine writes; guard and closure mutations; every ordering of two copy writes in a transaction; concurrent Replace, ApplyBatch, reset and catalog acceptance |
-| Visibility and recovery | Pause before commit and after one first-load commit, then resume Changes through later commits in both writer orders; compare with a fresh full copy and key/neighbor reads; preassigned lower xid commits after a higher xid; held xmin and inclusive resume; clean restart, crash, reset and rebuilt-generation behavior; stop the importer or browser midstream and resume from the last durable checkpoint |
+| Visibility and recovery | Pause before commit and after one first-load commit, then resume Changes through later commits in both writer orders; compare with a fresh full copy and key/neighbor reads; let a preassigned lower-xid transaction write after a higher xid commits, and verify that a second write in the lower-xid transaction is refused even though the high-water mark names the other transaction; held xmin and inclusive resume; clean restart, crash, reset and rebuilt-generation behavior; stop the importer or browser midstream and resume from the last durable checkpoint |
 | Storage and cost | Inject a missing or extra DML row and verify rollback. Inspect plans on empty and populated stores for indexed validation, bounded neighbor probes and no per-batch whole-graph verification. Compare final copy, versions where comparable and tombstones against reference data, including after a mixed edit near the end of each run. |
 
 Run a cold first start at **25,000 nodes plus 150,000 links** and **100,000 nodes
@@ -256,25 +260,34 @@ processes at each sample, counting each Weft instance within its host. Use decim
 MB. Record per-process peaks and timestamps as well. Report elapsed open, import,
 full Changes first byte and completion, browser persistence and first render,
 batch count and throughput, p50/p95 batch latency, wire bytes, WAL and temp disk
-high-water, warm memory and refresh time. The pass condition is **under 1,200 MB
-simultaneous peak at both sizes in every cold run**. A writer-only or browser-free
-run cannot satisfy it. The existing 1,900-item release trial is a reference
-point. There are no measured results at the two proposed sizes.
+high-water, warm memory and refresh time. Run the end-to-end profile and a
+separate native-only profile at both sizes so either release criterion below can
+be evaluated. The ADR-013 release trial peaked at **954.6 MB simultaneous PSS**
+with just 1,900 items and a full browser copy. There are no measured results at the
+two proposed sizes.
+
+## Proposed defaults for the first release
+
+- Enforce positive minima at each commit. Require a sequence of valid bounded
+  batches and refuse a required component that cannot be loaded within those bounds.
+- Use convergent replay. Absent deletes count as unchanged. Omit exact receipts
+  and freshness preconditions. The caller coordinates Replace and incremental writers.
+- Require the same whole-catalog writer and value-reader grants as Replace.
+- Qualify fresh or rebuilt local generations. Rebuilding requires a fresh browser
+  copy, and the first release includes no in-place upgrade or position carryover.
 
 ## Open choices for the owner
 
 1. Should a first load become visible batch by batch, as proposed, or should the
    application publish a completed private generation? Store-wide atomic
    publication needs a separate design.
-2. Is it acceptable to require positive-minimum components to fit a valid batch
-   sequence, or must the product load arbitrarily large required components?
-3. Is convergent replay with absent deletes treated as unchanged sufficient, or
-   do clients need exact receipts, absent-delete errors, or a freshness precondition
-   that also fences stale Replace scans?
-4. Are whole-catalog writer grants acceptable for small edits, or does the product
-   need scoped authorization with a separate endpoint and value-access design?
-5. Should the first release qualify only new or rebuilt local generations, or
-   provide an in-place migration and preserve existing positions after upgrade?
-6. Which browser storage targets and elapsed-time goals should the large-load
-   release promise? If the existing backend exceeds the memory budget, decide
-   whether to require a bounded disk-backed destination before release.
+2. Which reading of the **1,200 MB** first-start gate applies?
+   - **End-to-end release gate.** Every cold run at 25,000 and 100,000 documents
+     must stay under 1,200 MB simultaneous PSS, including Go, native PostgreSQL
+     and Chromium/PGlite through a full browser copy. If the browser misses the
+     budget at either size, the batch-write release waits for a qualified destination.
+   - **Native release gate.** Every native cold run at both sizes must stay under
+     1,200 MB simultaneous Go and PostgreSQL PSS through the load. Run and report
+     the full browser copy separately, including the combined PSS. Browser support
+     at a size that misses the combined budget remains experimental and does not
+     gate the native batch-write release.
