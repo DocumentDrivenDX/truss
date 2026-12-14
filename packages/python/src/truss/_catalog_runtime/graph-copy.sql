@@ -18,8 +18,9 @@ CREATE TABLE truss.graph_copy_state (
  scopes jsonb NOT NULL,
  modules jsonb NOT NULL,
  last_replace_xid xid8,
+ write_xid xid8,
  writing boolean NOT NULL);
-INSERT INTO truss.graph_copy_state VALUES(true,gen_random_uuid(),'{}','[]',NULL,false);
+INSERT INTO truss.graph_copy_state VALUES(true,gen_random_uuid(),'{}','[]',NULL,NULL,false);
 
 CREATE TABLE truss.graph_copy_item (
  kind text NOT NULL CHECK(kind IN ('node','link')),
@@ -75,22 +76,24 @@ BEGIN
  IF TG_TABLE_NAME='graph_copy_state' AND TG_OP='UPDATE' THEN
   IF NEW.singleton IS NOT DISTINCT FROM OLD.singleton AND (
    (NOT OLD.writing AND NEW.epoch IS NOT NULL AND NEW.epoch IS DISTINCT FROM OLD.epoch
-    AND ROW(NEW.scopes,NEW.modules,NEW.last_replace_xid,NEW.writing)
-      IS NOT DISTINCT FROM ROW(OLD.scopes,OLD.modules,OLD.last_replace_xid,OLD.writing))
+    AND ROW(NEW.scopes,NEW.modules,NEW.last_replace_xid,NEW.write_xid,NEW.writing)
+      IS NOT DISTINCT FROM ROW(OLD.scopes,OLD.modules,OLD.last_replace_xid,OLD.write_xid,OLD.writing))
    OR (OLD.last_replace_xid IS NULL AND jsonb_typeof(NEW.scopes)='object' AND jsonb_typeof(NEW.modules)='array'
     AND ROW(NEW.scopes,NEW.modules) IS DISTINCT FROM ROW(OLD.scopes,OLD.modules)
-    AND ROW(NEW.epoch,NEW.last_replace_xid,NEW.writing)
-      IS NOT DISTINCT FROM ROW(OLD.epoch,OLD.last_replace_xid,OLD.writing))
+    AND ROW(NEW.epoch,NEW.last_replace_xid,NEW.write_xid,NEW.writing)
+      IS NOT DISTINCT FROM ROW(OLD.epoch,OLD.last_replace_xid,OLD.write_xid,OLD.writing))
    OR (ROW(NEW.epoch,NEW.scopes,NEW.modules) IS NOT DISTINCT FROM ROW(OLD.epoch,OLD.scopes,OLD.modules)
-    AND ((NEW.writing AND NEW.last_replace_xid=xid AND NEW.last_replace_xid IS DISTINCT FROM OLD.last_replace_xid)
-      OR (OLD.writing AND NOT NEW.writing AND OLD.last_replace_xid=xid AND NEW.last_replace_xid=xid)))
+    AND ((NEW.writing AND NEW.write_xid=xid AND OLD.write_xid IS DISTINCT FROM xid
+      AND NEW.last_replace_xid=greatest(OLD.last_replace_xid,xid))
+      OR (OLD.writing AND NOT NEW.writing AND OLD.write_xid=xid AND NEW.write_xid=xid
+       AND NEW.last_replace_xid=OLD.last_replace_xid)))
   ) THEN RETURN NEW; END IF;
  ELSIF TG_TABLE_NAME IN ('object','edge','object_key_bucket','key_bucket_guard','graph_copy_item')
    AND TG_OP<>'TRUNCATE' AND EXISTS(
-    SELECT FROM truss.graph_copy_state WHERE singleton AND writing AND last_replace_xid=xid) THEN
+    SELECT FROM truss.graph_copy_state WHERE singleton AND writing AND write_xid=xid) THEN
   RETURN NULL;
  END IF;
- RAISE EXCEPTION 'copy-store writes require graph_replace' USING ERRCODE='0A000';
+ RAISE EXCEPTION 'copy-store writes require a guarded graph writer' USING ERRCODE='0A000';
 END;
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_copy_guard() FROM PUBLIC;
@@ -133,7 +136,7 @@ BEGIN
  IF NOT truss.runtime_is_copy_store() THEN RETURN NULL; END IF;
  SELECT * INTO STRICT state FROM truss.graph_copy_state WHERE singleton FOR NO KEY UPDATE;
  IF state.last_replace_xid IS NOT NULL THEN
-  RAISE EXCEPTION 'copy-store catalog is fixed after the first replace' USING ERRCODE='0A000';
+  RAISE EXCEPTION 'copy-store catalog is fixed after the first copy write' USING ERRCODE='0A000';
  END IF;
 
  WITH documents AS (
@@ -212,6 +215,60 @@ REVOKE ALL ON FUNCTION truss.runtime_copy_catalog() FROM PUBLIC;
 CREATE TRIGGER runtime_type_schema_copy AFTER UPDATE ON truss.schema_head
  FOR EACH ROW WHEN (NEW.rev>0 AND OLD.rev IS DISTINCT FROM NEW.rev) EXECUTE FUNCTION truss.runtime_copy_catalog();
 ALTER TABLE truss.schema_head ENABLE ALWAYS TRIGGER runtime_type_schema_copy;
+
+-- Both writers pin the same installation, lock catalog then state, and
+-- require access to the entire copy catalog before inspecting input.
+CREATE FUNCTION truss.runtime_graph_copy_require(expected_release text,expected_digest text) RETURNS void
+LANGUAGE plpgsql STABLE SET search_path=pg_catalog,pg_temp AS $$
+DECLARE installation truss.catalog_runtime_installation%ROWTYPE;
+BEGIN
+ SELECT * INTO STRICT installation FROM truss.runtime_current_installation();
+ IF installation.release_id IS DISTINCT FROM expected_release OR installation.release_sha256 IS DISTINCT FROM expected_digest
+  OR NOT truss.runtime_is_copy_store() OR current_setting('transaction_isolation')<>'read committed'
+  OR current_setting('fsync')<>'on' THEN
+  RAISE EXCEPTION 'selected copy-store runtime with READ COMMITTED and fsync required' USING ERRCODE='0A000';
+ END IF;
+END;
+$$;
+REVOKE ALL ON FUNCTION truss.runtime_graph_copy_require(text,text) FROM PUBLIC;
+
+CREATE FUNCTION truss.runtime_graph_copy_grants(modules jsonb,actor oid) RETURNS void
+LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,pg_temp AS $$
+DECLARE module_grant jsonb;
+BEGIN
+ FOR module_grant IN SELECT value FROM jsonb_array_elements(modules) LOOP
+  IF (module_grant->>'write')::boolean THEN
+   PERFORM truss.runtime_module_writer_qualified(module_grant->>'documentId',module_grant->>'moduleId',actor);
+  ELSIF NOT truss.runtime_can_read_qualified(module_grant->>'documentId',module_grant->>'moduleId',actor) THEN
+   RAISE EXCEPTION 'complete copy-store value reader required' USING ERRCODE='P1403';
+  END IF;
+ END LOOP;
+END;
+$$;
+REVOKE ALL ON FUNCTION truss.runtime_graph_copy_grants(jsonb,oid) FROM PUBLIC;
+
+CREATE FUNCTION truss.runtime_graph_copy_begin() RETURNS xid8
+LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,pg_temp AS $$
+DECLARE writer_xid xid8;
+BEGIN
+ PERFORM set_config('synchronous_commit','on',true);
+ writer_xid:=pg_current_xact_id();
+ UPDATE truss.graph_copy_state SET writing=true,write_xid=writer_xid,
+  last_replace_xid=greatest(last_replace_xid,writer_xid) WHERE singleton;
+ IF NOT FOUND THEN RAISE EXCEPTION 'copy-store state disappeared' USING ERRCODE='55000'; END IF;
+ RETURN writer_xid;
+END;
+$$;
+REVOKE ALL ON FUNCTION truss.runtime_graph_copy_begin() FROM PUBLIC;
+
+CREATE FUNCTION truss.runtime_graph_copy_end() RETURNS void
+LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,pg_temp AS $$
+BEGIN
+ UPDATE truss.graph_copy_state SET writing=false WHERE singleton;
+ IF NOT FOUND THEN RAISE EXCEPTION 'copy-store state disappeared' USING ERRCODE='55000'; END IF;
+END;
+$$;
+REVOKE ALL ON FUNCTION truss.runtime_graph_copy_end() FROM PUBLIC;
 
 CREATE FUNCTION truss.graph_reset_positions(expected_release text,expected_digest text) RETURNS bytea
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET row_security=off SET TimeZone='UTC' SET bytea_output=hex AS $$

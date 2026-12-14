@@ -137,7 +137,7 @@ ALWAYS_REFUSED = (
 )
 GUARDED = (*OPEN_WHILE_WRITING, *ALWAYS_REFUSED, 'graph_copy_state')
 
-START_REPLACE = 'UPDATE truss.graph_copy_state SET writing=true,last_replace_xid=pg_current_xact_id()'
+START_REPLACE = 'UPDATE truss.graph_copy_state SET writing=true,write_xid=pg_current_xact_id(),last_replace_xid=pg_current_xact_id()'
 END_REPLACE = 'UPDATE truss.graph_copy_state SET writing=false'
 
 

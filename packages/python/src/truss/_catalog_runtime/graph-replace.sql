@@ -33,30 +33,19 @@ REVOKE ALL ON FUNCTION truss.runtime_graph_replace_refusal(text) FROM PUBLIC;
 CREATE FUNCTION truss.runtime_graph_replace_check(original_set bytea,original_options bytea,actor oid,
  expected_release text,expected_digest text) RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,pg_temp SET row_security=off SET TimeZone='UTC' SET bytea_output=hex AS $$
-DECLARE installation truss.catalog_runtime_installation%ROWTYPE; state truss.graph_copy_state%ROWTYPE;
- head int; module_grant jsonb; input_text text; options_text text; submitted jsonb; options jsonb;
+DECLARE state truss.graph_copy_state%ROWTYPE;
+ head int; input_text text; options_text text; submitted jsonb; options jsonb;
  answer jsonb; has_collision boolean;
 BEGIN
- SELECT * INTO STRICT installation FROM truss.runtime_current_installation();
- IF installation.release_id IS DISTINCT FROM expected_release OR installation.release_sha256 IS DISTINCT FROM expected_digest
-  OR NOT truss.runtime_is_copy_store() OR current_setting('transaction_isolation')<>'read committed'
-  OR current_setting('fsync')<>'on' THEN
-  RAISE EXCEPTION 'selected copy-store runtime with READ COMMITTED and fsync required' USING ERRCODE='0A000';
- END IF;
+ PERFORM truss.runtime_graph_copy_require(expected_release,expected_digest);
  IF octet_length(original_set)>16777216 THEN RETURN truss.runtime_graph_replace_refusal('too_large'); END IF;
  IF NOT pg_try_advisory_xact_lock(1953658227,1735549296) THEN RETURN truss.runtime_graph_replace_refusal('busy'); END IF;
  SELECT rev INTO STRICT head FROM truss.schema_head WHERE id=1 FOR SHARE NOWAIT;
- SELECT * INTO STRICT state FROM truss.graph_copy_state WHERE singleton;
- IF state.last_replace_xid=pg_current_xact_id_if_assigned() THEN
+ SELECT * INTO STRICT state FROM truss.graph_copy_state WHERE singleton FOR NO KEY UPDATE NOWAIT;
+ IF state.write_xid=pg_current_xact_id_if_assigned() THEN
   RETURN truss.runtime_graph_replace_refusal('second_replace');
  END IF;
- FOR module_grant IN SELECT value FROM jsonb_array_elements(state.modules) LOOP
-  IF (module_grant->>'write')::boolean THEN
-   PERFORM truss.runtime_module_writer_qualified(module_grant->>'documentId',module_grant->>'moduleId',actor);
-  ELSIF NOT truss.runtime_can_read_qualified(module_grant->>'documentId',module_grant->>'moduleId',actor) THEN
-   RAISE EXCEPTION 'complete copy-store value reader required' USING ERRCODE='P1403';
-  END IF;
- END LOOP;
+ PERFORM truss.runtime_graph_copy_grants(state.modules,actor);
  IF original_set IS NULL OR original_options IS NULL OR octet_length(original_options)>1048576 THEN
   RAISE EXCEPTION 'bounded replace set and options required' USING ERRCODE='22023';
  END IF;
@@ -313,21 +302,12 @@ LANGUAGE sql STABLE STRICT SET search_path=pg_catalog,pg_temp AS $$
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_graph_replace_node_ref(int,jsonb) FROM PUBLIC;
 
-CREATE FUNCTION truss.runtime_graph_replace_verify(
- changes jsonb, revision int, writer_xid xid8) RETURNS void
-LANGUAGE plpgsql STABLE SET search_path=pg_catalog,pg_temp SET enable_nestloop=off AS $$
+CREATE FUNCTION truss.runtime_graph_copy_verify_rows(changes jsonb,revision int) RETURNS void
+LANGUAGE plpgsql STABLE SET search_path=pg_catalog,pg_temp AS $$
 BEGIN
- IF (WITH delta AS MATERIALIZED (SELECT * FROM truss.runtime_graph_replace_delta(changes))
- SELECT EXISTS(
-  SELECT FROM delta d
-  FULL JOIN (SELECT * FROM truss.graph_copy_item WHERE xid=writer_xid) c
-   ON (c.kind,c.type_id,c.key_bytes)=(d.kind,d.type_id,d.key_bytes)
-  WHERE c.live IS DISTINCT FROM (d.change<>'deleted')
-   OR c.version IS DISTINCT FROM d.version OR c.item IS DISTINCT FROM d.item
-   OR c.object_id IS DISTINCT FROM CASE WHEN d.change<>'deleted' THEN d.object_id END
-   OR c.edge_id IS DISTINCT FROM CASE WHEN d.change<>'deleted' THEN d.edge_id END
- ) OR EXISTS(
-  SELECT FROM delta d
+ IF EXISTS(
+ WITH delta AS MATERIALIZED (SELECT * FROM truss.runtime_graph_replace_delta(changes))
+ SELECT FROM delta d
   LEFT JOIN truss.object o ON (o.id,o.type_id)=(d.object_id,d.record_type)
   LEFT JOIN truss.object_key_bucket b ON (b.object_id,b.type_id)=(d.object_id,d.record_type)
   LEFT JOIN truss.type_def t ON t.type_id=o.type_id
@@ -360,6 +340,25 @@ BEGIN
       'source',truss.runtime_graph_replace_node_ref(src.type_id,src.props),
       'target',truss.runtime_graph_replace_node_ref(tgt.type_id,tgt.props)) ELSE '{}'::jsonb END)::text
      IS DISTINCT FROM d.item END
+
+ ) THEN RAISE EXCEPTION 'copy-store writes differ from checked plan' USING ERRCODE='55000'; END IF;
+END;
+$$;
+REVOKE ALL ON FUNCTION truss.runtime_graph_copy_verify_rows(jsonb,int) FROM PUBLIC;
+
+CREATE FUNCTION truss.runtime_graph_replace_verify(
+ changes jsonb, revision int, writer_xid xid8) RETURNS void
+LANGUAGE plpgsql STABLE SET search_path=pg_catalog,pg_temp SET enable_nestloop=off AS $$
+BEGIN
+ IF (WITH delta AS MATERIALIZED (SELECT * FROM truss.runtime_graph_replace_delta(changes))
+ SELECT EXISTS(
+  SELECT FROM delta d
+  FULL JOIN (SELECT * FROM truss.graph_copy_item WHERE xid=writer_xid) c
+   ON (c.kind,c.type_id,c.key_bytes)=(d.kind,d.type_id,d.key_bytes)
+  WHERE c.live IS DISTINCT FROM (d.change<>'deleted')
+   OR c.version IS DISTINCT FROM d.version OR c.item IS DISTINCT FROM d.item
+   OR c.object_id IS DISTINCT FROM CASE WHEN d.change<>'deleted' THEN d.object_id END
+   OR c.edge_id IS DISTINCT FROM CASE WHEN d.change<>'deleted' THEN d.edge_id END
  ) OR EXISTS(
   SELECT FROM (SELECT count(*) AS objects,count(*) FILTER (WHERE kind='link') AS links
                FROM truss.graph_copy_item WHERE live) live
@@ -369,9 +368,81 @@ BEGIN
  )) THEN
   RAISE EXCEPTION 'copy-store writes differ from checked plan' USING ERRCODE='55000';
  END IF;
+ PERFORM truss.runtime_graph_copy_verify_rows(changes,revision);
 END;
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_graph_replace_verify(jsonb,int,xid8) FROM PUBLIC;
+
+-- Replace feeds whole sets to these phases. Batch feeds one checked item
+-- at a time so old values and retained spellings never accumulate.
+CREATE FUNCTION truss.runtime_graph_copy_put_records(changes jsonb,revision int) RETURNS void
+LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,pg_temp AS $$
+BEGIN
+ INSERT INTO truss.object(id,type_id,props,rev,ver)
+  SELECT d.object_id,d.record_type,d.props,revision,d.version FROM truss.runtime_graph_replace_delta(changes) d
+  WHERE d.change='created';
+
+ INSERT INTO truss.key_bucket_guard(namespace_sha256,key_sha256)
+  SELECT DISTINCT sha256(d.namespace_bytes),sha256(d.key_transport) FROM truss.runtime_graph_replace_delta(changes) d
+  WHERE d.change='created' ON CONFLICT DO NOTHING;
+ INSERT INTO truss.object_key_bucket(type_id,key_num,object_id,namespace_bytes,key_bytes,original_context_bytes)
+  SELECT d.record_type,d.key_num,d.object_id,d.namespace_bytes,d.key_transport,
+   convert_to('{"profile":"truss-graph-copy-key/0.1"}','UTF8') FROM truss.runtime_graph_replace_delta(changes) d
+  WHERE d.change='created';
+
+ WITH delta AS MATERIALIZED (SELECT * FROM truss.runtime_graph_replace_delta(changes) WHERE change='changed')
+ UPDATE truss.object o SET props=d.props,rev=revision,ver=d.version,updated_at=clock_timestamp()
+  FROM delta d
+  WHERE (o.id,o.type_id)=(d.object_id,d.record_type);
+
+END;
+$$;
+REVOKE ALL ON FUNCTION truss.runtime_graph_copy_put_records(jsonb,int) FROM PUBLIC;
+
+CREATE FUNCTION truss.runtime_graph_copy_put_edges(changes jsonb,revision int) RETURNS void
+LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,pg_temp AS $$
+BEGIN
+ INSERT INTO truss.edge(id,rel_type_id,source_id,source_type,target_id,target_type,order_key,rev)
+  SELECT d.edge_id,d.type_id,d.source_id,d.source_type,d.target_id,d.target_type,
+   d.item::jsonb#>>'{link,key,0,text}',revision FROM truss.runtime_graph_replace_delta(changes) d
+  WHERE d.kind='link' AND d.change='created';
+
+ WITH delta AS MATERIALIZED (SELECT * FROM truss.runtime_graph_replace_delta(changes) WHERE change='changed' AND kind='link')
+ UPDATE truss.edge e SET source_id=d.source_id,source_type=d.source_type,
+  target_id=d.target_id,target_type=d.target_type,rev=revision,updated_at=clock_timestamp()
+  FROM delta d WHERE e.id=d.edge_id;
+
+END;
+$$;
+REVOKE ALL ON FUNCTION truss.runtime_graph_copy_put_edges(jsonb,int) FROM PUBLIC;
+
+CREATE FUNCTION truss.runtime_graph_copy_delete_edges(changes jsonb) RETURNS void
+LANGUAGE sql VOLATILE SET search_path=pg_catalog,pg_temp AS $$
+ WITH delta AS MATERIALIZED (SELECT * FROM truss.runtime_graph_replace_delta(changes) WHERE change='deleted' AND kind='link')
+ DELETE FROM truss.edge e USING delta d
+  WHERE e.id=d.edge_id;
+$$;
+REVOKE ALL ON FUNCTION truss.runtime_graph_copy_delete_edges(jsonb) FROM PUBLIC;
+
+CREATE FUNCTION truss.runtime_graph_copy_delete_records(changes jsonb,item_kind text) RETURNS void
+LANGUAGE sql VOLATILE SET search_path=pg_catalog,pg_temp AS $$
+ WITH delta AS MATERIALIZED (SELECT * FROM truss.runtime_graph_replace_delta(changes) WHERE change='deleted' AND kind=item_kind)
+ DELETE FROM truss.object o USING delta d
+  WHERE (o.id,o.type_id)=(d.object_id,d.record_type);
+$$;
+REVOKE ALL ON FUNCTION truss.runtime_graph_copy_delete_records(jsonb,text) FROM PUBLIC;
+
+CREATE FUNCTION truss.runtime_graph_copy_write_items(changes jsonb,writer_xid xid8) RETURNS void
+LANGUAGE sql VOLATILE SET search_path=pg_catalog,pg_temp AS $$
+ INSERT INTO truss.graph_copy_item(kind,type_id,key_bytes,live,object_id,edge_id,version,xid,item)
+  SELECT d.kind,d.type_id,d.key_bytes,d.change<>'deleted',
+   CASE WHEN d.change<>'deleted' THEN d.object_id END,CASE WHEN d.change<>'deleted' THEN d.edge_id END,
+   d.version,writer_xid,d.item FROM truss.runtime_graph_replace_delta(changes) d
+  ON CONFLICT(kind,type_id,key_sha256) DO UPDATE SET
+   live=excluded.live,object_id=excluded.object_id,edge_id=excluded.edge_id,version=excluded.version,
+   xid=excluded.xid,item=excluded.item;
+$$;
+REVOKE ALL ON FUNCTION truss.runtime_graph_copy_write_items(jsonb,xid8) FROM PUBLIC;
 
 -- Keep joins set-based even when ANALYZE saw an empty or much smaller store.
 CREATE FUNCTION truss.runtime_graph_replace_write(items jsonb, revision int, writer_xid xid8)
@@ -418,50 +489,12 @@ BEGIN
  LEFT JOIN truss.graph_copy_item t ON d.new_target IS NULL AND t.kind='node' AND t.live
   AND (t.type_id,t.key_sha256,t.key_bytes)=(d."targetTypeId",sha256(decode(d."targetKeyBytes",'hex')),decode(d."targetKeyBytes",'hex'));
 
- INSERT INTO truss.object(id,type_id,props,rev,ver)
-  SELECT d.object_id,d.record_type,d.props,revision,d.version FROM truss.runtime_graph_replace_delta(changes) d
-  WHERE d.change='created';
-
- INSERT INTO truss.key_bucket_guard(namespace_sha256,key_sha256)
-  SELECT DISTINCT sha256(d.namespace_bytes),sha256(d.key_transport) FROM truss.runtime_graph_replace_delta(changes) d
-  WHERE d.change='created' ON CONFLICT DO NOTHING;
- INSERT INTO truss.object_key_bucket(type_id,key_num,object_id,namespace_bytes,key_bytes,original_context_bytes)
-  SELECT d.record_type,d.key_num,d.object_id,d.namespace_bytes,d.key_transport,
-   convert_to('{"profile":"truss-graph-copy-key/0.1"}','UTF8') FROM truss.runtime_graph_replace_delta(changes) d
-  WHERE d.change='created';
-
- INSERT INTO truss.edge(id,rel_type_id,source_id,source_type,target_id,target_type,order_key,rev)
-  SELECT d.edge_id,d.type_id,d.source_id,d.source_type,d.target_id,d.target_type,
-   d.item::jsonb#>>'{link,key,0,text}',revision FROM truss.runtime_graph_replace_delta(changes) d
-  WHERE d.kind='link' AND d.change='created';
-
- WITH delta AS MATERIALIZED (SELECT * FROM truss.runtime_graph_replace_delta(changes) WHERE change='changed')
- UPDATE truss.object o SET props=d.props,rev=revision,ver=d.version,updated_at=clock_timestamp()
-  FROM delta d
-  WHERE (o.id,o.type_id)=(d.object_id,d.record_type);
-
- WITH delta AS MATERIALIZED (SELECT * FROM truss.runtime_graph_replace_delta(changes) WHERE change='changed' AND kind='link')
- UPDATE truss.edge e SET source_id=d.source_id,source_type=d.source_type,
-  target_id=d.target_id,target_type=d.target_type,rev=revision,updated_at=clock_timestamp()
-  FROM delta d WHERE e.id=d.edge_id;
-
- WITH delta AS MATERIALIZED (SELECT * FROM truss.runtime_graph_replace_delta(changes) WHERE change='deleted' AND kind='link')
- DELETE FROM truss.edge e USING delta d
-  WHERE e.id=d.edge_id;
- WITH delta AS MATERIALIZED (SELECT * FROM truss.runtime_graph_replace_delta(changes) WHERE change='deleted' AND kind='link')
- DELETE FROM truss.object o USING delta d
-  WHERE (o.id,o.type_id)=(d.object_id,d.record_type);
- WITH delta AS MATERIALIZED (SELECT * FROM truss.runtime_graph_replace_delta(changes) WHERE change='deleted' AND kind='node')
- DELETE FROM truss.object o USING delta d
-  WHERE (o.id,o.type_id)=(d.object_id,d.record_type);
-
- INSERT INTO truss.graph_copy_item(kind,type_id,key_bytes,live,object_id,edge_id,version,xid,item)
-  SELECT d.kind,d.type_id,d.key_bytes,d.change<>'deleted',
-   CASE WHEN d.change<>'deleted' THEN d.object_id END,CASE WHEN d.change<>'deleted' THEN d.edge_id END,
-   d.version,writer_xid,d.item FROM truss.runtime_graph_replace_delta(changes) d
-  ON CONFLICT(kind,type_id,key_sha256) DO UPDATE SET
-   live=excluded.live,object_id=excluded.object_id,edge_id=excluded.edge_id,version=excluded.version,
-   xid=excluded.xid,item=excluded.item;
+ PERFORM truss.runtime_graph_copy_put_records(changes,revision);
+ PERFORM truss.runtime_graph_copy_put_edges(changes,revision);
+ PERFORM truss.runtime_graph_copy_delete_edges(changes);
+ PERFORM truss.runtime_graph_copy_delete_records(changes,'link');
+ PERFORM truss.runtime_graph_copy_delete_records(changes,'node');
+ PERFORM truss.runtime_graph_copy_write_items(changes,writer_xid);
  RETURN changes;
 EXCEPTION WHEN integrity_constraint_violation THEN
   -- A checked plan must fit immediate storage constraints, including when called in a savepoint.
@@ -482,18 +515,14 @@ BEGIN
   count(*) FILTER (WHERE change='deleted') AS deleted, count(*) FILTER (WHERE change='unchanged') AS unchanged
  INTO totals FROM jsonb_to_recordset(plan->'items') AS i(change text);
 
- PERFORM set_config('synchronous_commit','on',true);
- writer_xid:=pg_current_xact_id();
- UPDATE truss.graph_copy_state SET writing=true,last_replace_xid=writer_xid WHERE singleton;
- IF NOT FOUND THEN RAISE EXCEPTION 'copy-store state disappeared' USING ERRCODE='55000'; END IF;
+ writer_xid:=truss.runtime_graph_copy_begin();
 
  IF totals.created+totals.changed+totals.deleted>0 THEN
   changes:=truss.runtime_graph_replace_write(plan->'items',revision,writer_xid);
  END IF;
 
  PERFORM truss.runtime_graph_replace_verify(changes,revision,writer_xid);
- UPDATE truss.graph_copy_state SET writing=false WHERE singleton;
- IF NOT FOUND THEN RAISE EXCEPTION 'copy-store state disappeared' USING ERRCODE='55000'; END IF;
+ PERFORM truss.runtime_graph_copy_end();
  RETURN convert_to(jsonb_build_object('outcome','replaced','created',totals.created::text,
   'changed',totals.changed::text,'deleted',totals.deleted::text,'unchanged',totals.unchanged::text)::text,'UTF8');
 END;
