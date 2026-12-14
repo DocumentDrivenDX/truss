@@ -160,6 +160,7 @@ REVOKE ALL ON FUNCTION truss.runtime_graph_batch_render(jsonb,jsonb,bigint[],big
 
 -- The limit is on candidate rows, including those the plan already removes.
 -- Count and check the very same capped prefix from the directional index.
+-- A 2,049th incident row must survive because the entire batch names at most 2,048 keys.
 CREATE FUNCTION truss.runtime_graph_batch_incident(node_id bigint,outgoing boolean,named_edges jsonb,budget int,
  OUT scanned int,OUT survives boolean)
 LANGUAGE plpgsql STABLE SET search_path=pg_catalog,pg_temp SET enable_bitmapscan=off AS $$

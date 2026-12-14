@@ -393,16 +393,27 @@ REVOKE ALL ON FUNCTION truss.runtime_graph_replace_verify(jsonb,int,xid8) FROM P
 -- at a time so old values and retained spellings never accumulate.
 CREATE FUNCTION truss.runtime_graph_copy_put_records(changes jsonb,revision int) RETURNS bigint[]
 LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,pg_temp AS $$
-DECLARE objects bigint; keys bigint; updates bigint;
+DECLARE objects bigint; keys bigint; updates bigint; wrong_guard boolean;
 BEGIN
  INSERT INTO truss.object(id,type_id,props,rev,ver)
   SELECT d.object_id,d.record_type,d.props,revision,d.version FROM truss.runtime_graph_replace_delta(changes) d
   WHERE d.change='created';
  GET DIAGNOSTICS objects=ROW_COUNT;
 
- INSERT INTO truss.key_bucket_guard(namespace_sha256,key_sha256)
-  SELECT DISTINCT sha256(d.namespace_bytes),sha256(d.key_transport) FROM truss.runtime_graph_replace_delta(changes) d
-  WHERE d.change='created' ON CONFLICT DO NOTHING;
+ WITH expected AS MATERIALIZED (
+  SELECT DISTINCT sha256(d.namespace_bytes) AS namespace_sha256,sha256(d.key_transport) AS key_sha256
+  FROM truss.runtime_graph_replace_delta(changes) d WHERE d.change='created'
+ ), inserted AS (
+  INSERT INTO truss.key_bucket_guard(namespace_sha256,key_sha256)
+  SELECT namespace_sha256,key_sha256 FROM expected ON CONFLICT DO NOTHING
+  RETURNING namespace_sha256,key_sha256,generation
+ )
+ SELECT EXISTS(
+  SELECT FROM inserted i LEFT JOIN expected e USING(namespace_sha256,key_sha256)
+  WHERE e.namespace_sha256 IS NULL OR i.generation<>0
+ ) INTO wrong_guard;
+ IF wrong_guard THEN RAISE EXCEPTION 'copy-store writes differ from checked plan' USING ERRCODE='55000'; END IF;
+
  INSERT INTO truss.object_key_bucket(type_id,key_num,object_id,namespace_bytes,key_bytes,original_context_bytes)
   SELECT d.record_type,d.key_num,d.object_id,d.namespace_bytes,d.key_transport,
    convert_to('{"profile":"truss-graph-copy-key/0.1"}','UTF8') FROM truss.runtime_graph_replace_delta(changes) d
