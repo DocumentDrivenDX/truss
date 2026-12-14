@@ -540,6 +540,25 @@ works in a `READ ONLY` transaction. Besides it, `graph_changes` and its wrapper 
   not the identity arguments of the baseline, which include argument names. Functions and
   operators in the lists have the same form, and all names there have their schema.
 
+#### Proposed bounded write for copy stores
+
+`graph.apply_batch` puts or deletes a bounded set of nodes and links in one caller-owned
+transaction. Each qualified, canonical key can occur once. Puts replace all declared values
+and, for a link, both endpoints. Omitted keys are untouched. Each link must end at live nodes in
+the resulting graph, and each surviving endpoint must satisfy its catalog multiplicity at every
+commit. A batch can use nodes committed by earlier batches or put in the same batch. This
+operation shares Replace's exact values, retained key spelling, versions and item format.
+See the [batch write proposal](../graph-copy-batch-write.md) for the wire shape, ordered
+checks, authorization and work bounds.
+
+ApplyBatch and Replace share the copy writer lock and write guard. At most one successful graph
+write of either kind is allowed per transaction. The proposal gives the guard its own writer ID
+and uses the existing `last_replace_xid` column as the greatest durable copy-write ID. The
+catalog freezes and Changes becomes ready after the first committed graph write. Changes
+retains the same snapshot, position and item protocol. During a multi-batch load each answer
+describes a committed graph, including any committed subset of the load. The proposal needs
+Weft compile/check and installed-routine admission before use.
+
 ## Implementation notes (2026-12-08, updated 2026-12-11)
 
 - Every operation is a Weft compile/check pair (`truss-host/0.3`, Weft

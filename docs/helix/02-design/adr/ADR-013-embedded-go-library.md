@@ -184,6 +184,16 @@ never change. A store with `allow` is a copy store; `local` creates one.
   store. The tables themselves refuse every other writer. So one size count covers every write.
 - After the first replace its catalog is fixed. Another catalog needs another store.
 
+#### Proposed follow-up for bounded writes
+
+Add `Graph.ApplyBatch(ctx, tx, batch)` for copy stores through a Weft compile/check pair.
+The caller owns one transaction per batch and can stream a full load or apply a small edit.
+Replace remains the complete-set operation. The proposed design shares its writer lock and
+durability rules, and preserves Changes positions across both operations on the same
+installation. The [batch write proposal](../graph-copy-batch-write.md) specifies committed
+visibility during first load, the Go API and the release measurement at 25,000 and 100,000
+documents. The 1,200 MB simultaneous first-start limit includes a full browser copy at each size.
+
 ### D2. Weft runs as WebAssembly inside the Go process
 
 Weft's C functions are compiled to one WASM module without imports and run by wazero. Weft
