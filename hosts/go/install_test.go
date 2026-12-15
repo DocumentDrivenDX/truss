@@ -15,6 +15,37 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+// testCatalogBundle prepares the checked catalog the Go tests install and
+// returns its source document for the reference comparison.
+func testCatalogBundle(t *testing.T) (*Catalog, string) {
+	t.Helper()
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "docs.json")
+	src, err := os.ReadFile("testdata/docs.umf.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src = bytes.Replace(src, []byte(`"vocabularies": {}`), []byte(`"vocabularies": {"truss.graph":{"version":"0.1.0"}}`), 1)
+	src = bytes.Replace(src, []byte(`"extensions": {}}`), []byte(`"extensions": {"truss.graph":{"scope":{"module":"docs","element":"Document-project"}}}}`), 1)
+	src = bytes.Replace(src, []byte(`"targetMultiplicity": {"min": 0, "max": "*"}`), []byte(`"targetMultiplicity": {"min": 0, "max": 1}`), 1)
+	if err := os.WriteFile(path, src, 0600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(ctx, "python3", "../../scripts/build-go-catalog.py", "-o", path+".bundle", "--document", "r1", path)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%s: %v", out, err)
+	}
+	raw, err := os.ReadFile(path + ".bundle")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := OpenCatalog(raw, CatalogOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c, path
+}
+
 func TestInstall(t *testing.T) {
 	ctx := t.Context()
 	must := func(err error) {
@@ -23,21 +54,7 @@ func TestInstall(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	path := filepath.Join(t.TempDir(), "docs.json")
-	src, err := os.ReadFile("testdata/docs.umf.json")
-	must(err)
-	src = bytes.Replace(src, []byte(`"vocabularies": {}`), []byte(`"vocabularies": {"truss.graph":{"version":"0.1.0"}}`), 1)
-	src = bytes.Replace(src, []byte(`"extensions": {}}`), []byte(`"extensions": {"truss.graph":{"scope":{"module":"docs","element":"Document-project"}}}}`), 1)
-	src = bytes.Replace(src, []byte(`"targetMultiplicity": {"min": 0, "max": "*"}`), []byte(`"targetMultiplicity": {"min": 0, "max": 1}`), 1)
-	must(os.WriteFile(path, src, 0600))
-	cmd := exec.Command("python3", "../../scripts/build-go-catalog.py", "-o", path+".bundle", "--document", "r1", path)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("%s: %v", out, err)
-	}
-	raw, err := os.ReadFile(path + ".bundle")
-	must(err)
-	c, err := OpenCatalog(raw, CatalogOptions{})
-	must(err)
+	c, path := testCatalogBundle(t)
 	url := databaseURL(t, "go_install", "ALTER DATABASE go_install SET timezone='US/Eastern'")
 	db, err := pgx.Connect(ctx, url)
 	must(err)
