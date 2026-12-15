@@ -4,7 +4,7 @@ go 1.24.0
 
 require (
 	github.com/DocumentDrivenDX/pgserver/go v0.1.1
-	github.com/DocumentDrivenDX/weft/bindings/go v0.4.60
+	github.com/DocumentDrivenDX/weft/bindings/go v0.4.62
 	github.com/jackc/pgx/v5 v5.7.6
 	github.com/klauspost/compress v1.18.2
 	github.com/tetratelabs/wazero v1.11.0

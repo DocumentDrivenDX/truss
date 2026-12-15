@@ -30,7 +30,7 @@ The Rust and TypeScript hosts build against a Weft checkout linked at `.weft` in
 ln -s /path/to/weft .weft
 ```
 
-Use Weft v0.4.60 for the checked host operations. CI checks out the revision named
+Use Weft v0.4.62 for the checked host operations. CI checks out the revision named
 by `WEFT_REF` in `.github/workflows/hosts.yml`.
 
 - Go downloads the published `github.com/DocumentDrivenDX/weft/bindings/go`

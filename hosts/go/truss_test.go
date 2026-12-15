@@ -8,8 +8,8 @@ package truss
 import (
 	"context"
 	"errors"
+	"net/url"
 	"os"
-	"strings"
 	"testing"
 	"time"
 
@@ -33,9 +33,12 @@ func databaseURL(t *testing.T, name, setup string) string {
 			t.Fatal(err)
 		}
 	}
-	prefix, rest, _ := strings.Cut(admin, ":@/")
-	_, query, _ := strings.Cut(rest, "?")
-	url := prefix + ":@/" + name + "?" + query
+	target, err := url.Parse(admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target.Path = "/" + name
+	url := target.String()
 	if setup != "" {
 		db, err := pgx.Connect(ctx, url)
 		if err != nil {

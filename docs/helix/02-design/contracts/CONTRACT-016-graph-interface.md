@@ -576,7 +576,9 @@ implicit trigger routines. Admission also compares the installed guard attachmen
 copy-state and item columns, and key, endpoint and xid indexes to the pinned release.
 Changes keeps its fixed-body check. The caller-facing operation requires a Weft
 compile/check pair that calls `person_graph_apply_batch` once under the host savepoint
-and checks the bounded result. Weft 0.4.60 does not ship that pair.
+and checks the bounded result. Weft v0.4.62 ships that pair under protocol
+`truss-host/0.3`; the request carries the four arrays and Weft injects
+`interfaceVersion` into the stored batch.
 
 ## Implementation notes (2026-12-08, updated 2026-12-11)
 
