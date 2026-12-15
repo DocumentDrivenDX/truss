@@ -54,8 +54,8 @@ that each handle one entry per iteration and call a SQL function per entry:
    `jsonb_to_record`; a type and key lookup; `runtime_graph_replace_key` (PL/pgSQL with an
    `EXCEPTION` block, so a subtransaction per call); `runtime_graph_batch_values` (per cell
    `valid_authored_object_cell`, `canonical_authored_object_cell`, `valid_property_value`);
-   `to_jsonb(e)` and `array_append`, which copies the growing array, so the loop is
-   quadratic in batch size.
+   `to_jsonb(e)` and `array_append`, which copies the growing `jsonb[]` and may make the
+   loop quadratic in batch size (unverified until slice 0).
 3. **Duplicate check.** Set-based; re-derives keys only on a hash match.
 4. **Lookup loop.** Per entry: re-parse, second key derivation, `runtime_graph_batch_lookup`
    (PL/pgSQL), `items[i]:=...`.
@@ -73,7 +73,16 @@ that each handle one entry per iteration and call a SQL function per entry:
    `verify_rows` (nine-table join that rebuilds the item text from stored rows), an
    `EXISTS` check of `graph_copy_item` against the delta. Then one `count(*)` by xid.
 
-Estimate until slice 0 measures it: each document pays three cell validations, about six key derivations, three renders, about ten re-parses and eight to twenty SPI statement starts at 50 to 80 microseconds each, which matches 1.75 ms of overhead beyond 0.05 ms of storage. `runtime_graph_replace_write` already writes a whole set with one call per phase over a `jsonb` delta using the same helpers; that is the model here.
+Estimate until slice 0 measures it: each document pays four cell validations (validation
+loop, check-time render, write-phase render, final-loop render), about six key
+derivations, three renders, about ten re-parses and eight to twenty SPI statement starts at
+50 to 80 microseconds each, which matches 1.75 ms of overhead beyond 0.05 ms of storage.
+The 0.05 ms floor was measured without the copy-store guard triggers. Each DML statement
+on `object`, `edge`, `object_key_bucket`, `key_bucket_guard` and `graph_copy_item` fires a
+statement-level guard and per-row nested-row triggers, about 8 to 12 firings per document,
+so the real storage floor may be higher than 0.05 ms; slice 0 measures it with the guard on.
+`runtime_graph_replace_write` already writes a whole set with one call per phase over a
+`jsonb` delta using the same helpers; that is the model here.
 
 ## Target budget
 
@@ -87,9 +96,15 @@ Estimate until slice 0 measures it: each document pays three cell validations, a
 | Total | 3.23 ms measured | 1.25 ms |
 
 The SQL rewrite alone gives 3.23 - 1.83 + 0.55 = 1.95 ms, about 510 documents per second
-(1.65 times). **The SQL rewrite cannot meet the goal by itself.** The Go side, part size or
-overlap of Go work with the server call must also improve. Open question 1 asks the owner
-to confirm this reading.
+(1.65 times). That is the best case. If PostgreSQL ends at 0.8 ms per document the total is
+2.20 ms (455 per second); at 1.0 ms it is 2.40 ms (about 410 per second). Even a bare-insert
+floor of 0.05 ms gives 3.23 - 1.83 + 0.05 = 1.45 ms, about 690 per second. **So 800
+documents per second needs a Go/WASM change in every outcome.** Overlapping the Go work for
+part N+1 with the server call for part N hides the smaller side: with PostgreSQL at 0.55 ms
+and Go at 0.86 ms, wall time is about 0.86 + 0.45 = 1.31 ms, about 760 per second, still
+short of 800 without trimming Go. The "other 0.45 ms" is wall time minus the two CPU sums,
+so it may include waits on PostgreSQL that shrink with the SQL rewrite; the Go
+"other and waits" row therefore may double count PostgreSQL waits. Slice 0 splits it.
 
 ## Proposed set-based pipeline
 
@@ -100,21 +115,44 @@ stage's refusal still returns before the next stage starts, so refusal order is 
 ### Staging
 
 Parse the request once into a plan table with one row per entry: preferred form is a
-transaction-local `pg_temp.graph_batch_plan` created with `ON COMMIT DROP` and referenced
-by qualified name so the pinned `search_path` stays pinned. `second_write` allows one batch
-per transaction, so names cannot clash. It is not a graph catalog object, so ADR-002 is
-untouched. Columns: `seq` (primary key; the order of `putNodes, putLinks, deleteNodes,
-deleteLinks`, which `items` uses today, so diagnostics and ids keep their order),
-`operation, idx, kind, body`, resolved `type_id, record_type, key_num`, `key_bytes,
-key_hash`, source and target `type, bytes, hash, id`, `named, props, invalid, fields`,
-stored `old_live, old_version, old_object_id, old_edge_id, old_source, old_target`, and
-`object_id, edge_id, change, version, item`.
+temporary table `pg_temp.graph_batch_plan`, referenced by qualified name so the pinned
+`search_path` stays pinned. It is not a graph catalog object, so ADR-002 is untouched.
+`second_write` fires only after a successful write, so a refused batch followed by an
+applied batch in one transaction is legal, and `ON COMMIT DROP` alone does not clear the
+table between them (nor does a savepoint release). A second plain `CREATE TEMP TABLE`
+would fail with 42P07. Lifecycle, therefore:
+
+- At entry run `CREATE TEMP TABLE IF NOT EXISTS`, then `TRUNCATE`. Keep `ON COMMIT DROP`
+  as a second guard.
+- The staged work runs in an inner routine that returns the reply `bytea` (refusal or
+  result); the outer routine calls `DROP TABLE IF EXISTS pg_temp.graph_batch_plan` after
+  it returns, so every refusal return drops the table. An exception rolls back to the
+  host savepoint, which also undoes the `CREATE`.
+- Tests: refuse then apply, apply then refuse, refuse then refuse, and savepoint rollback
+  then retry, all in one transaction (see the test plan).
+
+Columns: `seq` (primary key; the order of `putNodes, putLinks, deleteNodes, deleteLinks`,
+which `items` uses today, so diagnostics and ids keep their order), `operation, idx, kind,
+body`, resolved `type_id, record_type, key_num`, `key_sha, key_len, key_bytes`, source and
+target `type, hash, bytes, id`, `named, props, invalid, fields`, stored `old_live,
+old_version, old_object_id, old_edge_id, old_source, old_target`, and `object_id, edge_id,
+change, version, item`.
+
+**Plan size.** A key tuple may reach 524,288 bytes (`key-derivation.sql` refuses a tuple
+over 1 MiB of transport hex; numeric keys may expand far beyond their authored text, so a
+key is not bounded by its request bytes). Worst case is K = 524,288 bytes times 2,048
+entries times 3 (key bytes, key transport in the delta, hash input and stored copy), about
+3 GiB. That is not small, so: the plan keeps `key_bytes` only when the key is at most
+4 KiB and otherwise keeps the hash and length and re-derives the bytes where needed (a
+hash match, the write); the delta is built and written in chunks of up to 256 rows and
+about 8 MiB of estimated key and item bytes, and a single oversize entry goes alone. A
+test applies a batch of maximum-size keys and checks backend memory and plan size.
 
 Temp tables carry no statistics, and the function pins `enable_seqscan=off`,
 `enable_hashjoin=off`, `enable_mergejoin=off`, which forces nested loops with index probes.
 At 2,048 rows that is fast if the plan table has a primary key on `seq` and an index on
-`(kind, type_id, key_hash)` and the function runs `ANALYZE` once after staging (about a
-millisecond). Slice 2 checks every statement with `EXPLAIN`. Fallback if the temp table is
+`(kind, type_id, key_sha)` and the function runs `ANALYZE` once after staging (about a
+millisecond). Every statement is checked with `EXPLAIN`. Fallback if the temp table is
 rejected: one `WITH ... MATERIALIZED` chain per stage over `jsonb_to_recordset`; similar
 speed, more code.
 
@@ -123,17 +161,31 @@ speed, more code.
 1. **Stage the plan.** One `INSERT ... SELECT` from `jsonb_array_elements ... WITH
    ORDINALITY` for the four arrays. Removes `array_append` growth and every
    `runtime_graph_batch_entries` re-parse. The wire-shape check stays first.
-2. **Resolve types.** One `UPDATE ... FROM type_def JOIN key_def` for nodes and one for
-   links (`rel_def`). A null `type_id` adds field `type`.
+2. **Resolve types.** One `UPDATE ... FROM type_def JOIN key_def` for nodes, matching the
+   document, module and element triple, `state.scopes ? type_id::text` (node types outside
+   the stored scope map do not resolve), `k.is_primary` and `k.retired_rev IS NULL`. One
+   for links from `rel_def JOIN key_def ON assoc_type_id`, with `r.retired_rev IS NULL`,
+   `k.is_primary` and `k.retired_rev IS NULL`. Links are not filtered by scope here; a link
+   takes its scope from its source. A null `type_id` adds field `type`.
 3. **Derive keys once.** One `UPDATE` calls `runtime_graph_replace_key` once per entry and
    once per link end, keeping the 1..2688 byte guard on link key text. Null adds `key`,
    `source` or `target` as now. Calls are cached by `(type_id, key_num, key jsonb)` within
    the statement; the function is deterministic while `schema_head` is held `FOR SHARE`,
-   and only byte-identical spellings share a call. `key_bytes` stays in the plan. The
+   and only byte-identical spellings share a call. Small keys (4 KiB or less) keep
+   `key_bytes` in the plan, larger ones keep hash and length (plan size above). The
    contract says the plan holds hashes and compares full keys on a match without
-   accumulating copies. These bytes derive from the 2 MiB request and sit in a spillable
-   table, not in a function variable, and old bodies and retained spellings are still not
-   held. Open question 2.
+   accumulating copies; this keeps derived keys in a spillable table, bounded as above,
+   and old bodies and retained spellings are still not held. Open question 2.
+
+   Link ends follow the exact rules of today's loop. For each end, the node type is found
+   as for a node entry (so `state.scopes`, `is_primary` and `retired_rev IS NULL` apply)
+   and the key is derived with the primary key number; a missing type or a null key gives
+   null bytes. Source: field `source` if the source bytes are null or `rel_endpoint` has no
+   row for `(rel_type_id, source_type)`. Target: field `target` if the target bytes are
+   null, or `rel_endpoint` has no row for `(rel_type_id, target_type)`, or the source was
+   good and `rel_endpoint` has no row for the full `(rel_type_id, source_type,
+   target_type)` triple. A type triple that does not exist at all gives null bytes and so
+   the same field. `sha256` of null bytes is null, as now.
 4. **Validate values once per cell.** One statement joins each put to `prop_def` and
    expands `jsonb_each(values)`. Each cell calls `valid_authored_object_cell`,
    `canonical_authored_object_cell` and `valid_property_value` once, and aggregates to
@@ -141,17 +193,19 @@ speed, more code.
    are the active properties that are authored, or required and not key properties; an
    authored key property is invalid; unknown names are invalid; names sort in collation C
    and cut at six. UMF's installed functions are called, not reimplemented.
-5. **Refusal `invalid`.** Rows with fields, in `seq` order, first 101, same refusal call.
+5. **Refusal `invalid`.** Rows with fields (type, key, value names, and the `rel_endpoint`
+   source and target checks of stage 3), in `seq` order, first 101, same refusal call.
 6. **Duplicates.** `GROUP BY kind, type_id, key_hash HAVING count(*) > 1`. More than one
    distinct `key_bytes` in a group raises the `55000` collision error, then `duplicate`
    is refused with the first 101 rows. The collision still precedes `duplicate`.
 7. **Look up stored items.** One join to `graph_copy_item` on `(kind, type_id,
    key_sha256)` fills `old_*`; a differing stored `key_bytes` raises `55000`. One join to
-   `edge` fills `old_source` and `old_target`. The writer lock makes a set join see what
-   per-entry probes saw.
+   `edge` fills `old_source` and `old_target`; a stored link item whose edge row is missing
+   must still raise `P0002` as the `STRICT` select does today (use a `LEFT JOIN` and raise
+   on a null match). The writer lock makes a set join see what per-entry probes saw.
 8. **Resolve link ends.** One join of each side to the plan's node entries (a put gives
    its id or a negative placeholder, a delete gives none) and otherwise to the stored live
-   node. All node references (entries, sides, stored rows) group by `(type_id, key_hash)`;
+   node, using the scoped, primary, non-retired key definition of stage 3. All node references (entries, sides, stored rows) group by `(type_id, key_hash)`;
    more than one `key_bytes` raises `55000`, as the first-seen comparison of `ref_owners`
    does today. A side without an id adds `source` or `target`, then `missing_end` is
    refused. Collision precedes `missing_end` as now.
@@ -159,9 +213,9 @@ speed, more code.
    `runtime_graph_batch_degree` and the sequential budget. The budget is order dependent
    (each probe's cap is `least(budget, 2049)` and `work_limit` fires when a probe reaches
    the remainder), so a set form would change whether `work_limit` or `has_edges` wins.
-   The loop stays, fed from the plan. What leaves it: new-node sides, which today cost a
-   loop turn each with no probe, become one aggregate that checks the planned delta
-   against the bounds and charges the budget by their count in the same order.
+   The loop stays unchanged, fed from the plan. Turning new-node sides (a loop turn each
+   with no probe) into one aggregate is deferred: it needs the same budget order and is
+   worth doing only if slice 0 shows this loop matters for imports.
    `runtime_graph_batch_multiplicity` takes the plan instead of `jsonb[]`.
 10. **Render once.** One statement fills `change`, `version` and `item`: content from
     `jsonb_build_object`, link ends from the stored item key (retained spelling) or the
@@ -173,33 +227,44 @@ speed, more code.
 ### Write
 
 `runtime_graph_batch_write` becomes set-based with the same phase order and the same
-`runtime_graph_copy_begin` and `runtime_graph_copy_end` guard transitions.
+`runtime_graph_copy_begin` and `runtime_graph_copy_end` guard transitions. It takes the
+rendered rows the check stage already produced (`change`, `version`, `item`, `props`)
+instead of rendering again; see the re-check table and the amended sentences below.
 
-1. **Allocate ids** in one `SELECT ... WHERE change = 'created' ORDER BY seq` that calls
-   `nextval` for the object id and then, for links, the edge id. Same order and same count
-   of values as today, so ids and gaps after a rollback are identical.
-2. **Build one delta** with one `jsonb_agg` of the plan, in Replace's `changes` shape.
-3. **Call the Replace-shared helpers once per phase with the whole delta** (Option A):
-   `put_records`, `delete_edges`, `delete_records('link')`, `put_records` and `put_edges`
-   for links, `delete_records('node')`, `write_items`. Replace and ApplyBatch then share
-   one writer. `ROW_COUNT` checks become per-phase totals against the plan. A plan row
-   matches a table row by primary key, so equal totals mean every row matched once.
-   Option B (new helpers that read the plan, skipping the `jsonb` hop) only if slice 5
-   shows the hop costs over 10% of the remaining PostgreSQL time. Estimate under 0.05 ms
-   per document.
-4. **Verify once per batch**, next section.
+1. **Allocate ids** from an ordered subquery: `SELECT ... FROM (SELECT seq, kind FROM plan
+   WHERE change = 'created' ORDER BY seq OFFSET 0) o`, with `nextval` for the object id
+   and then, for links, the edge id, in the outer select list. Same order and same count of
+   values as today, so ids and gaps after a rollback are identical. A test over more than
+   1,000 rows checks that ids ascend in `seq` order, two per link.
+2. **Build the delta** with `jsonb_agg(... ORDER BY seq)` of the plan in Replace's
+   `changes` shape, in chunks (plan size above).
+3. **Call the Replace-shared helpers once per phase and chunk with a delta filtered to
+   that phase.** The helpers filter by `change` and `kind` inside, but a whole-batch delta
+   would be re-parsed by every call, so the delta is built per phase: nodes created and
+   changed, link deletes, link creates and changes, node deletes. Calls are `put_records`,
+   `delete_edges`, `delete_records('link')`, `put_records` and `put_edges` for links,
+   `delete_records('node')`, then `write_items`. `ROW_COUNT` checks become per-call totals
+   against the plan. A plan row matches a table row by primary key, so equal totals mean
+   every row matched once. Option B (helpers that read the plan, skipping the `jsonb` hop)
+   only if the hop costs over 10% of the remaining PostgreSQL time.
+4. **Verify once per batch** (or per chunk), next section. The new verify helper has its
+   own `SET enable_nestloop=off`, like `runtime_graph_replace_verify`, because the caller's
+   settings are not inherited by a nested function with its own `SET`.
 
-Immediate foreign key and unique checks now run at the end of each set statement, not
-after each entry. The phase order already writes parents before children and removes
-children before parents, so no statement needs a row a later statement of the same phase
-writes. The `EXCEPTION WHEN integrity_constraint_violation` wrapper stays.
+Unique constraints are checked per row at statement time, as today, so a within-batch
+swap of two unique values that passes row by row today still passes only if no
+intermediate row collides; the set statement must not reorder rows in a way that creates a
+collision the per-entry order avoided. Only foreign keys move from per-entry to
+end-of-statement. A test swaps two keys' rows across a delete and a put in one batch. The
+phase order already writes parents before children and removes children before parents.
+The `EXCEPTION WHEN integrity_constraint_violation` wrapper stays.
 
 ## Which re-checks go and why every guarantee survives
 
 | Today | New | Why the guarantee holds |
 |---|---|---|
 | Validate every cell at check time, write time and in render | **Once.** Validated cells live in the plan and are written from it | Validation is a pure function of the catalog and the request. `schema_head` is held `FOR SHARE` and the advisory lock is held to commit, so the catalog cannot change between check and write. Writing the validated value is stronger than re-deriving it |
-| Render at check, write and final loop; compare `change` | **Once** | Keys in a batch are distinct (duplicate refusal), so a render reads only its own `graph_copy_item` row and no other entry's write changes it. A link end's spelling comes from the end's stored item key, which is retained and not rewritten, or from the submitted key of a node the batch creates. Two renders cannot differ |
+| Render at check, write and final loop; compare `change` | **Once**, at check time. The write carries that output |  Keys in a batch are distinct (duplicate refusal), so a render reads only its own `graph_copy_item` row and no other entry's write changes it. A link end's spelling comes from the end's stored item key, which is retained and not rewritten, or from the submitted key of a node the batch creates. Two renders cannot differ. This contradicts today's contract sentence and a code comment; the amended sentences are listed below |
 | Six key derivations per entry | **One per entry, two per link** | Same pure function, same bytes |
 | Per-entry `ROW_COUNT` comparison | **Per-phase totals** | Primary-key matching, as above. Extra rows from nested triggers are still refused by `runtime_graph_copy_nested_row` and the guard, which do not change |
 | Per-entry `EXISTS` of `graph_copy_item` against the delta | **One set comparison**: first half of `runtime_graph_replace_verify` (full join of the plan to `graph_copy_item WHERE xid = writer_xid`) plus the existing `count(*)` by xid | Same predicate over the same rows in one pass; it also catches a stored row absent from the plan, which the per-entry form cannot |
@@ -211,9 +276,27 @@ Unchanged: `runtime_graph_copy_require` and `_grants`, the advisory and `NOWAIT`
 refusal builder and its clipping, `synchronous_commit` on, and the Weft host savepoint
 rollback. Replace is not touched.
 
-If slice 5 shows `verify_rows` over a quarter of the remaining PostgreSQL time, the only
+### Sentences this design amends
+
+Slice 7 changes these in the same release (the design must not ship with the old text):
+
+- `graph-copy-batch-write.md`, lines 92 to 95: "Fetch old bodies and resolve retained
+  spellings, canonicalize, render and compare one item at a time. Re-render checked items
+  on write under the same writer lock." becomes: check-time rendering is done once, one
+  item at a time, and its output is written; the write re-checks by the set comparison
+  and `verify_rows` below. "Keep ... fixed-size key hashes in the plan" is amended for
+  keys of 4 KiB or less and for the chunked delta.
+- `graph-replace.sql` comment at lines 392 and 393 ("Batch feeds one checked item at a
+  time so old values and retained spellings never accumulate"): changed in the same slice
+  to describe phase- and chunk-filtered deltas.
+- CONTRACT-016 text that describes the batch write path, closure and implementation notes
+  (the paragraph beginning "The installed copy-store closure checks the Batch wrapper" and
+  the implementation notes): updated to say render once and write the checked output.
+  Slice 7 greps both documents for "re-render" and "one item at a time" and lists every hit.
+
+If slice 4 shows `verify_rows` over a quarter of the remaining PostgreSQL time, the only
 further saving would verify fewer rows in production. That weakens a guarantee and needs
-an ADR amendment, so it is not in this design. Open question 6.
+an ADR amendment, so it is not in this design. Open question 6, asked only if it exceeds 25% of the remaining PostgreSQL time.
 
 ## The Go and WASM side
 
@@ -284,9 +367,9 @@ Changed bodies and new calls invalidate the last pass, so:
    release's definitions. The new body calls the same catalog functions
    (`derive_catalog_key_tuple`, `valid_authored_object_cell` and the others) and the same
    copy helpers, so it is picked up without editing `graph_closure.py`. Any helper added
-   in slices 2 to 5 is `REVOKE ALL ... FROM PUBLIC`, has the pinned `search_path` and
+   in slices 4 to 6 is `REVOKE ALL ... FROM PUBLIC`, has the pinned `search_path` and
    owner, and must appear in the closure.
-3. The temp table is the one new object kind. Slice 2 adds a test that module writer and
+3. The temp table is the one new object kind. Slice 5 adds a test that module writer and
    reader roles have no `TEMP` privilege, that the plan table never exists after commit,
    and that no new privilege is granted. If the owner role needs `TEMP`, that goes into
    ADR-011 D8 as a documented finding.
@@ -336,9 +419,30 @@ runs on both paths:
   1,048,577-byte item), `busy`, `second_write` in both orders with Replace, and the
   `22023` wire errors (not an object, duplicate member, extra member, number, missing
   array, zero entries).
-- **Hash collision**, forced in the fixtures only by a digest function that returns a
-  constant for chosen keys: stored versus input, input versus input, link end. This
-  compares the `55000` error and its order against `duplicate` and `missing_end`.
+- **Hash collision.** `graph_copy_item.key_sha256` is a generated column of
+  `sha256(key_bytes)` and the routines pin `search_path`, so a constant digest cannot be
+  substituted at run time. Mechanism: the test builds both fixture routines by text
+  substitution of `sha256(` with `truss.test_sha256(` in the oracle and new routine
+  bodies, and the generated column in the test database uses the same function; a test
+  asserts that this substitution is the only difference from the shipped bodies. With
+  `truss.test_sha256` returning a constant for chosen keys, it compares stored versus
+  input, input versus input and link end, and the `55000` error and its order against
+  `duplicate` and `missing_end`. If this cannot be built, the collision paths are
+  marked untested in the document and in the slice 2 gate.
+- **Error precedence across entries.** A loop raises at the first failing entry; a set
+  statement raises at an arbitrary failing one. Corpus cases with one raising fault
+  compare equal; a case with two different raising faults in different entries documents
+  and asserts the new, ordered behaviour (lowest `seq` first where cheap) and the
+  difference is listed in the release note.
+- **Staging lifecycle**, all in one transaction through the host: refuse then apply,
+  apply then refuse (`second_write`), refuse then refuse, and rollback to a savepoint then
+  retry. No `42P07`, no leftover rows, no leftover table after commit.
+- **Locks.** Two sessions: the second gets `busy` or `55P03` exactly as the old path does;
+  Replace and ApplyBatch interleaved in both orders, with the high-water mark checked.
+- **Limits.** Exactly 100 and 101 diagnostics for each refusal that lists them, the 64 KiB
+  clipping boundary (entry with and without `fields`), and a worst-case escaped diagnostic.
+- **Swap.** A unique-key swap across a delete and a put in one batch, and a swap at a
+  relationship maximum.
 - **Rights and mode.** Denied reader, denied writer, nested value owner, ordinary store.
 - **Fault injection** from the existing `test_bad_dml_rolls_back_...` cases: a trigger that
   raises, adds a row or removes a row at each DML phase. Both paths refuse with `55000`,
@@ -382,30 +486,34 @@ Record versions and settings, including part size, Weft caps, shared buffers, wo
 
 ## Slices
 
-Each slice is one worker: about 250 changed lines or five files. Slices 2 to 5 merge
-separately but ship as one release, since a half-rewritten function is not releasable.
-Slice 6 can run in parallel with 2 to 5.
+Each slice is one worker: about 250 changed lines or five files. Go-only slices change no
+SQL digest and can ship alone. The write side comes first because it is a self-contained
+cut: carry the check-time render output, write whole phases, verify once. The check-side
+stages come last. Slices 3 to 7 (SQL) ship as one release even if merged separately.
 
 | # | Slice | Files | Gate |
 |---|---|---|---|
-| 0 | Profile and baseline. `-profile` and `-partsize` flags in the tool; per-part timings; per-function PostgreSQL table; results in the README. No library change | `examples/go-batch-scale/main.go`, `README.md`, `sample-rss.sh` | Baseline for 10,000 and 100,000; per-part or per-document WASM split; part-size sweep |
-| 1 | Oracle fixture and equivalence harness: copy of the old routine, clone-and-compare harness, hash-collision fixture | `tests/fixtures/graph-apply-batch-v1.sql`, `test_graph_apply_batch_equivalence_native.py`, one helper | Old against old passes on the full corpus; a planted one-row difference fails |
-| 2 | Stages 1 to 5 (stage, types, keys, values, `invalid`), with the old loops still behind it fed from the plan; temp table tests | `graph-apply-batch.sql`, manifest, baseline, test file | Equivalence on `invalid` and wire cases; `EXPLAIN` clean |
-| 3 | Stages 6 to 8 (duplicates, lookup, ends, `missing_end`, collisions) | same | Equivalence on `duplicate`, `missing_end`, collision order |
-| 4 | Stages 9 to 11 (incident, multiplicity from the plan, new-node sides in one statement, one render, counts) | same | Equivalence on `has_edges`, `multiplicity`, `work_limit`, `too_large` |
-| 5 | Set-based write: ids, whole-delta helper calls, phase totals, set verification | same | Full equivalence incl. rows, ids, sequence, feed, fault injection; 10,000-document rerun |
-| 6 | Go side from slice 0: manifest cache, encoding trim, part-size flag and default, optional overlap | `hosts/go/install.go`, `hosts/go/apply_batch.go`, `hosts/go/apply_batch_test.go`, example README | Go tests pass unchanged; memory within the gate; measured gain stated |
-| 7 | Requalify and ship: closure check, ADR-011 D8 and CONTRACT-016 notes, CHANGELOG, version, final measurement | `test_graph_closure_native.py`, ADR-011, CONTRACT-016, `CHANGELOG.md`, `pyproject.toml` | Closure passes in CI; acceptance numbers; no unsupported claim in README |
+| 0 | Profile and baseline. `-profile` and `-partsize` flags in the tool; per-part timings; per-function PostgreSQL table with the guard on; results in the README. No library change | `examples/go-batch-scale/main.go`, `README.md`, `sample-rss.sh` | Baseline for 10,000 and 100,000; WASM split per part or per document; part-size sweep; storage floor with guard triggers |
+| 1 | Go-only trims: manifest cache, encoding trim, part-size flag and default from slice 0 data. No SQL change | `hosts/go/install.go`, `hosts/go/apply_batch.go`, `hosts/go/apply_batch_test.go`, example README | Go tests pass unchanged; memory within the gate; measured gain stated |
+| 2 | Oracle harness: test-only copy of the old routine, clone-and-compare of rows, ids, sequence, state and feed, the `test_sha256` fixture | `tests/fixtures/graph-apply-batch-v1.sql`, `test_graph_apply_batch_equivalence_native.py`, one helper | Old against old passes; a planted one-row difference fails; the text substitution is asserted to be the only diff |
+| 3 | Corpus: the apply and refusal cases, rights, fault injection, locks, limits, staging lifecycle (against old, old), then the randomized test | corpus module, randomized test, helpers (two files or fewer) | Old against old passes the corpus; each case documents the old behaviour |
+| 4 | Write side: carry check-time render output, id allocation, phase-filtered chunked deltas, per-call totals, set comparison, one `verify_rows` with its own planner setting | `graph-apply-batch.sql`, manifest, baseline, test file | Full equivalence with the old routine; fault injection; 10,000-document rerun; chunk and key-size tests |
+| 5 | Check side, part 1: plan staging with lifecycle, type resolution, key derivation, value staging, `invalid`, duplicates | same | Equivalence on `invalid`, `duplicate`, wire cases; `EXPLAIN` clean; no-TEMP-privilege test |
+| 6 | Check side, part 2: lookup, link ends, `missing_end`, collisions, incident and multiplicity from the plan, one render, counts | same | Equivalence on `missing_end`, `has_edges`, `multiplicity`, `work_limit`, `too_large`, collision order |
+| 7 | Requalify and ship: closure check, ADR-011 D8, CONTRACT-016 and `graph-copy-batch-write.md` amended sentences, `graph-replace.sql` comment, CHANGELOG, version, final measurement | `test_graph_closure_native.py`, ADR-011, CONTRACT-016, `graph-copy-batch-write.md`, `CHANGELOG.md` and `pyproject.toml` | Closure passes in CI; acceptance numbers; no unsupported claim in README |
+
+Optional after slice 1 and slice 0 data, in parallel with the SQL slices: overlap of Go
+work with the server call (second Weft instance), only after the memory measurement.
 
 If slice 0 shows PostgreSQL time dominated by a routine this design does not touch (for
 example `derive_catalog_key_tuple` or `valid_property_value` inside UMF), work stops and
-the findings go to the owner before slice 2 starts.
+the findings go to the owner before slice 4 starts.
 
 ## Risks
 
-1. **The SQL rewrite alone cannot reach the goal** (about 510 documents per second). If Go
-   cannot reach 0.45 ms per document without overlap, the owner picks overlap (memory) or
-   a lower target.
+1. **The SQL rewrite alone cannot reach 800** (best case about 510 documents per second,
+   455 or 410 if PostgreSQL stays at 0.8 or 1.0 ms). Go changes are needed in every
+   outcome; SQL plus overlap reaches about 760.
 2. **Order-dependent behaviour.** The budget loops, first-seen collision comparisons,
    diagnostic order and `55000`-before-refusal ordering depend on iteration order. Kept by
    leaving the budget loops in place and by oracle comparison, including the collision
@@ -417,11 +525,12 @@ the findings go to the owner before slice 2 starts.
    if one stage needs a hash join.
 4. **Temp table in a `SECURITY DEFINER` routine.** Needs `TEMP` for the owner and adds a
    few `pg_class` rows per batch (about two per second at the target rate, cleaned by
-   autovacuum). Fallback is the CTE form.
-5. **Whole-delta `jsonb` hop.** A 2 MiB request holds about 590 documents; the delta carries
-   item text and props about the size of the values, a few megabytes, far below the
-   `jsonb` limit but added to backend memory. Check the 2,048-operation and 1 MiB item
-   worst cases against the memory gate; use Option B for the largest phases if needed.
+   autovacuum). Fallback is the CTE form. The module roles must have no `TEMP` privilege
+   (test).
+5. **Delta and plan size.** For ordinary documents a 2 MiB request holds about 590 and the
+   delta is a few megabytes. The worst case is large keys (about 3 GiB by the arithmetic in
+   Staging) or 2,048 items near 1 MiB; chunking by rows and bytes bounds it, and the
+   memory test must cover both. Use Option B for the largest phases if needed.
 6. **`verify_rows` remains the largest cost** and cannot be cut without weakening a
    guarantee.
 7. **Small-batch regression** from the plan's fixed cost; measure it (measurement item 6).
@@ -432,16 +541,20 @@ the findings go to the owner before slice 2 starts.
 
 ## Open questions for the owner
 
-1. Is the 2.5 times goal joint for SQL and Go, with part size and overlap in scope? The
-   SQL side alone reaches about 510 documents per second.
-2. May the plan hold `key_bytes` (derived from the 2 MiB request, spillable), or must it
-   hold hashes and recompute on a match as the contract text says? The first is faster; the
-   second costs a few more key derivations and needs no wording change.
-3. Is a transaction-local temp table acceptable in an installed `SECURITY DEFINER`
-   routine, or must the stages use CTEs only?
-4. Is the importer default of 512 KiB and 1,000 operations promised, or may the shipped
-   default rise toward the hard limit if slice 0 finds a fixed per-part cost?
-5. Is a second Weft instance for overlap acceptable under the 1,200 MB gate if it fits?
-6. If `verify_rows` stays the largest cost, will you amend ADR-011 to allow a reduced form
-   in production with the full check in CI, or must every row stay verified?
-7. May the old routine live as a test-only oracle for one release and then be deleted?
+1. **Goal in two tiers.** About 500 documents per second end to end from the SQL rewrite
+   (1.6 times; 410 to 510 depending on the final PostgreSQL cost), and 800 as a stretch
+   gated on slice 0, because 800 needs Go/WASM changes in every outcome. Does the owner
+   accept the two tiers?
+2. **Plan holds derived key bytes** (bounded by key size, not by the 2 MiB request, so
+   only for keys of 4 KiB or less, otherwise hash and re-derive), against the contract's
+   "fixed-size key hashes in the plan". Amend the contract sentence as listed above?
+3. **Temp table in the `SECURITY DEFINER` routine**, with a test that module roles have no
+   `TEMP` privilege, or CTEs only at more code cost?
+4. Decided by this design, not asked: the importer's default part size follows slice 0 data
+   and stays inside the hard limits.
+5. A second Weft instance for overlap is considered only after slice 0, and then asked
+   with the measured memory, under the 1,200 MB gate.
+6. Reducing `verify_rows` in production is not asked unless it exceeds 25% of the
+   remaining PostgreSQL time after slice 4; it would need an ADR-011 amendment.
+7. Decided by this design, not asked: the old routine lives as a test-only oracle for one
+   release and is then deleted.
