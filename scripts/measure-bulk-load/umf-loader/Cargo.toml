@@ -1,0 +1,24 @@
+[package]
+name = "umf-loader"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+# Needs a UMF checkout next to the truss checkout (<projects>/umf); see ../README.md.
+# The [patch] table repeats UMF's workspace patches, and Cargo.lock is UMF's.
+[dependencies]
+umf-core = { path = "../../../../../umf/crates/umf-core", default-features = false, features = ["full-core"] }
+serde_json = "1"
+sha2 = "0.10"
+
+[workspace]
+
+[patch.crates-io]
+json-ld-compaction = { path = "../../../../../umf/crates/umf-core/vendor/json-ld-compaction-0.21.4" }
+json-ld-expansion = { path = "../../../../../umf/crates/umf-core/vendor/json-ld-expansion-0.21.4" }
+hashbrown-012 = { package = "hashbrown", path = "../../../../../umf/crates/umf-core/vendor/hashbrown-0.12.3" }
+hashbrown-013 = { package = "hashbrown", path = "../../../../../umf/crates/umf-core/vendor/hashbrown-0.13.2" }
+json-ld-core = { path = "../../../../../umf/crates/umf-core/vendor/json-ld-core-0.21.4" }
+json-ld-syntax = { path = "../../../../../umf/crates/umf-core/vendor/json-ld-syntax-0.21.4" }
+json-syntax = { path = "../../../../../umf/crates/umf-core/vendor/json-syntax-0.12.5" }
+json-ld-context-processing = { path = "../../../../../umf/crates/umf-core/vendor/json-ld-context-processing-0.21.4" }

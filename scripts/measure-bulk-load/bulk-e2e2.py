@@ -159,6 +159,14 @@ def main():
     oneshot(sock, ddl + f' ANALYZE {shadow}.graph_copy_item;')
     phase('node_lookup_index')
 
+    if os.environ.get('BULK_EXPLAIN_LINKS'):
+        # Diagnostic for the N=4 link-phase anomaly: print the plan the link statement gets for each session's range.
+        for n in (4, 8, 12):
+            lo, hi = 1, nl // n
+            plan = oneshot(sock, 'EXPLAIN ' + bulk_sql.LINK_WORK, lo=lo, hi=hi, idbase=base, rev=rev, shadow=shadow, xid=f"'{xid}'")
+            print(f'--- PLAN for a range of {hi} of {nl} links (N={n}) ---')
+            print('\n'.join(l for l in plan.split('\n') if re.search(r'Join|Loop|Hash|Scan|Sort|rows=', l))[:3500])
+        sys.exit(0)
     # LINKS
     jobs = [(bulk_sql.LINK_WORK, dict(lo=nl * i // N + 1, hi=nl * (i + 1) // N, idbase=base, rev=rev, shadow=shadow, xid=f"'{xid}'")) for i in range(N)]
     outs = par(sock, jobs)
@@ -233,7 +241,10 @@ def publish(ctx, lock_timeout='2s', attempts=1, pause=0.5):
     before = ctx.L.run(bulk_sql.DEPENDENT_FUNCTIONS)
     ctx.L.run(SWAP.format(s=ctx.shadow, xid=ctx.xid, expected=ctx.expected, load_id=ctx.load_id, recreate=bulk_sql.recreate_statements(before)))
     after = ctx.L.run(bulk_sql.DEPENDENT_FUNCTIONS)
-    assert before == after, 'recreated functions differ from the originals'
+    if before != after:
+        import difflib
+        d = [l for l in difflib.unified_diff(before.splitlines(), after.splitlines(), lineterm='', n=0)][:8]
+        raise AssertionError('recreated functions differ from the originals: ' + ' | '.join(x[:300] for x in d))
     swap = time.time() - t
     t = time.time()
     ctx.L.run("COMMIT;")

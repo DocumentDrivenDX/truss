@@ -33,7 +33,7 @@ while not stop:
             if ppid in kids and pid not in kids:
                 kids.add(pid); changed = True
     pg = sum(r for pid, _, r, _ in rows if pid in kids)
-    client = sum(r for pid, _, r, c in rows if pid not in kids and ('bulk-client' in c or 'bulk-e2e2' in c or ' -h /tmp/tbs/sock' in c))
+    client = sum(r for pid, _, r, c in rows if pid not in kids and ('bulk-client' in c or 'bulk-e2e2' in c or 'bulk-e3' in c or 'umf-loader' in c or ' -h /tmp/tbs/sock' in c or ' -h /tmp/ub/sock' in c))
     mx = max([r for pid, _, r, _ in rows if pid in kids] or [0])
     n = len(kids)
     f.write(f'{time.time()-t0:.1f},{pg},{client},{n},{mx}\n'); f.flush()

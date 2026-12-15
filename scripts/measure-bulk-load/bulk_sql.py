@@ -188,6 +188,17 @@ ORDER BY 1;
 """
 
 
+def _install_source():
+    import os, re
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'packages', 'python', 'src', 'truss', '_catalog_runtime', 'graph-changes.sql')
+    text = open(path).read()
+    m = re.search(r'^CREATE FUNCTION truss\.graph_changes_answer\(.*?^END;$', text, re.S | re.M)
+    return {} if not m else {'truss.graph_changes_answer(text,oid)': m.group(0).rstrip().rstrip(';') + ';'}
+
+
+INSTALL_SOURCE = _install_source()
+
+
 def recreate_statements(rows):
     """rows: output lines of DEPENDENT_FUNCTIONS. Returns SQL that recreates each function with its owner and a public-revoked ACL."""
     out = []
@@ -195,7 +206,10 @@ def recreate_statements(rows):
         if not line.strip():
             continue
         sig, owner, acl, body = line.split('\t', 3)
-        out.append(body.replace('\x01', '\n').rstrip(';') + ';')
+        src = INSTALL_SOURCE.get(sig)
+        # pg_get_functiondef of a BEGIN ATOMIC body is not a fixed point (graph_changes_answer gains `AS int8` on one
+        # column), which would change the definition hash the closure check pins. Recreate those from install source.
+        out.append(src if src else body.replace('\x01', '\n').rstrip(';') + ';')
         out.append(f'ALTER FUNCTION {sig} OWNER TO {owner};')
         out.append(f'REVOKE ALL ON FUNCTION {sig} FROM PUBLIC;')
     return '\n'.join(out)

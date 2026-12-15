@@ -28,3 +28,17 @@ PostgreSQL started on a Unix socket (never TCP), with build and data directories
   SCRATCH store between runs (never run it on real data); `rss-sample.py` samples peak RSS;
   `purecopy.py` measures the pure COPY floor.
 - Results: `results-round2-2026-12-15.txt`.
+
+## Round 3 (app-side validation; owner direction)
+
+- `umf-loader/` is a Rust program (path dependency on a UMF checkout at `<projects>/umf`, see its `Cargo.toml`) that reads the
+  corpus, validates records with UMF's native evaluator, derives key tuples with UMF's key encoder, renders the five tables'
+  rows and writes COPY files in chunks (`rows`), checks stored rows against the contract (`audit`), and runs the throughput
+  probes (`keys`, `compact`, `probe`). The `patched` feature calls UMF's record-value evaluator, which is `pub(crate)` in
+  UMF today: make `evaluate_core_record_values_body` `pub` in a scratch copy of UMF, point the path dependency there, and
+  build with `--features patched`. Without the feature the loader derives keys only.
+- `bulk-e3.py` is the app-side pipeline: `--live` loads into the empty live tables (simplest), without it a shadow set and the
+  publish swap of `bulk-e2e2.py` are used; `--pipeline` overlaps loader and COPY; `--verify full` runs the in-database
+  comparison. `diff-values.py` is the value differential test; the audit dump query is `audit-dump.sql` (writes `/tmp/ub/audit.tsv`; edit the path).
+- Results: `results-round3-2026-12-15.txt`. `bulk-e2e2.py` also prints a plan for the link statement when
+  `BULK_EXPLAIN_LINKS=1` (the 926 s diagnosis); `bulk_sql.py` recreates `graph_changes_answer` from its install source.
