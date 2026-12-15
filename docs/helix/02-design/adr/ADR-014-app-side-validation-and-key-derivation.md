@@ -33,8 +33,8 @@ ddx:
 
 # ADR-014: Validation, key derivation and rendering move to the writing host (bulk path now, end state later)
 
-Status: proposed 2026-12-15. Part A is ready for the owner to accept. Part A2 and Part B are directions
-with gates and separate acceptance.
+Status: proposed 2026-12-15. The owner selected Part A for the first implementation (item 124).
+The Part A acceptance gate still applies. Part A2 and Part B have separate acceptance.
 
 ## Context
 
@@ -77,8 +77,9 @@ must be amended in the same change that lands the code:
    to the empty graph: **no load-state table, no new database routines, no recovery code.** Readers of
    the five tables block on the `ACCESS EXCLUSIVE` locks to commit and see the full graph after it (measured); the
    feed sees nothing before commit, so no read-routine change and no live-mode feed test is needed.
-   Measured cost against the fast mode in Part A2: about 28 s against 15 s with links on the 512 MB
-   profile (`graph-bulk-load.md`).
+   The performance target is 10 s for the complete 100,000-document corpus with three links per
+   document (400,498 records). Both modes exceed it in the shipped profile trials. See the link-corpus
+   measurements in [graph-bulk-load.md](../graph-bulk-load.md).
 3. **The loader reads the stored document and checks it.** It reads the accepted UMF source from
    `schema_doc`, verifies its digest against the catalog record (ADR-004), and refuses if it differs. It
    does not take key namespace bytes from the database unchecked: at begin it derives one canary key per
@@ -97,7 +98,8 @@ experimental and this ADR is not in force.
 ## Part A2: the fast mode (optional, separate acceptance)
 
 Parallel COPY sessions are other transactions, which the guard refuses, so the fast mode disables the guard
-triggers between a begin and an end. Specified only if the owner wants the 28 s to 15 s improvement:
+triggers between a begin and an end. This mode needs separate approval after the shipped-profile benchmark
+quantifies the remaining gap:
 
 - **Objects**, in the fixed layout (CONTRACT-001's table set) and the closure check: `truss.graph_bulk_load` (state `loading | loaded | failed`,
   owner pid, xid, recorded trigger states, started) and three `SECURITY DEFINER` routines,
@@ -138,11 +140,13 @@ the installation manifest and migrations updated; (5) the key-derivation questio
 
 ## The audit gate (G1)
 
-An on-demand check, written in Weft where Weft can express it, that re-reads stored rows and
-checks them against the contract. What it must do before it gates anything: row counts against
-the load row's receipt, orphan checks (edges without endpoints, buckets without objects,
-guard rows without buckets), every column the loader writes, key tuples recomputed, props
-versus item, link ends. The suite in `scripts/measure-bulk-load/audit-inject.sh` injects eleven defects (deleted rows in each table, a duplicate, swapped edge
+An on-demand check that re-reads stored rows and checks them against the contract. Weft integration
+follows the loader. The synchronous load does the required PostgreSQL constraint work. The repeat
+comparison against database validation is optional and runs outside the timed load. Before the audit gates
+Part B, it must check the counts against the loader's receipt, detect orphans (edges without
+endpoints, buckets without objects, guard rows without buckets), check every column the loader
+writes, recompute key tuples, compare properties with the item and verify link ends.
+The suite in `scripts/measure-bulk-load/audit-inject.sh` injects eleven defects (deleted rows in each table, a duplicate, swapped edge
 targets and swapped ids, a wrong guard hash, a changed item value); each was caught by at least one of the two halves (SQL checks, Rust check)
 and by different ones. Before G1 passes a second author adds defects of their own. It does not catch a
 bug common to UMF's evaluator and the audit (both use UMF) or deleted rows when no receipt

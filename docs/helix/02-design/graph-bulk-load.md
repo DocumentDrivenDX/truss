@@ -1,7 +1,8 @@
 # Bulk load for an initial graph load
 
 **Status** Design for owner review, with measurements and a prototype. No library change ships
-with it. Owner target: 100,000 documents in 10 seconds. `ApplyBatch` today: 258 to 308
+with it. Owner target: 100,000 documents with three links each in 10 seconds
+(400,498 records in the benchmark, including folders). `ApplyBatch` today: 258 to 308
 documents per second (325 to 390 s for 100,000). This mode is separate from the small-change path
 of [graph-apply-batch-set-based.md](graph-apply-batch-set-based.md). **Scope: loading a verified-empty
 graph.** Replace (whole-graph replacement) is not a target of this mode.
@@ -26,9 +27,9 @@ afterwards. Seconds, minimum / median / maximum, with the runs each range pools:
 | 100,000 documents | Shipped server (8 MB buffers) | 512 MB profile |
 |---|---|---|
 | Nodes only, round 5 | 9.72 / 10.30 / 14.82 (10 runs: 5 file + 5 stdin) | 7.95 / 8.49 / 8.91 (6 runs: 3 + 3) |
-| Nodes only, round 3 | 8.59 / - / 9.92 (5 runs, loader-then-COPY and pipelined N=8) | 7.67 / - / 8.61 (5 runs) |
+| Nodes only, round 3 | 8.59 / 9.11 / 9.92 (5 runs, loader-then-COPY and pipelined N=8) | 7.67 / 8.21 / 8.61 (5 runs) |
 | With links, round 5 | 21.80 / 22.66 / 24.19 (6 runs: 3 file + 3 stdin, N=8) | 14.74 / 15.71 / 17.32 (10 runs: 5 + 5, N=12) |
-| With links, round 3 | 19.05 / - / 21.44 (9 runs: N=8, 12, 16 at 3 each) | 11.67 / about 13.5 / 15.68 (9 runs: N=8, 12, 16 at 3 each) |
+| With links, round 3 | 19.05 / 19.41 / 21.44 (9 runs: N=8, 12, 16 at 3 each) | 11.67 / 13.42 / 15.68 (9 runs: N=8, 12, 16 at 3 each) |
 | With links, PL/pgSQL set-based (round 2) | 28.0 to 30.5 | 20.2 to 23.0 |
 
 Round 5 ran on a busier machine and with the loader built for the mode UMF will export
@@ -36,13 +37,14 @@ Round 5 ran on a busier machine and with the loader built for the mode UMF will 
 
 - **Nodes only on the shipped settings is at the edge of 10 s, not under it:** median 10.3 s, 3
   of 10 runs above 10.4 s. The margin is about 3% against 20% noise. The 512 MB profile reaches 8 to 9 s.
-- **With links the 10 s target is not met by any configuration.** Round 3's best was 11.67 s, round
-  5's 14.74 s, both on the 512 MB profile.
+- **With links the 10 s target is still open.** On the 512 MB profile, round 3's fastest
+  configuration (N=16) ran in 11.67 / 12.63 / 13.62 s. Round 5's best was 14.74 s in the
+  transport comparison, and round 6 measured a 20.23 s best median on shipped settings.
 - **The 512 MB profile is not accepted**: its memory against the 1,200 MB first-start gate is not
   demonstrated (see "Memory"). Do not quote its 13 to 16 s as the product figure; the shipped
   settings give 19 to 24 s with links.
-- The cost with links is storage work in Postgres (COPY of 400,498 rows into five tables, 17 indexes,
-  FKs), not validation. The recommended design reaches these numbers without shadow tables.
+- With links, 400,498 logical records fan out to 1,901,990 physical rows across five tables.
+  PostgreSQL also builds 17 indexes and restores the foreign keys. See the phase breakdown below.
 
 ## Why the current path validates in PL/pgSQL
 
@@ -97,9 +99,8 @@ session**:
 | Nodes only, 512 MB profile | 15.86 / 15.95 / 16.10 (3) | 7.92 / 7.99 / 8.98 (3) |
 | Nodes only, shipped | 18.98 / 19.85 / 72.83 (3; one run hit machine noise) | 10.27 / 12.30 / 12.75 (3) |
 
-**That is about 2x slower, and 28 s with links is still 12 times faster than `ApplyBatch`.** Recommendation:
-build this mode first (it needs no new database object). The owner decides whether the second mode
-below is worth its machinery.
+**That is about 2x slower, and 28 s with links is still 12 times faster than `ApplyBatch`.**
+The owner selected this mode for the first implementation. It needs no new database object.
 
 ### Optional fast mode: guards off between begin and end
 
@@ -203,8 +204,10 @@ a record deleted from all five tables when there is no receipt count.
 stored records, (2) a check step that runs UMF's evaluator and key encoder, (3) the prepared evaluator, (4) sampling.
 These are separate jobs in three repositories (slices below).
 
-**The gate.** In-database validation is removed only after the audit has run clean on the differential corpus,
-passes this defect suite and a suite with defects someone else chose (ADR-014 gate G1).
+**The gate.** The audit and the optional in-database comparison run outside the timed bulk path.
+Before the small-change path moves its validation out of the database, the audit must run clean on
+the differential corpus and pass this defect suite and a suite with defects someone else chose
+(ADR-014 Part B, gate G1).
 
 ## The 926 second run
 
@@ -230,21 +233,120 @@ unchanged at 11.7 to 15.7 s (12 to 13 s typical on this machine).
 | COPY order, deferring FK checks to one validation at the end | Already the design: no indexes during COPY (order irrelevant), FKs built at the end (0.5 to 0.9 s) |
 | Skip WAL (`wal_level=minimal` with a table truncated in the same transaction) | Not applicable: COPY runs in separate sessions |
 
-The floor with links is the COPY of 400,498 rows (8 to 9 s while the loader also runs) plus the
-2.5 s index build; the remaining ideas (fewer indexes on the bulk path, building the 17th
-index, `object_key_query_string_order` at 2.6 s alone, more loader cores) change the schema or
-need a quiet machine and are not recommended without an owner decision.
+The tuned pipeline spent 8 to 9 s on loader plus COPY and about 2.5 s on index builds before
+finishing the foreign keys and publication. The next section measures the shipped profile directly.
+
+## The 10-second budget with links (round 6)
+
+The reference corpus is 100,000 documents, 500 folders and 299,998 links. Each record writes an
+object, a key bucket, a key guard and a feed item. A link also writes an edge. The 10 s budget
+is about 40,050 logical records per second, or 25 µs of elapsed time per record including commit.
+
+Tests used PostgreSQL 18.7 (Homebrew) on the same 24-logical-core Apple Silicon host with a private
+Unix socket, the shipped 8 MB shared buffers, synchronous I/O, `wal_level=replica`, 1 GB
+`max_wal_size`, `fsync=on` and `synchronous_commit=on`. Index-build sessions use the prototype's
+1 GB `maintenance_work_mem` cap and two requested maintenance workers per build in the parallel
+case or eight in the one-connection case, subject to the server's eight-worker pool. The
+loader uses eight threads and the patched UMF from round 5 (`compact=false`).
+
+The end-to-end trials use `bulk-e3.py --pipeline --stdin --verify none`, with
+`--single-txn` or `--live --copy-sessions S` and 20,000-record chunks. Generated JSONL input is
+ready before the clock starts. The clock includes catalog context, client row generation, COPY,
+constraint work, all index builds, ANALYZE, staging-file cleanup and commit. The five committed
+table counts were checked after each run. Audit, corpus generation, layout capture and emptying
+the store were outside the clock.
+
+Each configuration ran three times. The run order was 1/4/8/12, 12/8/4/1, then 1/4/8/12.
+Reported 1-minute system load was 6–18. Each phase shows min / median / max seconds.
+
+| COPY sessions | Loader + COPY | Deferred checks | Build 17 indexes | Full load | Individual totals, in order |
+|---|---:|---:|---:|---:|---|
+| 1, one transaction, guards on | 20.25 / 20.49 / 22.74 | 1.79 / 1.82 / 1.86 | 6.74 / 6.87 / 7.67 | 30.46 / 30.84 / 34.95 | 34.95, 30.84, 30.46 |
+| 4, guards off | 11.77 / 11.92 / 12.94 | — | 7.30 / 7.81 / 8.35 | 20.63 / 21.28 / 22.88 | 22.88, 21.28, 20.63 |
+| 8, guards off | 11.78 / 11.96 / 12.69 | — | 6.08 / 6.15 / 6.76 | 19.43 / 20.23 / 20.63 | 20.23, 20.63, 19.43 |
+| 12, guards off | 10.37 / 11.12 / 11.77 | — | 7.19 / 7.46 / 7.96 | 19.57 / 20.59 / 20.63 | 20.59, 20.63, 19.57 |
+
+The 8-session median is about 50.5 µs of elapsed time per logical record. About 30 µs is the
+overlapped loader and COPY phase and 15 µs is building indexes. Foreign keys took around a
+second and trigger restoration plus ANALYZE around half a second. The 8-session loader itself
+ran for about 8 s inside the overlapped phase. Adding 4 more COPY connections shortened the
+COPY phase in this run set, with no end-to-end gain. The one-transaction guard limits the load to
+one writing session. Round 5's direct on/off test found no measurable statement-trigger overhead.
+
+Three standalone loader profiles (eight threads, no PostgreSQL work) took 7.53 / 7.80 / 7.84 s.
+The following are min / median / max µs per record from timing the relevant blocks in
+`umf-loader/src/rows.rs` and summing worker elapsed times. They include scheduling and file-write
+waits in the timed blocks. The input prepasses and final file flushes sit outside those blocks,
+and parallel worker times differ from pipeline wall time.
+
+| Loader step | µs per record |
+|---|---:|
+| Parse corpus JSON and dispatch record type | 1.62 / 1.66 / 1.73 |
+| Resolve both ends and check their types (per link) | 0.60 / 0.64 / 0.68 |
+| Prepare and encode key tuple, decode hex to bytes | 30.29 / 30.52 / 32.66 |
+| Prepare values and call the UMF evaluator | 62.24 / 64.05 / 64.18 |
+| Render item, properties, hashes and COPY text through buffered writers | 30.03 / 32.16 / 34.34 |
+
+Building the 100,500-entry node map costs another 0.31 / 0.32 / 0.33 s of wall time before
+the workers start. Two in-memory endpoint lookups per link consume around 0.19 s of summed
+worker time across the corpus. Keep the map and its typed endpoint checks. The value row includes
+the caller's JSON construction and conversion. Round 5's 49 µs estimate isolates the evaluator
+using the full-minus-keys-only comparison.
+
+For the storage replay, run `scripts/measure-bulk-load/link-storage-floor.py SOCKET_DIR` against
+the populated scratch graph. It exports the five tables in physical block ranges, replays the
+same rows over STDIN into fresh logged tables, and rebuilds the installed indexes with parallel
+DDL. One or eight sessions each commit their own COPY transaction. The clock excludes the
+export, clone creation and count check. The clone computes the generated columns and applies
+CHECK constraints. It has no graph guard or foreign keys. The replay isolates storage and
+format costs and omits the loader, ANALYZE and feed publication.
+
+The replay used 1.34 GB of text or 1.17 GB of binary input. Three repetitions per cell,
+min / median / max seconds. Session counts alternated within each format. Binary ran first.
+
+| Format, COPY sessions | COPY + commit | Build 17 indexes | Storage replay | Individual totals, in order |
+|---|---:|---:|---:|---|
+| Text, 1 | 14.60 / 15.05 / 15.26 | 5.44 / 6.14 / 6.37 | 20.70 / 20.97 / 21.19 | 20.97, 21.19, 20.70 |
+| Text, 8 | 4.34 / 4.90 / 4.99 | 5.52 / 5.90 / 7.94 | 10.24 / 10.42 / 12.93 | 10.24, 10.42, 12.93 |
+| Binary, 1 | 11.47 / 11.82 / 12.28 | 5.61 / 5.89 / 9.37 | 17.71 / 17.89 / 20.84 | 20.84, 17.89, 17.71 |
+| Binary, 8 | 4.39 / 4.48 / 11.18 | 6.08 / 6.54 / 7.33 | 10.47 / 11.02 / 18.52 | 18.52, 11.02, 10.47 |
+
+**The best observed storage replay was 10.24 s.** Its configuration's median was 10.42 s.
+Binary reduced wire bytes by 13% and improved one-session COPY. The eight-session ranges
+overlap, so the replay provides no basis for replacing text with binary on the parallel path.
+Even one binary session took at least 11.47 s before the first index build. The real
+single-transaction load adds a serial index phase and deferred checks. Using parallel COPY in the
+live graph requires the durable load state, reader gating and recovery in Part A2.
+
+**What reaching 10 s would take.** Keep the first release to the single transaction with
+guards on, typed resolution in the loader, and bulk builds after COPY. The 10 s target remains
+open. At the best shipped-profile median, the overlapped loader and COPY phase alone took
+11.96 s. With about 1.5 s for foreign keys, ANALYZE and publication in the parallel prototype,
+the two large phases together need to fit in about 8.5 s. The single transaction has about
+1.8 s of deferred checks to fit into its budget as well. With sequential phases, the parallel
+mode could allocate 6 s to loader/COPY and 2.5 s to index builds. The measured loader alone takes
+about 8 s and the shipped-profile index phase takes 6–8 s. Shaving a link lookup, growing from
+eight to twelve COPY sessions, or changing transport alone leaves substantial work over budget.
+
+The next qualification step is to measure the real one-transaction driver on a quiet Linux
+reference host, with full durability and a PSS sample. If the owner approves a storage-profile
+experiment, vary the buffer and WAL/checkpoint settings independently while holding the corpus,
+COPY sessions and indexes fixed. The shipped-profile runs logged repeated WAL-triggered
+checkpoints. The 512 MB results changed several settings together, so they cannot attribute
+the gain to any one setting. Any faster profile needs its own repeated full-load results and
+the 1,200 MB PSS gate. A physical change to the index set or an overlapping build schedule
+would need evidence of query and write parity and separate owner approval. The Weft audit and
+optional in-database comparison stay outside the load deadline.
 
 ## Decisions for the owner
 
 1. **Direction:** accept app-side validation for the bulk path (the first step needs only the single-transaction mode
    and the UMF evaluator). ADR-014 is proposed; it **reverses** the 2026-10-15 rule that ordinary calls do not
    require client key encoding, so it lists every contract to amend.
-2. **Guards:** single transaction (about 28 s with links, no new database object, no crash recovery) or the fast
-   mode (about 15 s, five new database objects and a read-routine change). Recommendation: single transaction first.
-3. **Target:** 10 s is at the edge for nodes only on shipped settings (median 10.3 s) and is not met with links by any
-   configuration measured. Say whether the target means nodes only, or authorizes schema-level experiments (fewer
-   indexes on the bulk path, more loader cores).
+2. **Build order and target (decided, item 124).** Build the guards-on single transaction first.
+   The 10 s target covers the full link corpus. Report it as unmet until a complete load qualifies.
+3. **Performance follow-up.** Revisit the storage profile and physical index costs if the first implementation
+   misses the target. The guards-off design needs separate approval once a measured path to the target exists.
 4. **512 MB profile:** needs a Linux PSS run against the 1,200 MB gate before it is offered.
 5. **UMF change:** approve sending the [request](umf-prepared-evaluator-request.md).
 6. **Weft:** the audit's operations, proposed upstream (three jobs).
@@ -264,19 +366,28 @@ order listed; a slice depends on the letters in brackets.
 - **L1** Generic catalog reader in the loader: types, keys, properties and relationships from the installed catalog (replaces the
   hard-coded four types), the stored-document read and digest check, the canary key check [none].
 - **L2** Loader record path: validate, derive key, build object, bucket and guard rows for any type [U, L1].
-- **L3** Loader item text and edge rows, link end resolution, `LOADER_NUL_REFUSED`, UMF version check against the
-  marker [L2].
-- **T1** COPY-over-STDIN transport: chunk stream from the loader to `COPY FROM STDIN` on the owner connection (Python) [L3].
+- **L3a** Loader item text and edge rows, with typed link-end resolution from the node map. Include
+  missing, duplicate and wrong-type end fixtures [L2].
+- **L3b** Enforce `LOADER_NUL_REFUSED` and the UMF version check against the marker, with refusal fixtures [L3a].
+- **T1** COPY-over-STDIN transport: chunk stream from the loader to `COPY FROM STDIN` on the owner connection (Python) [L3b].
 - **H1** Python load driver, single-transaction mode: lock, emptiness check, `copy_begin`, drop, stream, build, `copy_end`, commit [T1].
 - **H2** Crash and cleanup tests: failure at every phase leaves the empty graph; reader blocks and sees the graph at commit; writer lock [H1].
 - **P1** Package the Rust loader with the Python wheel and a CI job that builds it with the pinned UMF dependency (replacing the
-  `../../umf` path) [L3].
+  `../../umf` path) [L3b].
+- **M1** Run the link-corpus benchmark through the shipped Python driver, three interleaved repetitions per configuration.
+  Report phase min/median/max, row counts and Linux PSS (benchmark driver and result summary) [H2, P1].
+- **M2** Extend the storage replay on the qualification host with WAL byte counts and per-table index
+  timings. Use those phases to locate the cost a driver or storage change would need to remove [M1].
+- **M3** If the remaining budget warrants it, prototype a native binary STDIN encoder and compare against text on identical
+  rows. Include the differential on the same fixtures. Schedule a subsequent acceptance slice only if the full timed load earns it [M2, S1b].
 - **A1** Audit runner and SQL checks in Truss, with the receipt count recorded by the loader [H1].
 - **W1, W2, W3** Weft: read operation for stored records (W1); check step with UMF's evaluator and key encoder, needs U (W2);
   sampling parameter and findings format (W3). Three jobs in the Weft repository.
 - **A2** Audit defect suite as a CI test, including defects chosen by a second author [A1, W2].
-- **F1, F2** Fast mode (only if the owner wants it): load-state table and `begin`, `end`, `abort` routines with recovery (F1); read-routine
-  check, closure-hash regeneration and live-mode feed tests (F2) [H1].
+- **F1–F4** Fast mode, gated on an owner decision and the link measurements [M1]. F1 adds the load-state table and
+  installation inventory. F2 adds begin, end and abort with takeover tests [F1]. F3 adds the reader gate to graph entrypoints
+  and regenerates their closure evidence [F2]. F4 wires up bounded COPY sessions and tests the feed and crash recovery [F3].
+  Split F3 by entrypoint group if its generated files would take it over five.
 - **G1** UMF binding for Go (WASM through wazero), then **G2** Go loader driver [U, G1].
 - **D1** Small-change path moves out of the database, per host and per routine file (ADR-014 Part B; gates G1 to G4).
 - **D2** A separate ADR for key lookups, backfill and rebind (no code).

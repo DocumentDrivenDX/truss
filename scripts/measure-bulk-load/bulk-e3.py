@@ -159,6 +159,7 @@ def main():
     par_jobs = [(pm + st, {}) for t in bulk_sql.TABLES for st in idx[t]]
     if single:
         L.run("SET CONSTRAINTS ALL IMMEDIATE;")   # fire the deferred commit checks now: CREATE INDEX refuses pending trigger events
+        phase('deferred_checks')
         L.run("SET maintenance_work_mem='1GB'; SET max_parallel_maintenance_workers=8;")
         for j in par_jobs: L.run(j[0][len(pm):])
     elif '--serial-build' in args:

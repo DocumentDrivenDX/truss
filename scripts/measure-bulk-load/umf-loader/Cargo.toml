@@ -4,6 +4,9 @@ version = "0.0.0"
 edition = "2021"
 publish = false
 
+[features]
+patched = []
+
 # Needs a UMF checkout next to the truss checkout (<projects>/umf); see ../README.md.
 # The [patch] table repeats UMF's workspace patches, and Cargo.lock is UMF's.
 [dependencies]
