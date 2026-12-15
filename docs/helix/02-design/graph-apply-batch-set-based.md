@@ -8,6 +8,12 @@ ADR-011 and ADR-013 stand. "Measured" figures come from the prior investigation 
 invented documents of about 3.5 KB. "Estimate" figures are this design's arithmetic and
 the slices below confirm or replace them.
 
+**Scope note (2026-12-15)** The owner rejected the 500 documents per second target and asked for
+100,000 documents in 10 seconds. The set-based rewrite below is still the design for
+small and medium changes and for parts of an import into a non-empty store, and it is
+unchanged. A load of that size needs a separate path:
+[graph-bulk-load.md](graph-bulk-load.md) measures the COPY floor and a parallel prototype.
+
 ## Goals
 
 1. At least 2.5 times the current 310 documents per second: 800 or more documents per
