@@ -38,7 +38,19 @@ func databaseURL(t *testing.T, name, setup string) string {
 		t.Fatal(err)
 	}
 	target.Path = "/" + name
+	q := target.Query()
+	// A query parameter such as dbname= would override the rewritten path.
+	q.Del("dbname")
+	q.Del("database")
+	target.RawQuery = q.Encode()
 	url := target.String()
+	cfg, err := pgx.ParseConfig(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Database != name {
+		t.Fatalf("database URL targets %q, want %q", cfg.Database, name)
+	}
 	if setup != "" {
 		db, err := pgx.Connect(ctx, url)
 		if err != nil {
