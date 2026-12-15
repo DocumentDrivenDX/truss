@@ -238,6 +238,25 @@ work is quadratic in the range size and flips with it. With `enable_nestloop=off
 **9.62 s**. The recommended design has no per-session SQL join (the loader resolves ends in
 memory), so the defect does not carry over; any SQL link path must stage the ends in an analyzed table.
 
+## Cheap levers for the with-links time (round 4)
+
+Measured on the 100,000-document, 3-links corpus, 512 MB profile, 3 to 4 runs each
+(`results-round4-2026-12-15.txt`). **None paid, so none is kept** and the recommended design is
+unchanged at 11.7 to 15.7 s (12 to 13 s typical on this machine).
+
+| Lever | Result |
+|---|---|
+| `STORAGE EXTERNAL` on `object.props` and `graph_copy_item.item` | **Worse**, +1.5 s (more bytes written; pglz was not the limit) |
+| Unlogged tables during load, then `SET LOGGED` | COPY 4.5 s faster, but `SET LOGGED` takes 5.9 to 6.4 s: **net +3 s**. Leaving them unlogged is not crash-safe |
+| Index build order (heaviest first), more maintenance workers, one session per FK | No change; effects (up to 0.2 s) are smaller than the 2 s drift between run sets |
+| COPY order, deferring FK checks to one validation at the end | Already the design: no indexes during COPY (order irrelevant), FKs built at the end (0.5 to 0.9 s) |
+| Skip WAL (`wal_level=minimal` with a table truncated in the same transaction) | Not applicable: COPY runs in separate sessions |
+
+The floor with links is the COPY of 400,498 rows (8 to 9 s while the loader also runs) plus the
+2.5 s index build; the remaining ideas (fewer indexes on the bulk path, building the 17th
+index, `object_key_query_string_order` at 2.6 s alone, more loader cores) change the schema or
+need a quiet machine and are not recommended without an owner decision.
+
 ## Decisions for the owner
 
 1. **Direction:** accept app-side validation for the bulk path now (no amendment needed to
@@ -245,24 +264,40 @@ memory), so the defect does not carry over; any SQL link path must stage the end
    above for the end state. The amendment supersedes the 2026-10-15 owner-directed database
    key derivation.
 2. **Target:** nodes only is met (8.6 to 9.9 s shipped). With links the measured best is 11.7 s on a
-   512 MB bulk profile; say whether the 10 s goal means nodes only, or authorizes the first
-   experiments (`STORAGE EXTERNAL`, unlogged load tables, more loader cores).
+   512 MB bulk profile and the cheap levers (`STORAGE EXTERNAL`, unlogged tables, index and FK
+   ordering) did not help; say whether the 10 s goal means nodes only, or authorizes schema-level
+   experiments (fewer indexes on the bulk path, more loader cores).
 3. **Reader behaviour during a load:** refuse graph reads while `loading` (simplest), or add the
    shadow set and swap (no seconds, more machinery, snapshot caveats).
 4. **Bulk server profile** (512 MB, `wal_level=minimal`): it saved 6 to 8 s with links and 0.5 to 1
    s nodes only; named, reversible, out of the default. Its memory against the 1,200 MB
    gate is not measured.
-5. **UMF change:** expose a prepared record-value evaluator (0.045 ms against 5.8 ms per record).
+5. **UMF change:** request written ([spec](umf-prepared-evaluator-request.md)); approve sending it. ADR-014 is proposed, awaiting acceptance.
 6. **Weft:** the audit's read and check operations (section "Audit"), proposed upstream.
 7. **Small-change path:** keep in-database checking until the audit and the host bindings
    exist.
 
 ## Slices
 
-0. Corpus of all property families and facets for the differential test, NUL and surrogate
-   handling, `STORAGE EXTERNAL` and unlogged experiments, memory at the 512 MB profile, and a quiet-machine
-   rerun; UMF's prepared evaluator; the audit prototype's findings turned into a Weft request.
-1. Loader library (Go and Python hosts) and the begin, load, build, end routine pair, with the
-   cleanup and crash tests. 2. Audit in Weft. 3. Small-change path and the ADR-003 amendment.
+Each slice is one job sized for a Qwen4 worker (at most 5 files, about 250 lines) with its own test.
+
+Written, not built: [umf-prepared-evaluator-request.md](umf-prepared-evaluator-request.md) (UMF PR,
+slice U) and [ADR-014](adr/ADR-014-app-side-validation-and-key-derivation.md) (proposed; the
+ADR-003 amendment text above is its source).
+
+- **U** UMF prepared evaluator (UMF repository; the request spec, about 230 lines in 4 files).
+- **S1** Corpus of all property families and facets for the differential test, including NUL and
+  surrogate handling (fixtures and one test file).
+- **S2** Loader crate on the UMF native library: reads the catalog and documents, validates, derives
+  keys, writes COPY chunk files (`rows.rs` port from the prototype; 3 files).
+- **S3** Python host: begin routine, session lock, drop and rebuild of indexes and FKs, pipelined COPY
+  sessions, end routine and failure cleanup (one module, one test).
+- **S4** Crash and cleanup tests: failure at each phase leaves an empty graph; reader refuses reads
+  while `loading` (tests only plus one small fix).
+- **S5** Audit read and check operations in Weft (separate repository; request, then implementation).
+- **S6** Go host loader, after the UMF binding exists.
+- **S7** Small-change path out of the database and routine removal (ADR-014 step 3): multi-release, split
+  per routine file.
+
 No throughput claim goes in README until CI exercises the mode (AGENTS.md); until then it is
 experimental.

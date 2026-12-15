@@ -1,0 +1,24 @@
+Round 4: cheap with-links levers. 100,000 documents, 3 links each (400,498 records), live tables
+dropped of indexes/FKs/guard triggers, pipelined, 12 COPY sessions, 512 MB profile (wal_level=minimal),
+--verify none. Seconds. The lever flags were a temporary patch to bulk-e3.py and were removed
+because no lever paid; the table below is the evidence.
+
+variant                      runs  total (s)              COPY phase (s)         index build (s)   FK (s)
+base (run set 1)             4     14.21 14.76 15.85 15.91   10.03-11.50           2.62-3.46         0.87-0.89
+base (run set 2, later)      3     12.05 12.38 12.86          8.21-8.44            2.48-3.15         0.68-0.82
+STORAGE EXTERNAL, 2 cols     4     15.62 17.39 17.73 17.89   11.46-13.55           2.64-4.11         0.74-0.79   worse (+1.5 s)
+unlogged, then SET LOGGED    4     17.35 18.52 18.60 19.76   5.99-7.34 (-4.5 s)    2.62-3.84         0.73-0.91   SET LOGGED 5.85-6.39 s: net +3 s
+unlogged, left unlogged      3     not a valid result: data would not survive a crash   5.80-6.22
+index order, heaviest first  3     12.53 12.96 13.00          8.63-9.10            2.50-2.55         0.70-0.79   no change vs base 2
+parallel maintenance workers 4     3     13.10 13.57 14.21          8.82-9.65            2.54-3.82         0.71-0.77   no change
+one session per FK           3     11.93 12.70 13.47          7.83-9.03            2.55-3.69         0.53-0.55   -0.2 s, inside noise
+
+Notes
+- Run-to-run drift (about 2 s between run sets of the same configuration) is larger than every
+  index and FK lever, so compare only within a run set. Load average on the machine was 10 to 11.
+- Unlogged tables cut the COPY phase by about 4.5 s, but ALTER TABLE SET LOGGED rewrites all five
+  tables and writes their WAL: 5.9 to 6.4 s. Net loss.
+- WAL skipping under wal_level=minimal needs the table created or truncated in the same
+  transaction as the COPY. Our COPY sessions are separate connections, so it cannot apply.
+- COPY order does not matter with no indexes on the tables; not measured separately.
+- Deferring all FK checks to one validation at the end is already the design: FKs are built after the load (0.5 to 0.9 s).
