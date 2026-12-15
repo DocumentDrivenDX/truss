@@ -19,11 +19,13 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io/fs"
 	"log"
 	"os"
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -267,18 +269,43 @@ func run(ctx context.Context, n int, work, catalogPath string, keep bool) error 
 	}
 	fmt.Printf("RESULT resume_items=%d full_live_items=%d resume_continued=true\n", items, fullItems)
 
-	// Phase: stop, then a clean first start of the same store.
+	// Phase: stop, then a clean restart of the same store. Store.Close can
+	// return nil while masking errLocked, so prove the old postmaster is gone
+	// through its pid file rather than trusting the error.
+	pidBefore, found, err := postmasterPID(storeDir)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return errors.New("no postmaster.pid before stop; cannot prove the old server exited")
+	}
 	marker("stop")
 	if err := store.Close(); err != nil {
 		return fmt.Errorf("close: %w", err)
 	}
+	for range 50 { // postmaster removes its pid file just before exiting
+		_, found, err = postmasterPID(storeDir)
+		if err != nil {
+			return err
+		}
+		if !found {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if found {
+		return fmt.Errorf("postmaster pid %d still holds %s after Close returned nil", pidBefore, storeDir)
+	}
 	time.Sleep(500 * time.Millisecond) // let the external sampler see the trough
-	firstStart := time.Now()
+	restartStart := time.Now()
 	marker("firststart")
+	openStart := time.Now()
 	store, err = local.Open(ctx, local.Options{Dir: storeDir, Cache: cacheDir, Catalog: c})
+	openElapsed := time.Since(openStart)
 	if err != nil {
 		return fmt.Errorf("reopen: %w", err)
 	}
+	feedStart := time.Now()
 	startItems, err := func() (int, error) {
 		count := 0
 		_, _, ferr := streamFeed(ctx, store, "", func(truss.Change) error {
@@ -287,16 +314,27 @@ func run(ctx context.Context, n int, work, catalogPath string, keep bool) error 
 		})
 		return count, ferr
 	}()
+	feedElapsed := time.Since(feedStart)
 	if err != nil {
 		_ = store.Close()
-		return fmt.Errorf("first-start feed: %w", err)
+		return fmt.Errorf("clean-restart feed: %w", err)
+	}
+	pidAfter, found, err := postmasterPID(storeDir)
+	if err != nil {
+		return err
+	}
+	if !found || pidAfter == pidBefore {
+		_ = store.Close()
+		return fmt.Errorf("postmaster did not change across the restart (before %d, after %d)", pidBefore, pidAfter)
 	}
 	if err := store.Close(); err != nil {
-		return fmt.Errorf("close after first start: %w", err)
+		return fmt.Errorf("close after clean restart: %w", err)
 	}
-	fmt.Printf("RESULT firststart_s=%.2f firststart_items=%d\n", time.Since(firstStart).Seconds(), startItems)
+	fmt.Printf("RESULT clean_restart=%q open_s=%.2f feed_read_s=%.2f total_s=%.2f items=%d postmaster_pid=%d->%d changed=true\n",
+		"clean restart, warm OS cache, open plus full feed read",
+		openElapsed.Seconds(), feedElapsed.Seconds(), time.Since(restartStart).Seconds(), startItems, pidBefore, pidAfter)
 	if startItems != fullItems {
-		return fmt.Errorf("first-start feed has %d items, want %d seen before stop", startItems, fullItems)
+		return fmt.Errorf("clean-restart feed has %d items, want %d seen before stop", startItems, fullItems)
 	}
 	marker("done")
 	return nil
@@ -435,3 +473,33 @@ func (r *rng) next() uint64 {
 }
 
 func word(r *rng) string { return words[r.next()%uint64(len(words))] }
+
+// postmasterPID reads the pid from the single postmaster pid file under dir
+// (<dir>/<generation>/data/postmaster.pid). found reports whether one exists;
+// multiple matches are an error because they mean overlapping servers.
+func postmasterPID(dir string) (pid int, found bool, err error) {
+	matches, gerr := filepath.Glob(filepath.Join(dir, "*", "data", "postmaster.pid"))
+	if gerr != nil {
+		return 0, false, gerr
+	}
+	switch len(matches) {
+	case 0:
+		return 0, false, nil
+	case 1:
+	default:
+		return 0, false, fmt.Errorf("multiple postmaster.pid files under %s", dir)
+	}
+	raw, rerr := os.ReadFile(matches[0])
+	if rerr != nil {
+		if errors.Is(rerr, fs.ErrNotExist) { // vanished between glob and read
+			return 0, false, nil
+		}
+		return 0, false, rerr
+	}
+	line, _, _ := strings.Cut(string(raw), "\n")
+	pid, perr := strconv.Atoi(strings.TrimSpace(line))
+	if perr != nil || pid <= 1 {
+		return 0, false, fmt.Errorf("postmaster.pid %s does not name a pid: %v", matches[0], perr)
+	}
+	return pid, true, nil
+}
