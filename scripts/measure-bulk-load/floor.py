@@ -11,10 +11,13 @@ usage: floor.py SOCKET_DIR DATA_DIR SCENARIO [SCENARIO ...]
 scenarios: copy_only idx_first idx_after_logged idx_after_unlogged parallel4
 Output: one `STEP name seconds` line per step, and `TOTAL seconds`.
 """
-import subprocess, sys, time, os, textwrap
+import shutil, subprocess, sys, time, os, textwrap
 
 sock, data = (sys.argv[1], sys.argv[2]) if len(sys.argv) > 2 else ('', '')
-PSQL = ['/opt/homebrew/opt/postgresql@18/bin/psql', '-h', sock, '-U', 'truss_local_admin', '-d', 'floor', '-X', '-Atq', '-v', 'ON_ERROR_STOP=1']
+PG_BIN = os.environ.get('TRUSS_PG_BIN') or (os.path.dirname(shutil.which('psql') or 'psql') + '/')   # directory of psql
+PG_USER = os.environ.get('TRUSS_PG_USER', 'truss_local_admin')
+PG_DB = os.environ.get('TRUSS_PG_DB', 'truss_local')
+PSQL = [PG_BIN + 'psql', '-h', sock, '-U', PG_USER, '-d', 'floor', '-X', '-Atq', '-v', 'ON_ERROR_STOP=1']
 
 TABLES = {
  'object': """CREATE {u}TABLE {s}.object (id bigint NOT NULL, type_id int NOT NULL, props jsonb NOT NULL DEFAULT '{{}}',

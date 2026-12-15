@@ -1,7 +1,7 @@
 #!/bin/bash
 # usage: verify-parallel.sh SOCKET_DIR N
 SOCK=$1; N=$2; HERE=$(cd "$(dirname "$0")" && pwd)
-P="/opt/homebrew/opt/postgresql@18/bin/psql -h $SOCK -U truss_local_admin -d truss_local -X -Atq -v ON_ERROR_STOP=1"
+P="${TRUSS_PG_BIN:-$(dirname "$(command -v psql)")}/psql -h $SOCK -U ${TRUSS_PG_USER:-truss_local_admin} -d ${TRUSS_PG_DB:-truss_local} -X -Atq -v ON_ERROR_STOP=1"
 read MIN MAX < <($P -F' ' -c "SELECT min(id), max(id) FROM truss.object")
 START=$(python3 -c 'import time;print(time.time())')
 for ((i=0;i<N;i++)); do

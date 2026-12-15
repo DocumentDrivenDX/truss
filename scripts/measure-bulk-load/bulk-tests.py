@@ -17,7 +17,7 @@ GRAPH = "'truss_local_graph'::regrole::oid"
 
 
 def empty():
-    subprocess.run([e2e.PSQL_BIN + 'psql', '-h', sock, '-U', 'truss_local_admin', '-d', 'truss_local', '-X', '-q', '-f', os.path.join(HERE, 'empty-store.sql')], check=True, capture_output=True)
+    subprocess.run([e2e.PSQL_BIN + 'psql', '-h', sock, '-U', e2e.PG_USER, '-d', e2e.PG_DB, '-X', '-q', '-f', os.path.join(HERE, 'empty-store.sql')], check=True, capture_output=True)
 
 
 def load_open(n=4):

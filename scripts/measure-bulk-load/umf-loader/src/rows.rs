@@ -32,7 +32,7 @@ fn validate(e: &umf_core::Engine, src: &Value, id: &Value, vals: &Value, dv: &um
     let _ = (e, src, id, vals, dv);
     #[cfg(feature = "patched")]
     {
-        let body = umf_core::record_values::evaluate_core_record_values_body(e, src, id, vals, dv, &mut Context::ordinary(), true);
+        let body = umf_core::record_values::evaluate_core_record_values_body(e, src, id, vals, dv, &mut Context::ordinary(), false);  // compact=false: the body the public API wraps (no sourceRef)
         if std::env::var("UMF_DEBUG").is_ok() { match &body { Ok(b) => eprintln!("body: {}", umf_core::serialization::write_json_value(b, umf_core::serialization::Format::Json, &mut Context::ordinary()).map(|t| t.to_utf8().unwrap_or_default()).unwrap_or_default()), Err(er) => eprintln!("err {} {}", er.code, er.message.to_utf8().unwrap_or_default()) } }
         return match body { Ok(b) => get(&b, "validation").and_then(|v| get(v, "valid")) == Some(&Value::Bool(true)), Err(_) => false };
     }
@@ -57,6 +57,16 @@ pub fn run(repo: &str, docpath: &str, dir: &str, threads: usize, ctxpath: &str, 
     let files = Arc::new(files);
     let next = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let source = fs::read_to_string(docpath).unwrap();
+    // Refuse NUL before any other work: UMF accepts U+0000 in a string, PostgreSQL jsonb and text cannot store it.
+    for f in files.iter() {
+        for (n, l) in std::io::BufReader::new(fs::File::open(f).unwrap()).lines().enumerate() {
+            let l = l.unwrap();
+            if l.contains("\\u0000") || l.contains('\0') {
+                eprintln!("LOADER_NUL_REFUSED {f}:{}: a string contains U+0000, which the database cannot store; nothing was loaded", n + 1);
+                std::process::exit(3);
+            }
+        }
+    }
     // Pass 1: nodes -> id map (project,id,kind) -> (type element, oid)
     let mut node_ids: HashMap<(String, String, bool), (String, i64)> = HashMap::new();
     for f in files.iter().filter(|f| f.contains("/docs.") || f.contains("/folders.")) {

@@ -10,12 +10,15 @@ usage: bulk-e2e.py SOCKET_DIR DATA_DIR N [export]
 Output: one `PHASE name seconds` line per phase and `TOTAL seconds`.
 Prerequisite: prep-setup.sql has been run (bulk_scratch.stage).
 """
-import re, subprocess, sys, time, os
+import re, shutil, subprocess, sys, time, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import floor
 
 sock, data, N = sys.argv[1], sys.argv[2], int(sys.argv[3])
-PSQL = ['/opt/homebrew/opt/postgresql@18/bin/psql', '-h', sock, '-U', 'truss_local_admin', '-d', 'truss_local', '-X', '-Atq', '-v', 'ON_ERROR_STOP=1']
+PG_BIN = os.environ.get('TRUSS_PG_BIN') or (os.path.dirname(shutil.which('psql') or 'psql') + '/')   # directory of psql
+PG_USER = os.environ.get('TRUSS_PG_USER', 'truss_local_admin')
+PG_DB = os.environ.get('TRUSS_PG_DB', 'truss_local')
+PSQL = [PG_BIN + 'psql', '-h', sock, '-U', PG_USER, '-d', PG_DB, '-X', '-Atq', '-v', 'ON_ERROR_STOP=1']
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 def sql(text, **v):

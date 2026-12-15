@@ -11,9 +11,17 @@ ddx:
       kind: amends
     - id: ADR-002
       kind: informed_by
+    - id: ADR-004
+      kind: informed_by
     - id: ADR-008
       kind: informed_by
     - id: ADR-011
+      kind: informed_by
+    - id: ADR-013
+      kind: informed_by
+    - id: CONTRACT-001
+      kind: informed_by
+    - id: CONTRACT-003
       kind: informed_by
     - id: CONTRACT-016
       kind: informed_by
@@ -23,80 +31,149 @@ ddx:
       kind: informed_by
 ---
 
-# ADR-014: Validation, key derivation and rendering run in the writing host
+# ADR-014: Validation, key derivation and rendering move to the writing host (bulk path now, end state later)
 
-Status: proposed 2026-12-15. Amends ADR-003 (supersedes its "Owner-directed database key
-derivation — 2026-10-15" for writes). Not in force until the owner accepts it.
+Status: proposed 2026-12-15. Part A is ready for the owner to accept. Part A2 and Part B are directions
+with gates and separate acceptance.
 
 ## Context
 
-Writes validate property values, derive `umf-key-tuple-v1` key bytes and render item text in
+Writes validate property values, derive `umf-key-tuple-v1` keys and render item text in
 PL/pgSQL (about 1,800 lines in `key-derivation.sql`, `containers.sql`, `temporal-profiles.sql`,
-`graph-apply-batch.sql`, `graph-replace.sql`; called from 16 runtime SQL files). This is a second
-implementation of UMF semantics inside Truss, and it is the work that keeps a 100,000-document load
-at 20 to 30 seconds instead of about 12 (`graph-bulk-load.md`). The UMF native library does the same
-work: 0.078 ms per document against 0.08 ms in PL/pgSQL for a single change, and about 0.045 ms per
-record once UMF exposes a prepared evaluator (`umf-prepared-evaluator-request.md`).
-ADR-008 already makes the embedding host trusted.
+`graph-apply-batch.sql`, `graph-replace.sql`, called from 16 runtime SQL files). That is a second
+implementation of UMF semantics inside Truss. The UMF native library does the same work at the
+same per-document cost for one change (about 0.08 ms either way) and, once UMF exposes a prepared
+evaluator, lets a loader use all cores: `graph-bulk-load.md` has the measurements. ADR-008 makes
+the embedding host trusted.
 
-## Decision
+**This reverses a standing owner rule; it does not amend it.** ADR-003 ("Owner-directed
+database key derivation — 2026-10-15") says PostgreSQL MUST derive key bytes and that ordinary
+group, predicate, lookup, import and key-backfill calls MUST NOT require client encoding.
+Part A makes the bulk path require client encoding. Part B would extend that to ordinary writes.
+Accepting this ADR therefore reverses the rule for those calls, and the documents below
+must be amended in the same change that lands the code:
 
-1. **The writing host validates, derives keys and renders.** The host uses the pinned UMF native
-   library. PostgreSQL stores rows and enforces structural constraints only: primary and unique
-   keys, foreign keys, NOT NULL, column types.
-2. **Bulk load is app-side first.** The loader (`graph-bulk-load.md`) is the first user.
-3. **In-database validation is removed after the audit exists.** The audit is written in Weft: it
-   re-reads stored data and checks it against the contract, in full or sampled. Removal is a
-   separate change gated on the audit and the differential corpus passing in CI.
-4. **This supersedes the 2026-10-15 database key derivation for writes.** That decision's reasons
-   (no client encoding needing a per-key receipt, no Bun, no new Weft key API) hold: the UMF
-   prepared key encoder returns bytes without receipts. Ordinary imports still need none of those.
-5. **The small-change path stays in the database for now.** It costs 0.08 ms per document
-   measured, and the Go and Python hosts do not both reach the UMF library yet. It moves out when
-   (a) the audit exists, (b) every supported host can call the UMF library (Go needs a binding), and
-   (c) the prepared evaluator is released in UMF. Until then both paths must produce identical rows;
-   the differential corpus checks that.
+| Document | What changes |
+|---|---|
+| ADR-003, "Owner-directed database key derivation — 2026-10-15" | Add a pointer to this ADR; the MUST NOT require client encoding sentence no longer holds for the bulk path (A) and, later, small changes (B) |
+| CONTRACT-001, "Database-owned portable-key realization" (line 36) | Same: the PostgreSQL runtime derives keys for lookups, backfill and rebind; bulk loads supply them |
+| `architecture.md`, "Database-owned key derivation" (line 146) | Same; hosts then do pass tuple bytes on the bulk path |
+| CONTRACT-003 (selected key execution support, around line 213) | Key execution support gains the loader as a second realization with its own qualification |
+| CONTRACT-016 | Part A: the writer opens the guard for a bulk load of an empty graph (still its own xid). Part A2 only: a bulk-load state row, a writer state that readers check |
+| CONTRACT-006 (feed) | Items of a bulk load share one xid and appear at its commit (Part A); live-mode visibility only under Part A2 |
+| ADR-004 | The loader reads and digest-checks the stored document (see Part A, item 4) |
 
-## Migration
+## Part A: the bulk path (accept now)
 
-- **Key lookups, catalog key backfill and rebind** derive key bytes in the database today. Each
-  needs the client to send key bytes, or the database keeps one derivation function. This is the
-  expensive part, not writes. Plan: keep `derive_catalog_key_tuple` and the `umf_key_*` chain until
-  reads take client-derived bytes; remove with the in-database validators in step 3.
-- Routines removed in step 3: `runtime_graph_batch_values`, `valid_authored_object_cell`,
-  `canonical_authored_object_cell`, `valid_property_value`, `valid_scalar_property`,
-  `runtime_graph_replace_key` and dependents.
-- The closure check pins function definition hashes: regenerate. The installation manifest and
-  migrations change with each removal. `graph_changes_answer` must be recreated from install source
-  when a table cascade drops it.
+1. **Scope: a verified-empty graph only.** Step 1 of a load, inside its transaction, checks that the
+   five written tables are empty and that no key reservation exists; otherwise it refuses with a named
+   error. The Replace contract is not a bulk-load target (no shadow set, no swap).
+2. **One transaction, one connection.** The loader validates, derives keys and renders rows with the
+   pinned UMF native library; the host sends them over `COPY FROM STDIN` on the connection that holds
+   the writer lock and the open transaction (no server-side file, so no superuser or shared filesystem is
+   needed). Inside that transaction: `copy_begin`, drop the indexes and constraints of the five tables,
+   COPY, `SET CONSTRAINTS ALL IMMEDIATE`, rebuild, `copy_end`, commit. The guard triggers stay enabled
+   (they accept the writer's own transaction). DDL is transactional, so any failure or crash rolls back
+   to the empty graph: **no load-state table, no new database routines, no recovery code.** Readers of
+   the five tables block on the `ACCESS EXCLUSIVE` locks to commit and see the full graph after it (measured); the
+   feed sees nothing before commit, so no read-routine change and no live-mode feed test is needed.
+   Measured cost against the fast mode in Part A2: about 28 s against 15 s with links on the 512 MB
+   profile (`graph-bulk-load.md`).
+3. **The loader reads the stored document and checks it.** It reads the accepted UMF source from
+   `schema_doc`, verifies its digest against the catalog record (ADR-004), and refuses if it differs. It
+   does not take key namespace bytes from the database unchecked: at begin it derives one canary key per
+   type with UMF and with the in-database function and refuses on any difference.
+4. **Version pin.** The installation marker records the UMF library commit the release was qualified
+   against; the loader refuses a different linked version with the named error `LOADER_UMF_SKEW`.
+5. **NUL.** The loader refuses any string containing U+0000 before doing any work
+   (`LOADER_NUL_REFUSED`): UMF accepts it and PostgreSQL cannot store it.
+
+**Acceptance gate for Part A (slice S1):** a differential corpus covering all value families, facets,
+collections, integer, decimal, timestamp, date, binary, array and map values and non-string key components,
+NUL included, in which UMF's evaluator and the in-database PL/pgSQL agree on every case (valid, refused,
+and with what), and the loader's rows equal the `ApplyBatch` rows. Until it passes the bulk path is
+experimental and this ADR is not in force.
+
+## Part A2: the fast mode (optional, separate acceptance)
+
+Parallel COPY sessions are other transactions, which the guard refuses, so the fast mode disables the guard
+triggers between a begin and an end. Specified only if the owner wants the 28 s to 15 s improvement:
+
+- **Objects**, in the fixed layout (CONTRACT-001's table set) and the closure check: `truss.graph_bulk_load` (state `loading | loaded | failed`,
+  owner pid, xid, recorded trigger states, started) and three `SECURITY DEFINER` routines,
+  `runtime_graph_bulk_begin`, `_end`, `_abort`, owned by the installing role and executable only by the graph writer role.
+- **`begin`** runs in one committed transaction: take the writer lock, verify emptiness, record the row, disable the guard triggers and
+  drop the indexes and the two external foreign keys. A crash before its commit changes nothing; a crash after it leaves a
+  `loading` row. **`abort`** (called by the loader on failure and by the next writer start when it finds `loading` with no live
+  owner) truncates the five tables, restores indexes, constraints and the recorded trigger states and sets `failed`. **`end`**
+  rebuilds, restores triggers, calls `copy_begin` and `copy_end`, sets `loaded`.
+- **Readers.** Every graph read routine checks the row and refuses with a named error while state is `loading` (this changes
+  read routine definitions and closure hashes). COPY sessions commit as they go, so tests read the feed while rows are committed under a
+  still-open xid.
+
+## Part B: the end state (direction; separate acceptance)
+
+Move the small-change path out of the database, then remove the in-database **value validation
+and rendering** routines (`runtime_graph_batch_values`, `valid_authored_object_cell`,
+`canonical_authored_object_cell`, `valid_property_value`, `valid_scalar_property` and their
+callers). It happens only when all gates hold:
+
+- G1 the audit (below) exists, passes its injected-defect suite and has run clean on the
+  differential corpus;
+- G2 UMF has released the prepared evaluator, and every supported host can call the UMF
+  library (the Go host needs a binding);
+- G3 the differential gate (S1) runs in CI against both paths;
+- G4 the small-change cost measured at that time is not worse than 0.08 ms per document.
+
+**Key lookups, key-backfill and rebind stay in the database. This ADR does not design them.**
+They derive key bytes inside PostgreSQL from final values after alias/update resolution;
+a client cannot do that without a read-all, derive, write-all cycle. Until a separate ADR chooses
+a design (or keeps the functions), `derive_catalog_key_tuple`, the `umf_key_*` chain and
+`runtime_graph_replace_key` stay and are not removed. Part B's removal list therefore excludes
+them, and the loader's derived keys are held equal to the database's by the standing
+differential test for as long as both exist. The migration plan for Part B: (1) S1 and the
+audit; (2) bulk path app-side (Part A); (3) per-host small-change path moves, one routine file
+per release; (4) value and render routines removed with their closure hashes regenerated and
+the installation manifest and migrations updated; (5) the key-derivation question, separately.
+
+## The audit gate (G1)
+
+An on-demand check, written in Weft where Weft can express it, that re-reads stored rows and
+checks them against the contract. What it must do before it gates anything: row counts against
+the load row's receipt, orphan checks (edges without endpoints, buckets without objects,
+guard rows without buckets), every column the loader writes, key tuples recomputed, props
+versus item, link ends. The suite in `scripts/measure-bulk-load/audit-inject.sh` injects eleven defects (deleted rows in each table, a duplicate, swapped edge
+targets and swapped ids, a wrong guard hash, a changed item value); each was caught by at least one of the two halves (SQL checks, Rust check)
+and by different ones. Before G1 passes a second author adds defects of their own. It does not catch a
+bug common to UMF's evaluator and the audit (both use UMF) or deleted rows when no receipt
+count exists. Cost is the dump plus the check (measured 16.2 to 17.3 s end to end on 8 threads for
+400,498 records: dump, SQL checks and the Rust check); a sample is a spot check.
 
 ## Alternatives
 
-- Keep PL/pgSQL: measured 28 to 30 s shipped, 20 to 23 s tuned, and a second semantics owner.
-- Database extension calling UMF: nothing extra inside PostgreSQL was the owner's direction;
-  extensions cost deployability on managed servers (ADR-012).
-- Client validation with no audit: rejected; no back-check for non-host writers.
+- Keep PL/pgSQL for bulk: 20 to 30 s with links and a second semantics owner.
+- A PostgreSQL extension calling UMF: not deployable on managed servers (ADR-012).
+- Client validation without an audit or a differential gate: rejected.
 
 ## Consequences
 
-Single owner of validation (UMF). Faster bulk path. Non-host writers get no write-time refusal; the
-audit finds bad rows afterwards. Hosts need the UMF library or a binding.
+One owner of validation (UMF) on the bulk path. Non-host writers get no write-time refusal for
+bulk-loaded rows; the audit finds them later. Hosts need the UMF library; the Python wheel
+ships the loader and CI needs the UMF dependency.
 
 ## Risks
 
-- Divergence between client and in-database output while both exist. Mitigation: differential corpus
-  (400,498 of 400,498 rows equal; 13 of 14 value cases agree, the NUL character case is documented:
-  UMF accepts, `jsonb` refuses).
-- UMF prepared evaluator is not released. Mitigation: the loader can run on the slower public API
-  at 5.8 ms per record until it is.
-- Audit cost. Measured 9.3 s on 8 threads for 400,498 records; a 1 percent sample about 1 s.
+- Divergence between loader and database output while both exist (mitigated by S1).
+- UMF's prepared evaluator is unreleased: the loader can run on the public API at 5.8 ms per
+  record until then, far too slow, so Part A waits for it.
+- Crash recovery code (`abort`) is new and runs against production tables.
 
 ## Validation
 
-Differential corpus in CI; Weft audit finding all injected defects; `quickstart.py` still works;
-closure check regenerated and passing.
+S1 differential gate; `begin`, `end` and `abort` crash tests at every phase; reader refusal and
+live-mode feed tests; the audit suite; closure check regenerated; `quickstart.py` still works.
 
 ## References
 
-ADR-002, ADR-003, ADR-008, ADR-011, CONTRACT-016, `graph-bulk-load.md`,
-`umf-prepared-evaluator-request.md`.
+ADR-002, ADR-003, ADR-004, ADR-008, ADR-011, ADR-012, ADR-013, CONTRACT-001, CONTRACT-003,
+CONTRACT-006, CONTRACT-016, `graph-bulk-load.md`, `umf-prepared-evaluator-request.md`.

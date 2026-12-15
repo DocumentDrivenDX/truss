@@ -5,7 +5,7 @@ PostgreSQL only store: COPY of ready rows, index build, constraint checks, optio
 Same begin/lock/publish transactions as bulk-e2e2.py (imported). Needs an emptied scratch store (empty-store.sql).
 
 usage: bulk-e3.py SOCKET_DIR CORPUS_DIR N UMF_REPO UMF_DOC LOADER_BIN [--verify full|none] [--novalidate] [--keep-rows]
-                  [--live [--copy-sessions S]]
+                  [--live [--copy-sessions S]] [--single-txn] [--stdin] [--pipeline] [--keep-rows]
 
 --live is the simplest variant: no shadow set and no table swap. The writer role is the same session advisory lock; the
 guard triggers are disabled and the indexes and constraints dropped on the (empty) live tables, the rows are COPYed into them
@@ -44,7 +44,8 @@ def main():
     sock, corpus, N, repo, umfdoc, loader = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4], sys.argv[5], sys.argv[6]
     args = sys.argv[7:]
     verify = args[args.index('--verify') + 1] if '--verify' in args else 'full'
-    live = '--live' in args
+    single = '--single-txn' in args
+    live = '--live' in args or single
     S = int(args[args.index('--copy-sessions') + 1]) if '--copy-sessions' in args else N
     shadow = 'truss' if live else 'bulk_shadow'
     rows_dir = os.environ.get('BULK_ROWS_DIR', '/tmp/bulk-rows')
@@ -98,23 +99,34 @@ def main():
             else:
                 m = re.search(r'CREATE (?:UNIQUE )?INDEX (\w+) ON', st)
                 drops.append((2, f"DROP INDEX truss.{m.group(1)};"))
-        e2.oneshot(sock, "SELECT format('ALTER TABLE %s DISABLE TRIGGER %I', rel, tgname) FROM bulk_scratch.trg \\gexec\n" + ' '.join(d for _, d in sorted(drops)))
+        if single:
+            # one transaction, one connection, guard triggers stay enabled: the guard accepts only the writer's own xid.
+            L.run("SELECT truss.runtime_graph_copy_begin();")
+            L.run(' '.join(d for _, d in sorted(drops)))
+        else:
+            e2.oneshot(sock, "SELECT format('ALTER TABLE %s DISABLE TRIGGER %I', rel, tgname) FROM bulk_scratch.trg \\gexec\n" + ' '.join(d for _, d in sorted(drops)))
         phase('live_prepare')
 
     # LOADER: validate, derive keys, render, write COPY files
     cmd = [loader, repo, umfdoc, corpus, str(N), '500', 'rows', ctxfile, rows_dir, xid] + (['novalidate'] if '--novalidate' in args else [])
+    def copy_sql(c):
+        # --stdin: psql's \\copy sends the file over the connection (COPY FROM STDIN), as a host-supplied connection must;
+        # default: server-side COPY FROM 'file' (needs superuser or pg_read_server_files and a shared filesystem).
+        if '--stdin' in args:
+            return '\n'.join(f"\\copy {shadow}.{COPY[t]} FROM '{rows_dir}/{t}.{c}'" for t in COPY)
+        return ' '.join(f"COPY {shadow}.{COPY[t]} FROM '{rows_dir}/{t}.{c}';" for t in COPY)
     if '--pipeline' in args:
         # COPY sessions consume finished chunk files while the loader is still producing the next ones.
         import queue, threading
         q, errs = queue.Queue(), []
-        sessions = [e2.Psql(sock) for _ in range(S)]
+        sessions = [L] if single else [e2.Psql(sock) for _ in range(S)]
         def worker(sess):
             while True:
                 c = q.get()
                 if c is None:
                     return
                 try:
-                    sess.run(' '.join(f"COPY {shadow}.{COPY[t]} FROM '{rows_dir}/{t}.{c}';" for t in COPY))
+                    sess.run(copy_sql(c))
                 except Exception as ex:
                     errs.append(ex)
         ths = [threading.Thread(target=worker, args=(x,)) for x in sessions]
@@ -126,7 +138,7 @@ def main():
             elif line.startswith('ROWS'):
                 print(line.strip())
         pr.wait()
-        [q.put(None) for _ in ths]; [t.join() for t in ths]; [x.close() for x in sessions]
+        [q.put(None) for _ in ths]; [t.join() for t in ths]; [x.close() for x in sessions if x is not L]
         if pr.returncode or errs:
             sys.exit('loader or copy failed: %s' % (errs[:1],))
         phase('loader_and_copy_pipelined')
@@ -145,23 +157,30 @@ def main():
 
     pm = "SET maintenance_work_mem='1GB'; SET max_parallel_maintenance_workers=2;"
     par_jobs = [(pm + st, {}) for t in bulk_sql.TABLES for st in idx[t]]
-    if '--serial-build' in args:
+    if single:
+        L.run("SET CONSTRAINTS ALL IMMEDIATE;")   # fire the deferred commit checks now: CREATE INDEX refuses pending trigger events
+        L.run("SET maintenance_work_mem='1GB'; SET max_parallel_maintenance_workers=8;")
+        for j in par_jobs: L.run(j[0][len(pm):])
+    elif '--serial-build' in args:
         e2.oneshot(sock, pm + ' '.join(st for _, st in [(0, j[0][len(pm):]) for j in par_jobs]))
     else:
         e2.par(sock, par_jobs)
     phase('build_indexes')
-    e2.oneshot(sock, ' '.join(fks))
+    (L.run if single else (lambda q: e2.oneshot(sock, q)))(' '.join(fks))
     phase('build_foreign_keys')
     if live:
-        e2.oneshot(sock, "ALTER TABLE truss.edge_limit ADD CONSTRAINT edge_limit_edge_id_fkey FOREIGN KEY (edge_id) REFERENCES truss.edge(id) ON DELETE CASCADE;"
+        (L.run if single else (lambda q: e2.oneshot(sock, q)))("ALTER TABLE truss.edge_limit ADD CONSTRAINT edge_limit_edge_id_fkey FOREIGN KEY (edge_id) REFERENCES truss.edge(id) ON DELETE CASCADE;"
                    "ALTER TABLE truss.object_key_reservation_bucket ADD CONSTRAINT object_key_reservation_guard_fk FOREIGN KEY (namespace_sha256, key_sha256) REFERENCES truss.key_bucket_guard(namespace_sha256, key_sha256);"
-                   "SELECT format('ALTER TABLE %s %s TRIGGER %I', rel, CASE tgenabled WHEN 'A' THEN 'ENABLE ALWAYS' WHEN 'R' THEN 'ENABLE REPLICA' WHEN 'D' THEN 'DISABLE' ELSE 'ENABLE' END, tgname) FROM bulk_scratch.trg \\gexec")
+                   + ('' if single else "SELECT format('ALTER TABLE %s %s TRIGGER %I', rel, CASE tgenabled WHEN 'A' THEN 'ENABLE ALWAYS' WHEN 'R' THEN 'ENABLE REPLICA' WHEN 'D' THEN 'DISABLE' ELSE 'ENABLE' END, tgname) FROM bulk_scratch.trg \\gexec"))
     else:
         e2.oneshot(sock, ' '.join(trig))
-    e2.par(sock, [(f"ANALYZE {shadow}.{t};", {}) for t in bulk_sql.TABLES])
+    if single:
+        L.run(' '.join(f"ANALYZE {shadow}.{t};" for t in bulk_sql.TABLES))   # other sessions would wait for the open transaction's locks
+    else:
+        e2.par(sock, [(f"ANALYZE {shadow}.{t};", {}) for t in bulk_sql.TABLES])
     phase('build_triggers_analyze')
 
-    expected = int(e2.oneshot(sock, f"SELECT count(*) FROM {shadow}.graph_copy_item"))
+    expected = int((L.run if single else (lambda q: e2.oneshot(sock, q)))(f"SELECT count(*) FROM {shadow}.graph_copy_item"))
     if verify == 'full':
         nl = int(e2.oneshot(sock, f"SELECT count(*) FROM {shadow}.graph_copy_item WHERE kind='link'"))
         lo0, hi0 = base + 1, base + 101000 + nl + 100000
@@ -179,7 +198,7 @@ def main():
         return ctx
     if live:
         t = time.time()
-        L.run("SELECT truss.runtime_graph_copy_begin(); SELECT truss.runtime_graph_copy_end();")
+        L.run("SELECT truss.runtime_graph_copy_end();" if single else "SELECT truss.runtime_graph_copy_begin(); SELECT truss.runtime_graph_copy_end();")
         L.run(f"UPDATE bulk_scratch.bulk_load SET state = 'published' WHERE id = {load_id};")
         L.run("COMMIT;")
         L.run(f"SELECT pg_advisory_unlock({e2.LOCKKEY});")

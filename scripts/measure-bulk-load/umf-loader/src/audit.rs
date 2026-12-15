@@ -70,7 +70,7 @@ pub fn run(repo: &str, docpath: &str, ctxpath: &str, dump: &str, threads: usize,
                 if let Some(vs) = body["values"].as_object() { for (k, c) in vs { fields.push(json!({"field": {"module": "docs", "element": format!("{el}-{k}")}, "state": "present", "value": carrier(c)})); } }
                 #[cfg(feature = "patched")]
                 {
-                    let ok = umf_core::record_values::evaluate_core_record_values_body(&e, &src, &parse(&json!({"module": "docs", "element": el}).to_string()), &parse(&J::Array(fields).to_string()), &dv, &mut Context::ordinary(), true)
+                    let ok = umf_core::record_values::evaluate_core_record_values_body(&e, &src, &parse(&json!({"module": "docs", "element": el}).to_string()), &parse(&J::Array(fields).to_string()), &dv, &mut Context::ordinary(), false)
                         .ok().and_then(|b| get(&b, "validation").and_then(|v| get(v, "valid")).cloned()) == Some(Value::Bool(true));
                     if !ok { *bad.entry("value_invalid").or_default() += 1; }
                 }

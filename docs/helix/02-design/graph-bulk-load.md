@@ -1,232 +1,210 @@
-# Bulk load for an initial or large graph load
+# Bulk load for an initial graph load
 
 **Status** Design for owner review, with measurements and a prototype. No library change ships
 with it. Owner target: 100,000 documents in 10 seconds. `ApplyBatch` today: 258 to 308
-documents per second. This mode is separate from the small-change path of
-[graph-apply-batch-set-based.md](graph-apply-batch-set-based.md). Figures were measured on one
-machine on 2026-12-15 (Apple Silicon, 24 logical cores, other users' load average 10 to 11, so
-expect about 20% noise). Scripts and raw output: `scripts/measure-bulk-load/`
-(`results-round3-2026-12-15.txt` is the evidence for this version; rounds 1 and 2 are the earlier
-PL/pgSQL pipelines). Corpus: 100,000 documents, 500 folders and 299,998 links (3 per document),
-four record types: 400,498 records.
+documents per second (325 to 390 s for 100,000). This mode is separate from the small-change path
+of [graph-apply-batch-set-based.md](graph-apply-batch-set-based.md). **Scope: loading a verified-empty
+graph.** Replace (whole-graph replacement) is not a target of this mode.
+
+**How the numbers were taken.** One machine on 2026-12-15 (Apple Silicon, 24 logical cores; other
+users' load average 10 to 19, so expect 20% or more noise). Corpus: 100,000 documents, 500 folders,
+299,998 links (3 per document), four record types, 400,498 records. Timed: begin, catalog
+context, loader plus COPY, index build, foreign keys, ANALYZE, commit. **Not timed:** corpus
+generation, layout capture, JSONL serialisation of the corpus, restoring the scratch store; the
+page cache is warm. The driver is Python (`bulk-e3.py`) with `psql` subprocesses: **no Go or Rust
+client was measured**. The loader is built from UMF commit `1fc933724f28` with **one local patch**:
+`evaluate_core_record_values_body` made `pub` (unmodified UMF cannot validate values from outside).
+Scripts and raw output: `scripts/measure-bulk-load/` (`results-round5-2026-12-15.txt` is the
+evidence for this version; round 3 is the earlier run set; rounds 1 and 2 are PL/pgSQL pipelines).
 
 ## Short answer
 
-Owner direction: Postgres only stores. Validation, key derivation and rendering run in the
-loader with the UMF native (Rust) library, in parallel; rows go in by COPY; an audit checks
-stored data against the contract afterwards.
+Owner direction: Postgres only stores. Validation, key derivation and rendering run in the loader with
+the UMF native (Rust) library, in parallel; rows go in by `COPY FROM STDIN`; an audit checks stored data
+afterwards. Seconds, minimum / median / maximum, with the runs each range pools:
 
-| 100,000 documents | Shipped server | 512 MB bulk profile |
+| 100,000 documents | Shipped server (8 MB buffers) | 512 MB profile |
 |---|---|---|
-| Nodes only (100,500 records), app-side | **8.6 to 9.9 s** (5 runs, median 9.1) | **7.7 to 8.6 s** (5 runs) |
-| With 3 links per document, app-side, pipelined | 19.0 to 21.4 s (9 runs) | **11.7 to 15.7 s** (9 runs) |
-| With links, PL/pgSQL set-based (round 2) | 28.0 to 30.5 s | 20.2 to 23.0 s |
+| Nodes only, round 5 | 9.72 / 10.30 / 14.82 (10 runs: 5 file + 5 stdin) | 7.95 / 8.49 / 8.91 (6 runs: 3 + 3) |
+| Nodes only, round 3 | 8.59 / - / 9.92 (5 runs, loader-then-COPY and pipelined N=8) | 7.67 / - / 8.61 (5 runs) |
+| With links, round 5 | 21.80 / 22.66 / 24.19 (6 runs: 3 file + 3 stdin, N=8) | 14.74 / 15.71 / 17.32 (10 runs: 5 + 5, N=12) |
+| With links, round 3 | 19.05 / - / 21.44 (9 runs: N=8, 12, 16 at 3 each) | 11.67 / about 13.5 / 15.68 (9 runs: N=8, 12, 16 at 3 each) |
+| With links, PL/pgSQL set-based (round 2) | 28.0 to 30.5 | 20.2 to 23.0 |
 
-So **10 s is met for nodes only, even on the shipped settings, and is not met with links**:
-the closest run was 11.7 s on the 512 MB profile. The cost with links is storage work in
-Postgres (COPY of 400,498 rows into five tables, 12 to 17 indexes, FKs), not validation.
-The simplest design below reaches these numbers; the shadow-table machinery of the earlier
-versions bought no seconds.
+Round 5 ran on a busier machine and with the loader built for the mode UMF will export
+(`compact = false`, see the request); compare within a round, not across. **Reading it honestly:**
+
+- **Nodes only on the shipped settings is at the edge of 10 s, not under it:** median 10.3 s, 3
+  of 10 runs above 10.4 s. The margin is about 3% against 20% noise. The 512 MB profile reaches 8 to 9 s.
+- **With links the 10 s target is not met by any configuration.** Round 3's best was 11.67 s, round
+  5's 14.74 s, both on the 512 MB profile.
+- **The 512 MB profile is not accepted**: its memory against the 1,200 MB first-start gate is not
+  demonstrated (see "Memory"). Do not quote its 13 to 16 s as the product figure; the shipped
+  settings give 19 to 24 s with links.
+- The cost with links is storage work in Postgres (COPY of 400,498 rows into five tables, 17 indexes,
+  FKs), not validation. The recommended design reaches these numbers without shadow tables.
 
 ## Why the current path validates in PL/pgSQL
 
-Plain version for the owner. (1) UMF semantics live in UMF's Rust and JavaScript libraries, but
-the Python wheel embeds a JavaScript engine and no Go or SQL-side caller could reach the Rust
-library, so ADR-003 and the owner decision of 2026-10-15 put key derivation and cell checks in
-the database as PL/pgSQL "native realizations" of UMF's grammar: any writer that goes through
-the installed routines gets the same keys and the same refusals. (2) The small-change path
-checks, derives keys, renders and writes in one transaction under the writer lock, so a bad
-change refuses atomically. (3) Those routines are also a second implementation of UMF (five SQL
-files of about 1,800 lines in all hold them, and 16 runtime SQL files call them, including reads and
-key lookups), which is what ADR-003 says Truss must not define: the PL/pgSQL is the competing
-validator, and the UMF crate is the owner. On speed the two are equal: the installed routines
-cost 0.053 ms for a document's values and 0.030 ms for its key (warm, set-based), and UMF native
-costs 0.045 ms and 0.033 ms. The app-side path wins because it uses more cores and does not
-compete with storage work for the database's CPU.
+(1) UMF semantics live in UMF's Rust and JavaScript libraries, but the Python wheel embeds a
+JavaScript engine and no Go or SQL-side caller could reach the Rust library, so ADR-003 and the owner
+decision of 2026-10-15 put key derivation and cell checks in the database as PL/pgSQL "native
+realizations" of UMF's grammar. (2) The small-change path checks, derives keys, renders and writes in
+one transaction under the writer lock, so a bad change refuses atomically. (3) Those routines are a
+second implementation of UMF (about 1,800 lines in five SQL files, called from 16 runtime SQL files,
+including reads and key lookups). On speed the two are equal: 0.053 ms for a document's values and 0.030
+ms for its key in the installed routines, against 0.049 ms and 0.033 ms for UMF native. The app-side path
+wins because it uses more cores and does not compete with storage work for the database's CPU.
+**The small-change path keeps in-database checking for now** (about 0.08 ms of a several-millisecond
+change); [ADR-014](adr/ADR-014-app-side-validation-and-key-derivation.md) says when that moves.
 
-**The small-change path** should keep in-database checking for now: the cost per change is
-about 0.08 ms of a several-millisecond change, so moving it out saves nothing measurable.
-It should move out later, as the owner's end state requires, only after the audit exists
-(section "Audit") and every host can reach the UMF native library (Go has no binding today;
-UMF's WASM build through wazero, as for Weft, is the likely route).
+## The simplest design (recommended): one transaction, one connection
 
-## The simplest design (recommended)
+For a verified-empty graph, one loader process (Rust, UMF native library, T threads) and one
+host connection:
 
-For an empty graph (or a whole-graph replacement under the Replace contract), in one loader
-process plus S COPY sessions:
+1. **Begin.** Take the writer lock (`pg_try_advisory_lock` on the existing writer key). Open a
+   transaction. Verify the five written tables are empty and no key reservation exists; refuse with a
+   named error otherwise. Read the stored UMF document from `schema_doc`, check its digest (ADR-004),
+   check the loader's UMF version against the installation marker, derive a canary key per type with UMF
+   and with the in-database function and compare, and refuse on any difference. Call
+   `copy_begin`. Drop the indexes and constraints of the five tables (and the two foreign keys from other tables).
+2. **Load.** The loader validates each record with UMF's evaluator, derives the key tuple with UMF's key
+   encoder, checks link ends against an in-memory key map, renders the five tables' rows (item xid = this
+   transaction's xid) and writes COPY text in chunks. The host sends each chunk with `COPY FROM STDIN`
+   on the same connection while the loader produces the next (pipelined). The loader refuses a string
+   containing NUL before it does anything else (`LOADER_NUL_REFUSED`).
+3. **Build.** `SET CONSTRAINTS ALL IMMEDIATE` (fires the deferred commit checks; `CREATE INDEX` refuses
+   while trigger events are pending), rebuild indexes and foreign keys, ANALYZE.
+4. **End.** `copy_end`, commit, release the lock.
 
-1. **Begin.** Take the writer lock (`pg_try_advisory_lock` on the existing writer key, held for
-   the load), record a load row `loading`, open a transaction that owns the xid, and, on the empty
-   live tables, disable the guard triggers and drop the indexes and constraints (the two foreign
-   keys from other tables are re-added at the end).
-2. **Load.** The loader (Rust, UMF native library, T threads) reads the documents and links,
-   validates each record with UMF's record-value evaluator, derives the key tuple with UMF's
-   key encoder, checks link ends and endpoint types against an in-memory key map, renders the
-   five tables' rows (object, key bucket, key guard, edge, item; item xid = the open
-   transaction's xid) and writes them in chunks. S sessions `COPY` each finished chunk
-   into the live tables while the loader continues (pipelined).
-3. **Build.** Rebuild the indexes (one session per index), foreign keys and ANALYZE; restore
-   the triggers to their recorded states.
-4. **End.** In the open transaction call `copy_begin`, `copy_end`, mark the load `loaded`, commit
-   and release the lock. The commit is the one feed transaction that carries all items.
+**Why it is safe and small.** The guard triggers stay enabled: they accept writes only from the writer's
+own transaction, which is the only one that writes. DDL is transactional, so a failure or crash at any
+point rolls back to the empty graph, with no recovery code, no load-state table, no begin or abort routines
+and no trigger bookkeeping. Readers block: `DROP INDEX` and `DROP CONSTRAINT` hold `ACCESS EXCLUSIVE`
+locks to commit, and selects on the five tables hit their statement timeout while the load ran and returned
+all 400,498 rows after it (measured). The change feed sees nothing before the commit, so no reader check
+and no live-mode feed test is needed. Prototype: `bulk-e3.py --single-txn --stdin` with `umf-loader`.
 
-Any failure before step 4: `TRUNCATE` the five tables (the graph was empty by precondition),
-restore triggers and constraints, and mark the load `failed`. A crashed loader leaves a `loading`
-row and no lock: the next start does the same cleanup. The prototype is `bulk-e3.py --live`
-with `umf-loader` (`scripts/measure-bulk-load/`).
+**What it costs.** The guard triggers are free (statement-level; 35.9 and 43.9 s with them, 43.7 and 45.0
+s without, one session, indexes present). Their price is that **all COPY and all index builds run in one
+session**:
 
-**Reader behaviour.** Rows become visible to the feed and to reads as COPY sessions commit,
-before the final commit, while the graph is not yet complete and has no indexes. For an initial
-load that is acceptable if the host refuses graph reads while a load is `loading`; say so in the
-contract. A store that must stay readable and consistent during a load needs the shadow-set
-add-on below.
-
-### Measured, simplest design (seconds; one run per line in the results file)
-
-| Variant | Shipped | 512 MB profile |
+| 100,000 documents, round 5 | One transaction, guards on | Guards off, parallel COPY sessions |
 |---|---|---|
-| Nodes only, loader then COPY | 8.59, 9.02 | 8.58, 8.61 |
-| Nodes only, pipelined, N=8 | 9.11, 9.88, 9.92 | 7.67, 7.73, 8.21 |
-| Links, loader then COPY, N=8 | 20.96 to 23.12 (3) | 15.93 to 17.33 (3) |
-| Links, pipelined, N=8 | 19.05 to 20.37 (3) | 12.77 to 13.50 (3) |
-| Links, pipelined, N=12 | 19.34 to 21.44 (3) | 13.42 to 15.68 (3) |
-| Links, pipelined, N=16 | 19.14 to 21.16 (3) | 11.67 to 13.62 (3) |
-| Links, keys only (unmodified UMF, no value check), loader then COPY | 19.53 to 20.33 (3) | 14.16 to 15.34 (3) |
+| Links, 512 MB profile | 27.60 / 28.11 / 29.08 (4 runs) | 13.61 / 15.03 / 16.34 (4 runs, interleaved) |
+| Links, shipped | 33.27 / 33.82 / 33.93 (3) | 21.71 / 22.51 / 23.47 (3) |
+| Nodes only, 512 MB profile | 15.86 / 15.95 / 16.10 (3) | 7.92 / 7.99 / 8.98 (3) |
+| Nodes only, shipped | 18.98 / 19.85 / 72.83 (3; one run hit machine noise) | 10.27 / 12.30 / 12.75 (3) |
 
-Phases, links, 512 MB profile, pipelined N=8: loader plus COPY 8.1 to 9.6, index build 2.6 to
-3.3, foreign keys 0.75, triggers and ANALYZE 0.4. Shipped: loader plus COPY 11.3 to 11.8, index
-build 6.1 to 7.6. The loader alone (reading from disk, writing COPY files) takes 38.99 s on one
-thread, 7.65 s on 8 and 4.94 s on 16; without value validation 25.87, 5.33 and 3.63. The pure
-COPY floor with ten sessions was 1.7 to 2.0 s for the 100,500 node rows (round 2).
-**Not yet tried**: `STORAGE EXTERNAL`, unlogged shadow tables and 24 sessions, which round 1 showed
-saving 0.5 to 5 s on nodes; they are the first things to try for the 10 s link target.
+**That is about 2x slower, and 28 s with links is still 12 times faster than `ApplyBatch`.** Recommendation:
+build this mode first (it needs no new database object). The owner decides whether the second mode
+below is worth its machinery.
 
-**Memory** (RSS summed over the postmaster tree and the loader, sampled every 0.2 s, against
-the 1,200 MB first-start gate; the client column is the loader plus the Python driver). Shipped server, links, pipelined: N=8 845 to 892 MB (server 709 to 740, loader and
-driver 212 to 218), N=12 845 to 892 MB, N=16 851 to 886 MB (client 326 to 333): inside the gate.
-Nodes only: 526 to 607 MB. For the 512 MB profile the sum (2.5 to 4.6 GB) counts shared buffers
-once per session and says nothing about real use; it is at least 512 MB of buffers plus the
-figures above. Whether that profile fits the gate is open.
+### Optional fast mode: guards off between begin and end
 
-### What each extra piece buys
+Parallel COPY sessions are other transactions, so the guard refuses them. Disabling the guard
+triggers for the duration of the load is what the first design did, and brings 28 s down to 15 s (links, 512 MB
+profile). It needs: a `truss.graph_bulk_load` table (state `loading | loaded | failed`, owner pid, xid,
+recorded trigger states) in the fixed layout and the closure check; `SECURITY DEFINER` routines
+`runtime_graph_bulk_begin`, `_end`, `_abort` (granted to the graph writer role only); `begin` as one
+committed transaction that takes the lock, verifies emptiness, records the row, disables the triggers and
+drops the indexes (a crash before its commit changes nothing; DDL is transactional); `abort` truncates the
+tables and restores everything, and the next writer start runs it when it finds `loading` with no live
+owner; and a check of the load row in every graph read routine (it changes closure hashes), because rows
+become visible as the COPY sessions commit. Live-mode feed tests read while rows are committed under a still-open xid.
 
-Each piece of the earlier design, what it buys, and the simplest alternative.
+### Measured (seconds, one run per entry in `results-round5-2026-12-15.txt`)
 
-| Piece | Seconds it buys | Guarantee it buys | Alternative and its cost |
+Phases, round 3, links, 512 MB profile, pipelined N=8: loader plus COPY 8.1 to 9.6, index build 2.6 to
+3.3, foreign keys 0.75, triggers and ANALYZE 0.4. Shipped: loader plus COPY 11.3 to 11.8, index build 6.1 to 7.6.
+Round 5, links, 512 MB, guards off: loader plus COPY 10.1 to 12.1, index build 2.7 to 3.7, FKs 0.7 to 1.8.
+The loader alone takes 40.4 s on one thread with value validation and 20.6 s without (**0.049 ms per record for
+the evaluator**, `compact = false`), 7.65 s on 8 threads and 4.94 s on 16 (round 3, `compact = true`).
+**Transport.** The prototype's first runs used server-side `COPY FROM '/path'`, which needs superuser or
+`pg_read_server_files` and a shared filesystem and so does not fit a host-supplied connection. Round 5 measured
+`COPY FROM STDIN` (psql `\copy`): within noise of the file path (links, 512 MB: 15.64 vs 15.79 median; shipped
+23.26 vs 22.12, the largest gap, +1.1 s). STDIN is the design's transport. A Go or Rust driver (`CopyFrom`) is unmeasured.
+**Cheap levers (round 4)**, 512 MB profile, links: `STORAGE EXTERNAL` on the two large columns +1.5 s (worse);
+unlogged tables then `SET LOGGED` +3 s (COPY 4.5 s faster, `SET LOGGED` takes 6 s); index build order, more
+maintenance workers and one session per FK changed less than the 2 s drift between run sets. None kept
+(`results-round4-2026-12-15.txt`).
+
+**Memory against the 1,200 MB first-start gate.** ADR-013 measures the gate in PSS. macOS has no PSS
+(`/proc/PID/smaps_rollup` is Linux), so the sampler sums resident set sizes (shared pages counted once per
+process: PSS cannot exceed it). Peak sums, one stdin run each, postmaster tree plus loader, psql sessions and
+driver: **shipped profile: nodes 519 MB, links 894 MB: PASS** (PSS is at most that). **512 MB profile: nodes
+1,413 MB, links 2,910 MB: not derivable; the gate is NOT demonstrated** (it holds at least 512 MB of buffers plus
+per-backend memory; a macOS `footprint` sample counted the shared buffers per process too, and was unusable). It
+needs a Linux PSS run before the profile is offered as a product setting.
+
+### What each extra piece buys (earlier designs)
+
+| Piece | Seconds | Guarantee | Alternative |
 |---|---|---|---|
-| Shadow set plus swap at publish | none: swap runs 11.8 to 13.1 s against live 13.4 to 15.7 (512 MB), 19.0 to 19.6 against 19.3 to 21.4 (shipped); FKs validated on the shadow set cost 0.8 s more | Readers never see a partial graph; a failed load leaves the live graph untouched | Live COPY into the empty graph; `TRUNCATE` on failure. Cost: partial visibility during the load. The swap also drops 9 functions silently (below), queues readers behind an `ACCESS EXCLUSIVE` lock for as long as any open transaction holds the tables (measured 2.39 s wait for a reader), and ends repeatable-read snapshot isolation across the swap |
-| Session advisory lock plus durable load row plus takeover | none | Crash recovery of the writer role; stale-load cleanup | Keep it: it is one lock and one row, and the live variant needs it for the `TRUNCATE` cleanup |
-| In-database full verify | none; costs 5.7 s | Every stored row recomputed and compared | The audit below, on demand |
-| Weft control operations (begin, build, verify, publish) | none | none | Plain SQL from the loader; Weft's role is the audit |
-| Staging tables, SQL validation in N sessions | none: slower (round 2: 20 to 30 s) | Validation by the installed routines | App-side loader |
+| Shadow set plus swap at publish | none (swap 11.8 to 13.1 s against live 13.4 to 15.7, 512 MB) | Readers never see a partial graph | The single transaction: readers block on locks and see the graph at commit. The swap also drops 9 functions silently, queues readers behind `ACCESS EXCLUSIVE`, ends snapshot isolation across the swap |
+| Durable load row, takeover, session lock | none | Crash recovery | One transaction needs none; the fast mode needs them |
+| In-database full verify | none; costs 5.7 s | Every stored row recomputed | The audit, on demand |
+| Weft control operations (begin, build, verify, publish) | none | none | Plain SQL; Weft's role is the audit |
+| Staging tables, SQL validation in N sessions | none: slower (20 to 30 s) | Validation by the installed routines | App-side loader |
 
-**The swap hazard, measured.** `DROP TABLE ... CASCADE` silently drops nine functions (eight
-taking the `truss.object` and `truss.edge` row types, and `graph_changes_answer`). Recreating
-them from `pg_get_functiondef` is not a fixed point: `graph_changes_answer`, a `BEGIN ATOMIC`
-function, gains `AS int8` on one column, which would change the definition hash that the
-closure check pins. The prototype recreates it from its install source, after which all nine are
-identical before and after. A swap add-on must do the same.
+**The swap hazard, measured.** `DROP TABLE ... CASCADE` silently drops nine functions; recreating them from
+`pg_get_functiondef` is not a fixed point (`graph_changes_answer` gains `AS int8`, changing the closure hash).
+Another reason not to swap.
 
-## Equivalence: the app-side output equals the in-database output
+## Equivalence: what the differential test proves, and what it does not
 
-The differential test compares, for every record, the rows an app-side load wrote with the
-rows the existing path wrote:
-
-- 10,000-document corpus (40,098 records), app-side live load against `ApplyBatch`: item text,
-  object props, key bucket and guard rows 40,098 of 40,098, edges including end keys 29,998
-  of 29,998 (`compare-ref.sql`).
-- 100,000-document corpus (400,498 records), app-side load against the PL/pgSQL set-based
-  pipeline: all five tables 400,498 of 400,498 and 299,998 of 299,998 edges. Keys are UMF's
-  encoder output; item text is rendered in the loader with PostgreSQL `jsonb` text ordering.
-- Value validity (`diff-values.py`): 14 cases (ordinary, empty, astral, combining, 70,000
-  characters, CR/LF/tab, U+2028, U+FFFE, wrong-family carriers, unknown field): 13 agree.
-  **One differs:** a string containing NUL. UMF accepts it, PostgreSQL refuses it in
-  `jsonb` (`unsupported Unicode escape`). A loader must refuse NUL itself, or the COPY fails
-  the load, which is the correct refusal but a different message. Not covered: integer,
-  decimal, timestamp, date and binary properties, facets, arrays and maps (the corpus is
-  string-only), lone surrogates (JSON cannot carry them to the loader), and key components other
-  than strings. Slice 0 adds them before any amendment lands.
+- 10,000-document corpus (40,098 records), app-side load against `ApplyBatch`: item text, props, bucket and guard
+  rows 40,098 of 40,098, edges 29,998 of 29,998 (`compare-ref.sql`; the reference snapshot is built by
+  `make-ref.sql`).
+- 100,000-document corpus (400,498 records) against the PL/pgSQL set-based pipeline: all five tables equal.
+- Value validity (`diff-values.py`; `TRUSS_PG_BIN`, `TRUSS_PG_USER`, `TRUSS_PG_DB` select the server): 14 cases, 13 agree. **One
+  differs:** a string containing NUL. UMF accepts it, PostgreSQL refuses it in `jsonb`. The loader therefore refuses
+  NUL itself, before any work, with `LOADER_NUL_REFUSED` (tested: nothing is written).
+- **This proves a string-only, four-type corpus and nothing wider.** Integer, decimal, timestamp, date,
+  binary, array and map properties, facets, collections, key components other than strings, and lone
+  surrogates are untested. **ADR-014 makes slice S1 an acceptance gate**: all families and facets, with
+  the UMF evaluator against the PL/pgSQL on every case, before the bulk path is in force.
 
 ## UMF's native library: what it provides and what is missing
 
-- **Key tuples** (`prepare_core_key_tuples`, then `encode_hex` per key): 33 microseconds per key
-  per thread, with the source validated once. This is what the loader uses.
-- **Record values.** The public record-value operations revalidate the whole UMF document on
-  every call: `validate_core_record_values` costs 5.8 ms per record (about 170 records per second per core);
-  the dataset validator, which also builds receipts, 7 records per second per core (full) and
-  24 (compact). With the document validated once, the evaluator
-  (`evaluate_core_record_values_body`, `pub(crate)` today) costs **0.045 ms** per record. The
-  prototype measured the loader against a local scratch copy of UMF with that one function made
-  `pub`; unmodified UMF gives keys only. **UMF must expose a prepared record-value evaluator**
-  (source admitted once, then per-record calls without receipts); until then app-side value
-  validation is not available from the public API.
-- **Build.** The loader is a small Rust program with a path dependency on a UMF checkout
-  (`default-features = false, features = ["full-core"]`, UMF's `[patch]` table and lock file).
-  Python and Go hosts need a binding: UMF has a Python extension and a WASM build; Go has none.
+- **Key tuples** (`prepare_core_key_tuples`, then `encode_hex`): 33 microseconds per key per thread.
+- **Record values.** `validate_core_record_values` revalidates the whole document on every call (5.8 ms per
+  record). The internal evaluator costs 0.049 ms per record once the document is validated and is `pub(crate)`
+  today. **UMF must expose a prepared evaluator:** [umf-prepared-evaluator-request.md](umf-prepared-evaluator-request.md)
+  (one UMF PR, about 230 lines in 4 files). The prototype's patch is the only change.
+- **Build and version.** The loader is a Rust program with a path dependency on a UMF checkout. Packaging it with the
+  Python wheel and a CI job that checks out UMF are slices (below). The loader's UMF commit is pinned in the
+  installation marker and a different version is refused (`LOADER_UMF_SKEW`).
 
 ## Audit (the back-check)
 
-An on-demand operation re-reads stored rows and checks them against the contract, the same code
-path as the loader, so there is one source of truth. The prototype (`umf-loader audit`) takes a
-dump of the stored rows and for each record re-validates the values with UMF, recomputes the
-key tuple and compares it with the stored item key and bucket key, rebuilds the props map from
-the item and compares it, and for links recomputes both end keys and compares them with the
-edge's endpoints. Uniqueness, referential integrity and NOT NULL stay with the database's own
-constraints.
+An on-demand check that re-reads stored rows against the contract. Two halves: **SQL checks**
+(`audit-checks.sql`: row counts against each other and against the load receipt, orphans in every direction,
+duplicates, guard hashes, endpoint types, and every column the loader writes) and **the Rust check**
+(`umf-loader audit`: re-validates values with UMF, recomputes key tuples, rebuilds props from the item,
+recomputes link ends). `audit.rs` is its own code; it calls the same UMF functions as the loader but shares none of
+its rendering, so a bug common to UMF's evaluator and key encoder is invisible to both.
 
-**Measured, 100,000 documents with links (400,498 records):** dump from Postgres 3.3 s; audit
-48.7 s on one thread, **9.3 s on 8 threads, 5.6 s on 16**; a 1 in 100 sample takes 1.05 s
-(plus a smaller dump). On a clean store it finds nothing. On a store with six injected defects (three
-tampered props, an item key cell changed, a wrong-family value inside an item, an edge
-re-pointed) it reported every one (`props_differ` 4, `item_key_differs` 1, `bucket_key_differs` 1,
-`value_invalid` 1, `edge_target_differs` 1); a seventh defect, a flipped bucket key, was refused
-by the database foreign key at write time. A sample finds a single bad row with probability
-equal to the sampling fraction, so a sample is a spot check and the full audit is the proof.
+**Cost, 400,498 records, 8 threads:** dump 3.4 to 4.0 s, SQL checks 3.4 to 3.5 s, Rust check 9.1 to 9.7 s:
+**16.2 to 17.3 s end to end** (the earlier 12.6 s left out the SQL checks). A 1 in 100 sample of the Rust check takes
+about 1 s plus the dump and SQL checks.
 
-**Can it be written in Weft?** Not yet. Weft compiles a request (document, binding, query)
-into SQL and checks result rows; it never connects or executes. It lacks (1) a read operation
-that returns whole stored records (cells, key bytes, endpoint keys) with decode instructions, (2) a
-check step that runs UMF's record-value evaluator and key encoder over those rows, (3) the prepared
-evaluator above, and (4) a sampling parameter. With those, the host runs the compiled read,
-streams rows to the check and gets findings on any backend, which is the property the owner
-asked for. The prototype above is what the check step has to compute and what it costs.
+**What it caught.** Eleven defects chosen after the audit was written (`audit-inject.sh`), each run in a rolled-back
+transaction: every one was caught by at least one half, but by different ones. Deleting an object, bucket, item,
+guard or edge row, a wrong guard hash and a duplicated object and bucket were caught by the SQL checks only; swapping two
+edges' targets and changing an item's text without its props were caught by the Rust check only; swapping the ids of two
+documents was caught by both (205 endpoint-type findings; edge ends differ). Deleting a whole record from all five tables is
+caught only by the receipt count (and by the orphan-edge check when the node had edges). The earlier "6 of 6" was a unit
+test of single-cell mutations the author designed, not a detection rate. **What escapes:** common-mode UMF bugs;
+a record deleted from all five tables when there is no receipt count.
 
-**What the audit proves that the in-database path proved:** every stored record's values are
-valid, its keys are the encoder's output for its key cells, its props agree with its item, and
-its edge ends agree with its item. **What is lost:** write-time refusal of bad rows by a writer
-that is not the app (psql, another language, a bug): the database no longer refuses, the audit
-finds it later. That matters little under ADR-008 (the host is trusted and owns the database;
-the guard triggers already refuse writes outside the guarded writer). It matters for any
-consumer that reads rows directly and trusts them; for those, run the audit after loads and on
-a schedule.
+**Weft.** Not yet possible: Weft compiles requests and never executes. It lacks (1) a read operation for whole
+stored records, (2) a check step that runs UMF's evaluator and key encoder, (3) the prepared evaluator, (4) sampling.
+These are separate jobs in three repositories (slices below).
 
-## Proposed ADR-003 amendment (text for the owner)
-
-> **Amendment, proposed 2026-12-15 — validation, key derivation and rendering run in the
-> writing host.** Writers validate values, derive `umf-key-tuple-v1` keys and render item text with the pinned UMF
-> native library; PostgreSQL stores rows and enforces its structural constraints (primary and unique keys,
-> foreign keys, NOT NULL, types). This supersedes "Owner-directed database key derivation —
-> 2026-10-15" for writes: that decision's reasons (no client encoding that needs a per-key
-> receipt, no Bun, no new Weft key API) are met by UMF's prepared key encoder, which returns
-> bytes without receipts. UMF remains the only owner of validation and key semantics; Truss
-> carries no second implementation, which the installed PL/pgSQL routines were. Conformance is
-> a differential corpus (client output equals stored rows) and an on-demand audit written in
-> Weft that re-reads stored data and checks it against the contract, in full or sampled. Write-time
-> refusal of bad rows by non-host writers is not provided; ADR-008 trusts the host.
-
-**Removal plan and migration cost.** (1) Slice 0 builds the corpus and the audit. (2) Bulk path
-goes app-side (this design). (3) Small-change path moves out per host once the host can reach the
-UMF library. (4) The routines are then removed: `runtime_graph_batch_values`,
-`valid_authored_object_cell`, `canonical_authored_object_cell`, `valid_property_value`,
-`valid_scalar_property` and friends, and the key-derivation chain (`derive_catalog_key_tuple`,
-`umf_key_*`, `runtime_graph_replace_key`): in `key-derivation.sql`,
-`containers.sql`, `temporal-profiles.sql`, `graph-apply-batch.sql` and `graph-replace.sql` (about 1,800 lines
-in all, only part of it these routines), called from 16 runtime SQL files. **The expensive part is reads, not writes:** lookups by key, catalog key
-backfill and rebind derive key bytes in the database, so each needs the client to send key
-bytes or keeps a derivation function. Also: the closure check pins function definition hashes
-(regenerate), the installation manifest and migrations change, and the Go host needs a UMF
-binding. This is a multi-release migration, not a slice; do the bulk path first because it needs
-none of it.
+**The gate.** In-database validation is removed only after the audit has run clean on the differential corpus,
+passes this defect suite and a suite with defects someone else chose (ADR-014 gate G1).
 
 ## The 926 second run
 
@@ -259,45 +237,48 @@ need a quiet machine and are not recommended without an owner decision.
 
 ## Decisions for the owner
 
-1. **Direction:** accept app-side validation for the bulk path now (no amendment needed to
-   start; the prototype only needs UMF's prepared evaluator exposed), and the ADR-003 amendment
-   above for the end state. The amendment supersedes the 2026-10-15 owner-directed database
-   key derivation.
-2. **Target:** nodes only is met (8.6 to 9.9 s shipped). With links the measured best is 11.7 s on a
-   512 MB bulk profile and the cheap levers (`STORAGE EXTERNAL`, unlogged tables, index and FK
-   ordering) did not help; say whether the 10 s goal means nodes only, or authorizes schema-level
-   experiments (fewer indexes on the bulk path, more loader cores).
-3. **Reader behaviour during a load:** refuse graph reads while `loading` (simplest), or add the
-   shadow set and swap (no seconds, more machinery, snapshot caveats).
-4. **Bulk server profile** (512 MB, `wal_level=minimal`): it saved 6 to 8 s with links and 0.5 to 1
-   s nodes only; named, reversible, out of the default. Its memory against the 1,200 MB
-   gate is not measured.
-5. **UMF change:** request written ([spec](umf-prepared-evaluator-request.md)); approve sending it. ADR-014 is proposed, awaiting acceptance.
-6. **Weft:** the audit's read and check operations (section "Audit"), proposed upstream.
-7. **Small-change path:** keep in-database checking until the audit and the host bindings
-   exist.
+1. **Direction:** accept app-side validation for the bulk path (the first step needs only the single-transaction mode
+   and the UMF evaluator). ADR-014 is proposed; it **reverses** the 2026-10-15 rule that ordinary calls do not
+   require client key encoding, so it lists every contract to amend.
+2. **Guards:** single transaction (about 28 s with links, no new database object, no crash recovery) or the fast
+   mode (about 15 s, five new database objects and a read-routine change). Recommendation: single transaction first.
+3. **Target:** 10 s is at the edge for nodes only on shipped settings (median 10.3 s) and is not met with links by any
+   configuration measured. Say whether the target means nodes only, or authorizes schema-level experiments (fewer
+   indexes on the bulk path, more loader cores).
+4. **512 MB profile:** needs a Linux PSS run against the 1,200 MB gate before it is offered.
+5. **UMF change:** approve sending the [request](umf-prepared-evaluator-request.md).
+6. **Weft:** the audit's operations, proposed upstream (three jobs).
+7. **Small-change path:** keep in-database checking; ADR-014 Part B lists the gates for moving it. Key lookups,
+   backfill and rebind stay in the database until a separate ADR designs them.
 
 ## Slices
 
-Each slice is one job sized for a Qwen4 worker (at most 5 files, about 250 lines) with its own test.
+Each slice is one Qwen4 job (at most 5 files and about 250 lines) with its own test. Dependency order is the
+order listed; a slice depends on the letters in brackets.
 
-Written, not built: [umf-prepared-evaluator-request.md](umf-prepared-evaluator-request.md) (UMF PR,
-slice U) and [ADR-014](adr/ADR-014-app-side-validation-and-key-derivation.md) (proposed; the
-ADR-003 amendment text above is its source).
+- **U** UMF prepared evaluator (UMF repository; the request; two-PR fallback in the request).
+- **S1a** Differential corpus: catalog and records for every value family, facet, collection and non-string key
+  component (fixtures only).
+- **S1b** Differential harness: UMF evaluator against the PL/pgSQL on every S1a case, plus the loader rows against `ApplyBatch`, as a CI
+  test [U, S1a]. This is ADR-014's acceptance gate.
+- **L1** Generic catalog reader in the loader: types, keys, properties and relationships from the installed catalog (replaces the
+  hard-coded four types), the stored-document read and digest check, the canary key check [none].
+- **L2** Loader record path: validate, derive key, build object, bucket and guard rows for any type [U, L1].
+- **L3** Loader item text and edge rows, link end resolution, `LOADER_NUL_REFUSED`, UMF version check against the
+  marker [L2].
+- **T1** COPY-over-STDIN transport: chunk stream from the loader to `COPY FROM STDIN` on the owner connection (Python) [L3].
+- **H1** Python load driver, single-transaction mode: lock, emptiness check, `copy_begin`, drop, stream, build, `copy_end`, commit [T1].
+- **H2** Crash and cleanup tests: failure at every phase leaves the empty graph; reader blocks and sees the graph at commit; writer lock [H1].
+- **P1** Package the Rust loader with the Python wheel and a CI job that builds it with the pinned UMF dependency (replacing the
+  `../../umf` path) [L3].
+- **A1** Audit runner and SQL checks in Truss, with the receipt count recorded by the loader [H1].
+- **W1, W2, W3** Weft: read operation for stored records (W1); check step with UMF's evaluator and key encoder, needs U (W2);
+  sampling parameter and findings format (W3). Three jobs in the Weft repository.
+- **A2** Audit defect suite as a CI test, including defects chosen by a second author [A1, W2].
+- **F1, F2** Fast mode (only if the owner wants it): load-state table and `begin`, `end`, `abort` routines with recovery (F1); read-routine
+  check, closure-hash regeneration and live-mode feed tests (F2) [H1].
+- **G1** UMF binding for Go (WASM through wazero), then **G2** Go loader driver [U, G1].
+- **D1** Small-change path moves out of the database, per host and per routine file (ADR-014 Part B; gates G1 to G4).
+- **D2** A separate ADR for key lookups, backfill and rebind (no code).
 
-- **U** UMF prepared evaluator (UMF repository; the request spec, about 230 lines in 4 files).
-- **S1** Corpus of all property families and facets for the differential test, including NUL and
-  surrogate handling (fixtures and one test file).
-- **S2** Loader crate on the UMF native library: reads the catalog and documents, validates, derives
-  keys, writes COPY chunk files (`rows.rs` port from the prototype; 3 files).
-- **S3** Python host: begin routine, session lock, drop and rebuild of indexes and FKs, pipelined COPY
-  sessions, end routine and failure cleanup (one module, one test).
-- **S4** Crash and cleanup tests: failure at each phase leaves an empty graph; reader refuses reads
-  while `loading` (tests only plus one small fix).
-- **S5** Audit read and check operations in Weft (separate repository; request, then implementation).
-- **S6** Go host loader, after the UMF binding exists.
-- **S7** Small-change path out of the database and routine removal (ADR-014 step 3): multi-release, split
-  per routine file.
-
-No throughput claim goes in README until CI exercises the mode (AGENTS.md); until then it is
-experimental.
+No throughput claim goes in README until CI exercises the mode (AGENTS.md); until then it is experimental.

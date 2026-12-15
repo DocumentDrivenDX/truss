@@ -42,3 +42,15 @@ PostgreSQL started on a Unix socket (never TCP), with build and data directories
   comparison. `diff-values.py` is the value differential test; the audit dump query is `audit-dump.sql` (writes `/tmp/ub/audit.tsv`; edit the path).
 - Results: `results-round3-2026-12-15.txt`. `bulk-e2e2.py` also prints a plan for the link statement when
   `BULK_EXPLAIN_LINKS=1` (the 926 s diagnosis); `bulk_sql.py` recreates `graph_changes_answer` from its install source.
+
+## Round 5 (review of f22e81d8)
+
+- `bulk-e3.py` flags: `--stdin` (COPY FROM STDIN through psql `\copy`, no server-side file), `--single-txn` (one transaction and connection,
+  guard triggers stay enabled; implies `--live`), `--keep-rows`. The loader refuses NUL (`LOADER_NUL_REFUSED`) and is built with
+  `compact = false`. All scripts take the server from `TRUSS_PG_BIN` (directory of psql, default: from PATH), `TRUSS_PG_USER` and
+  `TRUSS_PG_DB`; no path is hard-coded.
+- `make-ref.sql` snapshots an `ApplyBatch`-loaded scratch store as schema `ref` (run before `empty-store.sql`; `compare-ref.sql` then compares).
+- `audit-dump.sql` (variable `audit_path`), `audit-checks.sql` (SQL half of the audit) and `audit-inject.sh` (defect suite) are the audit tools;
+  `footprint-sample.py` is a macOS memory sampler that proved unusable for PSS (see the results file).
+- Results: `results-round5-2026-12-15.txt`. Loader build: a UMF checkout at `<projects>/umf` (commit `1fc933724f28`) with
+  `evaluate_core_record_values_body` made `pub` in a scratch copy, `--features patched`.

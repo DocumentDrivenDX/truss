@@ -13,18 +13,21 @@ the dependents, in one transaction with lock_timeout. Runs against a COPY of a l
 usage: bulk-e2e2.py SOCKET_DIR CORPUS_DIR N [--keep-open] [--rss FILE]
 Output: PHASE lines, TOTAL, and checks. Needs an emptied store (empty-store.sql), env BULK_CLIENT.
 """
-import os, re, subprocess, sys, threading, time
+import os, re, shutil, subprocess, sys, threading, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bulk_sql
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-PSQL_BIN = '/opt/homebrew/opt/postgresql@18/bin/'
+PG_BIN = os.environ.get('TRUSS_PG_BIN') or (os.path.dirname(shutil.which('psql') or 'psql') + '/')   # directory of psql
+PG_USER = os.environ.get('TRUSS_PG_USER', 'truss_local_admin')
+PG_DB = os.environ.get('TRUSS_PG_DB', 'truss_local')
+PSQL_BIN = PG_BIN
 LOCKKEY = '1953658227,1735549296'
 
 
 class Psql:
     """A persistent psql session: send SQL, read output up to a sentinel."""
-    def __init__(self, sock, user='truss_local_admin', db='truss_local'):
+    def __init__(self, sock, user=PG_USER, db=PG_DB):
         self.p = subprocess.Popen([PSQL_BIN + 'psql', '-h', sock, '-U', user, '-d', db, '-X', '-Atq'], stdin=subprocess.PIPE,
                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
         self.n = 0
@@ -91,7 +94,7 @@ def capture_layout(sock):
     """Installed layout of the five live tables, as pg_dump prints it (not timed; the real routine reads the catalog)."""
     out = {}
     for sec in ('pre-data', 'post-data'):
-        args = [PSQL_BIN + 'pg_dump', '-h', sock, '-U', 'truss_local_admin', '-d', 'truss_local', '-s', f'--section={sec}']
+        args = [PSQL_BIN + 'pg_dump', '-h', sock, '-U', PG_USER, '-d', PG_DB, '-s', f'--section={sec}']
         for t in bulk_sql.TABLES:
             args += ['-t', f'truss.{t}']
         out[sec] = subprocess.run(args, capture_output=True, text=True, check=True).stdout
