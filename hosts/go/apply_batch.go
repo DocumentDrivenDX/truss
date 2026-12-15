@@ -304,12 +304,13 @@ func (g *Graph) ApplyBatch(ctx context.Context, tx pgx.Tx, b Batch) (*BatchResul
 	check := func(s string) string { valid = valid && validText(s); return s }
 	truncated := false
 	diagUsed := 0
+	diagStopped := false
 	var diagnostics []BatchDiagnostic
 	add := func(array string, index int, fields []string, clipped bool) {
 		if clipped {
 			truncated = true
 		}
-		if len(diagnostics) >= 100 {
+		if diagStopped || len(diagnostics) >= 100 {
 			truncated = true
 			return
 		}
@@ -317,11 +318,13 @@ func (g *Graph) ApplyBatch(ctx context.Context, tx pgx.Tx, b Batch) (*BatchResul
 		size, err := wireJSON(d)
 		if err != nil || len(size)+2 > batchDiagnosticBudget-diagUsed {
 			// The server drops fields and relationship before giving up on
-			// one entry; mirror that, then stop listing further entries.
+			// one entry; mirror that and flag the drop, then stop listing
+			// further entries once one entry is given up on entirely.
 			d.Fields = nil
+			truncated = true
 			size, err = wireJSON(d)
 			if err != nil || len(size)+2 > batchDiagnosticBudget-diagUsed {
-				truncated = true
+				diagStopped = true
 				return
 			}
 		}

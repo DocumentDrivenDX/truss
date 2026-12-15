@@ -136,7 +136,7 @@ func TestApplyBatch(t *testing.T) {
 			l := item.Link
 			if seenLinkTwo || l.LinkRef.Key != String("two") ||
 				l.Source.Type != (NodeType{"docs", "docs", "Document"}) || len(l.Source.Key) != 2 ||
-				l.Source.Key[1] != String("2") || l.Target.Key[1] != String("3") ||
+				l.Source.Key[1] != String("2") || len(l.Target.Key) != 2 || l.Target.Key[1] != String("3") ||
 				len(l.Fields) != 1 || l.Fields[0].Name != "kind" || l.Fields[0].Value != String("cites") {
 				t.Fatal(items)
 			}
@@ -249,7 +249,8 @@ func TestApplyBatch(t *testing.T) {
 			continue
 		}
 		if item.Link != nil && item.Link.LinkRef.Key == String("bad") &&
-			item.Link.Source.Key[1] == String("9") && item.Link.Target.Key[1] == String("1") {
+			len(item.Link.Source.Key) == 2 && item.Link.Source.Key[1] == String("9") &&
+			len(item.Link.Target.Key) == 2 && item.Link.Target.Key[1] == String("1") {
 			seenBad = true
 			continue
 		}
@@ -435,9 +436,11 @@ func TestBatchWireCosts(t *testing.T) {
 }
 
 // TestApplyBatchDiagnosticBounds keeps host diagnostics inside the runtime's
-// envelope: field lists clip to five names with Truncated set, and more than
-// 100 refused entries stop listing like runtime_graph_batch_refusal. Invalid
-// batches return before any statement runs, so no database is needed.
+// envelope: field lists clip to five names with Truncated set, a field list
+// over the budget drops its fields with Truncated set, and one entry given up
+// on entirely stops all later listings, like runtime_graph_batch_refusal.
+// More than 100 refused entries stop listing too. Invalid batches return
+// before any statement runs, so no database is needed.
 func TestApplyBatchDiagnosticBounds(t *testing.T) {
 	ctx := context.Background()
 	g := &Graph{}
@@ -453,6 +456,43 @@ func TestApplyBatchDiagnosticBounds(t *testing.T) {
 	}
 	if len(e.Diagnostics) != 1 || len(e.Diagnostics[0].Fields) != 5 {
 		t.Fatalf("clipped diagnostics: %#v", e.Diagnostics)
+	}
+
+	// A field list that outruns the diagnostic budget keeps its entry with
+	// the fields dropped and Truncated set; later entries still list.
+	badNode := func(id, name string) Node {
+		return Node{Ref: Ref{NodeType{"docs", "docs", "Document"}, []Value{String("p"), String(id)}},
+			Fields: []Field{{name, Value{}}}}
+	}
+	long, wide := strings.Repeat("x", 40_000), strings.Repeat("y", 40_000)
+	_, err = g.ApplyBatch(ctx, nil, Batch{PutNodes: []Node{badNode("1", long), badNode("2", wide), badNode("3", "f3")}})
+	if !errors.As(err, &e) || e.Reason != "invalid" || !e.Truncated {
+		t.Fatalf("want truncated invalid, got %v", err)
+	}
+	if len(e.Diagnostics) != 3 || len(e.Diagnostics[0].Fields) != 1 || e.Diagnostics[0].Fields[0] != long {
+		t.Fatalf("budget-dropped diagnostics: %#v", e.Diagnostics)
+	}
+	if len(e.Diagnostics[1].Fields) != 0 {
+		t.Fatalf("second diagnostic kept over-budget fields: %#v", e.Diagnostics[1])
+	}
+	if len(e.Diagnostics[2].Fields) != 1 || e.Diagnostics[2].Fields[0] != "f3" {
+		t.Fatalf("listing stopped after a field drop: %#v", e.Diagnostics)
+	}
+
+	// Once one entry cannot fit at all, the budget is spent and no later
+	// entry lists. Size the first diagnostic to fill the budget exactly so
+	// any follow-up must be given up on.
+	base, berr := wireJSON(BatchDiagnostic{Array: "putNodes", Index: 0, Fields: []string{""}})
+	if berr != nil {
+		t.Fatal(berr)
+	}
+	filler := strings.Repeat("z", batchDiagnosticBudget-2-len(base))
+	_, err = g.ApplyBatch(ctx, nil, Batch{PutNodes: []Node{badNode("1", filler), badNode("2", "g"), badNode("3", "h")}})
+	if !errors.As(err, &e) || e.Reason != "invalid" || !e.Truncated || len(e.Diagnostics) != 1 {
+		t.Fatalf("want one listed diagnostic after the budget ran out, got %v", err)
+	}
+	if len(e.Diagnostics[0].Fields) != 1 || e.Diagnostics[0].Fields[0] != filler {
+		t.Fatalf("filler diagnostic: %#v", e.Diagnostics[0])
 	}
 
 	flood := make([]Node, 150)
