@@ -169,8 +169,10 @@ def test_bench_shipped_smoke(bench, loader_binary, tmp_path):
     expected = bench.expected_table_counts(documents, folders)
     assert counts == expected, (counts, expected)
     assert {table: receipt['rows'] for table, receipt in outcome['receipts'].items()} == expected
-    # The loader report's row count equals the sum over all five COPY tables (logical
-    # objects plus edges), so every rendered row landed in exactly one written table.
+    # The loader report's row count equals the sum over all five COPY tables: every
+    # logical object contributes rows to four of them (object, key_bucket_guard,
+    # object_key_bucket, graph_copy_item) and every edge record to the fifth (edge),
+    # so each rendered row landed in exactly one written table.
     assert outcome['loader_report']['rows'] == sum(expected.values())
     # Clock fields present and honest: total positive, phases covering it exactly.
     assert outcome['seconds'] > 0
@@ -186,5 +188,9 @@ def test_bench_shipped_smoke(bench, loader_binary, tmp_path):
     assert isinstance(roots['loader_pids'], list) and roots['loader_pids']
     assert roots['memory_metric'] in ('pss', 'rss')
     assert roots['samples'] > 0
-    for key in ('peak_driver_bytes', 'peak_loader_bytes', 'peak_postmaster_tree_bytes'):
+    for key in ('peak_driver_bytes', 'peak_loader_bytes',
+                'peak_postmaster_process_bytes', 'peak_postmaster_tree_bytes'):
         assert isinstance(roots[key], int) and roots[key] > 0, (key, roots[key])
+    # The tree peak is a per-sample sum across the whole postmaster tree, so it must be at
+    # least as large as the largest single process sampled from that tree.
+    assert roots['peak_postmaster_tree_bytes'] >= roots['peak_postmaster_process_bytes']

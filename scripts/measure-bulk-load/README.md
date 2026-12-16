@@ -97,8 +97,10 @@ PostgreSQL started on a Unix socket (never TCP), with build and data directories
 - Output is one line set per trial plus a JSON results file under `--work` (written even when a
   count check fails, with an `all_counts_match` flag); every trial checks all five counts
   (`object`, `edge`, `key_bucket_guard`, `object_key_bucket`, `graph_copy_item`) against
-  the corpus formula and captures the roots: driver, postmaster tree and loader spawns, with
-  peak memory measured as PSS where the kernel exposes it and RSS otherwise — the metric used
+  the corpus formula and captures the roots: driver, postmaster tree and loader spawns. The
+  postmaster-tree peak is a per-sample sum across the whole tree (which is what attributes shared
+  pages proportionally); the largest single process in the tree is reported alongside it. Peak
+  memory is PSS where the kernel exposes it and RSS otherwise — the metric used
   is reported, and a root that was never cleanly sampled says `unavailable` instead of a fake
   zero. F4m reuses the timed region through `prepare_plan(connection, umf_root, binary, records)`
   and `timed_trial(connection, plan, postmaster_pid=...)`; keep everything expensive in

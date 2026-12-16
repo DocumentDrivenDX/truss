@@ -473,7 +473,11 @@ class _RootTracker:
     (direct children of the driver) and the postmaster tree. Memory is PSS where the
     kernel exposes it and RSS otherwise; the metric actually sampled is reported, and a
     root that never got a clean sample stays ``'unavailable'`` instead of a fake zero.
-    Best effort by design: short-lived processes between samples can be missed."""
+    The postmaster-tree peaks are per-sample sums across the whole tree (postmaster plus
+    every descendant), which is what attributes shared pages proportionally; alongside
+    them the largest single process in the tree is tracked so a test can check the sum
+    really is a sum. Best effort by design: short-lived processes between samples can be
+    missed."""
 
     SAMPLE_INTERVAL = 0.02  # s
 
@@ -481,7 +485,8 @@ class _RootTracker:
         import psutil
         self._psutil = psutil
         self.loader_pids: set[int] = set()
-        self._peaks = {'driver': None, 'loader': None, 'postmaster_tree': None}
+        self._peaks = {'driver': None, 'loader': None,
+                       'postmaster_process': None, 'postmaster_tree': None}
         self.metric: str | None = None  # 'pss' or 'rss', whichever the samples used
         self.samples = 0
         self.sample_errors = 0
@@ -525,9 +530,22 @@ class _RootTracker:
                         self._observe('loader', child)
                 if self.postmaster_pid:
                     tree = psutil.Process(self.postmaster_pid)
-                    self._observe('postmaster_tree', tree)
-                    for descendant in tree.children(recursive=True):
-                        self._observe('postmaster_tree', descendant)
+                    total, measured = 0, False
+                    for member in [tree, *tree.children(recursive=True)]:
+                        try:
+                            value = self._measure(member)
+                        except psutil.Error:
+                            self.sample_errors += 1
+                            continue
+                        measured = True
+                        total += value
+                        peak = self._peaks['postmaster_process']
+                        self._peaks['postmaster_process'] = \
+                            value if peak is None else max(peak, value)
+                    if measured:
+                        tree_peak = self._peaks['postmaster_tree']
+                        self._peaks['postmaster_tree'] = \
+                            total if tree_peak is None else max(tree_peak, total)
                 self.samples += 1
             except psutil.Error:
                 self.sample_errors += 1
@@ -548,6 +566,7 @@ class _RootTracker:
             return self._peaks[name] if self._peaks[name] is not None else 'unavailable'
         return {'peak_driver_bytes': resolved('driver'),
                 'peak_loader_bytes': resolved('loader'),
+                'peak_postmaster_process_bytes': resolved('postmaster_process'),
                 'peak_postmaster_tree_bytes': resolved('postmaster_tree')}
 
 
@@ -596,9 +615,11 @@ def timed_trial(connection, plan: _PreparedPlan, postmaster_pid: int | None = No
     tracker = _RootTracker(postmaster_pid=postmaster_pid)
     tracker.start()
     started = time.perf_counter()
-    report = load_single_transaction(connection, segments_of, loader=binding)
-    finished = time.perf_counter()
-    tracker.stop()
+    try:
+        report = load_single_transaction(connection, segments_of, loader=binding)
+        finished = time.perf_counter()
+    finally:
+        tracker.stop()  # joined even when the load raises; the clock already stopped
 
     first = marks.get('first_segment', started)
     last = marks.get('last_segment', finished)
