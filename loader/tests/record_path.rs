@@ -41,6 +41,7 @@ fn context_with(extra_types: &[J]) -> J {
         "timestamp": "2026-02-14 09:00:00.000000+00",
         "bucket_id_base": 500,
         "edge_id_base": 900,
+        "umf_marker": {"commit": truss_bulk_loader::umf_commit(&umf_root()).expect("resolve the linked UMF commit")},
         "types": types,
         "rels": [
             {"rel_type_id": 3, "document_id": "docs", "module": "docs", "element": "links",
@@ -55,10 +56,22 @@ fn new_loader() -> RecordLoader {
     open_with(&source_text(), &context())
 }
 
-fn open_with(source: &str, context: &J) -> RecordLoader {
+fn open_result(source: &str, context: &J) -> Result<RecordLoader, truss_bulk_loader::LoaderError> {
     let mut sources = HashMap::new();
     sources.insert("docs".to_string(), source.to_string());
-    RecordLoader::open(&umf_root(), context, &sources).unwrap()
+    RecordLoader::open(&umf_root(), context, &sources)
+}
+
+fn open_with(source: &str, context: &J) -> RecordLoader {
+    open_result(source, context).unwrap()
+}
+
+/// unwrap_err without needing RecordLoader: Debug.
+fn refuse_of(result: Result<RecordLoader, truss_bulk_loader::LoaderError>) -> truss_bulk_loader::LoaderError {
+    match result {
+        Ok(_) => panic!("the loader must refuse this context"),
+        Err(err) => err,
+    }
 }
 
 fn doc(id: i64, project: &str, number: &str, title: Option<&str>) -> J {
@@ -248,6 +261,55 @@ fn link_ends_resolve_typed_against_the_node_map() {
     loader.batch_rows("71006", &[doc(101, "scope-a", "000001", None), doc(102, "scope-a", "000002", None)]).unwrap();
     let rows = loader.batch_rows("71007", &[link(703, "l-3", ["scope-a", "000001"], ["scope-a", "000002"])]).unwrap();
     assert_eq!(rows_of(&rows, "truss.edge"), ["900\t3\t101\t1\t102\t1\tl-3\t3"]);
+}
+
+#[test]
+fn nul_strings_refuse_before_any_work() {
+    // A value carrier carrying U+0000 refuses the batch before anything is
+    // evaluated or rendered: UMF accepts NUL but PostgreSQL cannot store it in
+    // jsonb or COPY text (ADR-014 Part A item 5), so the loader refuses it up front.
+    let mut loader = new_loader();
+    let err = loader.batch_rows("71008", &[doc(1, "scope\u{0}-a", "000001", None)]).unwrap_err();
+    assert_eq!(err.reason, "LOADER_NUL_REFUSED");
+    assert!(err.detail.contains("U+0000"), "{err}");
+    // Nothing partial escapes: the refusal happened before the node map was touched,
+    // so a later clean batch still renders on its own.
+    let rows = loader.batch_rows("71009", &[doc(2, "scope-a", "000002", None)]).unwrap();
+    assert_eq!(rows_of(&rows, "truss.object").len(), 1);
+    // A NUL nested deep inside a carrier is caught too, and so is a NUL xid.
+    let nested = json!({"id": 3, "module": "docs", "element": "Document",
+        "values": [{"field": {"module": "docs", "element": "Document-project"}, "state": "present", "value": {"string": "p"}},
+                   {"field": {"module": "docs", "element": "Document-id"}, "state": "present", "value": {"string": "\u{0}"}}]});
+    assert_eq!(loader.batch_rows("71010", &[nested]).unwrap_err().reason, "LOADER_NUL_REFUSED");
+    assert_eq!(loader.batch_rows("71\u{0}00", &[doc(4, "p", "4", None)]).unwrap_err().reason, "LOADER_NUL_REFUSED");
+    // A NUL in an object key refuses as well.
+    let keyed = json!({"id": 5, "module": "docs", "element": "Document", "values": [], "\u{0}k": 1});
+    assert_eq!(loader.batch_rows("71011", &[keyed]).unwrap_err().reason, "LOADER_NUL_REFUSED");
+}
+
+#[test]
+fn umf_version_skew_against_the_marker_refuses() {
+    // The installation marker pins the UMF commit this release was qualified against;
+    // a checkout linked to a different commit refuses with the named skew error before
+    // any document is prepared (ADR-014 Part A item 4).
+    let mut skewed = context();
+    skewed["umf_marker"]["commit"] = json!("1111111111111111111111111111111111111111");
+    let err = refuse_of(open_result(&source_text(), &skewed));
+    assert_eq!(err.reason, "LOADER_UMF_SKEW");
+    assert!(err.detail.contains("installation marker pins"), "{err}");
+    // The resolver yields the linked checkout's 40-character hex sha, and a marker
+    // carrying it opens cleanly.
+    let linked = truss_bulk_loader::umf_commit(&umf_root()).unwrap();
+    assert_eq!(linked.len(), 40);
+    assert!(linked.chars().all(|c| c.is_ascii_hexdigit()));
+    open_with(&source_text(), &context()); // must not panic: the marker matches
+    // A missing or malformed marker is a context defect, not a silent pass.
+    let mut bare = context();
+    bare.as_object_mut().unwrap().remove("umf_marker");
+    assert_eq!(refuse_of(open_result(&source_text(), &bare)).reason, "LOADER_CONTEXT_INVALID");
+    let mut bad_marker = context();
+    bad_marker["umf_marker"] = json!({"version": "0.10.0"});
+    assert_eq!(refuse_of(open_result(&source_text(), &bad_marker)).reason, "LOADER_CONTEXT_INVALID");
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {

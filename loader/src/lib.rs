@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! Bulk-load slices L2 and L3a: the loader record path. Validates each record
+//! Bulk-load slices L2, L3a and L3b: the loader record path. Validates each record
 //! with UMF's prepared evaluator (slice U), derives the type's primary key tuple
 //! with UMF's native encoder and renders `truss.object`,
 //! `truss.key_bucket_guard` and `truss.object_key_bucket` rows for any catalog
@@ -9,9 +9,12 @@
 //! cells.
 //!
 //! The host owns everything around this path: catalog and stored-document reads
-//! with their digest check (slice L1), the NUL refusal and version pin (L3b) and
-//! the COPY transport (T1/H1). Namespace bytes arrive through the context from
-//! `truss.runtime_graph_copy_key_namespace`; nothing here re-derives them. Rows
+//! with their digest check (slice L1) and the COPY transport (T1/H1). Slice L3b
+//! adds the two load gates this crate owes (ADR-014 Part A items 4 and 5): the
+//! NUL refusal (`LOADER_NUL_REFUSED`) before any record is evaluated, and the UMF
+//! version pin against the installation marker (`LOADER_UMF_SKEW`). Namespace
+//! bytes arrive through the context from `truss.runtime_graph_copy_key_namespace`;
+//! nothing here re-derives them. Rows
 //! follow the ApplyBatch/Replace write shape exactly: one object per record, one
 //! guard per distinct (namespace, key) pair of the batch and one bucket row per
 //! record carrying the `umf-key-tuple-v1:hex:` transport spelling; one copy-item
@@ -21,11 +24,12 @@
 //! against keys seen so far and a missing, duplicated or wrong-type end refuses.
 //!
 //! Context schema (host-built JSON): rev, timestamp, xid-free batch parameter,
-//! bucket_id_base, edge_id_base and a types list of `{type_id, document_id,
-//! module, element, namespace_hex, key {key_id, key_num, prop_ids}, props
-//! [{prop_id, element, name}]}` plus a rels list of `{rel_type_id, document_id,
-//! module, element, assoc {module, element}, source {module, element}, target
-//! {module, element}}`. Each record is `{"id": int, "module": str, "element":
+//! bucket_id_base, edge_id_base, a `umf_marker` of `{commit}` pinning the UMF
+//! revision the release was qualified against, and a types list of `{type_id,
+//! document_id, module, element, namespace_hex, key {key_id, key_num, prop_ids},
+//! props [{prop_id, element, name}]}` plus a rels list of `{rel_type_id,
+//! document_id, module, element, assoc {module, element}, source {module,
+//! element}, target {module, element}}`. Each record is `{"id": int, "module": str, "element":
 //! str, "values": [...], "source"?: [carriers], "target"?: [carriers]}` with
 //! UMF dataset-value field-state entries; a link record carries its two ends as
 //! key-carrier arrays in the endpoint types' primary key order. Carriers render
@@ -36,6 +40,7 @@
 use serde_json::{json, Map, Value as J};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 use umf_core::{
     core_key_tuple::PreparedCoreKeyTuples,
     engine::{Capabilities, Engine, ResourceSet, SemanticContext},
@@ -121,6 +126,108 @@ pub fn core_engine(umf_root: &str) -> Result<Engine, LoaderError> {
         &mut Context::ordinary(),
     )
     .map_err(|e| refuse("LOADER_CONTEXT_INVALID", format!("engine: {} {}", e.code, e.message.to_utf8().unwrap_or_default())))
+}
+
+/// Slice L3b (ADR-014 Part A item 4): resolve the git commit of a UMF checkout
+/// without spawning git. A detached HEAD already holds the sha; a symbolic ref is
+/// followed through loose refs and then packed-refs. This pins what the loader links
+/// against; `RecordLoader::open` compares it with the installation marker and refuses
+/// a skew with `LOADER_UMF_SKEW`.
+pub fn umf_commit(umf_root: &str) -> Result<String, LoaderError> {
+    let unreadable =
+        |d: String| refuse("LOADER_CONTEXT_INVALID", format!("read the UMF checkout: {d}"));
+    let git_dir = {
+        let dot_git = Path::new(umf_root).join(".git");
+        if dot_git.is_file() {
+            // A linked worktree or submodule stores a "gitdir: <path>" pointer file.
+            let pointer = std::fs::read_to_string(&dot_git).map_err(|e| unreadable(e.to_string()))?;
+            let rel = pointer.strip_prefix("gitdir:").map(str::trim).unwrap_or("");
+            let path = Path::new(rel);
+            if path.is_absolute() {
+                path.to_path_buf()
+            } else {
+                Path::new(umf_root).join(path)
+            }
+        } else {
+            dot_git
+        }
+    };
+    let head = std::fs::read_to_string(git_dir.join("HEAD")).map_err(|e| unreadable(e.to_string()))?;
+    let head = head.trim();
+    let sha = match head.strip_prefix("ref: ") {
+        Some(r) => read_ref(&git_dir, r.trim(), &unreadable)?,
+        None => head.to_string(),
+    };
+    let sha = sha.trim();
+    if sha.len() != 40 || !sha.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err(refuse(
+            "LOADER_CONTEXT_INVALID",
+            format!("the UMF checkout HEAD is not a commit sha: {sha}"),
+        ));
+    }
+    Ok(sha.to_string())
+}
+
+fn read_ref(
+    git_dir: &Path,
+    r: &str,
+    unreadable: &dyn Fn(String) -> LoaderError,
+) -> Result<String, LoaderError> {
+    if let Ok(sha) = std::fs::read_to_string(git_dir.join(r)) {
+        return Ok(sha.trim().to_string());
+    }
+    let packed = std::fs::read_to_string(git_dir.join("packed-refs"))
+        .map_err(|e| unreadable(e.to_string()))?;
+    for line in packed.lines() {
+        let line = line.trim();
+        if line.starts_with('#') || line.starts_with('^') || line.is_empty() {
+            continue;
+        }
+        if let Some((sha, name)) = line.split_once(' ') {
+            if name.trim() == r {
+                return Ok(sha.trim().to_string());
+            }
+        }
+    }
+    Err(refuse(
+        "LOADER_CONTEXT_INVALID",
+        format!("cannot resolve UMF ref {r}"),
+    ))
+}
+
+/// Slice L3b (ADR-014 Part A item 5): UMF accepts U+0000 inside strings but
+/// PostgreSQL cannot store it in jsonb or COPY text, so the loader refuses any input
+/// carrying a NUL before doing any work. Recurses through arrays and objects; object
+/// keys carry NUL too.
+fn ensure_no_nul(value: &J, at: &str) -> Result<(), LoaderError> {
+    match value {
+        J::String(s) => {
+            if s.contains('\u{0}') {
+                return Err(refuse(
+                    "LOADER_NUL_REFUSED",
+                    format!("{at}: string contains U+0000"),
+                ));
+            }
+        }
+        J::Array(items) => {
+            for (i, item) in items.iter().enumerate() {
+                ensure_no_nul(item, &format!("{at}[{i}]"))?;
+            }
+        }
+        J::Object(map) => {
+            for (key, v) in map {
+                if key.contains('\u{0}') {
+                    return Err(refuse(
+                        "LOADER_NUL_REFUSED",
+                        format!("{at}: object key contains U+0000"),
+                    ));
+                }
+                ensure_no_nul(v, &format!("{at}.{key}"))?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
 }
 
 fn hex(b: &[u8]) -> String {
@@ -264,6 +371,22 @@ impl RecordLoader {
     /// once here; records then cost one evaluation and one key encoding each.
     pub fn open(umf_root: &str, context: &J, sources: &HashMap<String, String>) -> Result<Self, LoaderError> {
         let bad = |d: String| refuse("LOADER_CONTEXT_INVALID", d);
+        // Slice L3b gate one (ADR-014 Part A item 4): the installation marker
+        // records the UMF commit this release was qualified against; a differently
+        // linked checkout refuses with LOADER_UMF_SKEW before any document work.
+        let marker = context.get("umf_marker").ok_or_else(|| bad("umf_marker must be present".into()))?;
+        let pinned = marker
+            .get("commit")
+            .and_then(J::as_str)
+            .ok_or_else(|| bad("umf_marker.commit must be a string".into()))?
+            .to_string();
+        let linked = umf_commit(umf_root)?;
+        if linked != pinned {
+            return Err(refuse(
+                "LOADER_UMF_SKEW",
+                format!("linked UMF {linked}, installation marker pins {pinned}"),
+            ));
+        }
         let rev = context.get("rev").and_then(J::as_i64).ok_or_else(|| bad("rev must be an integer".into()))?;
         let timestamp = context.get("timestamp").and_then(J::as_str).filter(|s| !s.is_empty()).ok_or_else(|| bad("timestamp must be a non-empty timestamptz text".into()))?.to_string();
         let bucket_base = context.get("bucket_id_base").and_then(J::as_i64).filter(|b| *b >= 1).ok_or_else(|| bad("bucket_id_base must be at least 1".into()))?;
@@ -356,11 +479,22 @@ impl RecordLoader {
     /// context base and edge rows consecutive ids from the edge base; `xid`
     /// tags the item rows with the writer transaction. Records within a batch
     /// render in order, so a link may only end at nodes earlier in the batch or
-    /// in an earlier one. The first refusal aborts the whole batch; the host
-    /// loads nothing unless every record passes.
+    /// in an earlier one. Every record is scanned for U+0000 before anything is
+    /// evaluated or rendered (`LOADER_NUL_REFUSED`); the first refusal aborts the
+    /// whole batch and the host loads nothing unless every record passes.
     pub fn batch_rows(&mut self, xid: &str, records: &[J]) -> Result<Vec<Row>, LoaderError> {
         if xid.is_empty() {
             return Err(refuse("LOADER_CONTEXT_INVALID", "xid must be non-empty text"));
+        }
+        // Slice L3b gate two (ADR-014 Part A item 5): refuse every input carrying
+        // U+0000 before evaluating or rendering anything. UMF accepts NUL in strings,
+        // PostgreSQL cannot store it in jsonb or COPY text, so leaving it would trade
+        // a named refusal for a failed write somewhere downstream.
+        if xid.contains('\u{0}') {
+            return Err(refuse("LOADER_NUL_REFUSED", "xid contains U+0000"));
+        }
+        for (index, record) in records.iter().enumerate() {
+            ensure_no_nul(record, &format!("record {index}"))?;
         }
         let mut caps = NoCaps;
         let mut seen: HashSet<(String, String)> = HashSet::new();
