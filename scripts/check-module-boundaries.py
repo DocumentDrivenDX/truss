@@ -23,7 +23,10 @@ ALLOWED = {
     # Bulk-load slice T1 transport: COPY-over-STDIN streaming on the driver's owner connection.
     '_bulk_load_transport': {'dataclasses','typing','psycopg','truss._bulk_load_catalog'},
     # Bulk-load slice H1 driver: single-transaction lock/emptiness/drop/stream/build/commit.
-    '_bulk_load_driver': {'dataclasses','typing','psycopg','truss._bulk_load_catalog','truss._bulk_load_transport'},
+    '_bulk_load_driver': {'dataclasses','typing','psycopg','truss._bulk_load_catalog','truss._bulk_load_transport','truss._bulk_load_process'},
+    # Bulk-load slice D2 process adapter: spawn the loader binary, frame its stdout,
+    # parse the report and reserve both allocation sequences past its high-water marks.
+    '_bulk_load_process': {'dataclasses','json','os','pathlib','struct','subprocess','psycopg','truss._bulk_load_catalog'},
     '_initialization_custody': {'dataclasses','hashlib','importlib.resources','json','re','uuid','jsonschema','jsonschema.exceptions','truss._migration_verify'},
     '_migration_recipe': {'truss._initialization_custody','functools','hashlib','importlib.resources','json','truss.catalog_preparation'},
     '_migration_verify': {'truss._installation_spec','truss._server_profile','truss._initialization_custody','hashlib','json','psycopg','truss._installation_privileges','truss._graph_copy_boundary'},

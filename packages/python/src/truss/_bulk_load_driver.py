@@ -19,6 +19,7 @@ from psycopg import pq, sql
 
 from truss._bulk_load_catalog import (BulkLoadRefused, read_bulk_catalog, read_stored_document,
                                       verify_canary_keys)
+from truss._bulk_load_process import reserve_loader_sequences
 from truss._bulk_load_transport import CopyReceipt, stream_load
 
 # The same writer lock ApplyBatch and Replace take (graph-apply-batch.sql).
@@ -164,7 +165,9 @@ def load_single_transaction(connection, segments_of: Callable[[str], Iterable[tu
     """Run the whole load procedure in one transaction on ``connection``.
 
     ``segments_of(xid)`` returns the loader's ``(table, chunks)`` segments rendered
-    for the load's publishing xid, the value copy_begin assigns. Commits when the
+    for the load's publishing xid, the value copy_begin assigns. A segment source
+    carrying a parsed loader report (slice D2's ``LoaderRun``) gets both allocation
+    sequences reserved past its high-water marks before copy_end. Commits when the
     procedure completes; raises :class:`BulkLoadRefused` on a named refusal -- an
     open transaction, a busy writer, an unverified installed store, a non-empty
     graph -- and any exception rolls the transaction back to the empty graph.
@@ -178,7 +181,11 @@ def load_single_transaction(connection, segments_of: Callable[[str], Iterable[tu
         xid = connection.execute('SELECT truss.runtime_graph_copy_begin()', prepare=False).fetchone()[0]
         plan = capture_write_surface(connection)
         drop_write_surface(connection, plan)
-        receipts = stream_load(connection, segments_of(xid))
+        segments = segments_of(xid)
+        receipts = stream_load(connection, segments)
+        report = getattr(segments, 'report', None)
+        if report is not None:
+            reserve_loader_sequences(connection, report)
         build_write_surface(connection, plan)
         connection.execute('SELECT truss.runtime_graph_copy_end()', prepare=False)
     return LoadReport(xid=xid, receipts=receipts)
