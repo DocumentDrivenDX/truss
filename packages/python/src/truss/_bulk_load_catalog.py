@@ -137,34 +137,48 @@ def _canary_cell(field, facet):
     return (text if family == 'string' else TextValue(kind=family, text=text)), {'kind': family, 'text': text}
 
 
+def _derive_sql(cursor, statement, parameters) -> bytes:
+    cursor.execute(statement, parameters)
+    return bytes(cursor.fetchone()[0])
+
+
 def _derive_pair(cursor, selected_type, key, metadata, document_bytes, bun_executable):
-    """Derive one key tuple with UMF and with the in-database realization."""
+    """Derive one key tuple through every realization the load trusts and require their agreement.
+
+    Alongside the UMF encoder and the low-level scalar SQL encoder, the canary also runs
+    ``truss.derive_catalog_key_tuple`` -- the installed catalog key derivation path ApplyBatch
+    itself uses -- so an encoder drifting from the installed derivation refuses the load instead
+    of copying keys the database would later re-derive differently.
+    """
     carriers, cells = [], []
     for field, facet in zip(metadata['fields'], metadata['facets']):
         carrier, cell = _canary_cell(field, facet)
         carriers.append(carrier)
         cells.append(cell)
     request = KeyTupleRequest(selected_type.module, selected_type.element, key.key_id, tuple(carriers))
-    errors, native, sql_tuple = [], None, None
-    try:
-        native = encode_key_tuples(document_bytes, (request,), bun_executable=bun_executable)[0].tuple_bytes
-    except Exception as error:
-        errors.append(f'umf: {error}')
-    try:
-        cursor.execute('SELECT truss.encode_umf_scalar_key_tuple(%s::jsonb,%s::jsonb)',
-                       (json.dumps(cells), json.dumps(metadata['facets'])))
-        sql_tuple = bytes(cursor.fetchone()[0])
-    except Exception as error:
-        errors.append(f'sql: {error}')
+    producers = (
+        ('umf', lambda: encode_key_tuples(document_bytes, (request,), bun_executable=bun_executable)[0].tuple_bytes),
+        ('sql', lambda: _derive_sql(cursor, 'SELECT truss.encode_umf_scalar_key_tuple(%s::jsonb,%s::jsonb)',
+                                    (json.dumps(cells), json.dumps(metadata['facets'])))),
+        ('catalog', lambda: _derive_sql(cursor, 'SELECT truss.derive_catalog_key_tuple(%s,%s,%s::jsonb)',
+                                        (selected_type.type_id, key.key_num, json.dumps(cells)))),
+    )
+    errors, realizations = [], {}
+    for name, produce in producers:
+        try:
+            realizations[name] = bytes(produce())
+        except Exception as error:
+            errors.append(f'{name}: {error}')
     identity = f'{selected_type.element}/{key.key_id}'
-    if native is None and sql_tuple is None:
+    if not realizations:
         raise BulkLoadRefused('canary_key_domain', f'{identity}: {"; ".join(errors)}')
-    if native is None or sql_tuple is None or native != sql_tuple:
+    if len(realizations) != len(producers) or len(set(realizations.values())) != 1:
         raise BulkLoadRefused('canary_key_mismatch', identity)
 
 
 def verify_canary_keys(cursor, catalog, documents, *, bun_executable='bun') -> tuple[tuple[int, int], ...]:
-    """One canary key per type derived twice; refuses whenever they differ."""
+    """One canary key per type derived through the UMF encoder and both installed SQL
+    derivations; refuses whenever they differ."""
     checked = []
     for selected_type in catalog.types:
         key = selected_type.canary_key()
