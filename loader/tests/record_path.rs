@@ -10,11 +10,19 @@ use std::collections::HashMap;
 use truss_bulk_loader::{RecordLoader, Row};
 
 fn umf_root() -> String {
-    format!("{}/../../../umf", env!("CARGO_MANIFEST_DIR"))
+    // The runtime spec-resource location is configurable so the wheel/sdist payload's
+    // bundled tests run against whatever checkout CI points them at (the cargo git
+    // checkout of the pinned revision); a repo development checkout keeps the sibling
+    // fallback.
+    std::env::var("TRUSS_BULK_LOADER_UMF_ROOT")
+        .unwrap_or_else(|_| format!("{}/../../../umf", env!("CARGO_MANIFEST_DIR")))
 }
 
 fn source_text() -> String {
-    std::fs::read_to_string(format!("{}/../hosts/go/testdata/docs.umf.json", env!("CARGO_MANIFEST_DIR"))).unwrap()
+    // A self-contained copy of hosts/go/testdata/docs.umf.json shipped inside the crate
+    // (loader/tests/fixtures), so the wheel/sdist payload carries its own fixture instead
+    // of referring to a repo-only path outside the payload.
+    std::fs::read_to_string(format!("{}/tests/fixtures/docs.umf.json", env!("CARGO_MANIFEST_DIR"))).unwrap()
 }
 
 fn context() -> J {
