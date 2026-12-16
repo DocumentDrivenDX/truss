@@ -143,6 +143,7 @@ def test_bench_corpus_named_counts(bench, tmp_path):
     assert expected['edge'] == expected_links
 
 
+@pytest.mark.slow  # builds the release loader binary and runs one full trial; nightly job
 def test_bench_shipped_smoke(bench, loader_binary, tmp_path):
     binary, umf_root = loader_binary
     documents, folders = 25, 5
@@ -152,6 +153,8 @@ def test_bench_shipped_smoke(bench, loader_binary, tmp_path):
 
     with LocalPostgres(tmp_path / 'pg-data') as server:
         uri = server.info.connection_uri
+        postmaster_pid = int((Path(server.info.data_directory) / 'postmaster.pid')
+                             .read_text().splitlines()[0])
         with psycopg.connect(uri, autocommit=True) as control:
             facts = bench.server_facts(control)
             assert facts['fsync'] == 'on' and facts['synchronous_commit'] == 'on'
@@ -160,15 +163,28 @@ def test_bench_shipped_smoke(bench, loader_binary, tmp_path):
         with scratch_database(uri, name) as database:
             bench.install_catalog(database)
             plan = bench.prepare_plan(database, umf_root, binary, records)
-            outcome = bench.timed_trial(database, plan)
+            outcome = bench.timed_trial(database, plan, postmaster_pid=postmaster_pid)
             counts = bench.table_counts(database)
 
     expected = bench.expected_table_counts(documents, folders)
     assert counts == expected, (counts, expected)
     assert {table: receipt['rows'] for table, receipt in outcome['receipts'].items()} == expected
-    # Every written table row counts once in the loader report: logical objects plus edges.
+    # The loader report's row count equals the sum over all five COPY tables (logical
+    # objects plus edges), so every rendered row landed in exactly one written table.
     assert outcome['loader_report']['rows'] == sum(expected.values())
+    # Clock fields present and honest: total positive, phases covering it exactly.
     assert outcome['seconds'] > 0
+    assert set(outcome['phases']) == {'lock_preflight_drop_loader_render', 'copy_stream_drain',
+                                      'rebuild_analyze_cleanup_commit'}
     assert sum(outcome['phases'].values()) == pytest.approx(outcome['seconds'], rel=1e-6, abs=1e-9)
-    assert outcome['roots']['driver_pid'] == os.getpid()
-    assert isinstance(outcome['roots']['loader_pids'], list)
+    assert all(seconds >= 0 for seconds in outcome['phases'].values())
+    # Root memory observations: a labelled metric, pids recorded, and non-zero peaks rather
+    # than silent zeros when a root never got sampled.
+    roots = outcome['roots']
+    assert roots['driver_pid'] == os.getpid()
+    assert roots['postmaster_pid'] == postmaster_pid
+    assert isinstance(roots['loader_pids'], list) and roots['loader_pids']
+    assert roots['memory_metric'] in ('pss', 'rss')
+    assert roots['samples'] > 0
+    for key in ('peak_driver_bytes', 'peak_loader_bytes', 'peak_postmaster_tree_bytes'):
+        assert isinstance(roots[key], int) and roots[key] > 0, (key, roots[key])

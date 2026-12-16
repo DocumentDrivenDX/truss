@@ -25,15 +25,19 @@ Usage (Linux host; PostgreSQL 18.x through LocalPostgres' private Unix socket, n
 Catalog setup: the store is installed from ``catalog/docs.umf.json`` (the four-record-type,
 two-relationship model built by ``scripts/build-go-catalog.py``) through the same adoption,
 prepare and accept flow the native tests use; ``bun`` must be on PATH (or set
-``TRUSS_BUN_EXECUTABLE``). Catalog installation, corpus generation, sequence probing and the
-post-load count check are all outside the clock; the clock covers one
-``load_single_transaction`` call: writer lock, preflight canary and pin probes, copy_begin,
-surface capture and drop, loader render + COPY stream, constraint/index rebuild, ANALYZE,
-staging cleanup and commit.
+``TRUSS_BUN_EXECUTABLE``). Catalog installation, corpus generation, the corpus-to-authored-
+ABI conversion, sequence probing and the post-load count check are all outside the clock;
+the clock covers exactly one ``load_single_transaction`` call -- writer lock, preflight
+canary and pin probes, copy_begin, surface capture and drop, then the whole loader render
+(the binary renders everything before writing its first frame), draining the COPY stream,
+constraint/index rebuild, ANALYZE, staging cleanup and commit. Only encoding each request's
+JSON payload happens inside that call.
 
 The timed trial is reusable (F4m entry point): :func:`prepare_plan` builds everything outside
 the clock and :func:`timed_trial(connection, plan)` runs exactly the timed region, returning a
-dict of phase seconds, receipts, the loader report and child-root observations.
+dict of phase seconds, receipts, the loader report and root observations: peak driver, loader
+and postmaster-tree memory (PSS where the kernel exposes it, otherwise RSS -- the metric used
+is reported; roots with no clean sample say ``unavailable`` rather than pretending zero).
 """
 from __future__ import annotations
 
@@ -430,8 +434,9 @@ def resolve_umf_root(explicit: str | None = None) -> str:
 # ---------------------------------------------------------------------------
 
 class _PreparedPlan:
-    """Everything the timed region needs, already serialized: the authored records,
-    the stored source documents, and the loader context with probed id bases."""
+    """Everything the timed region needs, already prepared outside the clock: the authored
+    ABI records (only each request's JSON payload encoding happens inside the call), the
+    stored source documents, and the loader context with probed id bases."""
 
     def __init__(self, umf_root: str, binary: str, records: list[dict], sources: dict,
                  context: dict, records_count: int):
@@ -464,28 +469,52 @@ def prepare_plan(connection, umf_root: str, binary: str, records) -> _PreparedPl
 
 
 class _RootTracker:
-    """Sample the child roots during the timed region: the loader spawns (direct children
-    of this process) and the postmaster's process tree, tracking peak RSS."""
+    """Sample the roots around the timed region: this driver process, the loader spawns
+    (direct children of the driver) and the postmaster tree. Memory is PSS where the
+    kernel exposes it and RSS otherwise; the metric actually sampled is reported, and a
+    root that never got a clean sample stays ``'unavailable'`` instead of a fake zero.
+    Best effort by design: short-lived processes between samples can be missed."""
+
+    SAMPLE_INTERVAL = 0.02  # s
 
     def __init__(self, postmaster_pid: int | None = None):
         import psutil
         self._psutil = psutil
         self.loader_pids: set[int] = set()
-        self.peak_loader_rss = 0
-        self.peak_postmaster_tree_rss = 0
+        self._peaks = {'driver': None, 'loader': None, 'postmaster_tree': None}
+        self.metric: str | None = None  # 'pss' or 'rss', whichever the samples used
+        self.samples = 0
+        self.sample_errors = 0
         self.postmaster_pid = postmaster_pid
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
 
-    def start(self) -> None:
-        self._thread = threading.Thread(target=self._sample, daemon=True)
-        self._thread.start()
+    def _measure(self, proc):
+        """One metric for every sample, decided on the first: PSS where the kernel
+        exposes it (a PSS sum attributes shared pages proportionally; an RSS sum would
+        count them once per process), otherwise plain RSS."""
+        psutil = self._psutil
+        if self.metric is None:
+            try:
+                pss = getattr(proc.memory_full_info(), 'pss', None)
+                self.metric = 'pss' if pss is not None else 'rss'
+            except psutil.Error:
+                self.metric = 'rss'
+        if self.metric == 'pss':
+            return int(proc.memory_full_info().pss)
+        return proc.memory_info().rss
+
+    def _observe(self, name: str, proc) -> None:
+        value = self._measure(proc)
+        peak = self._peaks[name]
+        self._peaks[name] = value if peak is None else max(peak, value)
 
     def _sample(self) -> None:
         psutil = self._psutil
         me = psutil.Process()
         while not self._stop.is_set():
             try:
+                self._observe('driver', me)
                 for child in me.children():
                     try:
                         cmdline = child.cmdline()
@@ -493,33 +522,47 @@ class _RootTracker:
                         continue
                     if any('truss-bulk-loader' in arg for arg in cmdline):
                         self.loader_pids.add(child.pid)
-                        self.peak_loader_rss = max(self.peak_loader_rss, child.memory_info().rss)
+                        self._observe('loader', child)
                 if self.postmaster_pid:
                     tree = psutil.Process(self.postmaster_pid)
-                    rss = tree.memory_info().rss + sum(c.memory_info().rss
-                                                       for c in tree.children(recursive=True))
-                    self.peak_postmaster_tree_rss = max(self.peak_postmaster_tree_rss, rss)
+                    self._observe('postmaster_tree', tree)
+                    for descendant in tree.children(recursive=True):
+                        self._observe('postmaster_tree', descendant)
+                self.samples += 1
             except psutil.Error:
-                pass
-            self._stop.wait(0.05)
+                self.sample_errors += 1
+            self._stop.wait(self.SAMPLE_INTERVAL)
 
-    @contextmanager
-    def running(self):
-        self.start()
-        try:
-            yield self
-        finally:
-            self._stop.set()
-            if self._thread:
-                self._thread.join(timeout=5)
+    def start(self) -> None:
+        self._thread = threading.Thread(target=self._sample, daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        """Stop sampling and join the thread; called after the clock stops."""
+        self._stop.set()
+        if self._thread:
+            self._thread.join(timeout=5)
+
+    def peaks(self) -> dict:
+        def resolved(name: str):
+            return self._peaks[name] if self._peaks[name] is not None else 'unavailable'
+        return {'peak_driver_bytes': resolved('driver'),
+                'peak_loader_bytes': resolved('loader'),
+                'peak_postmaster_tree_bytes': resolved('postmaster_tree')}
 
 
-def timed_trial(connection, plan: _PreparedPlan) -> dict:
-    """The timed region: one ``load_single_transaction`` call, fully prepared beforehand.
-    Returns phase seconds around the segments iterator (lock/preflight/drop and render up
-    to the first chunk, the render-plus-COPY stream, and the rebuild/ANALYZE/cleanup/commit
-    tail), the driver's per-table receipts, the loader report and the root observations.
+def timed_trial(connection, plan: _PreparedPlan, postmaster_pid: int | None = None) -> dict:
+    """The timed region: exactly one ``load_single_transaction`` call, fully prepared
+    beforehand (bindings built, sampler started before the clock; the clock stops the
+    instant the call returns, before joining the sampler). Returns the phase seconds,
+    the driver's per-table receipts, the loader report and the root observations.
+
+    Phase names follow where work actually lands: the loader binary renders the entire
+    corpus into memory before writing its first frame (``loader/src/main.rs``), so the
+    first phase carries lock, preflight, surface drop and the whole loader render; the
+    second drains the COPY stream the loader then wrote; the third is the rebuild tail.
     This is the callable F4m reuses; keep everything expensive outside it."""
+    from truss._bulk_load_catalog import LoaderBinding
     from truss._bulk_load_driver import load_single_transaction
     from truss._bulk_load_process import LoaderRun, loader_request
 
@@ -549,18 +592,18 @@ def timed_trial(connection, plan: _PreparedPlan) -> dict:
         runs.append(run)
         return SegmentStream(run)
 
-    tracker = _RootTracker()
-    started = time.perf_counter()
-    from truss._bulk_load_catalog import LoaderBinding
     binding = LoaderBinding(umf_root=plan.umf_root, context=plan.context, binary=plan.binary)
-    with tracker.running():
-        report = load_single_transaction(connection, segments_of, loader=binding)
+    tracker = _RootTracker(postmaster_pid=postmaster_pid)
+    tracker.start()
+    started = time.perf_counter()
+    report = load_single_transaction(connection, segments_of, loader=binding)
     finished = time.perf_counter()
+    tracker.stop()
 
     first = marks.get('first_segment', started)
     last = marks.get('last_segment', finished)
-    phases = {'lock_preflight_drop_render_first_chunk': first - started,
-              'copy_stream_and_render': last - first,
+    phases = {'lock_preflight_drop_loader_render': first - started,
+              'copy_stream_drain': last - first,
               'rebuild_analyze_cleanup_commit': finished - last}
     loader_report = runs[0].report if runs else None
     return {'seconds': finished - started, 'phases': phases,
@@ -572,9 +615,11 @@ def timed_trial(connection, plan: _PreparedPlan) -> dict:
                                'umf_rev': loader_report.umf_rev}
                               if loader_report is not None else None),
             'xid': report.xid,
-            'roots': {'driver_pid': os.getpid(), 'loader_pids': sorted(tracker.loader_pids),
-                      'peak_loader_rss': tracker.peak_loader_rss,
-                      'peak_postmaster_tree_rss': tracker.peak_postmaster_tree_rss}}
+            'roots': {'driver_pid': os.getpid(), 'postmaster_pid': postmaster_pid,
+                      'loader_pids': sorted(tracker.loader_pids),
+                      'memory_metric': tracker.metric,
+                      'samples': tracker.samples, 'sample_errors': tracker.sample_errors,
+                      **tracker.peaks()}}
 
 
 # ---------------------------------------------------------------------------
@@ -660,6 +705,7 @@ def main(argv=None) -> int:
                   ('version', 'shared_buffers', 'max_wal_size', 'fsync', 'synchronous_commit',
                    'wal_level', 'io_method')), flush=True)
             results = []
+            all_match = True
             for run_index in range(args.runs):
                 dbname = f'bench_{run_index}_{uuid4().hex[:8]}'
                 control.execute(sql.SQL('CREATE DATABASE {}').format(sql.Identifier(dbname)))
@@ -672,9 +718,7 @@ def main(argv=None) -> int:
                     with psycopg.connect(uri, dbname=dbname, autocommit=True) as load_conn:
                         postmaster_pid = int(postmaster_pid_file.read_text().splitlines()[0]) \
                             if postmaster_pid_file.exists() else None
-                        tracker_pid = postmaster_pid
-                        outcome = timed_trial(load_conn, plan)
-                        outcome['roots']['postmaster_pid'] = tracker_pid
+                        outcome = timed_trial(load_conn, plan, postmaster_pid=postmaster_pid)
                         counts = table_counts(load_conn)
                     ok = counts == expected
                     print(f'  load {outcome["seconds"]:.3f}s   ' + '  '.join(
@@ -686,17 +730,19 @@ def main(argv=None) -> int:
                     results.append({'run': run_index + 1, **outcome, 'db_counts': counts,
                                     'expected_counts': expected, 'counts_match': ok})
                     if not ok:
-                        return 1
+                        all_match = False
+                        break
                 finally:
                     control.execute(sql.SQL('DROP DATABASE {} WITH (FORCE)').format(
                         sql.Identifier(dbname)))
     stamp = time.strftime('%Y%m%d-%H%M%S')
     results_path = args.work / f'bench-results-{stamp}-documents-{args.documents}-folders-{args.folders}.json'
     results_path.write_text(json.dumps({'server': facts, 'corpus': str(corpus_dir),
-                                        'named_counts': named, 'results': results}, indent=1) + '\n',
+                                        'named_counts': named, 'all_counts_match': all_match,
+                                        'results': results}, indent=1) + '\n',
                             encoding='utf-8')
     print(f'results written to {results_path}', flush=True)
-    return 0
+    return 0 if all_match else 1
 
 
 if __name__ == '__main__':

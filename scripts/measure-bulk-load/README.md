@@ -88,15 +88,23 @@ PostgreSQL started on a Unix socket (never TCP), with build and data directories
   `bun` must be on PATH (`TRUSS_BUN_EXECUTABLE` overrides). PostgreSQL comes from `LocalPostgres`
   (pgserver-pg18, private Unix socket, never TCP); the runner verifies the server version band,
   fsync/synchronous_commit durability and reports the actual shared_buffers rather than assuming
-  them. Corpus generation, serialization, catalog install, sequence probing and the post-load count
-  check are all outside the clock; the clock covers exactly one `load_single_transaction`: writer
-  lock, preflight canary/pin probes, copy_begin, surface capture+drop, loader render + COPY stream,
+  them. Corpus generation, catalog install, corpus conversion to authored records, sequence
+  probing and the post-load count check are all outside the clock; only encoding each request's
+  JSON payload happens inside it. The clock covers exactly one `load_single_transaction`: writer
+  lock, preflight canary/pin probes, copy_begin, surface capture+drop, the whole loader render
+  (the binary renders everything before writing its first frame), draining the COPY stream,
   constraint/index rebuild, ANALYZE, staging cleanup and commit.
-- Output is one line set per trial plus a JSON results file under `--work`; every trial checks all
-  five counts (`object`, `edge`, `key_bucket_guard`, `object_key_bucket`, `graph_copy_item`) against
-  the corpus formula and captures the child roots (driver, postmaster tree, loader spawns with peak
-  RSS). F4m reuses the timed region through `prepare_plan(connection, umf_root, binary, records)`
-  and `timed_trial(connection, plan)`; keep everything expensive in `prepare_plan`.
+- Output is one line set per trial plus a JSON results file under `--work` (written even when a
+  count check fails, with an `all_counts_match` flag); every trial checks all five counts
+  (`object`, `edge`, `key_bucket_guard`, `object_key_bucket`, `graph_copy_item`) against
+  the corpus formula and captures the roots: driver, postmaster tree and loader spawns, with
+  peak memory measured as PSS where the kernel exposes it and RSS otherwise — the metric used
+  is reported, and a root that was never cleanly sampled says `unavailable` instead of a fake
+  zero. F4m reuses the timed region through `prepare_plan(connection, umf_root, binary, records)`
+  and `timed_trial(connection, plan, postmaster_pid=...)`; keep everything expensive in
+  `prepare_plan`.
 - Smoke coverage: `packages/python/tests/test_bench_shipped_native.py`
   (`test_bench_corpus_named_counts`, `test_bench_shipped_smoke`) runs the converter and one full
   small trial on a private socket; it skips where cargo or a pinned UMF checkout is absent.
+  The full-trial test carries `@pytest.mark.slow` because it cargo-builds the release loader;
+  run it explicitly with `-m slow`.
