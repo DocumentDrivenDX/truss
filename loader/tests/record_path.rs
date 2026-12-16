@@ -41,7 +41,7 @@ fn context_with(extra_types: &[J]) -> J {
         "timestamp": "2026-02-14 09:00:00.000000+00",
         "bucket_id_base": 500,
         "edge_id_base": 900,
-        "umf_marker": {"commit": truss_bulk_loader::umf_commit(&umf_root()).expect("resolve the linked UMF commit")},
+        "umf_marker": {"commit": truss_bulk_loader::PINNED_UMF_REV.to_string()},
         "types": types,
         "rels": [
             {"rel_type_id": 3, "document_id": "docs", "module": "docs", "element": "links",
@@ -202,7 +202,7 @@ fn any_type_renders_object_guard_bucket_item_and_edge_rows() {
 }
 
 #[test]
-fn guards_dedup_within_a_batch_and_reruns_are_exact() {
+fn guards_dedup_within_a_batch_and_renders_are_exact() {
     let mut loader = new_loader();
     // Two records over one key are a corpus defect the database would refuse; the
     // loader still renders one guard for the pair, as Replace plans distinct pairs.
@@ -211,8 +211,13 @@ fn guards_dedup_within_a_batch_and_reruns_are_exact() {
     assert_eq!(rows_of(&rows, "truss.key_bucket_guard").len(), 1);
     assert_eq!(rows_of(&rows, "truss.object_key_bucket").len(), 2);
     assert_eq!(rows_of(&rows, "truss.graph_copy_item").len(), 2);
-    // Same input, same bytes: rows must be reproducible exactly.
-    assert_eq!(loader.batch_rows("71001", &batch).unwrap(), rows);
+    // Same input over two fresh loaders renders byte-identical rows...
+    assert_eq!(new_loader().batch_rows("71001", &batch).unwrap(), rows);
+    // ...while one load run allocates bucket ids monotonically across batches:
+    // the next batch continues from where this one stopped, never repeats.
+    let next = loader.batch_rows("71001", &[doc(3, "p", "3", None)]).unwrap();
+    let bucket = rows_of(&next, "truss.object_key_bucket");
+    assert_eq!(bucket[0].split('\t').next(), Some("502"));
 }
 
 #[test]
@@ -290,18 +295,20 @@ fn nul_strings_refuse_before_any_work() {
 #[test]
 fn umf_version_skew_against_the_marker_refuses() {
     // The installation marker pins the UMF commit this release was qualified against;
-    // a checkout linked to a different commit refuses with the named skew error before
-    // any document is prepared (ADR-014 Part A item 4).
+    // open compares it with the dependency revision embedded at build time, which is
+    // what this crate actually compiled. A runtime resource checkout HEAD is never
+    // consulted, so a different checkout cannot qualify the wrong revision (L3b).
     let mut skewed = context();
     skewed["umf_marker"]["commit"] = json!("1111111111111111111111111111111111111111");
     let err = refuse_of(open_result(&source_text(), &skewed));
     assert_eq!(err.reason, "LOADER_UMF_SKEW");
     assert!(err.detail.contains("installation marker pins"), "{err}");
-    // The resolver yields the linked checkout's 40-character hex sha, and a marker
-    // carrying it opens cleanly.
-    let linked = truss_bulk_loader::umf_commit(&umf_root()).unwrap();
-    assert_eq!(linked.len(), 40);
-    assert!(linked.chars().all(|c| c.is_ascii_hexdigit()));
+    assert!(err.detail.contains(truss_bulk_loader::PINNED_UMF_REV), "{err}");
+    // The embedded pin is the Cargo.toml revision: a 40-character hex sha, and a
+    // marker carrying it opens cleanly whatever the sibling checkout holds.
+    let pinned = truss_bulk_loader::PINNED_UMF_REV;
+    assert_eq!(pinned.len(), 40);
+    assert!(pinned.chars().all(|c| c.is_ascii_hexdigit()));
     open_with(&source_text(), &context()); // must not panic: the marker matches
     // A missing or malformed marker is a context defect, not a silent pass.
     let mut bare = context();
@@ -310,6 +317,70 @@ fn umf_version_skew_against_the_marker_refuses() {
     let mut bad_marker = context();
     bad_marker["umf_marker"] = json!({"version": "0.10.0"});
     assert_eq!(refuse_of(open_result(&source_text(), &bad_marker)).reason, "LOADER_CONTEXT_INVALID");
+}
+
+#[test]
+fn multi_batch_allocation_is_monotonic_and_the_report_reserves_sequences() {
+    // Two nonempty batches over one load run: bucket storage row ids and edge ids
+    // continue from where the previous batch stopped instead of repeating the base,
+    // and each report carries the run's high-water marks for sequence reservation.
+    let mut loader = new_loader();
+    let first = loader.batch_report("71100", &[doc(101, "scope-a", "000001", None), doc(102, "scope-a", "000002", None)]).unwrap();
+    assert_eq!(first.id_high_water, 102);
+    assert_eq!(first.key_storage_high_water, 501);
+    let second = loader.batch_report("71101", &[link(701, "l-1", ["scope-a", "000001"], ["scope-a", "000002"]), link(702, "l-2", ["scope-a", "000002"], ["scope-a", "000001"])]).unwrap();
+    let edges = rows_of(&second.rows, "truss.edge");
+    assert_eq!(edges.len(), 2);
+    assert!(edges[0].starts_with("900\t") && edges[1].starts_with("901\t"), "{edges:?}");
+    let buckets = rows_of(&second.rows, "truss.object_key_bucket");
+    assert_eq!(buckets[0].split('\t').next(), Some("502"));
+    assert_eq!(second.id_high_water, 901);
+    assert_eq!(second.key_storage_high_water, 503);
+    // An empty batch stores nothing and leaves every mark and allocation untouched.
+    let empty = loader.batch_report("71102", &[]).unwrap();
+    assert!(empty.rows.is_empty());
+    assert_eq!(empty.id_high_water, 901);
+    assert_eq!(empty.key_storage_high_water, 503);
+}
+
+#[test]
+fn a_refused_batch_leaves_no_resolver_or_id_state_and_retry_works() {
+    let mut loader = new_loader();
+    loader.batch_rows("71200", &[doc(101, "scope-a", "000001", None), doc(102, "scope-a", "000002", None)]).unwrap();
+    // The batch renders a node then refuses on an unknown type: nothing it touched
+    // may survive — no node entry, no consumed bucket or edge id.
+    let err = loader.batch_rows("71201", &[doc(999, "ghost", "000999", None), json!({"id": 1, "module": "docs", "element": "Missing", "values": []})]).unwrap_err();
+    assert_eq!(err.reason, "LOADER_UNKNOWN_TYPE");
+    // The ghost node did not stay in the resolver: an end pointing at it refuses.
+    let err = loader.batch_rows("71202", &[link(701, "l-1", ["ghost", "000999"], ["scope-a", "000001"])]).unwrap_err();
+    assert_eq!(err.reason, "LOADER_LINK_END_REFUSED");
+    assert!(err.detail.contains("missing end"), "{err}");
+    // Refusal then retry: the next good batch allocates as if the refused one never
+    // ran, and ends still resolve against the committed nodes of earlier batches.
+    let rows = loader.batch_rows("71203", &[link(702, "l-2", ["scope-a", "000001"], ["scope-a", "000002"])]).unwrap();
+    assert_eq!(rows_of(&rows, "truss.edge"), ["900\t3\t101\t1\t102\t1\tl-2\t3"]);
+    let bucket = rows_of(&rows, "truss.object_key_bucket");
+    assert_eq!(bucket[0].split('\t').next(), Some("502"));
+    let report = loader.batch_report("71204", &[]).unwrap();
+    assert_eq!(report.id_high_water, 900);
+    assert_eq!(report.key_storage_high_water, 502);
+}
+
+#[test]
+fn nul_in_context_or_stored_document_refuses_at_open() {
+    // Context strings reach rendered data (timestamps, module and element names,
+    // namespace hex), so the open-time scan covers the whole context, not just the
+    // record stream (L3b).
+    let mut skewed = context();
+    skewed["timestamp"] = json!("2026-02-14\u{0}09:00:00+00");
+    let err = refuse_of(open_result(&source_text(), &skewed));
+    assert_eq!(err.reason, "LOADER_NUL_REFUSED");
+    assert!(err.detail.contains("U+0000"), "{err}");
+    // A stored document carrying NUL refuses too: its evaluated results render into
+    // COPY rows, so it gets the same gate as records.
+    let poisoned = format!("{}\u{0}", source_text());
+    let err = refuse_of(open_result(&poisoned, &context()));
+    assert_eq!(err.reason, "LOADER_NUL_REFUSED");
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {

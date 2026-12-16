@@ -12,7 +12,9 @@
 //! with their digest check (slice L1) and the COPY transport (T1/H1). Slice L3b
 //! adds the two load gates this crate owes (ADR-014 Part A items 4 and 5): the
 //! NUL refusal (`LOADER_NUL_REFUSED`) before any record is evaluated, and the UMF
-//! version pin against the installation marker (`LOADER_UMF_SKEW`). Namespace
+//! version pin against the installation marker, compared with the dependency
+//! revision embedded at build time rather than any runtime checkout
+//! (`LOADER_UMF_SKEW`). Namespace
 //! bytes arrive through the context from `truss.runtime_graph_copy_key_namespace`;
 //! nothing here re-derives them. Rows
 //! follow the ApplyBatch/Replace write shape exactly: one object per record, one
@@ -20,6 +22,11 @@
 //! record carrying the `umf-key-tuple-v1:hex:` transport spelling; one copy-item
 //! row per record whose text is `{kind:{type,key,values[,source,target],version}}`
 //! in jsonb::text shape and one edge row per link in the Replace insert order.
+//! Bucket storage row ids and edge ids allocate monotonically across every batch
+//! of one load run from the context bases; a refused batch leaves neither the node
+//! map nor the id allocation advanced, and `batch_report` returns the rows plus
+//! the id high-water marks the driver must reserve against `truss.id_seq` and
+//! `truss.key_storage_row_seq` before ordinary writes continue.
 //! Node records must reach the loader before links that end at them; ends resolve
 //! against keys seen so far and a missing, duplicated or wrong-type end refuses.
 //!
@@ -40,7 +47,6 @@
 use serde_json::{json, Map, Value as J};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
 use umf_core::{
     core_key_tuple::PreparedCoreKeyTuples,
     engine::{Capabilities, Engine, ResourceSet, SemanticContext},
@@ -101,6 +107,27 @@ impl Row {
     }
 }
 
+/// The umf-core git revision this build compiled against, embedded from Cargo.toml
+/// by build.rs. Slice L3b (ADR-014 Part A item 4) compares the installation marker
+/// with this pin: the crate links that revision no matter which sibling checkout
+/// sits on disk, so a runtime HEAD would qualify the wrong dependency.
+pub const PINNED_UMF_REV: &str = env!("TRUSS_LOADER_UMF_PINNED_REV");
+
+/// One batch's rendered rows plus the sequence reservations they consume, so the
+/// host can advance `truss.id_seq` past `id_high_water` and
+/// `truss.key_storage_row_seq` past `key_storage_high_water` before ordinary
+/// writes draw from either sequence. Both marks are high-water ids over the whole
+/// load run, never per batch; 0 means nothing stored yet.
+#[derive(Debug, Clone)]
+pub struct LoadReport {
+    pub rows: Vec<Row>,
+    /// Highest stored id from the `truss.id_seq` domain (object record ids and
+    /// edge ids share that sequence).
+    pub id_high_water: i64,
+    /// Highest stored `truss.object_key_bucket.storage_row_id`.
+    pub key_storage_high_water: i64,
+}
+
 /// Parse UMF JSON text; a malformed source is a named refusal, never a panic.
 pub fn parse(text: &str) -> Result<Value, LoaderError> {
     read_json_value(&text.encode_utf16().collect::<Vec<_>>(), Format::Json, &mut Context::ordinary())
@@ -126,73 +153,6 @@ pub fn core_engine(umf_root: &str) -> Result<Engine, LoaderError> {
         &mut Context::ordinary(),
     )
     .map_err(|e| refuse("LOADER_CONTEXT_INVALID", format!("engine: {} {}", e.code, e.message.to_utf8().unwrap_or_default())))
-}
-
-/// Slice L3b (ADR-014 Part A item 4): resolve the git commit of a UMF checkout
-/// without spawning git. A detached HEAD already holds the sha; a symbolic ref is
-/// followed through loose refs and then packed-refs. This pins what the loader links
-/// against; `RecordLoader::open` compares it with the installation marker and refuses
-/// a skew with `LOADER_UMF_SKEW`.
-pub fn umf_commit(umf_root: &str) -> Result<String, LoaderError> {
-    let unreadable =
-        |d: String| refuse("LOADER_CONTEXT_INVALID", format!("read the UMF checkout: {d}"));
-    let git_dir = {
-        let dot_git = Path::new(umf_root).join(".git");
-        if dot_git.is_file() {
-            // A linked worktree or submodule stores a "gitdir: <path>" pointer file.
-            let pointer = std::fs::read_to_string(&dot_git).map_err(|e| unreadable(e.to_string()))?;
-            let rel = pointer.strip_prefix("gitdir:").map(str::trim).unwrap_or("");
-            let path = Path::new(rel);
-            if path.is_absolute() {
-                path.to_path_buf()
-            } else {
-                Path::new(umf_root).join(path)
-            }
-        } else {
-            dot_git
-        }
-    };
-    let head = std::fs::read_to_string(git_dir.join("HEAD")).map_err(|e| unreadable(e.to_string()))?;
-    let head = head.trim();
-    let sha = match head.strip_prefix("ref: ") {
-        Some(r) => read_ref(&git_dir, r.trim(), &unreadable)?,
-        None => head.to_string(),
-    };
-    let sha = sha.trim();
-    if sha.len() != 40 || !sha.chars().all(|c| c.is_ascii_hexdigit()) {
-        return Err(refuse(
-            "LOADER_CONTEXT_INVALID",
-            format!("the UMF checkout HEAD is not a commit sha: {sha}"),
-        ));
-    }
-    Ok(sha.to_string())
-}
-
-fn read_ref(
-    git_dir: &Path,
-    r: &str,
-    unreadable: &dyn Fn(String) -> LoaderError,
-) -> Result<String, LoaderError> {
-    if let Ok(sha) = std::fs::read_to_string(git_dir.join(r)) {
-        return Ok(sha.trim().to_string());
-    }
-    let packed = std::fs::read_to_string(git_dir.join("packed-refs"))
-        .map_err(|e| unreadable(e.to_string()))?;
-    for line in packed.lines() {
-        let line = line.trim();
-        if line.starts_with('#') || line.starts_with('^') || line.is_empty() {
-            continue;
-        }
-        if let Some((sha, name)) = line.split_once(' ') {
-            if name.trim() == r {
-                return Ok(sha.trim().to_string());
-            }
-        }
-    }
-    Err(refuse(
-        "LOADER_CONTEXT_INVALID",
-        format!("cannot resolve UMF ref {r}"),
-    ))
 }
 
 /// Slice L3b (ADR-014 Part A item 5): UMF accepts U+0000 inside strings but
@@ -349,8 +309,17 @@ pub struct RecordLoader {
     registry: Registry,
     rev: i64,
     timestamp: String,
-    bucket_base: i64,
-    edge_base: i64,
+    /// Bucket storage row ids and edge ids allocate monotonically across every
+    /// batch of one load run, starting at the context bases; a refused batch
+    /// leaves them untouched.
+    next_bucket_id: i64,
+    next_edge_id: i64,
+    /// Highest stored id from each sequence domain this run has reserved: object
+    /// record ids and edge ids draw from `truss.id_seq`, bucket storage row ids
+    /// from `truss.key_storage_row_seq`. The host advances both sequences past
+    /// these marks before ordinary writes continue.
+    id_high_water: i64,
+    key_storage_high_water: i64,
     profile: Vec<u8>,
     types: HashMap<(String, String), TypeDef>,
     /// Association record types this loader resolves link records against.
@@ -371,20 +340,25 @@ impl RecordLoader {
     /// once here; records then cost one evaluation and one key encoding each.
     pub fn open(umf_root: &str, context: &J, sources: &HashMap<String, String>) -> Result<Self, LoaderError> {
         let bad = |d: String| refuse("LOADER_CONTEXT_INVALID", d);
+        // Slice L3b gate two first (ADR-014 Part A item 5): context strings reach
+        // rendered data (timestamps, type names, namespace bytes' hex), so a NUL
+        // anywhere in the context refuses before any work happens.
+        ensure_no_nul(context, "context")?;
         // Slice L3b gate one (ADR-014 Part A item 4): the installation marker
-        // records the UMF commit this release was qualified against; a differently
-        // linked checkout refuses with LOADER_UMF_SKEW before any document work.
+        // records the UMF commit this release was qualified against; compare it with
+        // the revision embedded at build time, which is what this crate actually
+        // compiled. A runtime checkout HEAD would qualify the wrong dependency, so
+        // it is never consulted; a mismatch refuses with LOADER_UMF_SKEW.
         let marker = context.get("umf_marker").ok_or_else(|| bad("umf_marker must be present".into()))?;
         let pinned = marker
             .get("commit")
             .and_then(J::as_str)
             .ok_or_else(|| bad("umf_marker.commit must be a string".into()))?
             .to_string();
-        let linked = umf_commit(umf_root)?;
-        if linked != pinned {
+        if pinned != PINNED_UMF_REV {
             return Err(refuse(
                 "LOADER_UMF_SKEW",
-                format!("linked UMF {linked}, installation marker pins {pinned}"),
+                format!("compiled UMF {PINNED_UMF_REV}, installation marker pins {pinned}"),
             ));
         }
         let rev = context.get("rev").and_then(J::as_i64).ok_or_else(|| bad("rev must be an integer".into()))?;
@@ -433,6 +407,11 @@ impl RecordLoader {
             if !seen_docs.contains(document_id) {
                 seen_docs.insert(document_id.to_string());
                 let text = sources.get(document_id).ok_or_else(|| bad(format!("no stored document supplied for {document_id}")))?;
+                // Stored documents feed the evaluator and key encoding whose results
+                // render into COPY rows, so they get the same NUL gate as records.
+                if text.contains('\u{0}') {
+                    return Err(refuse("LOADER_NUL_REFUSED", format!("stored document {document_id} contains U+0000")));
+                }
                 let src = parse(text)?;
                 let ctx = &mut Context::ordinary();
                 let values = PreparedCoreRecordValues::prepare(&engine, src.clone(), ctx).map_err(|e| refuse("LOADER_SOURCE_REFUSED", format!("{document_id}: {} {}", e.code, e.message.to_utf8().unwrap_or_default())))?;
@@ -469,20 +448,21 @@ impl RecordLoader {
                 return Err(bad(format!("association {}.{:?} already has a relationship", assoc.0, assoc.1)));
             }
         }
-        Ok(Self { engine, registry, rev, timestamp, bucket_base, edge_base, profile: br#"{"profile":"truss-graph-copy-key/0.1"}"#.to_vec(), types: by_type, rels_by_assoc, docs: prepared_docs, nodes: HashMap::new() })
+        Ok(Self { engine, registry, rev, timestamp, next_bucket_id: bucket_base, next_edge_id: edge_base, id_high_water: 0, key_storage_high_water: 0, profile: br#"{"profile":"truss-graph-copy-key/0.1"}"#.to_vec(), types: by_type, rels_by_assoc, docs: prepared_docs, nodes: HashMap::new() })
     }
 
     /// Render every record of one batch: object rows in order, one guard row per
     /// distinct (namespace, key) pair, one bucket row and one copy-item text row
     /// per record, plus one edge row per link record whose ends resolve against
-    /// the node map. Bucket rows take consecutive storage row ids from the
-    /// context base and edge rows consecutive ids from the edge base; `xid`
-    /// tags the item rows with the writer transaction. Records within a batch
-    /// render in order, so a link may only end at nodes earlier in the batch or
-    /// in an earlier one. Every record is scanned for U+0000 before anything is
-    /// evaluated or rendered (`LOADER_NUL_REFUSED`); the first refusal aborts the
-    /// whole batch and the host loads nothing unless every record passes.
-    pub fn batch_rows(&mut self, xid: &str, records: &[J]) -> Result<Vec<Row>, LoaderError> {
+    /// the node map. Bucket rows take consecutive storage row ids and edge rows
+    /// consecutive ids, allocated monotonically across every batch of this load
+    /// run from the context bases; `xid` tags the item rows with the writer
+    /// transaction. Records within a batch render in order, so a link may only end
+    /// at nodes earlier in the batch or in an earlier one. Every record is scanned
+    /// for U+0000 before anything is evaluated or rendered (`LOADER_NUL_REFUSED`);
+    /// the first refusal aborts the whole batch: no rows escape, no node entry is
+    /// kept and no id allocation advances, so a refused batch can simply be retried.
+    pub fn batch_report(&mut self, xid: &str, records: &[J]) -> Result<LoadReport, LoaderError> {
         if xid.is_empty() {
             return Err(refuse("LOADER_CONTEXT_INVALID", "xid must be non-empty text"));
         }
@@ -499,8 +479,13 @@ impl RecordLoader {
         let mut caps = NoCaps;
         let mut seen: HashSet<(String, String)> = HashSet::new();
         let mut out: Vec<Row> = Vec::with_capacity(records.len() * 5);
-        let mut bucket_id = self.bucket_base;
-        let mut edge_id = self.edge_base;
+        // Allocation and resolver state commit only when every record passes: work
+        // against local copies and a per-batch overlay over the committed node map.
+        let mut overlay: HashMap<String, Vec<(i64, (String, String))>> = HashMap::new();
+        let mut bucket_id = self.next_bucket_id;
+        let mut edge_id = self.next_edge_id;
+        let mut id_high_water = self.id_high_water;
+        let mut key_storage_high_water = self.key_storage_high_water;
         for record in records {
             let module = record.get("module").and_then(J::as_str).ok_or_else(|| refuse("LOADER_RECORD_INVALID", "record module must be a string"))?;
             let element = record.get("element").and_then(J::as_str).ok_or_else(|| refuse("LOADER_RECORD_INVALID", "record element must be a string"))?;
@@ -508,13 +493,31 @@ impl RecordLoader {
             let doc = &self.docs[&t.document_id];
             let (rows, keyed) = self.record_rows(&t, doc, record, bucket_id, &mut seen, &mut caps)?;
             let map_key = jb(&J::Array(keyed.key_cells.clone()));
-            self.nodes.entry(map_key).or_default().push((keyed.id, (t.module.clone(), t.element.clone())));
+            overlay.entry(map_key).or_default().push((keyed.id, (t.module.clone(), t.element.clone())));
+            id_high_water = id_high_water.max(keyed.id);
             let rel = self.rels_by_assoc.get(&(t.module.clone(), t.element.clone())).cloned();
             out.extend(rows);
-            out.extend(self.item_rows(&t, keyed, xid, record, rel, &mut edge_id)?);
+            let is_link = rel.is_some();
+            out.extend(self.item_rows(&t, keyed, xid, record, rel, &mut edge_id, &overlay)?);
+            if is_link {
+                id_high_water = id_high_water.max(edge_id - 1);
+            }
+            key_storage_high_water = key_storage_high_water.max(bucket_id);
             bucket_id += 1;
         }
-        Ok(out)
+        self.next_bucket_id = bucket_id;
+        self.next_edge_id = edge_id;
+        self.id_high_water = id_high_water;
+        self.key_storage_high_water = key_storage_high_water;
+        for (map_key, entries) in overlay {
+            self.nodes.entry(map_key).or_default().extend(entries);
+        }
+        Ok(LoadReport { rows: out, id_high_water, key_storage_high_water })
+    }
+
+    /// One batch without its reservation report; see `batch_report`.
+    pub fn batch_rows(&mut self, xid: &str, records: &[J]) -> Result<Vec<Row>, LoaderError> {
+        Ok(self.batch_report(xid, records)?.rows)
     }
 
     /// One copy-item text row per record, plus the `truss.edge` row for links.
@@ -522,7 +525,7 @@ impl RecordLoader {
     /// `{source,target}` objects. The jsonb::text shape orders keys by (length,
     /// bytes) and separates pairs with `, ` and `: `, matching PostgreSQL's
     /// jsonb output so COPY round-trips through jsonb unchanged.
-    fn item_rows(&self, t: &TypeDef, keyed: KeyedRecord, xid: &str, record: &J, rel: Option<RelDef>, edge_id: &mut i64) -> Result<Vec<Row>, LoaderError> {
+    fn item_rows(&self, t: &TypeDef, keyed: KeyedRecord, xid: &str, record: &J, rel: Option<RelDef>, edge_id: &mut i64, overlay: &HashMap<String, Vec<(i64, (String, String))>>) -> Result<Vec<Row>, LoaderError> {
         let invalid = |d: &str| refuse("LOADER_RECORD_INVALID", d.to_string());
         let Some(rel) = rel else {
             let content = json!({"node": {"type": [t.document_id, t.module, t.element], "key": J::Array(keyed.key_cells), "values": J::Object(keyed.named), "version": "1"}});
@@ -535,8 +538,8 @@ impl RecordLoader {
         };
         let src_end = end_carriers("source")?;
         let tgt_end = end_carriers("target")?;
-        let (src_id, _) = self.resolve_end(&rel.source, &src_end)?;
-        let (tgt_id, _) = self.resolve_end(&rel.target, &tgt_end)?;
+        let (src_id, _) = self.resolve_end(&rel.source, &src_end, overlay)?;
+        let (tgt_id, _) = self.resolve_end(&rel.target, &tgt_end, overlay)?;
         let src_cells = end_cells(&src_end)?;
         let tgt_cells = end_cells(&tgt_end)?;
         let st = &self.types[&rel.source];
@@ -558,26 +561,26 @@ impl RecordLoader {
     }
 
     /// Resolve one typed end: render the end carriers to canonical cells and
-    /// look them up in the node map. Missing, duplicated or wrong-type ends each
-    /// refuse with their own reason; the loader never guesses which object an
-    /// end means.
-    fn resolve_end(&self, side: &(String, String), carriers: &[J]) -> Result<(i64, i64), LoaderError> {
+    /// look them up in the committed node map plus this batch's pending overlay.
+    /// Missing, duplicated or wrong-type ends each refuse with their own reason;
+    /// the loader never guesses which object an end means.
+    fn resolve_end(&self, side: &(String, String), carriers: &[J], overlay: &HashMap<String, Vec<(i64, (String, String))>>) -> Result<(i64, i64), LoaderError> {
         let st = self.types.get(side).ok_or_else(|| refuse("LOADER_CONTEXT_INVALID", format!("endpoint {}.{} is not a catalog type", side.0, side.1)))?;
         if carriers.len() != st.key.prop_ids.len() {
             return Err(refuse("LOADER_RECORD_INVALID", format!("end key arity {} for {}.{}", carriers.len(), side.0, side.1)));
         }
         let key_cells = end_cells(carriers)?;
         let end_refused = |d: String| refuse("LOADER_LINK_END_REFUSED", d);
-        match self.nodes.get(&jb(&J::Array(key_cells))) {
-            None => Err(end_refused(format!("missing end {}.{}", side.0, side.1))),
-            Some(cands) => {
-                let matching: Vec<&(i64, (String, String))> = cands.iter().filter(|(_, ty)| ty == side).collect();
-                match matching.len() {
-                    1 => Ok((matching[0].0, st.type_id)),
-                    0 => Err(end_refused(format!("wrong end type: {}.{} resolved to {}.{}", side.0, side.1, cands[0].1 .0, cands[0].1 .1))),
-                    _ => Err(end_refused(format!("duplicate end {}.{} claimed by records {:?}", side.0, side.1, cands.iter().map(|c| c.0).collect::<Vec<_>>()))),
-                }
-            }
+        let map_key = jb(&J::Array(key_cells));
+        let cands: Vec<&(i64, (String, String))> = self.nodes.get(&map_key).into_iter().flatten().chain(overlay.get(&map_key).into_iter().flatten()).collect();
+        if cands.is_empty() {
+            return Err(end_refused(format!("missing end {}.{}", side.0, side.1)));
+        }
+        let matching: Vec<&&(i64, (String, String))> = cands.iter().filter(|(_, ty)| ty == side).collect();
+        match matching.len() {
+            1 => Ok((matching[0].0, st.type_id)),
+            0 => Err(end_refused(format!("wrong end type: {}.{} resolved to {}.{}", side.0, side.1, cands[0].1 .0, cands[0].1 .1))),
+            _ => Err(end_refused(format!("duplicate end {}.{} claimed by records {:?}", side.0, side.1, cands.iter().map(|c| c.0).collect::<Vec<_>>()))),
         }
     }
 
