@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! Bulk-load slice L2: the loader record path. Validates each record with UMF's
-//! prepared evaluator (slice U), derives the type's primary key tuple with UMF's
-//! native encoder and renders `truss.object`, `truss.key_bucket_guard` and
-//! `truss.object_key_bucket` rows as PostgreSQL COPY text for any catalog type.
+//! Bulk-load slices L2 and L3a: the loader record path. Validates each record
+//! with UMF's prepared evaluator (slice U), derives the type's primary key tuple
+//! with UMF's native encoder and renders `truss.object`,
+//! `truss.key_bucket_guard` and `truss.object_key_bucket` rows for any catalog
+//! type, plus the slice L3a feed rows: one `truss.graph_copy_item` text row per
+//! record and one `truss.edge` row per link record, with typed link-end
+//! resolution from an in-memory node map keyed on each record's rendered key
+//! cells.
 //!
 //! The host owns everything around this path: catalog and stored-document reads
 //! with their digest check (slice L1), the NUL refusal and version pin (L3b) and
@@ -10,16 +14,25 @@
 //! `truss.runtime_graph_copy_key_namespace`; nothing here re-derives them. Rows
 //! follow the ApplyBatch/Replace write shape exactly: one object per record, one
 //! guard per distinct (namespace, key) pair of the batch and one bucket row per
-//! record carrying the `umf-key-tuple-v1:hex:` transport spelling.
+//! record carrying the `umf-key-tuple-v1:hex:` transport spelling; one copy-item
+//! row per record whose text is `{kind:{type,key,values[,source,target],version}}`
+//! in jsonb::text shape and one edge row per link in the Replace insert order.
+//! Node records must reach the loader before links that end at them; ends resolve
+//! against keys seen so far and a missing, duplicated or wrong-type end refuses.
 //!
-//! Context schema (host-built JSON): rev, timestamp, bucket_id_base and a types
-//! list of `{type_id, document_id, module, element, namespace_hex,
-//! key {key_id, key_num, prop_ids}, props [{prop_id, element}]}`. Each record is
-//! `{"id": int, "module": str, "element": str, "values": [...]}` with UMF
-//! dataset-value field-state entries. Carriers render as scalar cells for string,
-//! integerToken, decimalToken, boolean and binaryHex; a present JSON null is the
-//! explicit null cell. Any other family refuses `LOADER_CELL_FAMILY_UNSUPPORTED`
-//! until a later slice adds it; the S1b differential gates full coverage.
+//! Context schema (host-built JSON): rev, timestamp, xid-free batch parameter,
+//! bucket_id_base, edge_id_base and a types list of `{type_id, document_id,
+//! module, element, namespace_hex, key {key_id, key_num, prop_ids}, props
+//! [{prop_id, element, name}]}` plus a rels list of `{rel_type_id, document_id,
+//! module, element, assoc {module, element}, source {module, element}, target
+//! {module, element}}`. Each record is `{"id": int, "module": str, "element":
+//! str, "values": [...], "source"?: [carriers], "target"?: [carriers]}` with
+//! UMF dataset-value field-state entries; a link record carries its two ends as
+//! key-carrier arrays in the endpoint types' primary key order. Carriers render
+//! as scalar cells for string, integerToken, decimalToken, boolean and binaryHex;
+//! a present JSON null is the explicit null cell. Any other family refuses
+//! `LOADER_CELL_FAMILY_UNSUPPORTED` until a later slice adds it; the S1b
+//! differential gates full coverage.
 use serde_json::{json, Map, Value as J};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
@@ -63,6 +76,8 @@ pub enum Row {
     Object(String),
     Guard(String),
     Bucket(String),
+    Item(String),
+    Edge(String),
 }
 impl Row {
     pub fn table(&self) -> &'static str {
@@ -70,11 +85,13 @@ impl Row {
             Row::Object(_) => "truss.object",
             Row::Guard(_) => "truss.key_bucket_guard",
             Row::Bucket(_) => "truss.object_key_bucket",
+            Row::Item(_) => "truss.graph_copy_item",
+            Row::Edge(_) => "truss.edge",
         }
     }
     pub fn copy_text(&self) -> &str {
         match self {
-            Row::Object(t) | Row::Guard(t) | Row::Bucket(t) => t,
+            Row::Object(t) | Row::Guard(t) | Row::Bucket(t) | Row::Item(t) | Row::Edge(t) => t,
         }
     }
 }
@@ -176,17 +193,42 @@ fn esc(s: &str) -> String {
     out
 }
 
+#[derive(Clone)]
 struct KeyDef {
     key_id: String,
     key_num: i64,
     prop_ids: Vec<i64>,
 }
+#[derive(Clone)]
 struct TypeDef {
     type_id: i64,
     document_id: String,
+    module: String,
+    element: String,
     ns: Vec<u8>,
     key: KeyDef,
     by_element: HashMap<String, i64>,
+    names: HashMap<i64, String>,
+}
+/// One catalog relationship (slice L3a): an association record type linking a
+/// source and a target type. Ends resolve against node-map keys, never against
+/// ids the loader invents.
+#[derive(Clone)]
+struct RelDef {
+    rel_type_id: i64,
+    document_id: String,
+    module: String,
+    element: String,
+    source: (String, String),
+    target: (String, String),
+}
+/// What one rendered record still owes the link path: its id, derived key hex,
+/// canonical key cells and named non-key values for the item text.
+struct KeyedRecord {
+    id: i64,
+    key_hex: String,
+    key_cells: Vec<J>,
+    named: Map<String, J>,
 }
 struct DocPrep {
     values: PreparedCoreRecordValues,
@@ -201,9 +243,19 @@ pub struct RecordLoader {
     rev: i64,
     timestamp: String,
     bucket_base: i64,
+    edge_base: i64,
     profile: Vec<u8>,
     types: HashMap<(String, String), TypeDef>,
+    /// Association record types this loader resolves link records against.
+    rels_by_assoc: HashMap<(String, String), RelDef>,
     docs: HashMap<String, DocPrep>,
+    /// Rendered key cells to every record seen so far, across batches. The map
+    /// keys on the canonical cells, not the UMF encoding, so an end resolves
+    /// against any record holding those key values and the candidate's type says
+    /// which object it is. A key claimed more than once stays in the map; an end
+    /// resolving to more than one candidate refuses instead of guessing which
+    /// object it means.
+    nodes: HashMap<String, Vec<(i64, (String, String))>>,
 }
 
 impl RecordLoader {
@@ -215,6 +267,7 @@ impl RecordLoader {
         let rev = context.get("rev").and_then(J::as_i64).ok_or_else(|| bad("rev must be an integer".into()))?;
         let timestamp = context.get("timestamp").and_then(J::as_str).filter(|s| !s.is_empty()).ok_or_else(|| bad("timestamp must be a non-empty timestamptz text".into()))?.to_string();
         let bucket_base = context.get("bucket_id_base").and_then(J::as_i64).filter(|b| *b >= 1).ok_or_else(|| bad("bucket_id_base must be at least 1".into()))?;
+        let edge_base = context.get("edge_id_base").and_then(J::as_i64).filter(|b| *b >= 1).ok_or_else(|| bad("edge_id_base must be at least 1".into()))?;
         let types = context.get("types").and_then(J::as_array).ok_or_else(|| bad("types must be an array".into()))?;
         let engine = core_engine(umf_root)?;
         let registry = Registry::new();
@@ -239,17 +292,19 @@ impl RecordLoader {
             let props = t.get("props").and_then(J::as_array).ok_or_else(|| bad("props must be an array".to_string()))?;
             let mut by_element = HashMap::new();
             let mut by_prop = HashMap::new();
+            let mut names: HashMap<i64, String> = HashMap::new();
             for p in props {
                 let prop_id = p.get("prop_id").and_then(J::as_i64).ok_or_else(|| bad("prop_id must be an integer".into()))?;
                 let p_element = p.get("element").and_then(J::as_str).ok_or_else(|| bad("prop element must be a string".into()))?;
-                if by_element.insert(p_element.to_string(), prop_id).is_some() || by_prop.insert(prop_id, p_element.to_string()).is_some() {
-                    return Err(bad("duplicate prop id or element".into()));
+                let p_name = p.get("name").and_then(J::as_str).ok_or_else(|| bad("prop name must be a string".into()))?;
+                if by_element.insert(p_element.to_string(), prop_id).is_some() || by_prop.insert(prop_id, p_element.to_string()).is_some() || names.insert(prop_id, p_name.to_string()).is_some() {
+                    return Err(bad("duplicate prop id, element or name".into()));
                 }
             }
             if prop_ids.iter().any(|p| !by_prop.contains_key(p)) {
                 return Err(bad("key prop ids must name declared properties".into()));
             }
-            if by_type.insert((module.to_string(), element.to_string()), TypeDef { type_id, document_id: document_id.to_string(), ns, key: KeyDef { key_id: key_id.to_string(), key_num, prop_ids }, by_element }).is_some() {
+            if by_type.insert((module.to_string(), element.to_string()), TypeDef { type_id, document_id: document_id.to_string(), module: module.to_string(), element: element.to_string(), ns, key: KeyDef { key_id: key_id.to_string(), key_num, prop_ids }, by_element, names }).is_some() {
                 return Err(bad(format!("duplicate type {module}.{element}")));
             }
             if !seen_docs.contains(document_id) {
@@ -262,30 +317,137 @@ impl RecordLoader {
                 prepared_docs.insert(document_id.to_string(), DocPrep { values, keys });
             }
         }
-        Ok(Self { engine, registry, rev, timestamp, bucket_base, profile: br#"{"profile":"truss-graph-copy-key/0.1"}"#.to_vec(), types: by_type, docs: prepared_docs })
+        let mut rels_by_assoc: HashMap<(String, String), RelDef> = HashMap::new();
+        let mut seen_rel: HashSet<(String, String)> = HashSet::new();
+        let rels = context.get("rels").and_then(J::as_array).ok_or_else(|| bad("rels must be an array".into()))?;
+        for r in rels {
+            let rel_type_id = r.get("rel_type_id").and_then(J::as_i64).filter(|x| *x >= 1).ok_or_else(|| bad("rel_type_id must be a positive integer".into()))?;
+            let document_id = r.get("document_id").and_then(J::as_str).ok_or_else(|| bad("rel document_id must be a string".into()))?;
+            let module = r.get("module").and_then(J::as_str).ok_or_else(|| bad("rel module must be a string".into()))?;
+            let element = r.get("element").and_then(J::as_str).ok_or_else(|| bad("rel element must be a string".into()))?;
+            let end = |side: &str| -> Result<(String, String), LoaderError> {
+                let e = r.get(side).ok_or_else(|| bad(format!("rel {module}.{element} missing {side} endpoint")))?;
+                let m = e.get("module").and_then(J::as_str).ok_or_else(|| bad(format!("rel {module}.{element} {side} module must be a string")))?;
+                let el = e.get("element").and_then(J::as_str).ok_or_else(|| bad(format!("rel {module}.{element} {side} element must be a string")))?;
+                Ok((m.to_string(), el.to_string()))
+            };
+            let assoc = end("assoc")?;
+            let source = end("source")?;
+            let target = end("target")?;
+            for (what, e) in [("assoc", &assoc), ("source", &source), ("target", &target)] {
+                if !by_type.contains_key(e) {
+                    return Err(bad(format!("rel {module}.{element} {what} {}.{} is not a catalog type", e.0, e.1)));
+                }
+            }
+            if !seen_rel.insert((module.to_string(), element.to_string())) {
+                return Err(bad(format!("duplicate relationship {module}.{element}")));
+            }
+            if rels_by_assoc.insert(assoc.clone(), RelDef { rel_type_id, document_id: document_id.to_string(), module: module.to_string(), element: element.to_string(), source, target }).is_some() {
+                return Err(bad(format!("association {}.{:?} already has a relationship", assoc.0, assoc.1)));
+            }
+        }
+        Ok(Self { engine, registry, rev, timestamp, bucket_base, edge_base, profile: br#"{"profile":"truss-graph-copy-key/0.1"}"#.to_vec(), types: by_type, rels_by_assoc, docs: prepared_docs, nodes: HashMap::new() })
     }
 
     /// Render every record of one batch: object rows in order, one guard row per
-    /// distinct (namespace, key) pair and one bucket row per record. Bucket rows
-    /// take consecutive storage row ids from the context base. The first refusal
-    /// aborts the whole batch; the host loads nothing unless every record passes.
-    pub fn batch_rows(&self, records: &[J]) -> Result<Vec<Row>, LoaderError> {
+    /// distinct (namespace, key) pair, one bucket row and one copy-item text row
+    /// per record, plus one edge row per link record whose ends resolve against
+    /// the node map. Bucket rows take consecutive storage row ids from the
+    /// context base and edge rows consecutive ids from the edge base; `xid`
+    /// tags the item rows with the writer transaction. Records within a batch
+    /// render in order, so a link may only end at nodes earlier in the batch or
+    /// in an earlier one. The first refusal aborts the whole batch; the host
+    /// loads nothing unless every record passes.
+    pub fn batch_rows(&mut self, xid: &str, records: &[J]) -> Result<Vec<Row>, LoaderError> {
+        if xid.is_empty() {
+            return Err(refuse("LOADER_CONTEXT_INVALID", "xid must be non-empty text"));
+        }
         let mut caps = NoCaps;
         let mut seen: HashSet<(String, String)> = HashSet::new();
-        let mut out: Vec<Row> = Vec::with_capacity(records.len() * 3);
+        let mut out: Vec<Row> = Vec::with_capacity(records.len() * 5);
         let mut bucket_id = self.bucket_base;
+        let mut edge_id = self.edge_base;
         for record in records {
             let module = record.get("module").and_then(J::as_str).ok_or_else(|| refuse("LOADER_RECORD_INVALID", "record module must be a string"))?;
             let element = record.get("element").and_then(J::as_str).ok_or_else(|| refuse("LOADER_RECORD_INVALID", "record element must be a string"))?;
-            let t = self.types.get(&(module.to_string(), element.to_string())).ok_or_else(|| refuse("LOADER_UNKNOWN_TYPE", format!("{module}.{element}")))?;
+            let t = self.types.get(&(module.to_string(), element.to_string())).ok_or_else(|| refuse("LOADER_UNKNOWN_TYPE", format!("{module}.{element}")))?.clone();
             let doc = &self.docs[&t.document_id];
-            out.extend(self.record_rows(t, doc, record, bucket_id, &mut seen, &mut caps)?);
+            let (rows, keyed) = self.record_rows(&t, doc, record, bucket_id, &mut seen, &mut caps)?;
+            let map_key = jb(&J::Array(keyed.key_cells.clone()));
+            self.nodes.entry(map_key).or_default().push((keyed.id, (t.module.clone(), t.element.clone())));
+            let rel = self.rels_by_assoc.get(&(t.module.clone(), t.element.clone())).cloned();
+            out.extend(rows);
+            out.extend(self.item_rows(&t, keyed, xid, record, rel, &mut edge_id)?);
             bucket_id += 1;
         }
         Ok(out)
     }
 
-    fn record_rows(&self, t: &TypeDef, doc: &DocPrep, record: &J, bucket_id: i64, seen: &mut HashSet<(String, String)>, caps: &mut dyn Capabilities) -> Result<Vec<Row>, LoaderError> {
+    /// One copy-item text row per record, plus the `truss.edge` row for links.
+    /// Node items carry `{type,key,values}`; link items add resolved
+    /// `{source,target}` objects. The jsonb::text shape orders keys by (length,
+    /// bytes) and separates pairs with `, ` and `: `, matching PostgreSQL's
+    /// jsonb output so COPY round-trips through jsonb unchanged.
+    fn item_rows(&self, t: &TypeDef, keyed: KeyedRecord, xid: &str, record: &J, rel: Option<RelDef>, edge_id: &mut i64) -> Result<Vec<Row>, LoaderError> {
+        let invalid = |d: &str| refuse("LOADER_RECORD_INVALID", d.to_string());
+        let Some(rel) = rel else {
+            let content = json!({"node": {"type": [t.document_id, t.module, t.element], "key": J::Array(keyed.key_cells), "values": J::Object(keyed.named), "version": "1"}});
+            return Ok(vec![Row::Item(format!("node\t{}\t\\\\x{}\tt\t{}\t\\N\t1\t{}\t{}", t.type_id, keyed.key_hex, keyed.id, xid, esc(&jb(&content))))]);
+        };
+        // A link record: resolve both ends against the node map, then render the
+        // link item and the edge row in the Replace insert order.
+        let end_carriers = |side: &str| -> Result<Vec<J>, LoaderError> {
+            record.get(side).and_then(J::as_array).cloned().ok_or_else(|| invalid(format!("link record without {side} end carriers").as_str()))
+        };
+        let src_end = end_carriers("source")?;
+        let tgt_end = end_carriers("target")?;
+        let (src_id, _) = self.resolve_end(&rel.source, &src_end)?;
+        let (tgt_id, _) = self.resolve_end(&rel.target, &tgt_end)?;
+        let src_cells = end_cells(&src_end)?;
+        let tgt_cells = end_cells(&tgt_end)?;
+        let st = &self.types[&rel.source];
+        let tt = &self.types[&rel.target];
+        let order_key = match keyed.key_cells.first() {
+            Some(cell) if cell.get("kind").and_then(J::as_str) == Some("string") => cell.get("text").and_then(J::as_str).unwrap_or_default().to_string(),
+            _ => return Err(invalid("the first key component must be a string for the edge order key")),
+        };
+        let id = *edge_id;
+        *edge_id += 1;
+        let content = json!({"link": {"type": [rel.document_id, rel.module, rel.element], "key": J::Array(keyed.key_cells), "values": J::Object(keyed.named),
+            "source": {"type": [st.document_id, st.module, st.element], "key": J::Array(src_cells)},
+            "target": {"type": [tt.document_id, tt.module, tt.element], "key": J::Array(tgt_cells)},
+            "version": "1"}});
+        Ok(vec![
+            Row::Item(format!("link\t{}\t\\\\x{}\tt\t{}\t{}\t1\t{}\t{}", rel.rel_type_id, keyed.key_hex, keyed.id, id, xid, esc(&jb(&content)))),
+            Row::Edge(format!("{id}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", rel.rel_type_id, src_id, st.type_id, tgt_id, tt.type_id, esc(&order_key), self.rev)),
+        ])
+    }
+
+    /// Resolve one typed end: render the end carriers to canonical cells and
+    /// look them up in the node map. Missing, duplicated or wrong-type ends each
+    /// refuse with their own reason; the loader never guesses which object an
+    /// end means.
+    fn resolve_end(&self, side: &(String, String), carriers: &[J]) -> Result<(i64, i64), LoaderError> {
+        let st = self.types.get(side).ok_or_else(|| refuse("LOADER_CONTEXT_INVALID", format!("endpoint {}.{} is not a catalog type", side.0, side.1)))?;
+        if carriers.len() != st.key.prop_ids.len() {
+            return Err(refuse("LOADER_RECORD_INVALID", format!("end key arity {} for {}.{}", carriers.len(), side.0, side.1)));
+        }
+        let key_cells = end_cells(carriers)?;
+        let end_refused = |d: String| refuse("LOADER_LINK_END_REFUSED", d);
+        match self.nodes.get(&jb(&J::Array(key_cells))) {
+            None => Err(end_refused(format!("missing end {}.{}", side.0, side.1))),
+            Some(cands) => {
+                let matching: Vec<&(i64, (String, String))> = cands.iter().filter(|(_, ty)| ty == side).collect();
+                match matching.len() {
+                    1 => Ok((matching[0].0, st.type_id)),
+                    0 => Err(end_refused(format!("wrong end type: {}.{} resolved to {}.{}", side.0, side.1, cands[0].1 .0, cands[0].1 .1))),
+                    _ => Err(end_refused(format!("duplicate end {}.{} claimed by records {:?}", side.0, side.1, cands.iter().map(|c| c.0).collect::<Vec<_>>()))),
+                }
+            }
+        }
+    }
+
+    fn record_rows(&self, t: &TypeDef, doc: &DocPrep, record: &J, bucket_id: i64, seen: &mut HashSet<(String, String)>, caps: &mut dyn Capabilities) -> Result<(Vec<Row>, KeyedRecord), LoaderError> {
         let invalid = |d: &str| refuse("LOADER_RECORD_INVALID", d.to_string());
         let id = record.get("id").and_then(J::as_i64).ok_or_else(|| invalid("record id must be an integer"))?;
         let module = record["module"].as_str().unwrap_or_default();
@@ -302,6 +464,7 @@ impl RecordLoader {
         // the key's property order; absent fields stay missing from props.
         let mut props = Map::new();
         let mut carriers: HashMap<i64, J> = HashMap::new();
+        let mut present: Vec<(i64, J)> = Vec::new();
         for entry in values {
             let Some(elem) = entry.get("field").and_then(|f| f.get("element")).and_then(J::as_str) else {
                 return Err(invalid("field state without field element"));
@@ -311,6 +474,7 @@ impl RecordLoader {
                 Some("present") => {
                     let cell = cell_of(entry.get("value"))?;
                     carriers.insert(*pid, entry.get("value").cloned().unwrap_or(J::Null));
+                    present.push((*pid, cell.clone()));
                     props.insert(pid.to_string(), cell);
                 }
                 Some("absent") => {}
@@ -318,6 +482,7 @@ impl RecordLoader {
             }
         }
         let key_carriers = t.key.prop_ids.iter().map(|p| carriers.get(p).cloned().ok_or_else(|| refuse("LOADER_KEY_VALUE_REFUSED", format!("key component {} absent or unsupported", p)))).collect::<Result<Vec<_>, _>>()?;
+        let key_cells = key_carriers.iter().map(|c| cell_of(Some(c))).collect::<Result<Vec<_>, _>>()?;
         let key_id = parse(&json!({"module": module, "element": element, "key": t.key.key_id}).to_string())?;
         let encoded = doc.keys.encode_hex(&key_id, &parse(&J::Array(key_carriers).to_string())?, &self.engine, &self.registry, caps, &mut Context::ordinary()).map_err(|e| refuse("LOADER_KEY_VALUE_REFUSED", format!("{} {}", e.code, e.message.to_utf8().unwrap_or_default())))?;
         let Value::String(key_hex) = encoded else { return Err(refuse("LOADER_KEY_VALUE_REFUSED", "the encoder returned no hex")); };
@@ -325,6 +490,9 @@ impl RecordLoader {
         if unhex(&key_hex).is_none() {
             return Err(refuse("LOADER_KEY_VALUE_REFUSED", "the encoder returned non-hex bytes".to_string()));
         }
+        let key_props: HashSet<i64> = t.key.prop_ids.iter().copied().collect();
+        let named = present.into_iter().filter(|(pid, _)| !key_props.contains(pid)).filter_map(|(pid, cell)| t.names.get(&pid).map(|name| (name.clone(), cell))).collect::<Map<String, J>>();
+        let keyed = KeyedRecord { id, key_hex: key_hex.clone(), key_cells, named };
         let transport = format!("umf-key-tuple-v1:hex:{key_hex}");
         let (ns_sha, key_sha) = (sha(&t.ns), sha(transport.as_bytes()));
         let mut rows = vec![Row::Object(format!(
@@ -338,8 +506,14 @@ impl RecordLoader {
             "{bucket_id}\t{}\t{}\t{id}\t\\\\x{}\t\\\\x{}\t\\\\x{}",
             t.type_id, t.key.key_num, hex(&t.ns), hex(transport.as_bytes()), hex(&self.profile)
         )));
-        Ok(rows)
+        Ok((rows, keyed))
     }
+}
+
+/// Canonical item cells for one end's carriers; any family an end encodes with
+/// must also render as a copy-item cell.
+fn end_cells(carriers: &[J]) -> Result<Vec<J>, LoaderError> {
+    carriers.iter().map(|c| cell_of(Some(c))).collect()
 }
 
 /// Read one named member of an evaluation result object.
