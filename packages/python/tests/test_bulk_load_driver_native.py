@@ -46,16 +46,37 @@ def segments_for(database, xid):
 
 
 def surface_shape(connection):
+    """The full write surface, compared by definition, not just name or kind:
+    every index definition, every constraint definition, the named triggers with
+    their enablement, and the backing triggers of each constraint. A rebuild that
+    restored only the shapes would not compare equal."""
     written = "('truss.object','truss.edge','truss.key_bucket_guard','truss.object_key_bucket','truss.graph_copy_item')"
-    indexes = {row[0] for row in connection.execute(
-        'SELECT c.relname FROM pg_class c JOIN pg_index i ON i.indexrelid=c.oid '
-        'JOIN pg_namespace n ON n.oid=c.relnamespace '
-        f'WHERE n.nspname=$$truss$$ AND i.indrelid::regclass::text IN {written}').fetchall()}
-    constraints = {tuple(row) for row in connection.execute(
-        'SELECT c.conrelid::regclass::text, c.conname, c.contype FROM pg_constraint c '
+    indexes = sorted(row[0] for row in connection.execute(
+        'SELECT pg_catalog.pg_get_indexdef(i.indexrelid) FROM pg_index i '
+        'JOIN pg_class tc ON tc.oid=i.indrelid '
+        'JOIN pg_namespace n ON n.oid=tc.relnamespace '
+        f'WHERE n.nspname=$$truss$$ AND tc.oid::regclass::text IN {written}').fetchall())
+    constraints = sorted(tuple(row) for row in connection.execute(
+        'SELECT c.conrelid::regclass::text, c.conname, c.contype, '
+        'pg_catalog.pg_get_constraintdef(c.oid) FROM pg_constraint c '
         f'WHERE c.contype IN ($$p$$,$$u$$,$$f$$) AND (c.conrelid::regclass::text IN {written} '
-        f'OR c.confrelid::regclass::text IN {written})').fetchall()}
-    return indexes, constraints
+        f'OR c.confrelid::regclass::text IN {written})').fetchall())
+    triggers = sorted(tuple(row) for row in connection.execute(
+        'SELECT c.relname, t.tgname, t.tgenabled FROM pg_trigger t '
+        'JOIN pg_class c ON c.oid=t.tgrelid '
+        'JOIN pg_namespace n ON n.oid=c.relnamespace '
+        f'WHERE n.nspname=$$truss$$ AND NOT t.tgisinternal AND c.relname IN '
+        "('object','edge','key_bucket_guard','object_key_bucket','graph_copy_item')").fetchall())
+    # Internal row-security and referential-integrity triggers carry machine-chosen
+    # names, so compare their presence and enablement per table, not their names.
+    constraint_triggers = sorted(tuple(row) for row in connection.execute(
+        'SELECT c.relname, t.tgenabled FROM pg_trigger t '
+        'JOIN pg_class c ON c.oid=t.tgrelid '
+        'JOIN pg_namespace n ON n.oid=c.relnamespace '
+        f'WHERE n.nspname=$$truss$$ AND t.tgisinternal AND c.relname IN '
+        "('object','edge','key_bucket_guard','object_key_bucket','graph_copy_item')").fetchall())
+    return {'indexes': indexes, 'constraints': constraints,
+            'triggers': triggers, 'constraint_triggers': constraint_triggers}
 
 
 def test_single_transaction_load_commits_the_graph_with_its_surface_restored(database):
