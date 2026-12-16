@@ -82,7 +82,10 @@ impl std::fmt::Display for LoaderError {
 }
 impl std::error::Error for LoaderError {}
 
-/// One rendered COPY text line, tagged with its destination table.
+/// One rendered COPY text line, tagged with its destination table. The tag is the
+/// bare table name the transport's `LOAD_COLUMNS` keys expect (`object`,
+/// `key_bucket_guard`, `object_key_bucket`, `graph_copy_item`, `edge`); the driver
+/// qualifies the schema when it builds the `COPY truss.<table>` statement.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Row {
     Object(String),
@@ -94,11 +97,11 @@ pub enum Row {
 impl Row {
     pub fn table(&self) -> &'static str {
         match self {
-            Row::Object(_) => "truss.object",
-            Row::Guard(_) => "truss.key_bucket_guard",
-            Row::Bucket(_) => "truss.object_key_bucket",
-            Row::Item(_) => "truss.graph_copy_item",
-            Row::Edge(_) => "truss.edge",
+            Row::Object(_) => "object",
+            Row::Guard(_) => "key_bucket_guard",
+            Row::Bucket(_) => "object_key_bucket",
+            Row::Item(_) => "graph_copy_item",
+            Row::Edge(_) => "edge",
         }
     }
     pub fn copy_text(&self) -> &str {
@@ -106,6 +109,103 @@ impl Row {
             Row::Object(t) | Row::Guard(t) | Row::Bucket(t) | Row::Item(t) | Row::Edge(t) => t,
         }
     }
+    /// The row as one COPY-text line: the rendered cells plus the LF terminator.
+    /// The transport streams chunks verbatim and counts rows by their newlines, so
+    /// every delivered line must end with LF (slice T1/H1).
+    pub fn copy_line(&self) -> String {
+        format!("{}\n", self.copy_text())
+    }
+}
+
+/// Frame tags of the loader's stdout framing (see `loader/README.md`).
+pub const FRAME_SEGMENT: u8 = b'S';
+pub const FRAME_REPORT: u8 = b'R';
+
+/// One frame: a COPY segment carrying `(table, chunk)` bytes, or the final JSON
+/// report. Segment chunks are COPY text with no NUL (the loader refuses NUL at
+/// every gate); the report frame always closes the stream.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Frame {
+    Segment { table: String, chunk: Vec<u8> },
+    Report(J),
+}
+
+/// Encode one segment frame: `S`, a 1-byte table-name length, the name, then the
+/// chunk bytes; the caller prepends the 4-byte big-endian total body length.
+pub fn encode_segment_body(table: &str, chunk: &[u8]) -> Vec<u8> {
+    let mut body = Vec::with_capacity(2 + table.len() + chunk.len());
+    body.push(FRAME_SEGMENT);
+    body.push(table.len() as u8);
+    body.extend_from_slice(table.as_bytes());
+    body.extend_from_slice(chunk);
+    body
+}
+
+/// Encode one report frame: `R` then the report JSON terminated by LF.
+pub fn encode_report_body(report: &J) -> Vec<u8> {
+    let mut body = serde_json::to_vec(report).expect("report renders to JSON");
+    body.push(b'\n');
+    let mut out = Vec::with_capacity(body.len() + 1);
+    out.push(FRAME_REPORT);
+    out.extend_from_slice(&body);
+    out
+}
+
+/// Parse a framed stdout stream: repeat `[u32 BE body length][body]` until EOF.
+/// A truncated frame, a bad tag, a NUL-bearing chunk or a missing final report is
+/// a named refusal, never a panic.
+pub fn decode_frames(stream: &[u8]) -> Result<Vec<Frame>, LoaderError> {
+    let bad = |d: String| refuse("LOADER_FRAME_INVALID", d);
+    let mut frames = Vec::new();
+    let mut rest = stream;
+    let mut saw_report = false;
+    while !rest.is_empty() {
+        if rest.len() < 4 {
+            return Err(bad(format!("truncated frame header: {} trailing bytes", rest.len())));
+        }
+        let len = u32::from_be_bytes(rest[..4].try_into().unwrap()) as usize;
+        rest = &rest[4..];
+        if rest.len() < len {
+            return Err(bad(format!("truncated frame body: declared {len}, {} present", rest.len())));
+        }
+        let (body, tail) = rest.split_at(len);
+        rest = tail;
+        let (tag, payload) = body.split_first().ok_or_else(|| bad("empty frame body".into()))?;
+        match *tag {
+            FRAME_SEGMENT => {
+                if payload.len() < 1 {
+                    return Err(bad("segment frame without a table-name length".into()));
+                }
+                let name_len = payload[0] as usize;
+                if payload.len() < 1 + name_len {
+                    return Err(bad("segment frame shorter than its table name".into()));
+                }
+                let table = std::str::from_utf8(&payload[1..1 + name_len]).map_err(|e| bad(format!("segment table name is not UTF-8: {e}")))?;
+                let chunk = &payload[1 + name_len..];
+                if chunk.contains(&0) {
+                    return Err(bad("segment chunk carries NUL".into()));
+                }
+                frames.push(Frame::Segment { table: table.to_string(), chunk: chunk.to_vec() });
+            }
+            FRAME_REPORT => {
+                if saw_report {
+                    return Err(bad("two report frames".into()));
+                }
+                let text = std::str::from_utf8(payload).map_err(|e| bad(format!("report frame is not UTF-8: {e}")))?;
+                let report: J = serde_json::from_str(text.trim_end()).map_err(|e| bad(format!("report frame is not JSON: {e}")))?;
+                if !text.ends_with('\n') {
+                    return Err(bad("report frame is not LF-terminated".into()));
+                }
+                saw_report = true;
+                frames.push(Frame::Report(report));
+            }
+            other => return Err(bad(format!("unknown frame tag {:#x}", other))),
+        }
+    }
+    if !saw_report {
+        return Err(bad("stream ended without a report frame".into()));
+    }
+    Ok(frames)
 }
 
 /// The umf-core git revision this build compiled against, embedded from Cargo.toml
@@ -127,6 +227,40 @@ pub struct LoadReport {
     pub id_high_water: i64,
     /// Highest stored `truss.object_key_bucket.storage_row_id`.
     pub key_storage_high_water: i64,
+}
+
+impl LoadReport {
+    /// Group the rendered rows into the transport's segments: one `(table, chunks)`
+    /// pair per contiguous run of rows for one table, each chunk every line of the
+    /// run LF-terminated (slice T1/H1). Segments keep render order; the driver hands
+    /// them to `stream_load` in order and receipts accumulate per table.
+    pub fn segments(&self) -> Vec<(&'static str, Vec<u8>)> {
+        let mut segs: Vec<(&'static str, Vec<u8>)> = Vec::new();
+        for row in &self.rows {
+            match segs.last_mut() {
+                Some((table, buf)) if *table == row.table() => {
+                    buf.extend_from_slice(row.copy_line().as_bytes());
+                }
+                _ => segs.push((row.table(), row.copy_line().into_bytes())),
+            }
+        }
+        segs
+    }
+
+    /// The JSON report body the framing closes its stream with: per-table row counts
+    /// plus the two sequence high-water marks the driver reserves against.
+    pub fn report(&self) -> J {
+        let mut counts: HashMap<&'static str, i64> = HashMap::new();
+        for row in &self.rows {
+            *counts.entry(row.table()).or_default() += 1;
+        }
+        let mut tables = Map::new();
+        for (table, count) in counts {
+            tables.insert(table.to_string(), json!(count));
+        }
+        json!({"rows": self.rows.len(), "id_high_water": self.id_high_water,
+               "key_storage_high_water": self.key_storage_high_water, "tables": tables})
+    }
 }
 
 /// Parse UMF JSON text; a malformed source is a named refusal, never a panic.

@@ -134,11 +134,11 @@ fn any_type_renders_object_guard_bucket_item_and_edge_rows() {
     let mut loader = new_loader();
     let rows = loader.batch_rows("71000", &[doc(101, "scope-a", "000001", Some("First")), doc(102, "scope-a", "000002", None), link(701, "l-1", ["scope-a", "000001"], ["scope-a", "000002"])]).unwrap();
     assert_eq!(rows.iter().map(Row::table).collect::<Vec<_>>(),
-        ["truss.object", "truss.key_bucket_guard", "truss.object_key_bucket", "truss.graph_copy_item"].repeat(2)
-            .into_iter().chain(["truss.object", "truss.key_bucket_guard", "truss.object_key_bucket", "truss.graph_copy_item", "truss.edge"]).collect::<Vec<_>>());
+        ["object", "key_bucket_guard", "object_key_bucket", "graph_copy_item"].repeat(2)
+            .into_iter().chain(["object", "key_bucket_guard", "object_key_bucket", "graph_copy_item", "edge"]).collect::<Vec<_>>());
 
     // The object row carries every present property keyed by catalog prop id.
-    let object = rows_of(&rows, "truss.object")[0].split('\t').collect::<Vec<_>>();
+    let object = rows_of(&rows, "object")[0].split('\t').collect::<Vec<_>>();
     assert_eq!(&object[..2], ["101", "1"]);
     assert!(object[2].contains("\"11\": {\"kind\": \"string\", \"text\": \"scope-a\"}"), "{}", object[2]);
     assert!(object[2].contains("\"13\": {\"kind\": \"string\", \"text\": \"First\"}"));
@@ -146,7 +146,7 @@ fn any_type_renders_object_guard_bucket_item_and_edge_rows() {
     assert_eq!(&object[8..], ["2026-02-14 09:00:00.000000+00", "2026-02-14 09:00:00.000000+00"]);
 
     // Guards hash the namespace bytes and the transport spelling; generation 0.
-    let guard = rows_of(&rows, "truss.key_bucket_guard")[0].split('\t').collect::<Vec<_>>();
+    let guard = rows_of(&rows, "key_bucket_guard")[0].split('\t').collect::<Vec<_>>();
     assert_eq!(guard.len(), 3);
     assert_eq!(guard[0], format!("\\\\x{}", sha256_hex(&unhex("0a0b0c").unwrap())));
     assert_eq!(guard[2], "0");
@@ -154,7 +154,7 @@ fn any_type_renders_object_guard_bucket_item_and_edge_rows() {
     // Bucket rows take consecutive ids from the base and carry the exact bytes;
     // every record gets one, link records included because their item rows
     // reference an object id.
-    let bucket = rows_of(&rows, "truss.object_key_bucket");
+    let bucket = rows_of(&rows, "object_key_bucket");
     assert_eq!(bucket.len(), 3);
     let first = bucket[0].split('\t').collect::<Vec<_>>();
     assert_eq!(&first[..4], ["500", "1", "1", "101"]);
@@ -169,14 +169,14 @@ fn any_type_renders_object_guard_bucket_item_and_edge_rows() {
     // Guards hash their own namespace bytes and the bucket's exact transport spelling.
     let doc_transport = String::from_utf8(unhex(first[5].trim_start_matches("\\\\x")).unwrap()).unwrap();
     assert!(doc_transport.starts_with("umf-key-tuple-v1:hex:"));
-    let guards = rows_of(&rows, "truss.key_bucket_guard");
+    let guards = rows_of(&rows, "key_bucket_guard");
     assert_eq!(guards.len(), 3);
     assert_eq!(guards[0], format!("\\\\x{}\t\\\\x{}\t0", sha256_hex(&unhex("0a0b0c").unwrap()), sha256_hex(doc_transport.as_bytes())));
     let link_transport = String::from_utf8(unhex(third[5].trim_start_matches("\\\\x")).unwrap()).unwrap();
     assert_eq!(guards[2], format!("\\\\x{}\t\\\\x{}\t0", sha256_hex(&unhex("0d0e0f").unwrap()), sha256_hex(link_transport.as_bytes())));
 
     // Item rows: one per record in jsonb::text shape; nodes carry no edge id.
-    let items = rows_of(&rows, "truss.graph_copy_item");
+    let items = rows_of(&rows, "graph_copy_item");
     assert_eq!(items.len(), 3);
     let node_item = items[0].split('\t').collect::<Vec<_>>();
     assert_eq!(node_item.len(), 9);
@@ -197,7 +197,7 @@ fn any_type_renders_object_guard_bucket_item_and_edge_rows() {
     assert!(link_item[8].contains("\"key\": [{\"kind\": \"string\", \"text\": \"l-1\"}]"), "{}", link_item[8]);
     assert!(link_item[8].contains("\"source\": {\"key\": [{\"kind\": \"string\", \"text\": \"scope-a\"}, {\"kind\": \"string\", \"text\": \"000001\"}], \"type\": [\"docs\", \"docs\", \"Document\"]}"), "{}", link_item[8]);
     assert!(link_item[8].contains("\"target\": {\"key\": [{\"kind\": \"string\", \"text\": \"scope-a\"}, {\"kind\": \"string\", \"text\": \"000002\"}], \"type\": [\"docs\", \"docs\", \"Document\"]}"), "{}", link_item[8]);
-    let edge = rows_of(&rows, "truss.edge");
+    let edge = rows_of(&rows, "edge");
     assert_eq!(edge, ["900\t3\t101\t1\t102\t1\tl-1\t3"]);
 }
 
@@ -208,15 +208,15 @@ fn guards_dedup_within_a_batch_and_renders_are_exact() {
     // loader still renders one guard for the pair, as Replace plans distinct pairs.
     let batch = [doc(1, "p", "1", None), doc(2, "p", "1", None)];
     let rows = loader.batch_rows("71001", &batch).unwrap();
-    assert_eq!(rows_of(&rows, "truss.key_bucket_guard").len(), 1);
-    assert_eq!(rows_of(&rows, "truss.object_key_bucket").len(), 2);
-    assert_eq!(rows_of(&rows, "truss.graph_copy_item").len(), 2);
+    assert_eq!(rows_of(&rows, "key_bucket_guard").len(), 1);
+    assert_eq!(rows_of(&rows, "object_key_bucket").len(), 2);
+    assert_eq!(rows_of(&rows, "graph_copy_item").len(), 2);
     // Same input over two fresh loaders renders byte-identical rows...
     assert_eq!(new_loader().batch_rows("71001", &batch).unwrap(), rows);
     // ...while one load run allocates bucket ids monotonically across batches:
     // the next batch continues from where this one stopped, never repeats.
     let next = loader.batch_rows("71001", &[doc(3, "p", "3", None)]).unwrap();
-    let bucket = rows_of(&next, "truss.object_key_bucket");
+    let bucket = rows_of(&next, "object_key_bucket");
     assert_eq!(bucket[0].split('\t').next(), Some("502"));
 }
 
@@ -267,7 +267,7 @@ fn link_ends_resolve_typed_against_the_node_map() {
     let mut loader = new_loader();
     loader.batch_rows("71006", &[doc(101, "scope-a", "000001", None), doc(102, "scope-a", "000002", None)]).unwrap();
     let rows = loader.batch_rows("71007", &[link(703, "l-3", ["scope-a", "000001"], ["scope-a", "000002"])]).unwrap();
-    assert_eq!(rows_of(&rows, "truss.edge"), ["900\t3\t101\t1\t102\t1\tl-3\t3"]);
+    assert_eq!(rows_of(&rows, "edge"), ["900\t3\t101\t1\t102\t1\tl-3\t3"]);
 }
 
 #[test]
@@ -279,9 +279,9 @@ fn decimal_and_integer_spellings_are_one_key_and_stored_spelling_renders() {
     let mut loader = open_with(&amount_source(), &amount_context());
     loader.batch_rows("71300", &[amount(101, "m", "1.0", "0")]).unwrap();
     let rows = loader.batch_rows("71301", &[amount_link(701, "l-1", "1.00", "-0", "1.00", "-0")]).unwrap();
-    let edges = rows_of(&rows, "truss.edge");
+    let edges = rows_of(&rows, "edge");
     assert_eq!(edges, ["900\t6\t101\t5\t101\t5\tl-1\t3"]);
-    let items = rows_of(&rows, "truss.graph_copy_item");
+    let items = rows_of(&rows, "graph_copy_item");
     let item = items.last().unwrap();
     // The stored spellings 1.0 and 0 render; the end's 1.00 and -0 never appear.
     assert!(item.contains("\"text\": \"1.0\""), "{item}");
@@ -291,8 +291,8 @@ fn decimal_and_integer_spellings_are_one_key_and_stored_spelling_renders() {
     let mut loader = open_with(&amount_source(), &amount_context());
     loader.batch_rows("71302", &[amount(102, "m", "1.00", "-0")]).unwrap();
     let rows = loader.batch_rows("71303", &[amount_link(702, "l-2", "1.0", "0", "1.0", "0")]).unwrap();
-    assert_eq!(rows_of(&rows, "truss.edge"), ["900\t6\t102\t5\t102\t5\tl-2\t3"]);
-    let item = rows_of(&rows, "truss.graph_copy_item").pop().unwrap();
+    assert_eq!(rows_of(&rows, "edge"), ["900\t6\t102\t5\t102\t5\tl-2\t3"]);
+    let item = rows_of(&rows, "graph_copy_item").pop().unwrap();
     assert!(item.contains("\"text\": \"1.00\"") && item.contains("\"text\": \"-0\""), "{item}");
 }
 
@@ -310,7 +310,7 @@ fn endpoint_pairs_select_by_present_types_and_ambiguity_refuses() {
     let mut loader = open_with(&note_source(), &ctx);
     loader.batch_rows("71400", &[note(201, "p", "1")]).unwrap();
     let rows = loader.batch_rows("71401", &[link(701, "l-1", ["p", "1"], ["p", "1"])]).unwrap();
-    assert_eq!(rows_of(&rows, "truss.edge"), ["900\t3\t201\t4\t201\t4\tl-1\t3"]);
+    assert_eq!(rows_of(&rows, "edge"), ["900\t3\t201\t4\t201\t4\tl-1\t3"]);
     // Both types hold the key: two admitted pairs resolve, which is ambiguous.
     let mut loader = open_with(&note_source(), &ctx);
     loader.batch_rows("71402", &[doc(101, "p", "1", None), note(201, "p", "1")]).unwrap();
@@ -379,7 +379,7 @@ fn nul_strings_refuse_before_any_work() {
     // Nothing partial escapes: the refusal happened before the node map was touched,
     // so a later clean batch still renders on its own.
     let rows = loader.batch_rows("71009", &[doc(2, "scope-a", "000002", None)]).unwrap();
-    assert_eq!(rows_of(&rows, "truss.object").len(), 1);
+    assert_eq!(rows_of(&rows, "object").len(), 1);
     // A NUL nested deep inside a carrier is caught too, and so is a NUL xid.
     let nested = json!({"id": 3, "module": "docs", "element": "Document",
         "values": [{"field": {"module": "docs", "element": "Document-project"}, "state": "present", "value": {"string": "p"}},
@@ -428,10 +428,10 @@ fn multi_batch_allocation_is_monotonic_and_the_report_reserves_sequences() {
     assert_eq!(first.id_high_water, 102);
     assert_eq!(first.key_storage_high_water, 501);
     let second = loader.batch_report("71101", &[link(701, "l-1", ["scope-a", "000001"], ["scope-a", "000002"]), link(702, "l-2", ["scope-a", "000002"], ["scope-a", "000001"])]).unwrap();
-    let edges = rows_of(&second.rows, "truss.edge");
+    let edges = rows_of(&second.rows, "edge");
     assert_eq!(edges.len(), 2);
     assert!(edges[0].starts_with("900\t") && edges[1].starts_with("901\t"), "{edges:?}");
-    let buckets = rows_of(&second.rows, "truss.object_key_bucket");
+    let buckets = rows_of(&second.rows, "object_key_bucket");
     assert_eq!(buckets[0].split('\t').next(), Some("502"));
     assert_eq!(second.id_high_water, 901);
     assert_eq!(second.key_storage_high_water, 503);
@@ -457,8 +457,8 @@ fn a_refused_batch_leaves_no_resolver_or_id_state_and_retry_works() {
     // Refusal then retry: the next good batch allocates as if the refused one never
     // ran, and ends still resolve against the committed nodes of earlier batches.
     let rows = loader.batch_rows("71203", &[link(702, "l-2", ["scope-a", "000001"], ["scope-a", "000002"])]).unwrap();
-    assert_eq!(rows_of(&rows, "truss.edge"), ["900\t3\t101\t1\t102\t1\tl-2\t3"]);
-    let bucket = rows_of(&rows, "truss.object_key_bucket");
+    assert_eq!(rows_of(&rows, "edge"), ["900\t3\t101\t1\t102\t1\tl-2\t3"]);
+    let bucket = rows_of(&rows, "object_key_bucket");
     assert_eq!(bucket[0].split('\t').next(), Some("502"));
     let report = loader.batch_report("71204", &[]).unwrap();
     assert_eq!(report.id_high_water, 900);
@@ -491,4 +491,86 @@ fn unhex(s: &str) -> Option<Vec<u8>> {
 }
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+// Slice T1/H1: the loader's output must match what `_bulk_load_transport` consumes —
+// bare table names (its LOAD_COLUMNS keys), LF-terminated COPY lines, bytea in the
+// doubled-backslash hex form its tests pin, and a framed stdout stream the driver can
+// parse back into `(table, chunks)` segments plus one final JSON report.
+
+#[test]
+fn golden_load_output_is_transport_shaped_and_frames_round_trip() {
+    let mut loader = new_loader();
+    let report = loader
+        .batch_report("71300", &[doc(101, "scope-a", "000001", Some("First")), doc(102, "scope-a", "000002", None), link(701, "l-1", ["scope-a", "000001"], ["scope-a", "000002"])])
+        .unwrap();
+    // One segment per rendered row here (no two adjacent rows share a table); the
+    // transport's receipts accumulate per table across segments regardless.
+    let segs = report.segments();
+    let mut expected_tables: Vec<&str> = vec![];
+    for _ in 0..2 {
+        expected_tables.extend(["object", "key_bucket_guard", "object_key_bucket", "graph_copy_item"]);
+    }
+    expected_tables.extend(["object", "key_bucket_guard", "object_key_bucket", "graph_copy_item", "edge"]);
+    assert_eq!(segs.iter().map(|(t, _)| *t).collect::<Vec<_>>(), expected_tables);
+    // Every chunk is whole LF-terminated COPY lines and never carries NUL.
+    for (i, (_, chunk)) in segs.iter().enumerate() {
+        assert!(chunk.ends_with(b"\n"), "segment {i} is not LF-terminated");
+        assert!(!chunk.contains(&0), "segment {i} carries NUL");
+        assert_eq!(chunk, report.rows[i].copy_line().as_bytes(), "segment {i} does not carry its row");
+    }
+    // Golden object row: prop-id-keyed jsonb::text, NULL roots, rev and timestamps.
+    let object_golden = "101\t1\t{\"11\": {\"kind\": \"string\", \"text\": \"scope-a\"}, \"12\": {\"kind\": \"string\", \"text\": \"000001\"}, \"13\": {\"kind\": \"string\", \"text\": \"First\"}}\t\\N\t\\N\t\\N\t3\t1\t2026-02-14 09:00:00.000000+00\t2026-02-14 09:00:00.000000+00\n";
+    assert_eq!(segs[0].1, object_golden.as_bytes());
+    // Golden edge row in Replace insert order.
+    let edge_seg = segs.iter().find(|(t, _)| *t == "edge").unwrap();
+    assert_eq!(edge_seg.1, b"900\t3\t101\t1\t102\t1\tl-1\t3\n");
+    // Bytea columns carry the doubled-backslash hex form the transport test pins.
+    let item = String::from_utf8(segs[3].1.clone()).unwrap();
+    assert!(item.split('\t').nth(2).unwrap().starts_with("\\\\x"), "{}", item);
+    // Frame round trip: encode the stream, decode it, and everything comes back.
+    let mut stream: Vec<u8> = Vec::new();
+    for (table, chunk) in &segs {
+        let body = truss_bulk_loader::encode_segment_body(table, chunk);
+        stream.extend_from_slice(&(body.len() as u32).to_be_bytes());
+        stream.extend_from_slice(&body);
+    }
+    let body = truss_bulk_loader::encode_report_body(&report.report());
+    stream.extend_from_slice(&(body.len() as u32).to_be_bytes());
+    stream.extend_from_slice(&body);
+    let frames = truss_bulk_loader::decode_frames(&stream).unwrap();
+    assert_eq!(frames.len(), segs.len() + 1);
+    for (frame, (table, chunk)) in frames.iter().zip(&segs) {
+        match frame {
+            truss_bulk_loader::Frame::Segment { table: t, chunk: c } => {
+                assert_eq!(t, *table);
+                assert_eq!(c, chunk);
+            }
+            other => panic!("expected a segment frame, got {other:?}"),
+        }
+    }
+    assert_eq!(frames.last(), Some(&truss_bulk_loader::Frame::Report(json!({
+        "rows": 13, "id_high_water": 900, "key_storage_high_water": 502,
+        "tables": {"object": 3, "key_bucket_guard": 3, "object_key_bucket": 3, "graph_copy_item": 3, "edge": 1}
+    }))));
+}
+
+#[test]
+fn malformed_frames_refuse_namedly() {
+    use truss_bulk_loader::decode_frames;
+    let framed = |body: &[u8]| {
+        let mut s = (body.len() as u32).to_be_bytes().to_vec();
+        s.extend_from_slice(body);
+        s
+    };
+    // Truncated header and truncated body refuse.
+    assert_eq!(decode_frames(&[0, 0]).unwrap_err().reason, "LOADER_FRAME_INVALID");
+    assert_eq!(decode_frames(&framed(b"SR")).unwrap_err().reason, "LOADER_FRAME_INVALID");
+    // An unknown tag refuses.
+    assert_eq!(decode_frames(&framed(b"X\x00object1\t2\n")).unwrap_err().reason, "LOADER_FRAME_INVALID");
+    // A stream without a report frame refuses even when its segments parse.
+    let seg = framed(&truss_bulk_loader::encode_segment_body("object", b"1\t2\n"));
+    assert_eq!(decode_frames(&seg).unwrap_err().reason, "LOADER_FRAME_INVALID");
+    // A NUL inside a chunk refuses: COPY text cannot carry it either way.
+    let nul = framed(&truss_bulk_loader::encode_segment_body("object", b"a\0b\n"));
+    assert_eq!(decode_frames(&nul).unwrap_err().reason, "LOADER_FRAME_INVALID");
 }
