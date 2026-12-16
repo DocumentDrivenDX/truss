@@ -2,8 +2,10 @@
 
 Fixtures only, for slice S1b — ADR-014 Part A's acceptance gate: UMF's evaluator against the
 in-database PL/pgSQL on every case, plus the loader's rows against `ApplyBatch`. All data is
-invented; nothing here touches a real store. Part A remains experimental: the gate skips where
-cargo or a sibling `umf` checkout is unavailable.
+invented; nothing here touches a real store. Part A remains experimental until the full family
+corpus matches. The gates fail closed where cargo or a UMF checkout is missing
+(`TRUSS_ALLOW_SKIP_DIFFERENTIAL=1` opts out deliberately); CI runs them against cargo's own
+checkout of the pinned revision.
 
 - `catalog.json` — UMF 0.10.0 catalog (`bulkdiff`) declaring every value family, every facet in
   the native exact-value subset (`integerWidth`, decimal `precision`/`scale`, string and binary
@@ -30,8 +32,9 @@ cargo or a sibling `umf` checkout is unavailable.
   binary path (`truss-bulk-loader`): only scalar carriers (string, integerToken, decimalToken,
   boolean, binaryHex, null) load; temporal cells are refused by UMF record evaluation and
   collection carriers by `LOADER_CELL_FAMILY_UNSUPPORTED`, while `ApplyBatch` accepts every
-  record. Those record-path divergences were measured by probe, not guessed; the loader-path gate
-  pins exactly these outcomes as it lands.
+  record. Those record-path divergences were measured by probe, not guessed;
+  `test_bulk_differential_loader_native.py` pins exactly these outcomes: the per-record verdict
+  of both paths, and row-for-row equality of the content projections for the records both accept.
 
 `test_bulk_differential_corpus.py` checks reference integrity, carrier shape against the declared
 schema, and coverage of every dimension the gate names. Verdict semantics are S1b's job.

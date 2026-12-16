@@ -234,6 +234,70 @@ jobs:
           print("framed output asserted: 13 rows over five tables, report marks 900/502, skew refusal named")
           PY
 
+  # S1b differential gate (ADR-014 Part A): run the value gate and the record-path
+  # gate against cargo's own checkout of the pinned UMF revision -- the same mechanism
+  # as the bulk-loader job above, so the gates measure the compiled dependency's
+  # resources instead of skipping. Neither skip escape hatch is set here; both gates
+  # fail closed when their prerequisites are missing.
+  bulk-differential:
+    needs: build-lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.3
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/git
+            ~/.cargo/registry
+          key: ${{ runner.os }}-bulk-diff-${{ hashFiles('loader/Cargo.toml', 'scripts/bulk-diff-evaluator/Cargo.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-bulk-diff-
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+      - name: Install the built wheel and test dependencies
+        run: |
+          python -m venv "$RUNNER_TEMP/v"
+          "$RUNNER_TEMP/v/bin/pip" install "$(ls "$PWD"/dist/*.whl)[local,native,query]" pytest
+      - name: Build the differential evaluator against the pinned UMF revision
+        env:
+          CARGO_TARGET_DIR: /tmp/truss-bulk-diff-target
+        run: cargo build --release --manifest-path scripts/bulk-diff-evaluator/Cargo.toml
+      - name: Point the gates at cargo's checkout of the pinned revision
+        id: umf-root
+        run: |
+          rev=$(sed -nE 's/.*rev = "([0-9a-f]{40})".*/\1/p' scripts/bulk-diff-evaluator/Cargo.toml | head -n1)
+          test -n "$rev" || { echo "no pinned umf-core rev in scripts/bulk-diff-evaluator/Cargo.toml" >&2; exit 1; }
+          root=""
+          for dir in "$HOME"/.cargo/git/checkouts/umf-*/[0-9a-f]*; do
+            case "$(basename "$dir")" in
+              "$rev"*) [ -f "$dir/spec/core/schema.json" ] && root="$dir" ;;
+            esac
+          done
+          test -n "$root" || { echo "cargo left no checkout of $rev" >&2; exit 1; }
+          echo "runtime spec resources come from cargo's own checkout: $root"
+          echo "root=$root" >> "$GITHUB_OUTPUT"
+      - name: Run the S1b differential gates serially
+        env:
+          TRUSS_BULK_DIFF_UMF_REPO: ${{ steps.umf-root.outputs.root }}
+        working-directory: packages/python/tests
+        run: |
+          "$RUNNER_TEMP/v/bin/python" -m pytest -q -p no:cacheprovider \
+            test_bulk_differential_corpus.py \
+            test_bulk_differential_gate_native.py \
+            test_bulk_differential_loader_native.py
+
   python:
     needs: build-lint
     runs-on: ubuntu-24.04
@@ -258,6 +322,12 @@ jobs:
           "$RUNNER_TEMP/v/bin/pip" install "$(ls "$PWD"/dist/*.whl)[local,native,query,experimental-pg8000]" pytest pytest-xdist umf-core==0.10.8
       - name: Python tests (fast subset)
         working-directory: packages/python/tests
+        env:
+          # The S1b differential gates run in full in the bulk-differential job,
+          # against cargo's checkout of the pinned revision; this job has neither
+          # cargo nor a UMF checkout, so it opts out of their prerequisites rather
+          # than failing the fast subset.
+          TRUSS_ALLOW_SKIP_DIFFERENTIAL: '1'
         run: |
           "$RUNNER_TEMP/v/bin/python" -m pytest -q -n 4 -m "not slow" -p no:cacheprovider --durations=25 .
 
