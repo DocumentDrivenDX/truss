@@ -1,0 +1,95 @@
+Results, second round, 2026-12-15 (review of 57ca8197). One machine (Apple Silicon, 24 logical
+cores, load average 10-11 from other users). Invented data only. Every line is one run.
+Corpus c100k: 100,000 documents + 500 folders + 299,998 links (2 `links` + 1 `in` per document,
+de-duplicated) = 400,498 records, 4 record types, 2 relationships; Go client reads 24 JSONL
+shards from disk. c100k-nodes: the same documents and folders, no links (100,500 records).
+Configs: A = shipped (8MB shared_buffers, io_method=sync, wal_level=replica);
+C = 512MB, io_method=worker, wal_level=minimal, max_wal_size=4GB;
+B = 2GB, io_method=worker, wal_level=minimal, max_wal_size=16GB, parallel workers raised.
+Label "X_nodes" = c100k-nodes. PEAK = sum of RSS of the postmaster tree plus psql/client/
+driver, sampled every 0.2 s (it counts shared buffers once per backend that touched them, so for
+C and B it overstates; for A, with 8MB, the overcount is small).
+The A N=4 run (952 s, links phase 926 s) is a plan failure to investigate; it is listed, not hidden.
+Time is the whole pipeline: begin commit, Go-client stage from disk, validate+write, indexes,
+FKs, triggers+ANALYZE, verify, publish incl. function recreate. Untimed: empty-store, pg_dump
+layout capture, corpus generation.
+
+== runs
+config A: shared_buffers=8MB wal_level=replica io_method=sync
+A | N=8 | run 1 | begin_commit 0.02 open_publish_txn 0.00 stage_go_client 2.22 nodes_validate_write 5.30 node_lookup_index 0.31 links_validate_write 7.17 build_indexes 5.31 build_foreign_keys 1.71 build_triggers_analyze 0.43 verify 5.53 publish_lock_wait 0.00 publish_swap_and_recreate 0.08  publish_commit 0.00 TOTAL 28.15  | PEAK sum_mb=945 pg_mb=861 client_mb=331 postgres_processes=28 max_single_process_mb=152
+A | N=8 | run 2 | begin_commit 0.02 open_publish_txn 0.00 stage_go_client 2.28 nodes_validate_write 5.30 node_lookup_index 0.27 links_validate_write 7.03 build_indexes 5.34 build_foreign_keys 1.70 build_triggers_analyze 0.43 verify 5.53 publish_lock_wait 0.00 publish_swap_and_recreate 0.07  publish_commit 0.00 TOTAL 28.03  | PEAK sum_mb=953 pg_mb=869 client_mb=342 postgres_processes=28 max_single_process_mb=152
+A | N=8 | run 3 | begin_commit 0.02 open_publish_txn 0.00 stage_go_client 2.32 nodes_validate_write 5.28 node_lookup_index 0.28 links_validate_write 7.37 build_indexes 7.00 build_foreign_keys 1.73 build_triggers_analyze 0.45 verify 5.89 publish_lock_wait 0.00 publish_swap_and_recreate 0.09  publish_commit 0.00 TOTAL 30.51  | PEAK sum_mb=982 pg_mb=898 client_mb=327 postgres_processes=30 max_single_process_mb=159
+A | N=12 | run 1 | begin_commit 0.02 open_publish_txn 0.00 stage_go_client 2.23 nodes_validate_write 5.25 node_lookup_index 0.31 links_validate_write 8.02 build_indexes 5.33 build_foreign_keys 1.69 build_triggers_analyze 0.45 verify 5.97 publish_lock_wait 0.00 publish_swap_and_recreate 0.08  publish_commit 0.00 TOTAL 29.45  | PEAK sum_mb=1131 pg_mb=1017 client_mb=467 postgres_processes=30 max_single_process_mb=128
+A | N=12 | run 2 | begin_commit 0.02 open_publish_txn 0.00 stage_go_client 2.16 nodes_validate_write 5.22 node_lookup_index 0.27 links_validate_write 8.11 build_indexes 5.22 build_foreign_keys 1.68 build_triggers_analyze 0.42 verify 5.89 publish_lock_wait 0.00 publish_swap_and_recreate 0.07  publish_commit 0.00 TOTAL 29.11  | PEAK sum_mb=1122 pg_mb=1008 client_mb=454 postgres_processes=30 max_single_process_mb=141
+A | N=12 | run 3 | begin_commit 0.02 open_publish_txn 0.00 stage_go_client 2.16 nodes_validate_write 4.66 node_lookup_index 0.27 links_validate_write 8.81 build_indexes 4.49 build_foreign_keys 1.72 build_triggers_analyze 0.44 verify 5.73 publish_lock_wait 0.00 publish_swap_and_recreate 0.08  publish_commit 0.00 TOTAL 28.44  | PEAK sum_mb=1135 pg_mb=1021 client_mb=455 postgres_processes=29 max_single_process_mb=137
+A | N=4 | run 1 | begin_commit 0.02 open_publish_txn 0.00 stage_go_client 3.12 nodes_validate_write 7.44 node_lookup_index 0.27 links_validate_write 926.06 build_indexes 5.57 build_foreign_keys 0.95 build_triggers_analyze 0.43 verify 8.14 publish_lock_wait 0.00 publish_swap_and_recreate 0.08  publish_commit 0.00 TOTAL 952.15  | PEAK sum_mb=818 pg_mb=675 client_mb=192 postgres_processes=31 max_single_process_mb=234
+config A: shared_buffers=8MB wal_level=replica io_method=sync
+A_nodes | N=8 | run 1 | begin_commit 0.02 open_publish_txn 0.00 stage_go_client 1.56 nodes_validate_write 5.15 node_lookup_index 0.27 links_validate_write 0.07 build_indexes 1.03 build_foreign_keys 0.42 build_triggers_analyze 0.27 verify 3.23 publish_lock_wait 0.00 publish_swap_and_recreate 0.06  publish_commit 0.00 TOTAL 12.13  | PEAK sum_mb=714 pg_mb=630 client_mb=304 postgres_processes=30 max_single_process_mb=79
+A_nodes | N=8 | run 2 | begin_commit 0.02 open_publish_txn 0.00 stage_go_client 1.57 nodes_validate_write 5.28 node_lookup_index 0.26 links_validate_write 0.04 build_indexes 1.27 build_foreign_keys 0.42 build_triggers_analyze 0.28 verify 3.13 publish_lock_wait 0.00 publish_swap_and_recreate 0.06  publish_commit 0.00 TOTAL 12.38  | PEAK sum_mb=700 pg_mb=616 client_mb=306 postgres_processes=25 max_single_process_mb=78
+A_nodes | N=8 | run 3 | begin_commit 0.02 open_publish_txn 0.00 stage_go_client 1.51 nodes_validate_write 5.20 node_lookup_index 0.25 links_validate_write 0.04 build_indexes 1.29 build_foreign_keys 0.42 build_triggers_analyze 0.26 verify 3.13 publish_lock_wait 0.00 publish_swap_and_recreate 0.06  publish_commit 0.00 TOTAL 12.23  | PEAK sum_mb=732 pg_mb=648 client_mb=311 postgres_processes=25 max_single_process_mb=88
+config C: shared_buffers=512MB wal_level=minimal io_method=worker
+C | N=8 | run 1 | begin_commit 0.02 open_publish_txn 0.00 stage_go_client 2.03 nodes_validate_write 4.35 node_lookup_index 0.17 links_validate_write 6.06 build_indexes 2.55 build_foreign_keys 1.52 build_triggers_analyze 0.38 verify 5.29 publish_lock_wait 0.00 publish_swap_and_recreate 0.05  publish_commit 0.00 TOTAL 22.48  | PEAK sum_mb=5206 pg_mb=5133 client_mb=333 postgres_processes=29 max_single_process_mb=537
+C | N=8 | run 2 | begin_commit 0.02 open_publish_txn 0.00 stage_go_client 2.01 nodes_validate_write 4.28 node_lookup_index 0.17 links_validate_write 5.58 build_indexes 2.51 build_foreign_keys 0.87 build_triggers_analyze 0.39 verify 5.27 publish_lock_wait 0.00 publish_swap_and_recreate 0.05  publish_commit 0.00 TOTAL 21.20  | PEAK sum_mb=5537 pg_mb=5452 client_mb=336 postgres_processes=34 max_single_process_mb=520
+C | N=8 | run 3 | begin_commit 0.02 open_publish_txn 0.00 stage_go_client 2.02 nodes_validate_write 4.46 node_lookup_index 0.19 links_validate_write 6.15 build_indexes 2.86 build_foreign_keys 1.53 build_triggers_analyze 0.38 verify 5.32 publish_lock_wait 0.00 publish_swap_and_recreate 0.05  publish_commit 0.00 TOTAL 23.03  | PEAK sum_mb=5621 pg_mb=5536 client_mb=308 postgres_processes=31 max_single_process_mb=588
+C | N=12 | run 1 | begin_commit 0.02 open_publish_txn 0.00 stage_go_client 1.79 nodes_validate_write 3.69 node_lookup_index 0.18 links_validate_write 5.27 build_indexes 2.50 build_foreign_keys 1.55 build_triggers_analyze 0.40 verify 5.46 publish_lock_wait 0.00 publish_swap_and_recreate 0.05  publish_commit 0.00 TOTAL 20.95  | PEAK sum_mb=7362 pg_mb=7248 client_mb=459 postgres_processes=31 max_single_process_mb=522
+C | N=12 | run 2 | begin_commit 0.02 open_publish_txn 0.00 stage_go_client 1.77 nodes_validate_write 3.71 node_lookup_index 0.18 links_validate_write 5.76 build_indexes 3.24 build_foreign_keys 1.51 build_triggers_analyze 0.38 verify 5.33 publish_lock_wait 0.00 publish_swap_and_recreate 0.05  publish_commit 0.00 TOTAL 21.99  | PEAK sum_mb=7188 pg_mb=7074 client_mb=480 postgres_processes=33 max_single_process_mb=554
+C | N=12 | run 3 | begin_commit 0.02 open_publish_txn 0.00 stage_go_client 1.79 nodes_validate_write 3.73 node_lookup_index 0.18 links_validate_write 5.39 build_indexes 2.47 build_foreign_keys 1.52 build_triggers_analyze 0.38 verify 5.24 publish_lock_wait 0.00 publish_swap_and_recreate 0.05  publish_commit 0.00 TOTAL 20.81  | PEAK sum_mb=7507 pg_mb=7404 client_mb=536 postgres_processes=31 max_single_process_mb=524
+C_nodes | N=8 | run 1 | begin_commit 0.02 open_publish_txn 0.00 stage_go_client 1.36 nodes_validate_write 4.04 node_lookup_index 0.17 links_validate_write 0.04 build_indexes 1.22 build_foreign_keys 0.33 build_triggers_analyze 0.25 verify 2.99 publish_lock_wait 0.00 publish_swap_and_recreate 0.05  publish_commit 0.00 TOTAL 10.52  | PEAK sum_mb=5648 pg_mb=5564 client_mb=310 postgres_processes=31 max_single_process_mb=524
+C_nodes | N=8 | run 2 | begin_commit 0.02 open_publish_txn 0.00 stage_go_client 1.34 nodes_validate_write 4.25 node_lookup_index 0.17 links_validate_write 0.04 build_indexes 0.88 build_foreign_keys 0.33 build_triggers_analyze 0.25 verify 3.01 publish_lock_wait 0.00 publish_swap_and_recreate 0.05  publish_commit 0.00 TOTAL 10.39  | PEAK sum_mb=5695 pg_mb=5611 client_mb=314 postgres_processes=27 max_single_process_mb=524
+C_nodes | N=8 | run 3 | begin_commit 0.02 open_publish_txn 0.00 stage_go_client 1.35 nodes_validate_write 4.18 node_lookup_index 0.18 links_validate_write 0.04 build_indexes 1.31 build_foreign_keys 0.32 build_triggers_analyze 0.26 verify 3.20 publish_lock_wait 0.00 publish_swap_and_recreate 0.05  publish_commit 0.00 TOTAL 10.95  | PEAK sum_mb=5707 pg_mb=5623 client_mb=305 postgres_processes=26 max_single_process_mb=524
+config B: shared_buffers=2GB wal_level=minimal io_method=worker
+B | N=8 | run 1 | begin_commit 0.02 open_publish_txn 0.00 stage_go_client 2.00 nodes_validate_write 4.48 node_lookup_index 0.17 links_validate_write 5.68 build_indexes 2.53 build_foreign_keys 1.54 build_triggers_analyze 0.38 verify 5.13 publish_lock_wait 0.00 publish_swap_and_recreate 0.05  publish_commit 0.00 TOTAL 22.04  | PEAK sum_mb=6143 pg_mb=6072 client_mb=315 postgres_processes=33 max_single_process_mb=754
+B | N=8 | run 2 | begin_commit 0.02 open_publish_txn 0.00 stage_go_client 2.03 nodes_validate_write 4.23 node_lookup_index 0.17 links_validate_write 5.64 build_indexes 2.58 build_foreign_keys 1.48 build_triggers_analyze 0.36 verify 5.02 publish_lock_wait 0.00 publish_swap_and_recreate 0.05  publish_commit 0.01 TOTAL 21.63  | PEAK sum_mb=6139 pg_mb=6069 client_mb=316 postgres_processes=37 max_single_process_mb=746
+B | N=8 | run 3 | begin_commit 0.02 open_publish_txn 0.00 stage_go_client 2.00 nodes_validate_write 4.28 node_lookup_index 0.17 links_validate_write 5.89 build_indexes 2.47 build_foreign_keys 1.46 build_triggers_analyze 0.37 verify 5.04 publish_lock_wait 0.00 publish_swap_and_recreate 0.05  publish_commit 0.01 TOTAL 21.81  | PEAK sum_mb=6153 pg_mb=6069 client_mb=354 postgres_processes=34 max_single_process_mb=749
+B | N=12 | run 1 | begin_commit 0.02 open_publish_txn 0.00 stage_go_client 1.76 nodes_validate_write 3.72 node_lookup_index 0.17 links_validate_write 5.37 build_indexes 2.56 build_foreign_keys 1.52 build_triggers_analyze 0.39 verify 5.18 publish_lock_wait 0.00 publish_swap_and_recreate 0.05  publish_commit 0.00 TOTAL 20.77  | PEAK sum_mb=8470 pg_mb=8355 client_mb=488 postgres_processes=31 max_single_process_mb=701
+B | N=12 | run 2 | begin_commit 0.02 open_publish_txn 0.00 stage_go_client 1.79 nodes_validate_write 3.84 node_lookup_index 0.17 links_validate_write 5.45 build_indexes 2.41 build_foreign_keys 0.71 build_triggers_analyze 0.38 verify 5.31 publish_lock_wait 0.00 publish_swap_and_recreate 0.05  publish_commit 0.01 TOTAL 20.19  | PEAK sum_mb=8425 pg_mb=8311 client_mb=443 postgres_processes=28 max_single_process_mb=726
+B | N=12 | run 3 | begin_commit 0.02 open_publish_txn 0.00 stage_go_client 1.78 nodes_validate_write 3.66 node_lookup_index 0.18 links_validate_write 5.84 build_indexes 2.59 build_foreign_keys 1.47 build_triggers_analyze 0.38 verify 5.67 publish_lock_wait 0.00 publish_swap_and_recreate 0.05  publish_commit 0.00 TOTAL 21.69  | PEAK sum_mb=8493 pg_mb=8379 client_mb=512 postgres_processes=37 max_single_process_mb=702
+B_nodes | N=8 | run 1 | begin_commit 0.02 open_publish_txn 0.00 stage_go_client 1.38 nodes_validate_write 4.36 node_lookup_index 0.18 links_validate_write 0.04 build_indexes 0.65 build_foreign_keys 0.34 build_triggers_analyze 0.27 verify 3.08 publish_lock_wait 0.00 publish_swap_and_recreate 0.04  publish_commit 0.00 TOTAL 10.41  | PEAK sum_mb=3666 pg_mb=3582 client_mb=307 postgres_processes=33 max_single_process_mb=434
+B_nodes | N=8 | run 2 | begin_commit 0.02 open_publish_txn 0.00 stage_go_client 1.34 nodes_validate_write 4.40 node_lookup_index 0.18 links_validate_write 0.04 build_indexes 0.67 build_foreign_keys 0.35 build_triggers_analyze 0.27 verify 3.26 publish_lock_wait 0.00 publish_swap_and_recreate 0.05  publish_commit 0.00 TOTAL 10.62  | PEAK sum_mb=3689 pg_mb=3605 client_mb=310 postgres_processes=30 max_single_process_mb=438
+B_nodes | N=8 | run 3 | begin_commit 0.02 open_publish_txn 0.00 stage_go_client 1.37 nodes_validate_write 4.44 node_lookup_index 0.19 links_validate_write 0.04 build_indexes 0.65 build_foreign_keys 0.34 build_triggers_analyze 0.26 verify 3.18 publish_lock_wait 0.00 publish_swap_and_recreate 0.04  publish_commit 0.00 TOTAL 10.57  | PEAK sum_mb=3672 pg_mb=3588 client_mb=316 postgres_processes=28 max_single_process_mb=432
+
+== pure COPY (purecopy.py: binary COPY of the 100,500-object store into empty logged index-free tables; generated columns computed)
+config B (2GB): 1 session 8.86 8.82 9.19 s; 10 sessions 1.81 1.82 1.72 s (780 MB binary)
+config A (shipped): 1 session 9.88 10.10 9.79 s; 10 sessions 1.90 1.98 1.95 s
+
+== bulk-tests.py on c10k (config A)
+
+== A. readers before and across publish
+load staged and verified: 40098 items, writer xid 9008
+reader that touched live tables sees 0 objects (before publish)
+publish with an open reader: result=None after 1.51 s (lock_timeout 1 s); load stays staged: staging
+new reader started 0.6 s into a pending publish waited 2.39 s (publish lock_timeout 3 s expired: True)
+PHASE publish_lock_wait 0.00
+PHASE publish_swap_and_recreate 0.05 (functions recreated: 9, identical after: yes)
+PHASE publish_commit 0.00
+TOTAL 10.38
+publish after the reader committed: {'lock_wait': 0.0007522106170654297, 'swap': 0.05118274688720703, 'commit': 0.0023131370544433594} wall 0.05 s
+same-transaction reader that touched tables before, new statement: 40098
+READ COMMITTED reader idle across publish, first statement after: 40098
+REPEATABLE READ reader (snapshot before publish, first touch after): 40098
+REPEATABLE READ reader, edge table: 29998
+D. catalog parity (constraints, indexes, triggers, ACLs, columns, generated columns, functions): IDENTICAL
+stored rows: objects=40098 edges=29998 items=40098
+
+== B. writer role across the open load: crash of the leader, takeover
+another writer (same advisory key, as graph_apply_batch / graph_replace take it): try-lock while the load is open -> f (f = busy)
+load row and shadow tables visible to other sessions (committed): staging 40098 objects in the shadow set
+takeover attempt while the leader lives -> f (f = refused)
+after the leader died: lock free -> t ; load row still staging ; shadow objects still 40098 ; live objects 0
+takeover cleanup 0.02 s; states now: published,published,published,published,published,published,published,published,published,published,abandoned,published,published,published,published,published,published,published,published,abandoned,published,published,published,published,published,published,published,published,published,published,published,published,published,published,published,published,pub
+writer lock free for a normal writer afterwards -> t
+
+== C. change feed: positions before and during the load, one xid
+position before the load: truss-graph-copy/0.1:d6fe944d-e4cc-44ad-bd41-34e6eeff3d3e:7baaa330-bcc8-4dbf-8629-771446749f05:9009
+position during the load (publish transaction open, xid 9343): truss-graph-copy/0.1:d6fe944d-e4cc-44ad-bd41-34e6eeff3d3e:7baaa330-bcc8-4dbf-8629-771446749f05:9009
+full read during the load: {"position" : "truss-graph-copy/0.1:d6fe944d-e4cc-44ad-bd41-34e6eeff3d3e:7baaa330-bcc8-4dbf-8629-771446749f05:9009", "parts" : "0", "items" : "0"}
+PHASE publish_lock_wait 0.00
+PHASE publish_swap_and_recreate 0.03 (functions recreated: 9, identical after: yes)
+PHASE publish_commit 0.00
+TOTAL 5.04
+answer from the position before the load: {"position" : "truss-graph-copy/0.1:d6fe944d-e4cc-44ad-bd41-34e6eeff3d3e:7baaa330-bcc8-4dbf-8629-771446749f05:9344", "parts" : "182", "items" : "40098"}
+answer from the position taken during the load: {"position" : "truss-graph-copy/0.1:d6fe944d-e4cc-44ad-bd41-34e6eeff3d3e:7baaa330-bcc8-4dbf-8629-771446749f05:9344", "parts" : "182", "items" : "40098"}
+answer full read (no position): {"position" : "truss-graph-copy/0.1:d6fe944d-e4cc-44ad-bd41-34e6eeff3d3e:7baaa330-bcc8-4dbf-8629-771446749f05:9344", "parts" : "182", "items" : "40098"}
+answer from the position that read returned (resume): {"position" : "truss-graph-copy/0.1:d6fe944d-e4cc-44ad-bd41-34e6eeff3d3e:7baaa330-bcc8-4dbf-8629-771446749f05:9344", "parts" : "0", "items" : "0"}
+items by writer xid: 40098 of 40098 items carry xid 9343 | graph_copy_state: write_xid=9343 last_replace_xid=9343 writing=false
+answer parts (256 KiB groups, no order promised within the one xid): 182
