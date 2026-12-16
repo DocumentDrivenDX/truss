@@ -4,24 +4,19 @@ version = "0.0.0"
 edition = "2021"
 publish = false
 
-# Bulk-load slice L2: the loader record path (validate, derive key, render
-# object/bucket/guard rows) over UMF's native library. Needs a UMF checkout next
-# to the truss checkout (<projects>/umf); see docs/helix/02-design/graph-bulk-load.md.
-# The [patch] table repeats UMF's workspace patches; P1 replaces these paths with
-# the pinned dependency when the wheel packages this crate.
+# Bulk-load slice P1: the loader is packaged with the Python wheel and built in
+# CI against the pinned UMF dependency below, replacing the sibling-checkout path
+# dependency of slices L2-L3b (<projects>/umf). See
+# docs/helix/02-design/graph-bulk-load.md (Slices, P1).
+#
+# The pin is the merge commit of UMF PR #238 (the prepared record-values
+# evaluator the loader consumes), which postdates the umf-v0.10.21 tag; a tag
+# pin would not carry PreparedCoreRecordValues. Bump the rev deliberately and
+# re-run the loader tests; RecordLoader::open refuses a marker whose commit is
+# not the one this build qualifies against (LOADER_UMF_SKEW).
 [dependencies]
-umf-core = { path = "../../../umf/crates/umf-core", default-features = false, features = ["full-core"] }
+umf-core = { git = "https://github.com/DocumentDrivenDX/umf.git", rev = "4577ea6ddf84be9c8649d428ed38216925009342", default-features = false, features = ["full-core"] }
 serde_json = "1"
 sha2 = "0.10"
 
 [workspace]
-
-[patch.crates-io]
-json-ld-compaction = { path = "../../../umf/crates/umf-core/vendor/json-ld-compaction-0.21.4" }
-json-ld-expansion = { path = "../../../umf/crates/umf-core/vendor/json-ld-expansion-0.21.4" }
-hashbrown-012 = { package = "hashbrown", path = "../../../umf/crates/umf-core/vendor/hashbrown-0.12.3" }
-hashbrown-013 = { package = "hashbrown", path = "../../../umf/crates/umf-core/vendor/hashbrown-0.13.2" }
-json-ld-core = { path = "../../../umf/crates/umf-core/vendor/json-ld-core-0.21.4" }
-json-ld-syntax = { path = "../../../umf/crates/umf-core/vendor/json-ld-syntax-0.21.4" }
-json-syntax = { path = "../../../umf/crates/umf-core/vendor/json-syntax-0.12.5" }
-json-ld-context-processing = { path = "../../../umf/crates/umf-core/vendor/json-ld-context-processing-0.21.4" }

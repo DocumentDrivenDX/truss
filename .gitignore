@@ -33,6 +33,9 @@ docs/**/evidence/
 
 # Local link to the Weft checkout the hosts build against (see hosts/README.md)
 /.weft
+# Bulk-load slice P1: the wheel build hook copies the loader crate here; the
+# payload is generated, never committed.
+packages/python/src/truss/_bulk_loader/
 # Host build output
 hosts/rust/target/
 hosts/typescript/weft/
