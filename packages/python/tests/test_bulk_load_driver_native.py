@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 """Slice H1: the single-transaction load driver against an installed copy store,
-with invented rows only. Locks, refuses non-empty graphs and mid-stream refusals,
-commits a small graph with its indexes and constraints restored."""
+with invented rows only. Locks, refuses open transactions, non-empty graphs,
+tampered sources and missing markers, commits a small graph with its indexes and
+constraints restored."""
 from hashlib import sha256
+from types import SimpleNamespace
 
 import psycopg
 import pytest
@@ -116,3 +118,69 @@ def test_a_mid_stream_refusal_rolls_the_whole_load_back(database):
                for t in ('object', 'edge', 'key_bucket_guard', 'object_key_bucket', 'graph_copy_item'))
     assert database.execute('SELECT writing FROM truss.graph_copy_state').fetchone() == (False,)
     assert surface_shape(database) == before
+
+
+def test_an_open_transaction_refuses_before_the_load_starts(database):
+    install_copy_store(database)
+    called = []
+
+    def spy(xid):
+        called.append(xid)
+        return []
+
+    # psycopg nests this block into a savepoint; the load must not report a commit
+    # that would only land when the outer transaction ends.
+    with database.transaction():
+        with pytest.raises(BulkLoadRefused) as caught:
+            load_single_transaction(database, spy)
+        assert caught.value.reason == 'BULK_CONNECTION_IN_TRANSACTION'
+    assert not called
+    assert load_single_transaction(database, spy).receipts == {}  # idle again: loads cleanly
+
+
+def test_a_tampered_source_digest_refuses_inside_the_locked_transaction(database):
+    install_copy_store(database)
+    # Catalog history is immutable, so stand in for a corrupted store by adding a
+    # newer revision whose document no longer matches its recorded digest.
+    database.execute('INSERT INTO truss.schema_rev (rev) VALUES (99)')
+    database.execute("""
+        INSERT INTO truss.schema_doc (rev, ord, doc_id, doc_revision, umf_version,
+                                      content_sha256, document, validation)
+        SELECT 99, ord, doc_id, doc_revision, umf_version, repeat('0', 64), document, validation
+        FROM truss.schema_doc""")
+    with pytest.raises(BulkLoadRefused) as caught:
+        load_single_transaction(database, lambda xid: [])
+    assert caught.value.reason == 'stored_document_digest_mismatch'
+    assert caught.value.detail == database.execute(
+        'SELECT doc_id FROM truss.schema_doc WHERE rev <> 99').fetchone()[0]
+    assert database.execute('SELECT count(*) FROM truss.object').fetchone() == (0,)  # nothing streamed
+
+
+def test_a_divergent_canary_encoder_refuses_before_copy_begin(database, monkeypatch):
+    install_copy_store(database)
+    # The UMF encoder reports a key tuple the installed catalog derivation cannot reproduce.
+    monkeypatch.setattr('truss._bulk_load_catalog.encode_key_tuples',
+                        lambda *args, **kwargs: [SimpleNamespace(tuple_bytes=b'\xff\xff')])
+    with pytest.raises(BulkLoadRefused) as caught:
+        load_single_transaction(database, lambda xid: [])
+    assert caught.value.reason == 'canary_key_mismatch'
+    assert database.execute('SELECT count(*) FROM truss.object').fetchone() == (0,)
+
+
+def test_a_missing_installation_marker_refuses_the_load(database):
+    install_copy_store(database)
+    # The installation record sits behind the catalog immutability guard; stand the
+    # triggers down to fabricate a store whose installation attestation is gone.
+    with database.cursor() as cursor:
+        cursor.execute('ALTER TABLE truss.runtime_initialization_custody '
+                       'DISABLE TRIGGER runtime_initialization_custody_immutable')
+        cursor.execute('ALTER TABLE truss.catalog_registration_request DISABLE TRIGGER catalog_immutable')
+        cursor.execute('ALTER TABLE truss.catalog_runtime_installation DISABLE TRIGGER catalog_immutable')
+        cursor.execute('DELETE FROM truss.runtime_initialization_custody')
+        cursor.execute('DELETE FROM truss.catalog_registration_request')
+        cursor.execute('DELETE FROM truss.catalog_runtime_installation')
+    with pytest.raises(BulkLoadRefused) as caught:
+        load_single_transaction(database, lambda xid: [])
+    assert caught.value.reason == 'BULK_INSTALLATION_MARKER_INVALID'
+    assert 'installed catalog runtime' in caught.value.detail
+    assert database.execute('SELECT count(*) FROM truss.object').fetchone() == (0,)

@@ -2,7 +2,9 @@
 """Truss bulk-load slice H1: the single-transaction load driver, guards on.
 
 Runs the procedure of graph-bulk-load.md on one owner connection inside one
-transaction: take the writer lock, verify the graph is empty, call copy_begin,
+transaction: require an idle connection, take the writer lock, preflight the
+installed store (stored catalog, source digests, canary keys, installation
+marker), verify the graph is empty, call copy_begin,
 drop the write surface (indexes plus the key constraints of the five written
 tables and every foreign key touching them), stream the loader's COPY-text
 segments over STDIN (slice T1), rebuild indexes and constraints, ANALYZE, call
@@ -13,9 +15,10 @@ locks until commit and the change feed sees nothing before it.
 from dataclasses import dataclass
 from typing import Callable, Iterable
 
-from psycopg import sql
+from psycopg import pq, sql
 
-from truss._bulk_load_catalog import BulkLoadRefused
+from truss._bulk_load_catalog import (BulkLoadRefused, read_bulk_catalog, read_stored_document,
+                                      verify_canary_keys)
 from truss._bulk_load_transport import CopyReceipt, stream_load
 
 # The same writer lock ApplyBatch and Replace take (graph-apply-batch.sql).
@@ -40,6 +43,21 @@ def _table_list() -> sql.Composed:
                               for table in WRITTEN_TABLES)
 
 
+def require_idle_connection(connection) -> None:
+    """A load needs its own transaction; psycopg nests an open one into a savepoint.
+
+    Under a savepoint the procedure's COMMIT becomes a RELEASE savepoint, so the
+    LoadReport would claim a commit that has not happened yet -- it lands whenever
+    the outer transaction ends, if at all. Refuse any connection with an open
+    transaction instead.
+    """
+    status = connection.info.transaction_status
+    if status is not pq.TransactionStatus.IDLE:
+        raise BulkLoadRefused('BULK_CONNECTION_IN_TRANSACTION',
+                              f'connection is in transaction state {status.name}; '
+                              'commit or roll back the open transaction first')
+
+
 def take_writer_lock(connection) -> None:
     """The transaction-scoped writer gate; refuses when another writer holds it."""
     got = connection.execute('SELECT pg_catalog.pg_try_advisory_xact_lock(%s, %s)',
@@ -55,6 +73,32 @@ def verify_empty_graph(connection) -> None:
                                       .format(sql.Identifier(table))).fetchone()[0]]
     if occupied:
         raise BulkLoadRefused('BULK_GRAPH_NOT_EMPTY', ', '.join('truss.' + table for table in occupied))
+
+
+def verify_installation_marker(connection) -> None:
+    """The load writes through an installed store; the catalog runtime installation
+    record every install leaves behind (runtime.sql) must attest it."""
+    row = connection.execute('SELECT installation_id::text FROM truss.catalog_runtime_installation '
+                             'WHERE singleton', prepare=False).fetchone()
+    if row is None:
+        raise BulkLoadRefused('BULK_INSTALLATION_MARKER_INVALID',
+                              'no installed catalog runtime attests this store')
+
+
+def preflight_installed_store(connection) -> None:
+    """Everything the COPY stream trusts, verified inside the locked transaction.
+
+    Reads the stored catalog, verifies each source document against its stored
+    digest, derives one canary key per type through the UMF encoder and both
+    installed SQL derivations, and confirms the installation marker. Runs before
+    copy_begin, so nothing streams into a store that failed any of these gates.
+    """
+    with connection.cursor() as cursor:
+        catalog = read_bulk_catalog(cursor)
+        documents = {selected.document_id: read_stored_document(cursor, selected.document_id)
+                     for selected in catalog.types}
+        verify_canary_keys(cursor, catalog, documents)
+    verify_installation_marker(connection)
 
 
 def capture_write_surface(connection) -> tuple[list[tuple[str, str, str]], list[tuple[str, str]]]:
@@ -121,12 +165,15 @@ def load_single_transaction(connection, segments_of: Callable[[str], Iterable[tu
 
     ``segments_of(xid)`` returns the loader's ``(table, chunks)`` segments rendered
     for the load's publishing xid, the value copy_begin assigns. Commits when the
-    procedure completes; raises :class:`BulkLoadRefused` on a named refusal, and any
-    exception rolls the transaction back to the empty graph.
+    procedure completes; raises :class:`BulkLoadRefused` on a named refusal -- an
+    open transaction, a busy writer, an unverified installed store, a non-empty
+    graph -- and any exception rolls the transaction back to the empty graph.
     """
+    require_idle_connection(connection)
     with connection.transaction():
         connection.execute("SET LOCAL search_path TO truss, pg_catalog, pg_temp")
         take_writer_lock(connection)
+        preflight_installed_store(connection)
         verify_empty_graph(connection)
         xid = connection.execute('SELECT truss.runtime_graph_copy_begin()', prepare=False).fetchone()[0]
         plan = capture_write_surface(connection)
