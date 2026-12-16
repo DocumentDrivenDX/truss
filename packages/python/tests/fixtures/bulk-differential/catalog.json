@@ -1,0 +1,42 @@
+{
+ "umf": "0.10.0",
+ "id": "bulkdiff",
+ "vocabularies": {},
+ "extensions": {},
+ "modules": [
+  {"id": "bdiff_items", "namespace": "bdiff_items", "extensions": {}, "elements": [
+   {"id": "tag-item", "name": "tag-item", "kind": "field", "scalarType": "string", "nullability": "required", "cardinality": "one", "extensions": {}},
+   {"id": "amount-item", "name": "amount-item", "kind": "field", "scalarType": "decimal", "nullability": "required", "cardinality": "one", "extensions": {}, "facets": {"precision": 18, "scale": 4}},
+   {"id": "quantity-item", "name": "quantity-item", "kind": "field", "scalarType": "integer", "nullability": "required", "cardinality": "one", "extensions": {}, "facets": {"integerWidth": {"bits": 64, "signed": true}}},
+   {"id": "grid-cell", "name": "grid-cell", "kind": "field", "scalarType": "string", "nullability": "required", "cardinality": "one", "extensions": {}},
+   {"id": "grid-row", "name": "grid-row", "kind": "field", "cardinality": "map", "nullability": "required", "itemType": {"module": "bdiff_items", "element": "grid-cell"}, "extensions": {}}
+  ]},
+  {"id": "bdiff", "namespace": "bdiff", "extensions": {}, "elements": [
+   {"id": "CellSample", "name": "CellSample", "kind": "record", "members": [{"module": "bdiff", "element": "CellSample-label"}, {"module": "bdiff", "element": "CellSample-s_plain"}, {"module": "bdiff", "element": "CellSample-s_limited"}, {"module": "bdiff", "element": "CellSample-i_plain"}, {"module": "bdiff", "element": "CellSample-i_wide"}, {"module": "bdiff", "element": "CellSample-d_plain"}, {"module": "bdiff", "element": "CellSample-d_precise"}, {"module": "bdiff", "element": "CellSample-b_flag"}, {"module": "bdiff", "element": "CellSample-t_instant"}, {"module": "bdiff", "element": "CellSample-t_day"}, {"module": "bdiff", "element": "CellSample-x_bytes"}, {"module": "bdiff", "element": "CellSample-x_small"}, {"module": "bdiff", "element": "CellSample-arr_tags"}, {"module": "bdiff", "element": "CellSample-map_amts"}, {"module": "bdiff", "element": "CellSample-arr_quants"}, {"module": "bdiff", "element": "CellSample-nest_grid"}], "keys": [{"id": "cell-key", "name": "key", "primary": true, "fields": [{"module": "bdiff", "element": "CellSample-label"}]}], "extensions": {}},
+   {"id": "KeyNumeric", "name": "KeyNumeric", "kind": "record", "members": [{"module": "bdiff", "element": "KeyNumeric-k_int"}, {"module": "bdiff", "element": "KeyNumeric-k_dec"}, {"module": "bdiff", "element": "KeyNumeric-k_note"}], "keys": [{"id": "numeric-key", "name": "key", "primary": true, "fields": [{"module": "bdiff", "element": "KeyNumeric-k_int"}, {"module": "bdiff", "element": "KeyNumeric-k_dec"}]}], "extensions": {}},
+   {"id": "KeyTemporalBin", "name": "KeyTemporalBin", "kind": "record", "members": [{"module": "bdiff", "element": "KeyTemporalBin-k_ts"}, {"module": "bdiff", "element": "KeyTemporalBin-k_date"}, {"module": "bdiff", "element": "KeyTemporalBin-k_bin"}], "keys": [{"id": "temporalbin-key", "name": "key", "primary": true, "fields": [{"module": "bdiff", "element": "KeyTemporalBin-k_bin"}]}], "extensions": {}},
+   {"id": "CellSample-label", "name": "label", "kind": "field", "scalarType": "string", "nullability": "required", "cardinality": "one", "extensions": {}},
+   {"id": "CellSample-s_plain", "name": "s_plain", "kind": "field", "scalarType": "string", "nullability": "absent-allowed", "cardinality": "one", "extensions": {}},
+   {"id": "CellSample-s_limited", "name": "s_limited", "kind": "field", "scalarType": "string", "nullability": "absent-allowed", "cardinality": "one", "extensions": {}, "facets": {"length": {"max": 8, "unit": "unicode-scalar"}}},
+   {"id": "CellSample-i_plain", "name": "i_plain", "kind": "field", "scalarType": "integer", "nullability": "absent-allowed", "cardinality": "one", "extensions": {}},
+   {"id": "CellSample-i_wide", "name": "i_wide", "kind": "field", "scalarType": "integer", "nullability": "absent-allowed", "cardinality": "one", "extensions": {}, "facets": {"integerWidth": {"bits": 64, "signed": true}}},
+   {"id": "CellSample-d_plain", "name": "d_plain", "kind": "field", "scalarType": "decimal", "nullability": "absent-allowed", "cardinality": "one", "extensions": {}, "facets": {"precision": 18, "scale": 4}},
+   {"id": "CellSample-d_precise", "name": "d_precise", "kind": "field", "scalarType": "decimal", "nullability": "absent-allowed", "cardinality": "one", "extensions": {}, "facets": {"precision": 10, "scale": 4}},
+   {"id": "CellSample-b_flag", "name": "b_flag", "kind": "field", "scalarType": "boolean", "nullability": "absent-allowed", "cardinality": "one", "extensions": {}},
+   {"id": "CellSample-t_instant", "name": "t_instant", "kind": "field", "scalarType": "timestamp", "nullability": "absent-allowed", "cardinality": "one", "extensions": {}},
+   {"id": "CellSample-t_day", "name": "t_day", "kind": "field", "scalarType": "date", "nullability": "absent-allowed", "cardinality": "one", "extensions": {}},
+   {"id": "CellSample-x_bytes", "name": "x_bytes", "kind": "field", "scalarType": "binary", "nullability": "absent-allowed", "cardinality": "one", "extensions": {}},
+   {"id": "CellSample-x_small", "name": "x_small", "kind": "field", "scalarType": "binary", "nullability": "absent-allowed", "cardinality": "one", "extensions": {}, "facets": {"length": {"max": 4, "unit": "byte"}}},
+   {"id": "CellSample-arr_tags", "name": "arr_tags", "kind": "field", "cardinality": "array", "nullability": "required", "itemType": {"module": "bdiff_items", "element": "tag-item"}, "extensions": {}},
+   {"id": "CellSample-map_amts", "name": "map_amts", "kind": "field", "cardinality": "map", "nullability": "required", "itemType": {"module": "bdiff_items", "element": "amount-item"}, "extensions": {}},
+   {"id": "CellSample-arr_quants", "name": "arr_quants", "kind": "field", "cardinality": "array", "nullability": "required", "itemType": {"module": "bdiff_items", "element": "quantity-item"}, "extensions": {}},
+   {"id": "CellSample-nest_grid", "name": "nest_grid", "kind": "field", "cardinality": "array", "nullability": "required", "itemType": {"module": "bdiff_items", "element": "grid-row"}, "extensions": {}},
+   {"id": "KeyNumeric-k_int", "name": "k_int", "kind": "field", "scalarType": "integer", "nullability": "required", "cardinality": "one", "extensions": {}},
+   {"id": "KeyNumeric-k_dec", "name": "k_dec", "kind": "field", "scalarType": "decimal", "nullability": "required", "cardinality": "one", "extensions": {}, "facets": {"precision": 18, "scale": 4}},
+   {"id": "KeyNumeric-k_note", "name": "k_note", "kind": "field", "scalarType": "string", "nullability": "absent-allowed", "cardinality": "one", "extensions": {}},
+   {"id": "KeyTemporalBin-k_ts", "name": "k_ts", "kind": "field", "scalarType": "timestamp", "nullability": "required", "cardinality": "one", "extensions": {}},
+   {"id": "KeyTemporalBin-k_date", "name": "k_date", "kind": "field", "scalarType": "date", "nullability": "required", "cardinality": "one", "extensions": {}},
+   {"id": "KeyTemporalBin-k_bin", "name": "k_bin", "kind": "field", "scalarType": "binary", "nullability": "required", "cardinality": "one", "extensions": {}}
+  ]}
+ ]
+}
