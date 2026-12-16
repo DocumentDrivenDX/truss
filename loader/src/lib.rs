@@ -14,7 +14,8 @@
 //! NUL refusal (`LOADER_NUL_REFUSED`) before any record is evaluated, and the UMF
 //! version pin against the installation marker, compared with the dependency
 //! revision embedded at build time rather than any runtime checkout
-//! (`LOADER_UMF_SKEW`). Namespace
+//! (`LOADER_UMF_SKEW`), and the resource digests that prove the engine resources
+//! read from `umf_root` belong to that pinned revision (`LOADER_UMF_RESOURCE_MISMATCH`). Namespace
 //! bytes arrive through the context from `truss.runtime_graph_copy_key_namespace`;
 //! nothing here re-derives them. Rows
 //! follow the ApplyBatch/Replace write shape exactly: one object per record, one
@@ -214,6 +215,22 @@ pub fn decode_frames(stream: &[u8]) -> Result<Vec<Frame>, LoaderError> {
 /// sits on disk, so a runtime HEAD would qualify the wrong dependency.
 pub const PINNED_UMF_REV: &str = env!("TRUSS_LOADER_UMF_PINNED_REV");
 
+/// The five engine resources `core_engine` reads from `umf_root`, in `ResourceSet::new`
+/// order. Their SHA-256 digests at the pinned revision are embedded concatenated
+/// (64 hex characters each, in this order) by build.rs, which digests cargo's own git
+/// checkout of the pinned revision.
+pub const ENGINE_RESOURCES: [&str; 5] = [
+    "spec/core/schema.json",
+    "spec/core/semantic-type-reference.schema.json",
+    "spec/core/extension-package.schema.json",
+    "spec/metamodel/generated/core-constraints.json",
+    "spec/metamodel/generated/domain-policy.json",
+];
+
+/// Concatenated per-resource SHA-256 digests (hex) of the pinned revision's spec
+/// resources, embedded at build time. Runtime reads of `umf_root` must match them.
+pub const PINNED_RESOURCE_DIGESTS: &str = env!("TRUSS_LOADER_UMF_RESOURCE_DIGESTS");
+
 /// One batch's rendered rows plus the sequence reservations they consume, so the
 /// host can advance `truss.id_seq` past `id_high_water` and
 /// `truss.key_storage_row_seq` past `key_storage_high_water` before ordinary
@@ -269,22 +286,36 @@ pub fn parse(text: &str) -> Result<Value, LoaderError> {
         .map_err(|e| refuse("LOADER_SOURCE_REFUSED", format!("{} {}", e.code, e.message.to_utf8().unwrap_or_default())))
 }
 
-/// Build the core engine from a UMF checkout root (the sibling `umf` repo); P1
-/// replaces these resource reads with the pinned dependency's own resources.
+/// Build the core engine from a UMF checkout root (the sibling `umf` repo). Every
+/// resource is digest-checked against the pinned revision's digest embedded at build
+/// time, so a dirty or different tree that happens to carry a matching installation
+/// marker refuses with `LOADER_UMF_RESOURCE_MISMATCH` instead of evaluating records
+/// against other resources (review P1, /tmp/truss-loader-review-2.md).
 pub fn core_engine(umf_root: &str) -> Result<Engine, LoaderError> {
-    let read = |p: &str| {
-        std::fs::read_to_string(format!("{umf_root}/{p}"))
-            .map_err(|e| refuse("LOADER_CONTEXT_INVALID", format!("read {p}: {e}")))
-            .and_then(|t| parse(&t))
+    let mismatch = |p: &str, actual: &str, expected: &str| {
+        refuse(
+            "LOADER_UMF_RESOURCE_MISMATCH",
+            format!(
+                "{p}: sha256 {actual} is not the pinned revision {PINNED_UMF_REV}'s {expected}; \
+                 the resources under {umf_root} do not belong to the compiled dependency"
+            ),
+        )
+    };
+    let read = |i: usize| -> Result<Value, LoaderError> {
+        let p = ENGINE_RESOURCES[i];
+        let expected = PINNED_RESOURCE_DIGESTS
+            .get(i * 64..(i + 1) * 64)
+            .ok_or_else(|| refuse("LOADER_CONTEXT_INVALID", "build.rs embedded no complete resource digest set"))?;
+        let bytes = std::fs::read(format!("{umf_root}/{p}")).map_err(|e| refuse("LOADER_CONTEXT_INVALID", format!("read {p}: {e}")))?;
+        let actual = sha(&bytes);
+        if actual != expected {
+            return Err(mismatch(p, &actual, expected));
+        }
+        let text = std::str::from_utf8(&bytes).map_err(|e| refuse("LOADER_CONTEXT_INVALID", format!("{p} is not UTF-8: {e}")))?;
+        parse(text)
     };
     Engine::new(
-        ResourceSet::new(
-            read("spec/core/schema.json")?,
-            read("spec/core/semantic-type-reference.schema.json")?,
-            read("spec/core/extension-package.schema.json")?,
-            read("spec/metamodel/generated/core-constraints.json")?,
-            read("spec/metamodel/generated/domain-policy.json")?,
-        ),
+        ResourceSet::new(read(0)?, read(1)?, read(2)?, read(3)?, read(4)?),
         &mut Context::ordinary(),
     )
     .map_err(|e| refuse("LOADER_CONTEXT_INVALID", format!("engine: {} {}", e.code, e.message.to_utf8().unwrap_or_default())))
@@ -681,6 +712,44 @@ impl RecordLoader {
     /// One batch without its reservation report; see `batch_report`.
     pub fn batch_rows(&mut self, xid: &str, records: &[J]) -> Result<Vec<Row>, LoaderError> {
         Ok(self.batch_report(xid, records)?.rows)
+    }
+
+    /// Canary (ADR-014 Part A item 3; review P1): derive the native key-tuple bytes
+    /// of one type's key carriers through exactly the encoder that writes the rows'
+    /// key bytes (`encode_hex` on the type's prepared document), so a host preflight
+    /// can compare its own derivation against the value the loader would store for
+    /// that key. Renders nothing and reserves nothing; every record-path gate that
+    /// applies to the carriers applies here too.
+    pub fn canary_key_hex(&self, module: &str, element: &str, carriers: &[J]) -> Result<String, LoaderError> {
+        let t = self
+            .types
+            .get(&(module.to_string(), element.to_string()))
+            .ok_or_else(|| refuse("LOADER_UNKNOWN_TYPE", format!("{module}.{element}")))?;
+        if carriers.len() != t.key.prop_ids.len() {
+            return Err(refuse(
+                "LOADER_RECORD_INVALID",
+                format!("key arity {} for {}.{}; the type declares {}", carriers.len(), module, element, t.key.prop_ids.len()),
+            ));
+        }
+        ensure_no_nul(&J::Array(carriers.to_vec()), "canary key values")?;
+        let doc = &self.docs[&t.document_id];
+        let key_id = parse(&json!({"module": module, "element": element, "key": t.key.key_id}).to_string())?;
+        let tree = parse(&J::Array(carriers.to_vec()).to_string())?;
+        let mut caps = NoCaps;
+        let encoded = doc
+            .keys
+            .encode_hex(&key_id, &tree, &self.engine, &self.registry, &mut caps, &mut Context::ordinary())
+            .map_err(|e| refuse("LOADER_KEY_VALUE_REFUSED", format!("{} {}", e.code, e.message.to_utf8().unwrap_or_default())))?;
+        let Value::String(key_hex) = encoded else {
+            return Err(refuse("LOADER_KEY_VALUE_REFUSED", "the encoder returned no hex"));
+        };
+        let Ok(key_hex) = key_hex.to_utf8() else {
+            return Err(refuse("LOADER_KEY_VALUE_REFUSED", "the encoder returned non-text bytes"));
+        };
+        if unhex(&key_hex).is_none() {
+            return Err(refuse("LOADER_KEY_VALUE_REFUSED", "the encoder returned non-hex bytes"));
+        }
+        Ok(key_hex)
     }
 
     /// One copy-item text row per record, plus the `truss.edge` row for links.

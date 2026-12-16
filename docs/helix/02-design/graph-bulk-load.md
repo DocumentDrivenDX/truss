@@ -1,7 +1,8 @@
 # Bulk load for an initial graph load
 
-**Status** Design for owner review, with measurements and a prototype. No library change ships
-with it. Owner target: 100,000 documents with three links each in 10 seconds
+**Status** Design for owner review, with measurements and a prototype. The Rust loader crate now
+ships in the Python wheel and builds in CI against the pinned UMF dependency (slice P1), but the bulk
+path stays experimental until the S1b gate passes; see "Scalar cells only" below. Owner target: 100,000 documents with three links each in 10 seconds
 (400,498 records in the benchmark, including folders). For 100,000 documents, `ApplyBatch`
 takes about 390 s at 258 documents/s or 325 s at 308 documents/s. This mode is separate from the small-change path
 of [graph-apply-batch-set-based.md](graph-apply-batch-set-based.md). **Scope: loading a verified-empty
@@ -368,6 +369,11 @@ order listed; a slice depends on the letters in brackets.
 - **H2** Crash and cleanup tests: failure at every phase leaves the empty graph; reader blocks and sees the graph at commit; writer lock [H1].
 - **P1** Package the Rust loader with the Python wheel and a CI job that builds it with the pinned UMF dependency (replacing the
   `../../umf` path) [L3b].
+- **Scalar cells only.** The shipped loader renders scalar cells only while Part A stays experimental:
+  collections refuse every present cell with `LOADER_CELL_FAMILY_UNSUPPORTED`, temporal values fail UMF record
+  evaluation (`LOADER_RECORD_REFUSED`) before any cell renders, and `ApplyBatch` still accepts both families.
+  Until the S1b differential corpus covers every family and ADR-014 Part A is in force, loads needing collections
+  or temporal values take the small-change path. Stated also in `loader/README.md`.
 - **M1** Run the link-corpus benchmark through the shipped Python driver, three interleaved repetitions per configuration.
   Report phase min/median/max, row counts and Linux PSS (benchmark driver and result summary) [H2, P1].
 - **M2** Extend the storage replay on the qualification host with WAL byte counts and per-table index
