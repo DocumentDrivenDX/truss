@@ -1,0 +1,211 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+"""S1b acceptance gate (ADR-014 Part A): UMF's record-value evaluator against the
+installed PL/pgSQL (``truss.runtime_graph_batch_values``) on every S1a corpus case.
+
+Both evaluators receive the same complete record: the case's probed cell plus
+deterministic filler cells for every required member the case does not probe (empty
+string, empty sequence, empty map), so each implementation measures the probed value
+family instead of short-circuiting on absent required members. PL/pgSQL is invoked with
+an empty key-props array: this gate compares value validity only; key derivation itself
+belongs to ApplyBatch (ADR-014) and is outside this slice. Cells the Truss wire parser
+refuses (duplicate map keys) never reach either evaluator and are recorded as
+wire-level refusals on both paths, per the corpus README.
+
+Measured divergences between the two implementations are recorded below, not guessed;
+a new divergence fails the gate until its cause is understood and documented here.
+The gate requires cargo and a sibling ``umf`` checkout (``TRUSS_BULK_DIFF_UMF_REPO``);
+where those are unavailable it skips, and the claim stays experimental rather than CI-backed.
+"""
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+
+import psycopg
+import pytest
+
+from truss import (CatalogDocument, CatalogRuntimeConfiguration, LocalPostgres, Ok,
+                   adopt_psycopg_host, create_reference_assembly, prepare_catalog)
+from truss._import_runtime import _cell
+
+FIXTURES = Path(__file__).parent / 'fixtures' / 'bulk-differential'
+CATALOG_BYTES = (FIXTURES / 'catalog.json').read_bytes()
+CATALOG = json.loads(CATALOG_BYTES)
+CASE_LINES = [line for line in (FIXTURES / 'cases.jsonl').read_text().splitlines() if line.strip()]
+CASES = [json.loads(line) for line in CASE_LINES]
+RECORD = 'CellSample'
+MODULE = next(m['id'] for m in CATALOG['modules']
+              if any(el.get('id') == RECORD for el in m['elements']))
+
+# Divergences measured by this gate, with their measured cause (corpus README probe
+# semantics: measure both sides and record, do not guess). An entry that stops
+# diverging also fails the gate, so stale records cannot accumulate.
+RECORDED_DIVERGENCES = {
+    'str_nul': 'PostgreSQL text cannot carry U+0000 (the jsonb conversion refuses the '
+               'cell), while UMF\'s string family accepts it; the loader refuses such rows '
+               'before any storage work (README LOADER_NUL_REFUSED).',
+    'ts_zulu': 'UMF record-value refinements for the temporal domain are undefined upstream '
+               '(domain-policy refinements error); PL/pgSQL validates generic temporal text. '
+               'Upstream gap, reported rather than papered over.',
+    'ts_offset_fraction': 'See ts_zulu: same undefined temporal refinement semantics.',
+    'date_plain': 'See ts_zulu: same undefined temporal refinement semantics.',
+    'date_leap': 'See ts_zulu: same undefined temporal refinement semantics.',
+}
+
+FIELDS = {el['id']: el for m in CATALOG['modules'] for el in m['elements'] if el.get('kind') == 'field'}
+MEMBERS = [mem['element'] for m in CATALOG['modules'] for el in m['elements']
+           if el.get('kind') == 'record' and el['id'] == RECORD for mem in el.get('members', [])]
+
+
+def filler(member_id):
+    """Deterministic cell for a required member the case does not probe."""
+    el = FIELDS[member_id]
+    if el.get('nullability') != 'required':
+        return None
+    card = el.get('cardinality')
+    if card == 'array':
+        return {'kind': 'sequence', 'items': []}
+    if card == 'map':
+        return {'kind': 'map', 'entries': []}
+    scalar = el.get('scalarType')
+    if scalar in ('integer', 'decimal'):
+        return {'kind': scalar, 'text': '0'}
+    return {'kind': 'string', 'text': ''}
+
+
+def wire_refusal(line):
+    """True when the Truss wire parser refuses the case before any evaluator runs."""
+    flagged = []
+
+    def pairs(items):
+        value = dict(items)
+        entries = value.get('entries')
+        if isinstance(entries, list):
+            keys = [entry.get('key') for entry in entries if isinstance(entry, dict)]
+            if len(set(keys)) != len(keys):
+                flagged.append(True)
+        return value
+
+    json.loads(line, object_pairs_hook=pairs)
+    return bool(flagged)
+
+
+@pytest.fixture(scope='module')
+def umf_verdicts():
+    repo_root = Path(__file__).resolve().parents[3]
+    umf_repo = Path(os.environ.get('TRUSS_BULK_DIFF_UMF_REPO', repo_root.parents[1] / 'umf'))
+    script = repo_root / 'scripts' / 'bulk-diff-evaluator'
+    if not (umf_repo / 'crates' / 'umf-core').is_dir() or shutil.which('cargo') is None:
+        pytest.skip('S1b gate needs cargo and a sibling umf checkout (TRUSS_BULK_DIFF_UMF_REPO)')
+    target = Path(tempfile.gettempdir()) / 'truss-bulk-diff-target'
+    built = subprocess.run(['cargo', 'build', '--release'], cwd=script,
+                           env={**os.environ, 'CARGO_TARGET_DIR': str(target)},
+                           capture_output=True, text=True)
+    assert built.returncode == 0, built.stderr[-2000:]
+    run = subprocess.run([str(target / 'release' / 'bulk-diff-evaluator'), str(umf_repo),
+                          str(FIXTURES / 'catalog.json'), str(FIXTURES / 'cases.jsonl'), MODULE],
+                         capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr[-2000:]
+    verdicts = {}
+    for line in run.stdout.splitlines():
+        entry = json.loads(line)
+        verdicts[entry['id']] = {'verdict': entry['umf'], 'codes': entry['codes']}
+    assert len(verdicts) == len(CASES)
+    return verdicts
+
+
+@pytest.fixture(scope='module')
+def plpgsql_verdicts(umf_verdicts):
+    root = Path(tempfile.mkdtemp(prefix='truss-s1b-gate-'))
+    runtime = LocalPostgres(root / 'data')
+    runtime.__enter__()
+    try:
+        uri = psycopg.conninfo.conninfo_to_dict(runtime.info.connection_uri)
+        admin = psycopg.connect(**uri, autocommit=True, options='-c statement_timeout=10000')
+        admin.execute('BEGIN')
+        host = adopt_psycopg_host(admin, statement_timeout_ms=10000, operation_timeout_ms=30000)
+        issued = host.adopt_transaction()
+        assert isinstance(issued, Ok), repr(issued)
+        assembly = create_reference_assembly(CatalogRuntimeConfiguration(), host).value
+        installed = assembly.install_in_transaction(issued.value)
+        assert isinstance(installed, Ok), repr(installed)
+        document = CatalogDocument(CATALOG['id'], hashlib.sha256(CATALOG_BYTES).hexdigest(), CATALOG_BYTES)
+        prepared = prepare_catalog((document,), source_version='0.10.0',
+                                   bun_executable=os.environ.get('TRUSS_BUN_EXECUTABLE', 'bun'))
+        host.detach()
+        admin.commit()
+        admin.execute('CREATE ROLE s1b_gate LOGIN')
+        admin.execute(psycopg.sql.SQL('GRANT {} TO s1b_gate WITH SET FALSE').format(
+            psycopg.sql.Identifier(installed.value.registrar_role)))
+        guest = dict(uri)
+        guest['user'] = 's1b_gate'
+        conn = psycopg.connect(**guest, autocommit=True, options='-c statement_timeout=10000')
+        conn.execute('BEGIN')
+        guest_host = adopt_psycopg_host(conn, statement_timeout_ms=10000, operation_timeout_ms=30000)
+        guest_tx = guest_host.adopt_transaction()
+        transaction = guest_tx.value if isinstance(guest_tx, Ok) else guest_tx
+        guest_assembly = create_reference_assembly(CatalogRuntimeConfiguration(), guest_host).value
+        accepted = guest_assembly.accept_in_transaction(transaction, prepared, request_key='s1b-gate')
+        assert isinstance(accepted, Ok), repr(accepted) + ' ' + str(guest_host._custody.last_attempt.error)
+        guest_host.detach()
+        conn.commit()
+        type_id = admin.execute("SELECT type_id FROM truss.type_def WHERE element=%s AND retired_rev IS NULL",
+                                (RECORD,)).fetchone()[0]
+        names = dict(admin.execute("SELECT element,name FROM truss.prop_def WHERE type_id=%s AND retired_rev IS NULL",
+                                   (type_id,)).fetchall())
+        verdicts = {}
+        for case, line in zip(CASES, CASE_LINES):
+            if wire_refusal(line):
+                verdicts[case['id']] = {'verdict': 'refused', 'wire': True, 'invalid': ['wire parser']}
+                continue
+            authored = {names[case['field']]: case['value']}
+            for member in MEMBERS:
+                if member == case['field']:
+                    continue
+                cell = filler(member)
+                if cell is not None:
+                    authored[names[member]] = cell
+            try:
+                row = admin.execute(
+                    'SELECT invalid FROM truss.runtime_graph_batch_values(%s, %s, %s::jsonb)',
+                    (type_id, [], json.dumps(authored))).fetchone()
+                invalid = list(row[0]) if row[0] else []
+            except psycopg.Error as exc:
+                invalid = ['storage-error: ' + str(exc).splitlines()[0][:80]]
+            verdicts[case['id']] = {'verdict': 'valid' if not invalid else 'refused',
+                                    'wire': False, 'invalid': invalid}
+        yield verdicts
+        admin.close()
+        conn.close()
+    finally:
+        runtime.__exit__(None, None, None)
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def test_umf_evaluator_and_plpgsql_agree_on_every_corpus_case(umf_verdicts, plpgsql_verdicts):
+    divergences = {}
+    expect_mismatches = []
+    for case in CASES:
+        cid = case['id']
+        umf, pg = umf_verdicts[cid], plpgsql_verdicts[cid]
+        if pg['wire']:
+            # Refused by the wire parser on both paths before any evaluator runs.
+            assert umf['verdict'] == 'refused', (cid, umf)
+            continue
+        if umf['verdict'] != pg['verdict']:
+            divergences[cid] = f'umf={umf["verdict"]} {umf["codes"][:2]} plpgsql={pg["verdict"]} {pg["invalid"][:3]}'
+        elif case['expect'] != 'unmeasured' and umf['verdict'] != case['expect']:
+            expect_mismatches.append(f'{cid}: measured {umf["verdict"]} but corpus expects {case["expect"]}')
+    assert set(divergences) == set(RECORDED_DIVERGENCES), json.dumps(
+        {'unexpected': {k: v for k, v in divergences.items() if k not in RECORDED_DIVERGENCES},
+         'stale': [k for k in RECORDED_DIVERGENCES if k not in divergences]}, indent=1)
+    assert not expect_mismatches, '\n'.join(expect_mismatches)
+
+
+def test_recorded_divergences_carry_their_measured_cause(umf_verdicts, plpgsql_verdicts):
+    for cid, cause in RECORDED_DIVERGENCES.items():
+        assert umf_verdicts[cid]['verdict'] != plpgsql_verdicts[cid]['verdict'], cid
+        assert cause.strip(), cid

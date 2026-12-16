@@ -13,7 +13,11 @@ from pathlib import Path
 
 FIXTURES = Path(__file__).resolve().parent / 'fixtures' / 'bulk-differential'
 FAMILIES = {'string', 'integer', 'decimal', 'boolean', 'timestamp', 'date', 'binary'}
-KEY_FAMILIES = {'integer', 'decimal', 'timestamp', 'date', 'binary'} | {'string'}
+# UMF defines key equality only for components whose domain declares it; date/time/
+# timestamp carry `equality: false` upstream (US-052 leaves temporal-key equality
+# undecided), so the engine refuses them as key components (KEY_EQUALITY, measured by
+# the S1b gate). Temporal fields remain declared as values; they cannot join a primary key.
+KEY_FAMILIES = {'integer', 'decimal', 'binary'} | {'string'}
 
 
 def _jsonl(name):
@@ -206,9 +210,10 @@ class BulkDifferentialCorpusTests(unittest.TestCase):
                     element = self.element(field['module'], field['element'])
                     key_pairs.add((record['type'], self.field_family(element),
                                    record['values'][element['name']]['kind']))
+        # Temporal components cannot be key components upstream (KEY_EQUALITY, see
+        # KEY_FAMILIES above), so KeyTemporalBin's primary key carries only its binary component.
         self.assertEqual({(t, f) for t, f, _ in key_pairs},
                          {('KeyNumeric', 'integer'), ('KeyNumeric', 'decimal'),
-                          ('KeyTemporalBin', 'timestamp'), ('KeyTemporalBin', 'date'),
                           ('KeyTemporalBin', 'binary'), ('CellSample', 'string')})
         for _, family, carrier_kind in key_pairs:
             self.assertEqual(carrier_kind, family)
