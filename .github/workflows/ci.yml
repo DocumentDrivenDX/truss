@@ -277,6 +277,11 @@ jobs:
         env:
           CARGO_TARGET_DIR: /tmp/truss-bulk-diff-target
         run: cargo build --release --manifest-path scripts/bulk-diff-evaluator/Cargo.toml
+      - name: Build the loader binary the preflight spawns
+        # The gates import truss from the installed wheel, whose module cannot derive the
+        # repository checkout's loader/target path; build it here and name it through
+        # TRUSS_BULK_LOADER_BIN below. The test fixture's own build reuses this target.
+        run: cargo build --release --manifest-path loader/Cargo.toml
       - name: Point the gates at cargo's checkout of the pinned revision
         id: umf-root
         run: |
@@ -297,6 +302,11 @@ jobs:
       - name: Run the S1b differential gates serially
         env:
           TRUSS_BULK_DIFF_UMF_REPO: ${{ steps.umf-root.outputs.root }}
+          # The wheel-imported truss resolves neither the payload nor the repository
+          # binary candidate, so name the built binary explicitly; without it the
+          # canary's umf leg raises LOADER_BINARY_MISSING and every record refuses
+          # closed as canary_key_mismatch.
+          TRUSS_BULK_LOADER_BIN: ${{ github.workspace }}/loader/target/release/truss-bulk-loader
           # The canary binding resolves its UMF root from the environment; point it at the
           # same qualified checkout the record-path gate measures, or every canary leg
           # mismatch refuses the load closed.
