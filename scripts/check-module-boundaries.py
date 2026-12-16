@@ -18,6 +18,12 @@ import sys
 ALLOWED = {
     'recovery_registry': {'json','sqlite3','pathlib','uuid','contextlib','hashlib','truss.contracts'},
     'migrations': {'__future__','base64','dataclasses','typing','uuid','json','hashlib','psycopg','truss._migration_recipe','truss._migration_verify','truss._migration_execute','truss._installation_privileges'},
+    # Bulk-load slice L1 catalog reader: read-only installed-catalog facts and key derivation checks.
+    '_bulk_load_catalog': {'base64','dataclasses','hashlib','json','truss.contracts','truss._umf_key_tuples'},
+    # Bulk-load slice T1 transport: COPY-over-STDIN streaming on the driver's owner connection.
+    '_bulk_load_transport': {'dataclasses','typing','psycopg','truss._bulk_load_catalog'},
+    # Bulk-load slice H1 driver: single-transaction lock/emptiness/drop/stream/build/commit.
+    '_bulk_load_driver': {'dataclasses','typing','psycopg','truss._bulk_load_catalog','truss._bulk_load_transport'},
     '_initialization_custody': {'dataclasses','hashlib','importlib.resources','json','re','uuid','jsonschema','jsonschema.exceptions','truss._migration_verify'},
     '_migration_recipe': {'truss._initialization_custody','functools','hashlib','importlib.resources','json','truss.catalog_preparation'},
     '_migration_verify': {'truss._installation_spec','truss._server_profile','truss._initialization_custody','hashlib','json','psycopg','truss._installation_privileges','truss._graph_copy_boundary'},

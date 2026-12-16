@@ -1,0 +1,684 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Bulk-load slices L2, L3a and L3b: the loader record path. Validates each record
+//! with UMF's prepared evaluator (slice U), derives the type's primary key tuple
+//! with UMF's native encoder and renders `truss.object`,
+//! `truss.key_bucket_guard` and `truss.object_key_bucket` rows for any catalog
+//! type, plus the slice L3a feed rows: one `truss.graph_copy_item` text row per
+//! record and one `truss.edge` row per link record, with typed link-end
+//! resolution from an in-memory node map keyed on each record's rendered key
+//! cells.
+//!
+//! The host owns everything around this path: catalog and stored-document reads
+//! with their digest check (slice L1) and the COPY transport (T1/H1). Slice L3b
+//! adds the two load gates this crate owes (ADR-014 Part A items 4 and 5): the
+//! NUL refusal (`LOADER_NUL_REFUSED`) before any record is evaluated, and the UMF
+//! version pin against the installation marker (`LOADER_UMF_SKEW`). Namespace
+//! bytes arrive through the context from `truss.runtime_graph_copy_key_namespace`;
+//! nothing here re-derives them. Rows
+//! follow the ApplyBatch/Replace write shape exactly: one object per record, one
+//! guard per distinct (namespace, key) pair of the batch and one bucket row per
+//! record carrying the `umf-key-tuple-v1:hex:` transport spelling; one copy-item
+//! row per record whose text is `{kind:{type,key,values[,source,target],version}}`
+//! in jsonb::text shape and one edge row per link in the Replace insert order.
+//! Node records must reach the loader before links that end at them; ends resolve
+//! against keys seen so far and a missing, duplicated or wrong-type end refuses.
+//!
+//! Context schema (host-built JSON): rev, timestamp, xid-free batch parameter,
+//! bucket_id_base, edge_id_base, a `umf_marker` of `{commit}` pinning the UMF
+//! revision the release was qualified against, and a types list of `{type_id,
+//! document_id, module, element, namespace_hex, key {key_id, key_num, prop_ids},
+//! props [{prop_id, element, name}]}` plus a rels list of `{rel_type_id,
+//! document_id, module, element, assoc {module, element}, source {module,
+//! element}, target {module, element}}`. Each record is `{"id": int, "module": str, "element":
+//! str, "values": [...], "source"?: [carriers], "target"?: [carriers]}` with
+//! UMF dataset-value field-state entries; a link record carries its two ends as
+//! key-carrier arrays in the endpoint types' primary key order. Carriers render
+//! as scalar cells for string, integerToken, decimalToken, boolean and binaryHex;
+//! a present JSON null is the explicit null cell. Any other family refuses
+//! `LOADER_CELL_FAMILY_UNSUPPORTED` until a later slice adds it; the S1b
+//! differential gates full coverage.
+use serde_json::{json, Map, Value as J};
+use sha2::{Digest, Sha256};
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+use umf_core::{
+    core_key_tuple::PreparedCoreKeyTuples,
+    engine::{Capabilities, Engine, ResourceSet, SemanticContext},
+    error::Diagnostic,
+    record_values::PreparedCoreRecordValues,
+    registry::Registry,
+    serialization::{read_json_value, Format},
+    Context, Utf16, Value,
+};
+
+/// No extension packages are loaded, so no extension validation is owed.
+pub struct NoCaps;
+impl Capabilities for NoCaps {
+    fn validate_extension(&mut self, _: u64, _: &Value, _: &SemanticContext) -> Result<Vec<Diagnostic>, Utf16> {
+        Ok(vec![])
+    }
+}
+
+/// A named refusal (ADR-014): the reason is a stable token, the detail explains it.
+#[derive(Debug)]
+pub struct LoaderError {
+    pub reason: &'static str,
+    pub detail: String,
+}
+fn refuse(reason: &'static str, detail: impl Into<String>) -> LoaderError {
+    LoaderError { reason, detail: detail.into() }
+}
+impl std::fmt::Display for LoaderError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.reason, self.detail)
+    }
+}
+impl std::error::Error for LoaderError {}
+
+/// One rendered COPY text line, tagged with its destination table.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Row {
+    Object(String),
+    Guard(String),
+    Bucket(String),
+    Item(String),
+    Edge(String),
+}
+impl Row {
+    pub fn table(&self) -> &'static str {
+        match self {
+            Row::Object(_) => "truss.object",
+            Row::Guard(_) => "truss.key_bucket_guard",
+            Row::Bucket(_) => "truss.object_key_bucket",
+            Row::Item(_) => "truss.graph_copy_item",
+            Row::Edge(_) => "truss.edge",
+        }
+    }
+    pub fn copy_text(&self) -> &str {
+        match self {
+            Row::Object(t) | Row::Guard(t) | Row::Bucket(t) | Row::Item(t) | Row::Edge(t) => t,
+        }
+    }
+}
+
+/// Parse UMF JSON text; a malformed source is a named refusal, never a panic.
+pub fn parse(text: &str) -> Result<Value, LoaderError> {
+    read_json_value(&text.encode_utf16().collect::<Vec<_>>(), Format::Json, &mut Context::ordinary())
+        .map_err(|e| refuse("LOADER_SOURCE_REFUSED", format!("{} {}", e.code, e.message.to_utf8().unwrap_or_default())))
+}
+
+/// Build the core engine from a UMF checkout root (the sibling `umf` repo); P1
+/// replaces these resource reads with the pinned dependency's own resources.
+pub fn core_engine(umf_root: &str) -> Result<Engine, LoaderError> {
+    let read = |p: &str| {
+        std::fs::read_to_string(format!("{umf_root}/{p}"))
+            .map_err(|e| refuse("LOADER_CONTEXT_INVALID", format!("read {p}: {e}")))
+            .and_then(|t| parse(&t))
+    };
+    Engine::new(
+        ResourceSet::new(
+            read("spec/core/schema.json")?,
+            read("spec/core/semantic-type-reference.schema.json")?,
+            read("spec/core/extension-package.schema.json")?,
+            read("spec/metamodel/generated/core-constraints.json")?,
+            read("spec/metamodel/generated/domain-policy.json")?,
+        ),
+        &mut Context::ordinary(),
+    )
+    .map_err(|e| refuse("LOADER_CONTEXT_INVALID", format!("engine: {} {}", e.code, e.message.to_utf8().unwrap_or_default())))
+}
+
+/// Slice L3b (ADR-014 Part A item 4): resolve the git commit of a UMF checkout
+/// without spawning git. A detached HEAD already holds the sha; a symbolic ref is
+/// followed through loose refs and then packed-refs. This pins what the loader links
+/// against; `RecordLoader::open` compares it with the installation marker and refuses
+/// a skew with `LOADER_UMF_SKEW`.
+pub fn umf_commit(umf_root: &str) -> Result<String, LoaderError> {
+    let unreadable =
+        |d: String| refuse("LOADER_CONTEXT_INVALID", format!("read the UMF checkout: {d}"));
+    let git_dir = {
+        let dot_git = Path::new(umf_root).join(".git");
+        if dot_git.is_file() {
+            // A linked worktree or submodule stores a "gitdir: <path>" pointer file.
+            let pointer = std::fs::read_to_string(&dot_git).map_err(|e| unreadable(e.to_string()))?;
+            let rel = pointer.strip_prefix("gitdir:").map(str::trim).unwrap_or("");
+            let path = Path::new(rel);
+            if path.is_absolute() {
+                path.to_path_buf()
+            } else {
+                Path::new(umf_root).join(path)
+            }
+        } else {
+            dot_git
+        }
+    };
+    let head = std::fs::read_to_string(git_dir.join("HEAD")).map_err(|e| unreadable(e.to_string()))?;
+    let head = head.trim();
+    let sha = match head.strip_prefix("ref: ") {
+        Some(r) => read_ref(&git_dir, r.trim(), &unreadable)?,
+        None => head.to_string(),
+    };
+    let sha = sha.trim();
+    if sha.len() != 40 || !sha.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err(refuse(
+            "LOADER_CONTEXT_INVALID",
+            format!("the UMF checkout HEAD is not a commit sha: {sha}"),
+        ));
+    }
+    Ok(sha.to_string())
+}
+
+fn read_ref(
+    git_dir: &Path,
+    r: &str,
+    unreadable: &dyn Fn(String) -> LoaderError,
+) -> Result<String, LoaderError> {
+    if let Ok(sha) = std::fs::read_to_string(git_dir.join(r)) {
+        return Ok(sha.trim().to_string());
+    }
+    let packed = std::fs::read_to_string(git_dir.join("packed-refs"))
+        .map_err(|e| unreadable(e.to_string()))?;
+    for line in packed.lines() {
+        let line = line.trim();
+        if line.starts_with('#') || line.starts_with('^') || line.is_empty() {
+            continue;
+        }
+        if let Some((sha, name)) = line.split_once(' ') {
+            if name.trim() == r {
+                return Ok(sha.trim().to_string());
+            }
+        }
+    }
+    Err(refuse(
+        "LOADER_CONTEXT_INVALID",
+        format!("cannot resolve UMF ref {r}"),
+    ))
+}
+
+/// Slice L3b (ADR-014 Part A item 5): UMF accepts U+0000 inside strings but
+/// PostgreSQL cannot store it in jsonb or COPY text, so the loader refuses any input
+/// carrying a NUL before doing any work. Recurses through arrays and objects; object
+/// keys carry NUL too.
+fn ensure_no_nul(value: &J, at: &str) -> Result<(), LoaderError> {
+    match value {
+        J::String(s) => {
+            if s.contains('\u{0}') {
+                return Err(refuse(
+                    "LOADER_NUL_REFUSED",
+                    format!("{at}: string contains U+0000"),
+                ));
+            }
+        }
+        J::Array(items) => {
+            for (i, item) in items.iter().enumerate() {
+                ensure_no_nul(item, &format!("{at}[{i}]"))?;
+            }
+        }
+        J::Object(map) => {
+            for (key, v) in map {
+                if key.contains('\u{0}') {
+                    return Err(refuse(
+                        "LOADER_NUL_REFUSED",
+                        format!("{at}: object key contains U+0000"),
+                    ));
+                }
+                ensure_no_nul(v, &format!("{at}.{key}"))?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+fn unhex(s: &str) -> Option<Vec<u8>> {
+    if s.len() % 2 != 0 {
+        return None;
+    }
+    (0..s.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).ok())
+        .collect()
+}
+fn sha(b: &[u8]) -> String {
+    hex(&Sha256::digest(b))
+}
+const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+fn b64(data: &[u8]) -> String {
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    for c in data.chunks(3) {
+        let n = ((c[0] as u32) << 16) | ((c.get(1).copied().unwrap_or(0) as u32) << 8) | c.get(2).copied().unwrap_or(0) as u32;
+        out.push(B64[((n >> 18) & 63) as usize] as char);
+        out.push(B64[((n >> 12) & 63) as usize] as char);
+        if c.len() > 1 {
+            out.push(B64[((n >> 6) & 63) as usize] as char);
+        }
+        if c.len() > 2 {
+            out.push(B64[(n & 63) as usize] as char);
+        }
+        match c.len() {
+            1 => out += "==",
+            2 => out += "=",
+            _ => {}
+        }
+    }
+    out
+}
+
+/// PostgreSQL jsonb::text: object keys ordered by (length, bytes), ", " and ": ".
+fn jb(v: &J) -> String {
+    match v {
+        J::Object(m) => {
+            let mut k: Vec<_> = m.iter().collect();
+            k.sort_by(|a, b| (a.0.len(), a.0.as_bytes()).cmp(&(b.0.len(), b.0.as_bytes())));
+            format!("{{{}}}", k.iter().map(|(k, v)| format!("{}: {}", serde_json::to_string(k).unwrap(), jb(v))).collect::<Vec<_>>().join(", "))
+        }
+        J::Array(a) => format!("[{}]", a.iter().map(jb).collect::<Vec<_>>().join(", ")),
+        o => serde_json::to_string(o).unwrap(),
+    }
+}
+
+/// PostgreSQL COPY text escaping: the short sequences plus octal for every other
+/// control character, so no byte ever changes meaning on the way in.
+fn esc(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '\\' => out += "\\\\",
+            '\t' => out += "\\t",
+            '\n' => out += "\\n",
+            '\r' => out += "\\r",
+            '\u{8}' => out += "\\b",
+            '\u{c}' => out += "\\f",
+            '\u{b}' => out += "\\v",
+            c if (c as u32) < 0x20 => out += &format!("\\{:03o}", c as u32),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+#[derive(Clone)]
+struct KeyDef {
+    key_id: String,
+    key_num: i64,
+    prop_ids: Vec<i64>,
+}
+#[derive(Clone)]
+struct TypeDef {
+    type_id: i64,
+    document_id: String,
+    module: String,
+    element: String,
+    ns: Vec<u8>,
+    key: KeyDef,
+    by_element: HashMap<String, i64>,
+    names: HashMap<i64, String>,
+}
+/// One catalog relationship (slice L3a): an association record type linking a
+/// source and a target type. Ends resolve against node-map keys, never against
+/// ids the loader invents.
+#[derive(Clone)]
+struct RelDef {
+    rel_type_id: i64,
+    document_id: String,
+    module: String,
+    element: String,
+    source: (String, String),
+    target: (String, String),
+}
+/// What one rendered record still owes the link path: its id, derived key hex,
+/// canonical key cells and named non-key values for the item text.
+struct KeyedRecord {
+    id: i64,
+    key_hex: String,
+    key_cells: Vec<J>,
+    named: Map<String, J>,
+}
+struct DocPrep {
+    values: PreparedCoreRecordValues,
+    keys: PreparedCoreKeyTuples,
+}
+
+/// The record path over one prepared catalog. Open once per load thread; feed
+/// records as batches and hand the rows to the COPY transport (T1/H1).
+pub struct RecordLoader {
+    engine: Engine,
+    registry: Registry,
+    rev: i64,
+    timestamp: String,
+    bucket_base: i64,
+    edge_base: i64,
+    profile: Vec<u8>,
+    types: HashMap<(String, String), TypeDef>,
+    /// Association record types this loader resolves link records against.
+    rels_by_assoc: HashMap<(String, String), RelDef>,
+    docs: HashMap<String, DocPrep>,
+    /// Rendered key cells to every record seen so far, across batches. The map
+    /// keys on the canonical cells, not the UMF encoding, so an end resolves
+    /// against any record holding those key values and the candidate's type says
+    /// which object it is. A key claimed more than once stays in the map; an end
+    /// resolving to more than one candidate refuses instead of guessing which
+    /// object it means.
+    nodes: HashMap<String, Vec<(i64, (String, String))>>,
+}
+
+impl RecordLoader {
+    /// `sources` maps each context `document_id` to its stored UMF document text
+    /// (already digest-checked by the host, slice L1). Every document is prepared
+    /// once here; records then cost one evaluation and one key encoding each.
+    pub fn open(umf_root: &str, context: &J, sources: &HashMap<String, String>) -> Result<Self, LoaderError> {
+        let bad = |d: String| refuse("LOADER_CONTEXT_INVALID", d);
+        // Slice L3b gate one (ADR-014 Part A item 4): the installation marker
+        // records the UMF commit this release was qualified against; a differently
+        // linked checkout refuses with LOADER_UMF_SKEW before any document work.
+        let marker = context.get("umf_marker").ok_or_else(|| bad("umf_marker must be present".into()))?;
+        let pinned = marker
+            .get("commit")
+            .and_then(J::as_str)
+            .ok_or_else(|| bad("umf_marker.commit must be a string".into()))?
+            .to_string();
+        let linked = umf_commit(umf_root)?;
+        if linked != pinned {
+            return Err(refuse(
+                "LOADER_UMF_SKEW",
+                format!("linked UMF {linked}, installation marker pins {pinned}"),
+            ));
+        }
+        let rev = context.get("rev").and_then(J::as_i64).ok_or_else(|| bad("rev must be an integer".into()))?;
+        let timestamp = context.get("timestamp").and_then(J::as_str).filter(|s| !s.is_empty()).ok_or_else(|| bad("timestamp must be a non-empty timestamptz text".into()))?.to_string();
+        let bucket_base = context.get("bucket_id_base").and_then(J::as_i64).filter(|b| *b >= 1).ok_or_else(|| bad("bucket_id_base must be at least 1".into()))?;
+        let edge_base = context.get("edge_id_base").and_then(J::as_i64).filter(|b| *b >= 1).ok_or_else(|| bad("edge_id_base must be at least 1".into()))?;
+        let types = context.get("types").and_then(J::as_array).ok_or_else(|| bad("types must be an array".into()))?;
+        let engine = core_engine(umf_root)?;
+        let registry = Registry::new();
+        let mut caps = NoCaps;
+        let mut prepared_docs: HashMap<String, DocPrep> = HashMap::new();
+        let mut seen_docs: HashSet<String> = HashSet::new();
+        let mut by_type: HashMap<(String, String), TypeDef> = HashMap::new();
+        for t in types {
+            let type_id = t.get("type_id").and_then(J::as_i64).ok_or_else(|| bad("type_id must be an integer".into()))?;
+            let document_id = t.get("document_id").and_then(J::as_str).ok_or_else(|| bad("document_id must be a string".into()))?;
+            let module = t.get("module").and_then(J::as_str).ok_or_else(|| bad("module must be a string".into()))?;
+            let element = t.get("element").and_then(J::as_str).ok_or_else(|| bad("element must be a string".into()))?;
+            let ns = t.get("namespace_hex").and_then(J::as_str).and_then(unhex).filter(|b| !b.is_empty()).ok_or_else(|| bad("namespace_hex must be non-empty even-length hex".into()))?;
+            let key = t.get("key").ok_or_else(|| bad("type missing key".to_string()))?;
+            let key_id = key.get("key_id").and_then(J::as_str).ok_or_else(|| bad("key_id must be a string".into()))?;
+            let key_num = key.get("key_num").and_then(J::as_i64).ok_or_else(|| bad("key_num must be an integer".into()))?;
+            let prop_ids = key.get("prop_ids").and_then(J::as_array).ok_or_else(|| bad("key prop_ids must be an array".into()))?;
+            let prop_ids = prop_ids.iter().map(|p| p.as_i64().ok_or_else(|| bad("key prop ids must be integers".into()))).collect::<Result<Vec<_>, _>>()?;
+            if prop_ids.is_empty() || prop_ids.iter().any(|p| *p < 1) {
+                return Err(bad("key prop_ids must be non-empty positive integers".into()));
+            }
+            let props = t.get("props").and_then(J::as_array).ok_or_else(|| bad("props must be an array".to_string()))?;
+            let mut by_element = HashMap::new();
+            let mut by_prop = HashMap::new();
+            let mut names: HashMap<i64, String> = HashMap::new();
+            for p in props {
+                let prop_id = p.get("prop_id").and_then(J::as_i64).ok_or_else(|| bad("prop_id must be an integer".into()))?;
+                let p_element = p.get("element").and_then(J::as_str).ok_or_else(|| bad("prop element must be a string".into()))?;
+                let p_name = p.get("name").and_then(J::as_str).ok_or_else(|| bad("prop name must be a string".into()))?;
+                if by_element.insert(p_element.to_string(), prop_id).is_some() || by_prop.insert(prop_id, p_element.to_string()).is_some() || names.insert(prop_id, p_name.to_string()).is_some() {
+                    return Err(bad("duplicate prop id, element or name".into()));
+                }
+            }
+            if prop_ids.iter().any(|p| !by_prop.contains_key(p)) {
+                return Err(bad("key prop ids must name declared properties".into()));
+            }
+            if by_type.insert((module.to_string(), element.to_string()), TypeDef { type_id, document_id: document_id.to_string(), module: module.to_string(), element: element.to_string(), ns, key: KeyDef { key_id: key_id.to_string(), key_num, prop_ids }, by_element, names }).is_some() {
+                return Err(bad(format!("duplicate type {module}.{element}")));
+            }
+            if !seen_docs.contains(document_id) {
+                seen_docs.insert(document_id.to_string());
+                let text = sources.get(document_id).ok_or_else(|| bad(format!("no stored document supplied for {document_id}")))?;
+                let src = parse(text)?;
+                let ctx = &mut Context::ordinary();
+                let values = PreparedCoreRecordValues::prepare(&engine, src.clone(), ctx).map_err(|e| refuse("LOADER_SOURCE_REFUSED", format!("{document_id}: {} {}", e.code, e.message.to_utf8().unwrap_or_default())))?;
+                let keys = umf_core::core_key_tuple::prepare_core_key_tuples(&src, &engine, &registry, &mut caps, &mut Context::ordinary()).map_err(|e| refuse("LOADER_SOURCE_REFUSED", format!("{document_id}: {} {}", e.code, e.message.to_utf8().unwrap_or_default())))?;
+                prepared_docs.insert(document_id.to_string(), DocPrep { values, keys });
+            }
+        }
+        let mut rels_by_assoc: HashMap<(String, String), RelDef> = HashMap::new();
+        let mut seen_rel: HashSet<(String, String)> = HashSet::new();
+        let rels = context.get("rels").and_then(J::as_array).ok_or_else(|| bad("rels must be an array".into()))?;
+        for r in rels {
+            let rel_type_id = r.get("rel_type_id").and_then(J::as_i64).filter(|x| *x >= 1).ok_or_else(|| bad("rel_type_id must be a positive integer".into()))?;
+            let document_id = r.get("document_id").and_then(J::as_str).ok_or_else(|| bad("rel document_id must be a string".into()))?;
+            let module = r.get("module").and_then(J::as_str).ok_or_else(|| bad("rel module must be a string".into()))?;
+            let element = r.get("element").and_then(J::as_str).ok_or_else(|| bad("rel element must be a string".into()))?;
+            let end = |side: &str| -> Result<(String, String), LoaderError> {
+                let e = r.get(side).ok_or_else(|| bad(format!("rel {module}.{element} missing {side} endpoint")))?;
+                let m = e.get("module").and_then(J::as_str).ok_or_else(|| bad(format!("rel {module}.{element} {side} module must be a string")))?;
+                let el = e.get("element").and_then(J::as_str).ok_or_else(|| bad(format!("rel {module}.{element} {side} element must be a string")))?;
+                Ok((m.to_string(), el.to_string()))
+            };
+            let assoc = end("assoc")?;
+            let source = end("source")?;
+            let target = end("target")?;
+            for (what, e) in [("assoc", &assoc), ("source", &source), ("target", &target)] {
+                if !by_type.contains_key(e) {
+                    return Err(bad(format!("rel {module}.{element} {what} {}.{} is not a catalog type", e.0, e.1)));
+                }
+            }
+            if !seen_rel.insert((module.to_string(), element.to_string())) {
+                return Err(bad(format!("duplicate relationship {module}.{element}")));
+            }
+            if rels_by_assoc.insert(assoc.clone(), RelDef { rel_type_id, document_id: document_id.to_string(), module: module.to_string(), element: element.to_string(), source, target }).is_some() {
+                return Err(bad(format!("association {}.{:?} already has a relationship", assoc.0, assoc.1)));
+            }
+        }
+        Ok(Self { engine, registry, rev, timestamp, bucket_base, edge_base, profile: br#"{"profile":"truss-graph-copy-key/0.1"}"#.to_vec(), types: by_type, rels_by_assoc, docs: prepared_docs, nodes: HashMap::new() })
+    }
+
+    /// Render every record of one batch: object rows in order, one guard row per
+    /// distinct (namespace, key) pair, one bucket row and one copy-item text row
+    /// per record, plus one edge row per link record whose ends resolve against
+    /// the node map. Bucket rows take consecutive storage row ids from the
+    /// context base and edge rows consecutive ids from the edge base; `xid`
+    /// tags the item rows with the writer transaction. Records within a batch
+    /// render in order, so a link may only end at nodes earlier in the batch or
+    /// in an earlier one. Every record is scanned for U+0000 before anything is
+    /// evaluated or rendered (`LOADER_NUL_REFUSED`); the first refusal aborts the
+    /// whole batch and the host loads nothing unless every record passes.
+    pub fn batch_rows(&mut self, xid: &str, records: &[J]) -> Result<Vec<Row>, LoaderError> {
+        if xid.is_empty() {
+            return Err(refuse("LOADER_CONTEXT_INVALID", "xid must be non-empty text"));
+        }
+        // Slice L3b gate two (ADR-014 Part A item 5): refuse every input carrying
+        // U+0000 before evaluating or rendering anything. UMF accepts NUL in strings,
+        // PostgreSQL cannot store it in jsonb or COPY text, so leaving it would trade
+        // a named refusal for a failed write somewhere downstream.
+        if xid.contains('\u{0}') {
+            return Err(refuse("LOADER_NUL_REFUSED", "xid contains U+0000"));
+        }
+        for (index, record) in records.iter().enumerate() {
+            ensure_no_nul(record, &format!("record {index}"))?;
+        }
+        let mut caps = NoCaps;
+        let mut seen: HashSet<(String, String)> = HashSet::new();
+        let mut out: Vec<Row> = Vec::with_capacity(records.len() * 5);
+        let mut bucket_id = self.bucket_base;
+        let mut edge_id = self.edge_base;
+        for record in records {
+            let module = record.get("module").and_then(J::as_str).ok_or_else(|| refuse("LOADER_RECORD_INVALID", "record module must be a string"))?;
+            let element = record.get("element").and_then(J::as_str).ok_or_else(|| refuse("LOADER_RECORD_INVALID", "record element must be a string"))?;
+            let t = self.types.get(&(module.to_string(), element.to_string())).ok_or_else(|| refuse("LOADER_UNKNOWN_TYPE", format!("{module}.{element}")))?.clone();
+            let doc = &self.docs[&t.document_id];
+            let (rows, keyed) = self.record_rows(&t, doc, record, bucket_id, &mut seen, &mut caps)?;
+            let map_key = jb(&J::Array(keyed.key_cells.clone()));
+            self.nodes.entry(map_key).or_default().push((keyed.id, (t.module.clone(), t.element.clone())));
+            let rel = self.rels_by_assoc.get(&(t.module.clone(), t.element.clone())).cloned();
+            out.extend(rows);
+            out.extend(self.item_rows(&t, keyed, xid, record, rel, &mut edge_id)?);
+            bucket_id += 1;
+        }
+        Ok(out)
+    }
+
+    /// One copy-item text row per record, plus the `truss.edge` row for links.
+    /// Node items carry `{type,key,values}`; link items add resolved
+    /// `{source,target}` objects. The jsonb::text shape orders keys by (length,
+    /// bytes) and separates pairs with `, ` and `: `, matching PostgreSQL's
+    /// jsonb output so COPY round-trips through jsonb unchanged.
+    fn item_rows(&self, t: &TypeDef, keyed: KeyedRecord, xid: &str, record: &J, rel: Option<RelDef>, edge_id: &mut i64) -> Result<Vec<Row>, LoaderError> {
+        let invalid = |d: &str| refuse("LOADER_RECORD_INVALID", d.to_string());
+        let Some(rel) = rel else {
+            let content = json!({"node": {"type": [t.document_id, t.module, t.element], "key": J::Array(keyed.key_cells), "values": J::Object(keyed.named), "version": "1"}});
+            return Ok(vec![Row::Item(format!("node\t{}\t\\\\x{}\tt\t{}\t\\N\t1\t{}\t{}", t.type_id, keyed.key_hex, keyed.id, xid, esc(&jb(&content))))]);
+        };
+        // A link record: resolve both ends against the node map, then render the
+        // link item and the edge row in the Replace insert order.
+        let end_carriers = |side: &str| -> Result<Vec<J>, LoaderError> {
+            record.get(side).and_then(J::as_array).cloned().ok_or_else(|| invalid(format!("link record without {side} end carriers").as_str()))
+        };
+        let src_end = end_carriers("source")?;
+        let tgt_end = end_carriers("target")?;
+        let (src_id, _) = self.resolve_end(&rel.source, &src_end)?;
+        let (tgt_id, _) = self.resolve_end(&rel.target, &tgt_end)?;
+        let src_cells = end_cells(&src_end)?;
+        let tgt_cells = end_cells(&tgt_end)?;
+        let st = &self.types[&rel.source];
+        let tt = &self.types[&rel.target];
+        let order_key = match keyed.key_cells.first() {
+            Some(cell) if cell.get("kind").and_then(J::as_str) == Some("string") => cell.get("text").and_then(J::as_str).unwrap_or_default().to_string(),
+            _ => return Err(invalid("the first key component must be a string for the edge order key")),
+        };
+        let id = *edge_id;
+        *edge_id += 1;
+        let content = json!({"link": {"type": [rel.document_id, rel.module, rel.element], "key": J::Array(keyed.key_cells), "values": J::Object(keyed.named),
+            "source": {"type": [st.document_id, st.module, st.element], "key": J::Array(src_cells)},
+            "target": {"type": [tt.document_id, tt.module, tt.element], "key": J::Array(tgt_cells)},
+            "version": "1"}});
+        Ok(vec![
+            Row::Item(format!("link\t{}\t\\\\x{}\tt\t{}\t{}\t1\t{}\t{}", rel.rel_type_id, keyed.key_hex, keyed.id, id, xid, esc(&jb(&content)))),
+            Row::Edge(format!("{id}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", rel.rel_type_id, src_id, st.type_id, tgt_id, tt.type_id, esc(&order_key), self.rev)),
+        ])
+    }
+
+    /// Resolve one typed end: render the end carriers to canonical cells and
+    /// look them up in the node map. Missing, duplicated or wrong-type ends each
+    /// refuse with their own reason; the loader never guesses which object an
+    /// end means.
+    fn resolve_end(&self, side: &(String, String), carriers: &[J]) -> Result<(i64, i64), LoaderError> {
+        let st = self.types.get(side).ok_or_else(|| refuse("LOADER_CONTEXT_INVALID", format!("endpoint {}.{} is not a catalog type", side.0, side.1)))?;
+        if carriers.len() != st.key.prop_ids.len() {
+            return Err(refuse("LOADER_RECORD_INVALID", format!("end key arity {} for {}.{}", carriers.len(), side.0, side.1)));
+        }
+        let key_cells = end_cells(carriers)?;
+        let end_refused = |d: String| refuse("LOADER_LINK_END_REFUSED", d);
+        match self.nodes.get(&jb(&J::Array(key_cells))) {
+            None => Err(end_refused(format!("missing end {}.{}", side.0, side.1))),
+            Some(cands) => {
+                let matching: Vec<&(i64, (String, String))> = cands.iter().filter(|(_, ty)| ty == side).collect();
+                match matching.len() {
+                    1 => Ok((matching[0].0, st.type_id)),
+                    0 => Err(end_refused(format!("wrong end type: {}.{} resolved to {}.{}", side.0, side.1, cands[0].1 .0, cands[0].1 .1))),
+                    _ => Err(end_refused(format!("duplicate end {}.{} claimed by records {:?}", side.0, side.1, cands.iter().map(|c| c.0).collect::<Vec<_>>()))),
+                }
+            }
+        }
+    }
+
+    fn record_rows(&self, t: &TypeDef, doc: &DocPrep, record: &J, bucket_id: i64, seen: &mut HashSet<(String, String)>, caps: &mut dyn Capabilities) -> Result<(Vec<Row>, KeyedRecord), LoaderError> {
+        let invalid = |d: &str| refuse("LOADER_RECORD_INVALID", d.to_string());
+        let id = record.get("id").and_then(J::as_i64).ok_or_else(|| invalid("record id must be an integer"))?;
+        let module = record["module"].as_str().unwrap_or_default();
+        let element = record["element"].as_str().unwrap_or_default();
+        let values = record.get("values").and_then(J::as_array).ok_or_else(|| invalid("record values must be an array"))?;
+        let identity = parse(&json!({"module": module, "element": element}).to_string())?;
+        let tree = parse(&J::Array(values.clone()).to_string())?;
+        let result = doc.values.evaluate(&self.engine, &identity, &tree, &mut Context::ordinary()).map_err(|e| refuse("LOADER_RECORD_REFUSED", format!("{} {}", e.code, e.message.to_utf8().unwrap_or_default())))?;
+        let valid = umf_get(&result, "validation").and_then(|v| umf_get(v, "valid")) == Some(&Value::Bool(true));
+        if !valid {
+            return Err(refuse("LOADER_RECORD_REFUSED", "the UMF evaluator rejected the record".to_string()));
+        }
+        // Render cells for every present field and collect the key carriers in
+        // the key's property order; absent fields stay missing from props.
+        let mut props = Map::new();
+        let mut carriers: HashMap<i64, J> = HashMap::new();
+        let mut present: Vec<(i64, J)> = Vec::new();
+        for entry in values {
+            let Some(elem) = entry.get("field").and_then(|f| f.get("element")).and_then(J::as_str) else {
+                return Err(invalid("field state without field element"));
+            };
+            let Some(pid) = t.by_element.get(elem) else { return Err(refuse("LOADER_UNKNOWN_FIELD", elem.to_string())); };
+            match entry.get("state").and_then(J::as_str) {
+                Some("present") => {
+                    let cell = cell_of(entry.get("value"))?;
+                    carriers.insert(*pid, entry.get("value").cloned().unwrap_or(J::Null));
+                    present.push((*pid, cell.clone()));
+                    props.insert(pid.to_string(), cell);
+                }
+                Some("absent") => {}
+                _ => return Err(invalid("field state must be present or absent")),
+            }
+        }
+        let key_carriers = t.key.prop_ids.iter().map(|p| carriers.get(p).cloned().ok_or_else(|| refuse("LOADER_KEY_VALUE_REFUSED", format!("key component {} absent or unsupported", p)))).collect::<Result<Vec<_>, _>>()?;
+        let key_cells = key_carriers.iter().map(|c| cell_of(Some(c))).collect::<Result<Vec<_>, _>>()?;
+        let key_id = parse(&json!({"module": module, "element": element, "key": t.key.key_id}).to_string())?;
+        let encoded = doc.keys.encode_hex(&key_id, &parse(&J::Array(key_carriers).to_string())?, &self.engine, &self.registry, caps, &mut Context::ordinary()).map_err(|e| refuse("LOADER_KEY_VALUE_REFUSED", format!("{} {}", e.code, e.message.to_utf8().unwrap_or_default())))?;
+        let Value::String(key_hex) = encoded else { return Err(refuse("LOADER_KEY_VALUE_REFUSED", "the encoder returned no hex")); };
+        let Ok(key_hex) = key_hex.to_utf8() else { return Err(refuse("LOADER_KEY_VALUE_REFUSED", "the encoder returned non-text bytes")); };
+        if unhex(&key_hex).is_none() {
+            return Err(refuse("LOADER_KEY_VALUE_REFUSED", "the encoder returned non-hex bytes".to_string()));
+        }
+        let key_props: HashSet<i64> = t.key.prop_ids.iter().copied().collect();
+        let named = present.into_iter().filter(|(pid, _)| !key_props.contains(pid)).filter_map(|(pid, cell)| t.names.get(&pid).map(|name| (name.clone(), cell))).collect::<Map<String, J>>();
+        let keyed = KeyedRecord { id, key_hex: key_hex.clone(), key_cells, named };
+        let transport = format!("umf-key-tuple-v1:hex:{key_hex}");
+        let (ns_sha, key_sha) = (sha(&t.ns), sha(transport.as_bytes()));
+        let mut rows = vec![Row::Object(format!(
+            "{id}\t{}\t{}\t\\N\t\\N\t\\N\t{}\t1\t{}\t{}",
+            t.type_id, esc(&jb(&J::Object(props))), self.rev, self.timestamp, self.timestamp
+        ))];
+        if seen.insert((ns_sha.clone(), key_sha.clone())) {
+            rows.push(Row::Guard(format!("\\\\x{ns_sha}\t\\\\x{key_sha}\t0")));
+        }
+        rows.push(Row::Bucket(format!(
+            "{bucket_id}\t{}\t{}\t{id}\t\\\\x{}\t\\\\x{}\t\\\\x{}",
+            t.type_id, t.key.key_num, hex(&t.ns), hex(transport.as_bytes()), hex(&self.profile)
+        )));
+        Ok((rows, keyed))
+    }
+}
+
+/// Canonical item cells for one end's carriers; any family an end encodes with
+/// must also render as a copy-item cell.
+fn end_cells(carriers: &[J]) -> Result<Vec<J>, LoaderError> {
+    carriers.iter().map(|c| cell_of(Some(c))).collect()
+}
+
+/// Read one named member of an evaluation result object.
+fn umf_get<'a>(v: &'a Value, name: &str) -> Option<&'a Value> {
+    match v {
+        Value::Object(members) => members.iter().find(|(k, _)| k == &Utf16::from(name)).map(|(_, v)| v),
+        _ => None,
+    }
+}
+
+/// One UMF value carrier rendered as the truss scalar cell shape that
+/// `truss.valid_scalar_cell` admits; JSON null is the explicit null cell.
+fn cell_of(value: Option<&J>) -> Result<J, LoaderError> {
+    let invalid = |d: &str| refuse("LOADER_RECORD_INVALID", d.to_string());
+    let Some(v) = value else { return Err(invalid("present field without a value")); };
+    if v.is_null() {
+        return Ok(json!({"kind": "null"}));
+    }
+    let mut entries = v.as_object().ok_or_else(|| invalid("value is not a typed carrier"))?.iter();
+    let (name, payload) = match (entries.next(), entries.next()) {
+        (Some(pair), None) => pair,
+        _ => return Err(invalid("carrier must hold exactly one typed value")),
+    };
+    let text = |what: &str| payload.as_str().ok_or_else(|| invalid(what));
+    let cell = match name.as_str() {
+        "string" => json!({"kind": "string", "text": text("string carrier")?}),
+        "integerToken" => json!({"kind": "integer", "text": text("integerToken carrier")?}),
+        "decimalToken" => json!({"kind": "decimal", "text": text("decimalToken carrier")?}),
+        "boolean" => json!({"kind": "boolean", "value": payload.as_bool().ok_or_else(|| invalid("boolean carrier"))?}),
+        "binaryHex" => json!({"kind": "binary", "text": b64(&unhex(text("binaryHex carrier")?).ok_or_else(|| invalid("binaryHex carrier must be even-length hex"))?)}),
+        other => return Err(refuse("LOADER_CELL_FAMILY_UNSUPPORTED", other.to_string())),
+    };
+    Ok(cell)
+}

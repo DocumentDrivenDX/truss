@@ -1,0 +1,324 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Slice L2+L3a covering test: the record path over the invented docs fixture for
+//! two catalog types and their association relationship. Everything database-side
+//! (catalog read, namespace computation, COPY) is the host's job; this test pins
+//! what the loader itself owes: validated records become object/guard/bucket/item
+//! COPY rows, link records resolve typed ends against the node map and add edge
+//! rows, and every defect is a named refusal.
+use serde_json::{json, Value as J};
+use std::collections::HashMap;
+use truss_bulk_loader::{RecordLoader, Row};
+
+fn umf_root() -> String {
+    format!("{}/../../../umf", env!("CARGO_MANIFEST_DIR"))
+}
+
+fn source_text() -> String {
+    std::fs::read_to_string(format!("{}/../hosts/go/testdata/docs.umf.json", env!("CARGO_MANIFEST_DIR"))).unwrap()
+}
+
+fn context() -> J {
+    context_with(&[])
+}
+
+fn context_with(extra_types: &[J]) -> J {
+    let mut types = vec![
+        json!({"type_id": 1, "document_id": "docs", "module": "docs", "element": "Document",
+             "namespace_hex": "0a0b0c",
+             "key": {"key_id": "document-key", "key_num": 1, "prop_ids": [11, 12]},
+             "props": [{"prop_id": 11, "element": "Document-project", "name": "project"},
+                       {"prop_id": 12, "element": "Document-id", "name": "id"},
+                       {"prop_id": 13, "element": "Document-title", "name": "title"}]}),
+        json!({"type_id": 2, "document_id": "docs", "module": "docs", "element": "Link",
+             "namespace_hex": "0d0e0f",
+             "key": {"key_id": "link-key", "key_num": 1, "prop_ids": [21]},
+             "props": [{"prop_id": 21, "element": "Link-id", "name": "id"},
+                       {"prop_id": 22, "element": "Link-kind", "name": "kind"}]}),
+    ];
+    types.extend_from_slice(extra_types);
+    json!({
+        "rev": 3,
+        "timestamp": "2026-02-14 09:00:00.000000+00",
+        "bucket_id_base": 500,
+        "edge_id_base": 900,
+        "umf_marker": {"commit": truss_bulk_loader::umf_commit(&umf_root()).expect("resolve the linked UMF commit")},
+        "types": types,
+        "rels": [
+            {"rel_type_id": 3, "document_id": "docs", "module": "docs", "element": "links",
+             "assoc": {"module": "docs", "element": "Link"},
+             "source": {"module": "docs", "element": "Document"},
+             "target": {"module": "docs", "element": "Document"}}
+        ]
+    })
+}
+
+fn new_loader() -> RecordLoader {
+    open_with(&source_text(), &context())
+}
+
+fn open_result(source: &str, context: &J) -> Result<RecordLoader, truss_bulk_loader::LoaderError> {
+    let mut sources = HashMap::new();
+    sources.insert("docs".to_string(), source.to_string());
+    RecordLoader::open(&umf_root(), context, &sources)
+}
+
+fn open_with(source: &str, context: &J) -> RecordLoader {
+    open_result(source, context).unwrap()
+}
+
+/// unwrap_err without needing RecordLoader: Debug.
+fn refuse_of(result: Result<RecordLoader, truss_bulk_loader::LoaderError>) -> truss_bulk_loader::LoaderError {
+    match result {
+        Ok(_) => panic!("the loader must refuse this context"),
+        Err(err) => err,
+    }
+}
+
+fn doc(id: i64, project: &str, number: &str, title: Option<&str>) -> J {
+    let mut values = vec![
+        json!({"field": {"module": "docs", "element": "Document-project"}, "state": "present", "value": {"string": project}}),
+        json!({"field": {"module": "docs", "element": "Document-id"}, "state": "present", "value": {"string": number}}),
+    ];
+    if let Some(title) = title {
+        values.push(json!({"field": {"module": "docs", "element": "Document-title"}, "state": "present", "value": {"string": title}}));
+    }
+    json!({"id": id, "module": "docs", "element": "Document", "values": values})
+}
+
+fn link(id: i64, name: &str, source: [&str; 2], target: [&str; 2]) -> J {
+    json!({"id": id, "module": "docs", "element": "Link",
+        "values": [{"field": {"module": "docs", "element": "Link-id"}, "state": "present", "value": {"string": name}},
+                   {"field": {"module": "docs", "element": "Link-kind"}, "state": "absent"}],
+        "source": source.iter().map(|s| json!({"string": s})).collect::<Vec<_>>(),
+        "target": target.iter().map(|s| json!({"string": s})).collect::<Vec<_>>()})
+}
+
+/// A second node type over the same key values as Document, added to the shared
+/// fixture in memory only so the wrong-type end fixture has something to resolve
+/// against without touching the host fixtures.
+fn note_context() -> J {
+    context_with(&[json!({"type_id": 4, "document_id": "docs", "module": "docs", "element": "Note",
+        "namespace_hex": "101112",
+        "key": {"key_id": "note-key", "key_num": 1, "prop_ids": [41, 42]},
+        "props": [{"prop_id": 41, "element": "Note-project", "name": "project"},
+                  {"prop_id": 42, "element": "Note-id", "name": "id"}]})])
+}
+
+fn note_source() -> String {
+    let mut doc: J = serde_json::from_str(&source_text()).unwrap();
+    let elements = doc["modules"][0]["elements"].as_array_mut().unwrap();
+    elements.push(json!({"id": "Note", "name": "Note", "kind": "record",
+        "members": [{"module": "docs", "element": "Note-project"}, {"module": "docs", "element": "Note-id"}],
+        "keys": [{"id": "note-key", "name": "key", "primary": true,
+                  "fields": [{"module": "docs", "element": "Note-project"}, {"module": "docs", "element": "Note-id"}]}],
+        "extensions": {}}));
+    for element in ["Note-project", "Note-id"] {
+        elements.push(json!({"id": element, "name": element.rsplit('-').next().unwrap(), "kind": "field",
+            "scalarType": "string", "nullability": "required", "cardinality": "one", "extensions": {}}));
+    }
+    doc.to_string()
+}
+
+fn note(id: i64, project: &str, number: &str) -> J {
+    json!({"id": id, "module": "docs", "element": "Note",
+        "values": [{"field": {"module": "docs", "element": "Note-project"}, "state": "present", "value": {"string": project}},
+                   {"field": {"module": "docs", "element": "Note-id"}, "state": "present", "value": {"string": number}}]})
+}
+
+fn rows_of<'r>(rows: &'r [Row], table: &str) -> Vec<&'r str> {
+    rows.iter().filter(|r| r.table() == table).map(Row::copy_text).collect()
+}
+
+#[test]
+fn any_type_renders_object_guard_bucket_item_and_edge_rows() {
+    let mut loader = new_loader();
+    let rows = loader.batch_rows("71000", &[doc(101, "scope-a", "000001", Some("First")), doc(102, "scope-a", "000002", None), link(701, "l-1", ["scope-a", "000001"], ["scope-a", "000002"])]).unwrap();
+    assert_eq!(rows.iter().map(Row::table).collect::<Vec<_>>(),
+        ["truss.object", "truss.key_bucket_guard", "truss.object_key_bucket", "truss.graph_copy_item"].repeat(2)
+            .into_iter().chain(["truss.object", "truss.key_bucket_guard", "truss.object_key_bucket", "truss.graph_copy_item", "truss.edge"]).collect::<Vec<_>>());
+
+    // The object row carries every present property keyed by catalog prop id.
+    let object = rows_of(&rows, "truss.object")[0].split('\t').collect::<Vec<_>>();
+    assert_eq!(&object[..2], ["101", "1"]);
+    assert!(object[2].contains("\"11\": {\"kind\": \"string\", \"text\": \"scope-a\"}"), "{}", object[2]);
+    assert!(object[2].contains("\"13\": {\"kind\": \"string\", \"text\": \"First\"}"));
+    assert_eq!(&object[3..8], ["\\N", "\\N", "\\N", "3", "1"]);
+    assert_eq!(&object[8..], ["2026-02-14 09:00:00.000000+00", "2026-02-14 09:00:00.000000+00"]);
+
+    // Guards hash the namespace bytes and the transport spelling; generation 0.
+    let guard = rows_of(&rows, "truss.key_bucket_guard")[0].split('\t').collect::<Vec<_>>();
+    assert_eq!(guard.len(), 3);
+    assert_eq!(guard[0], format!("\\\\x{}", sha256_hex(&unhex("0a0b0c").unwrap())));
+    assert_eq!(guard[2], "0");
+
+    // Bucket rows take consecutive ids from the base and carry the exact bytes;
+    // every record gets one, link records included because their item rows
+    // reference an object id.
+    let bucket = rows_of(&rows, "truss.object_key_bucket");
+    assert_eq!(bucket.len(), 3);
+    let first = bucket[0].split('\t').collect::<Vec<_>>();
+    assert_eq!(&first[..4], ["500", "1", "1", "101"]);
+    assert_eq!(first[4], "\\\\x0a0b0c");
+    let exp = format!("\\\\x{}", hex(br#"{"profile":"truss-graph-copy-key/0.1"}"#));
+    assert_eq!(first[6], exp);
+    let second = bucket[1].split('\t').collect::<Vec<_>>();
+    assert_eq!(&second[..4], ["501", "1", "1", "102"]);
+    let third = bucket[2].split('\t').collect::<Vec<_>>();
+    assert_eq!(&third[..4], ["502", "2", "1", "701"]);
+    assert_eq!(third[4], "\\\\x0d0e0f");
+    // Guards hash their own namespace bytes and the bucket's exact transport spelling.
+    let doc_transport = String::from_utf8(unhex(first[5].trim_start_matches("\\\\x")).unwrap()).unwrap();
+    assert!(doc_transport.starts_with("umf-key-tuple-v1:hex:"));
+    let guards = rows_of(&rows, "truss.key_bucket_guard");
+    assert_eq!(guards.len(), 3);
+    assert_eq!(guards[0], format!("\\\\x{}\t\\\\x{}\t0", sha256_hex(&unhex("0a0b0c").unwrap()), sha256_hex(doc_transport.as_bytes())));
+    let link_transport = String::from_utf8(unhex(third[5].trim_start_matches("\\\\x")).unwrap()).unwrap();
+    assert_eq!(guards[2], format!("\\\\x{}\t\\\\x{}\t0", sha256_hex(&unhex("0d0e0f").unwrap()), sha256_hex(link_transport.as_bytes())));
+
+    // Item rows: one per record in jsonb::text shape; nodes carry no edge id.
+    let items = rows_of(&rows, "truss.graph_copy_item");
+    assert_eq!(items.len(), 3);
+    let node_item = items[0].split('\t').collect::<Vec<_>>();
+    assert_eq!(node_item.len(), 9);
+    assert_eq!(&node_item[..4], ["node", "1", node_item[2], "t"]);
+    assert!(node_item[2].starts_with("\\\\x") && unhex(node_item[2].trim_start_matches("\\\\x")).is_some());
+    assert_eq!(&node_item[4..8], ["101", "\\N", "1", "71000"]);
+    // Key cells come first, then type, values without key props, version — the
+    // order PostgreSQL's jsonb text output uses (keys by length, then bytes).
+    assert!(node_item[8].starts_with("{\"node\": {\"key\": [{\"kind\": \"string\", \"text\": \"scope-a\"}, {\"kind\": \"string\", \"text\": \"000001\"}], \"type\": [\"docs\", \"docs\", \"Document\"], \"values\": {\"title\": {\"kind\": \"string\", \"text\": \"First\"}}, \"version\": \"1\"}}"), "{}", node_item[8]);
+
+    // The link item adds resolved ends; its edge row follows the Replace insert
+    // order: id, rel type, source id/type, target id/type, order key, version.
+    let link_item = items[2].split('\t').collect::<Vec<_>>();
+    assert_eq!(link_item[0], "link");
+    assert_eq!(link_item[1], "3");
+    assert_eq!(&link_item[4..7], ["701", "900", "1"]);
+    assert_eq!(link_item[7], "71000");
+    assert!(link_item[8].contains("\"key\": [{\"kind\": \"string\", \"text\": \"l-1\"}]"), "{}", link_item[8]);
+    assert!(link_item[8].contains("\"source\": {\"key\": [{\"kind\": \"string\", \"text\": \"scope-a\"}, {\"kind\": \"string\", \"text\": \"000001\"}], \"type\": [\"docs\", \"docs\", \"Document\"]}"), "{}", link_item[8]);
+    assert!(link_item[8].contains("\"target\": {\"key\": [{\"kind\": \"string\", \"text\": \"scope-a\"}, {\"kind\": \"string\", \"text\": \"000002\"}], \"type\": [\"docs\", \"docs\", \"Document\"]}"), "{}", link_item[8]);
+    let edge = rows_of(&rows, "truss.edge");
+    assert_eq!(edge, ["900\t3\t101\t1\t102\t1\tl-1\t3"]);
+}
+
+#[test]
+fn guards_dedup_within_a_batch_and_reruns_are_exact() {
+    let mut loader = new_loader();
+    // Two records over one key are a corpus defect the database would refuse; the
+    // loader still renders one guard for the pair, as Replace plans distinct pairs.
+    let batch = [doc(1, "p", "1", None), doc(2, "p", "1", None)];
+    let rows = loader.batch_rows("71001", &batch).unwrap();
+    assert_eq!(rows_of(&rows, "truss.key_bucket_guard").len(), 1);
+    assert_eq!(rows_of(&rows, "truss.object_key_bucket").len(), 2);
+    assert_eq!(rows_of(&rows, "truss.graph_copy_item").len(), 2);
+    // Same input, same bytes: rows must be reproducible exactly.
+    assert_eq!(loader.batch_rows("71001", &batch).unwrap(), rows);
+}
+
+#[test]
+fn defects_are_named_refusals() {
+    let mut loader = new_loader();
+    let unknown = json!({"id": 1, "module": "docs", "element": "Missing", "values": []});
+    assert_eq!(loader.batch_rows("71002", &[unknown.clone()]).unwrap_err().reason, "LOADER_UNKNOWN_TYPE");
+    // A required key component left out fails validation before anything renders.
+    let no_key = json!({"id": 2, "module": "docs", "element": "Document",
+        "values": [{"field": {"module": "docs", "element": "Document-title"}, "state": "present", "value": {"string": "x"}}]});
+    let err = loader.batch_rows("71002", &[no_key]).unwrap_err();
+    assert!(err.reason == "LOADER_RECORD_REFUSED" || err.reason == "LOADER_KEY_VALUE_REFUSED", "{err}");
+    // A field bound to no catalog property is refused, never dropped silently.
+    let stray = json!({"id": 3, "module": "docs", "element": "Document",
+        "values": [{"field": {"module": "docs", "element": "Document-project"}, "state": "present", "value": {"string": "p"}},
+                   {"field": {"module": "docs", "element": "Document-id"}, "state": "present", "value": {"string": "1"}},
+                   {"field": {"module": "docs", "element": "Document-note"}, "state": "present", "value": {"string": "x"}}]});
+    let err = loader.batch_rows("71002", &[stray]).unwrap_err();
+    assert!(err.reason == "LOADER_UNKNOWN_FIELD" || err.reason == "LOADER_RECORD_REFUSED", "{err}");
+    // One bad record refuses the whole batch; nothing partial escapes.
+    assert!(loader.batch_rows("71002", &[doc(4, "p", "4", None), unknown]).is_err());
+}
+
+#[test]
+fn link_ends_resolve_typed_against_the_node_map() {
+    // A missing end refuses: the key was never loaded.
+    let mut loader = new_loader();
+    let err = loader.batch_rows("71003", &[doc(101, "scope-a", "000001", None), link(701, "l-1", ["scope-a", "404"], ["scope-a", "000001"])]).unwrap_err();
+    assert_eq!(err.reason, "LOADER_LINK_END_REFUSED");
+    assert!(err.detail.contains("missing end"), "{err}");
+    // A duplicated end refuses: two records claim the same key, so the loader
+    // will not guess which object the end means.
+    let mut loader = new_loader();
+    let err = loader.batch_rows("71004", &[doc(1, "p", "1", None), doc(2, "p", "1", None), link(701, "l-1", ["p", "1"], ["p", "1"])]).unwrap_err();
+    assert_eq!(err.reason, "LOADER_LINK_END_REFUSED");
+    assert!(err.detail.contains("duplicate end"), "{err}");
+    // A wrong-type end refuses: the key values exist but belong to another type
+    // than the relationship declares, here a note instead of a document.
+    let mut loader = open_with(&note_source(), &note_context());
+    loader.batch_rows("71005", &[note(201, "scope-a", "000001")]).unwrap();
+    let err = loader.batch_rows("71005", &[link(701, "l-1", ["scope-a", "000001"], ["scope-a", "000001"])]).unwrap_err();
+    assert_eq!(err.reason, "LOADER_LINK_END_REFUSED");
+    assert!(err.detail.contains("wrong end type") && err.detail.contains("docs.Note"), "{err}");
+    // Ends resolve across batches: the node map outlives one batch.
+    let mut loader = new_loader();
+    loader.batch_rows("71006", &[doc(101, "scope-a", "000001", None), doc(102, "scope-a", "000002", None)]).unwrap();
+    let rows = loader.batch_rows("71007", &[link(703, "l-3", ["scope-a", "000001"], ["scope-a", "000002"])]).unwrap();
+    assert_eq!(rows_of(&rows, "truss.edge"), ["900\t3\t101\t1\t102\t1\tl-3\t3"]);
+}
+
+#[test]
+fn nul_strings_refuse_before_any_work() {
+    // A value carrier carrying U+0000 refuses the batch before anything is
+    // evaluated or rendered: UMF accepts NUL but PostgreSQL cannot store it in
+    // jsonb or COPY text (ADR-014 Part A item 5), so the loader refuses it up front.
+    let mut loader = new_loader();
+    let err = loader.batch_rows("71008", &[doc(1, "scope\u{0}-a", "000001", None)]).unwrap_err();
+    assert_eq!(err.reason, "LOADER_NUL_REFUSED");
+    assert!(err.detail.contains("U+0000"), "{err}");
+    // Nothing partial escapes: the refusal happened before the node map was touched,
+    // so a later clean batch still renders on its own.
+    let rows = loader.batch_rows("71009", &[doc(2, "scope-a", "000002", None)]).unwrap();
+    assert_eq!(rows_of(&rows, "truss.object").len(), 1);
+    // A NUL nested deep inside a carrier is caught too, and so is a NUL xid.
+    let nested = json!({"id": 3, "module": "docs", "element": "Document",
+        "values": [{"field": {"module": "docs", "element": "Document-project"}, "state": "present", "value": {"string": "p"}},
+                   {"field": {"module": "docs", "element": "Document-id"}, "state": "present", "value": {"string": "\u{0}"}}]});
+    assert_eq!(loader.batch_rows("71010", &[nested]).unwrap_err().reason, "LOADER_NUL_REFUSED");
+    assert_eq!(loader.batch_rows("71\u{0}00", &[doc(4, "p", "4", None)]).unwrap_err().reason, "LOADER_NUL_REFUSED");
+    // A NUL in an object key refuses as well.
+    let keyed = json!({"id": 5, "module": "docs", "element": "Document", "values": [], "\u{0}k": 1});
+    assert_eq!(loader.batch_rows("71011", &[keyed]).unwrap_err().reason, "LOADER_NUL_REFUSED");
+}
+
+#[test]
+fn umf_version_skew_against_the_marker_refuses() {
+    // The installation marker pins the UMF commit this release was qualified against;
+    // a checkout linked to a different commit refuses with the named skew error before
+    // any document is prepared (ADR-014 Part A item 4).
+    let mut skewed = context();
+    skewed["umf_marker"]["commit"] = json!("1111111111111111111111111111111111111111");
+    let err = refuse_of(open_result(&source_text(), &skewed));
+    assert_eq!(err.reason, "LOADER_UMF_SKEW");
+    assert!(err.detail.contains("installation marker pins"), "{err}");
+    // The resolver yields the linked checkout's 40-character hex sha, and a marker
+    // carrying it opens cleanly.
+    let linked = truss_bulk_loader::umf_commit(&umf_root()).unwrap();
+    assert_eq!(linked.len(), 40);
+    assert!(linked.chars().all(|c| c.is_ascii_hexdigit()));
+    open_with(&source_text(), &context()); // must not panic: the marker matches
+    // A missing or malformed marker is a context defect, not a silent pass.
+    let mut bare = context();
+    bare.as_object_mut().unwrap().remove("umf_marker");
+    assert_eq!(refuse_of(open_result(&source_text(), &bare)).reason, "LOADER_CONTEXT_INVALID");
+    let mut bad_marker = context();
+    bad_marker["umf_marker"] = json!({"version": "0.10.0"});
+    assert_eq!(refuse_of(open_result(&source_text(), &bad_marker)).reason, "LOADER_CONTEXT_INVALID");
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    hex(&Sha256::digest(bytes))
+}
+fn unhex(s: &str) -> Option<Vec<u8>> {
+    (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).ok()).collect()
+}
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
