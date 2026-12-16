@@ -91,11 +91,11 @@ jobs:
           dest = pathlib.Path("payload")
           with zipfile.ZipFile(wheel) as zf:
               members = [n for n in zf.namelist() if n.startswith(prefix) and not n.endswith("/")]
-          assert members, f"{wheel} ships no {prefix} payload"
-          for name in members:
-              target = dest / name[len(prefix):]
-              target.parent.mkdir(parents=True, exist_ok=True)
-              target.write_bytes(zf.read(name))
+              assert members, f"{wheel} ships no {prefix} payload"
+              for name in members:
+                  target = dest / name[len(prefix):]
+                  target.parent.mkdir(parents=True, exist_ok=True)
+                  target.write_bytes(zf.read(name))
           for rel in ("Cargo.toml", "build.rs", "src/lib.rs", "src/main.rs",
                       "tests/record_path.rs", "tests/fixtures/docs.umf.json"):
               assert (dest / rel).is_file(), f"the wheel payload lacks {rel}"
@@ -297,6 +297,10 @@ jobs:
       - name: Run the S1b differential gates serially
         env:
           TRUSS_BULK_DIFF_UMF_REPO: ${{ steps.umf-root.outputs.root }}
+          # The canary binding resolves its UMF root from the environment; point it at the
+          # same qualified checkout the record-path gate measures, or every canary leg
+          # mismatch refuses the load closed.
+          TRUSS_BULK_LOADER_UMF_ROOT: ${{ steps.umf-root.outputs.root }}
         working-directory: packages/python/tests
         run: |
           "$RUNNER_TEMP/v/bin/python" -m pytest -q -p no:cacheprovider \

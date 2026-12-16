@@ -21,6 +21,9 @@ from test_bulk_load_process_native import loader_binary  # noqa: F401 -- builds 
 
 NS_BYTES = bytes.fromhex('aa' * 32)
 KEY_BYTES = bytes.fromhex('bb' * 32)
+# Hoisted out of the COPY-text f-strings below: a backslash inside an f-string
+# expression part is a syntax error before Python 3.12, and CI tests on 3.11.
+SCOPE_PROPS = b'{"project": "scope"}'
 CREATED = '2026-02-01T00:00:00Z'
 
 
@@ -44,7 +47,7 @@ def segments_for(database, xid):
         ('object', [object_line(900001, type_id, rev, 'first'), object_line(900002, type_id, rev, 'second')]),
         ('key_bucket_guard', [f'{_bytea(bytes.fromhex(guard_ns))}\t{_bytea(bytes.fromhex(guard_key))}\t0\n']),
         ('object_key_bucket', [f'920001\t{type_id}\t{key_num}\t900001\t{_bytea(NS_BYTES)}\t'
-                               f'{_bytea(KEY_BYTES)}\t{_bytea(b"{\"project\": \"scope\"}")}\n']),
+                               f'{_bytea(KEY_BYTES)}\t{_bytea(SCOPE_PROPS)}\n']),
         ('graph_copy_item', [f'node\t{type_id}\t{_bytea(KEY_BYTES)}\tt\t900001\t\\N\t1\t{xid}\t'
                              '{"node": {"type": ["docs", "docs", "Document"], "key": ["d-1"]}}\n']),
         ('edge', [f'910001\t{rel_type_id}\t900001\t{type_id}\t900002\t{type_id}\to-1\t{rev}\n']),
