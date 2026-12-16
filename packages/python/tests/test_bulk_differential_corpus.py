@@ -16,8 +16,9 @@ FAMILIES = {'string', 'integer', 'decimal', 'boolean', 'timestamp', 'date', 'bin
 # UMF defines key equality only for components whose domain declares it; date/time/
 # timestamp carry `equality: false` upstream (US-052 leaves temporal-key equality
 # undecided), so the engine refuses them as key components (KEY_EQUALITY, measured by
-# the S1b gate). Temporal fields remain declared as values; they cannot join a primary key.
-KEY_FAMILIES = {'integer', 'decimal', 'binary'} | {'string'}
+# the S1b gate). Temporal fields remain declared as values; they cannot join a primary
+# key. Boolean declares equality, so it joins the admitted key-component families.
+KEY_FAMILIES = {'integer', 'decimal', 'binary', 'boolean'} | {'string'}
 
 
 def _jsonl(name):
@@ -199,7 +200,7 @@ class BulkDifferentialCorpusTests(unittest.TestCase):
             for name, element in members.items():
                 if element['nullability'] == 'required':
                     self.assertIn(name, record['values'], f'{record["id"]}: missing member {name}')
-        self.assertEqual(types_seen, {'CellSample', 'KeyNumeric', 'KeyTemporalBin'})
+        self.assertEqual(types_seen, {'CellSample', 'KeyNumeric', 'KeyTemporalBin', 'KeyBoolean'})
         self.assertLessEqual(FAMILIES, families_seen, 'records exercise every family somewhere')
         # key-component families through actual record values
         key_pairs = set()
@@ -211,12 +212,32 @@ class BulkDifferentialCorpusTests(unittest.TestCase):
                     key_pairs.add((record['type'], self.field_family(element),
                                    record['values'][element['name']]['kind']))
         # Temporal components cannot be key components upstream (KEY_EQUALITY, see
-        # KEY_FAMILIES above), so KeyTemporalBin's primary key carries only its binary component.
+        # KEY_FAMILIES above), so KeyTemporalBin's primary key carries only its string
+        # scope component and its binary component; every record type leads with one
+        # required string (the copy-store scope field) before its non-string coverage.
         self.assertEqual({(t, f) for t, f, _ in key_pairs},
-                         {('KeyNumeric', 'integer'), ('KeyNumeric', 'decimal'),
-                          ('KeyTemporalBin', 'binary'), ('CellSample', 'string')})
+                         {('KeyNumeric', 'string'), ('KeyNumeric', 'integer'), ('KeyNumeric', 'decimal'),
+                          ('KeyTemporalBin', 'string'), ('KeyTemporalBin', 'binary'),
+                          ('KeyBoolean', 'string'), ('KeyBoolean', 'boolean'),
+                          ('CellSample', 'string')})
         for _, family, carrier_kind in key_pairs:
             self.assertEqual(carrier_kind, family)
+
+    def test_every_record_declares_its_copy_store_scope(self):
+        """The corpus installs as a copy-store graph: each record declares the
+        truss.graph scope on its first primary-key field, which must be one required
+        string (graph-copy.sql admits only such graphs into person_graph_apply_batch)."""
+        self.assertEqual(self.catalog['vocabularies'].get('truss.graph'), {'version': '0.1.0'})
+        for element in self.elements.values():
+            if element['kind'] != 'record':
+                continue
+            first = self.element(element['keys'][0]['fields'][0]['module'],
+                                 element['keys'][0]['fields'][0]['element'])
+            self.assertEqual(first['scalarType'], 'string')
+            self.assertEqual((first['nullability'], first['cardinality']), ('required', 'one'))
+            self.assertEqual(element.get('extensions', {}).get('truss.graph'),
+                             {'scope': {'module': 'bdiff', 'element': first['id']}},
+                             f'{element["id"]}: scope must name the first primary-key field')
 
     def test_every_declared_field_is_exercised(self):
         used = {case['field'] for case in self.cases}

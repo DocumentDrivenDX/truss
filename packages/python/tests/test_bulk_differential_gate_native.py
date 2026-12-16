@@ -12,8 +12,11 @@ refuses (duplicate map keys) never reach either evaluator and are recorded as
 wire-level refusals on both paths, per the corpus README.
 
 Measured divergences between the two implementations are recorded below, not guessed;
-a new divergence fails the gate until its cause is understood and documented here.
-The gate requires cargo and a sibling ``umf`` checkout (``TRUSS_BULK_DIFF_UMF_REPO``);
+a new divergence fails the gate until its cause is understood and documented here. Every
+recorded divergence additionally pins the measured verdict *and* error carrier of both
+sides (``PINNED_DIVERGENCE_OUTCOMES``), so a flipped verdict or a changed error fails the
+gate even while the two sides still disagree; keyed negative tests prove that drift is
+caught. The gate requires cargo and a sibling ``umf`` checkout (``TRUSS_BULK_DIFF_UMF_REPO``);
 where those are unavailable it skips, and the claim stays experimental rather than CI-backed.
 """
 import hashlib
@@ -53,6 +56,26 @@ RECORDED_DIVERGENCES = {
     'ts_offset_fraction': 'See ts_zulu: same undefined temporal refinement semantics.',
     'date_plain': 'See ts_zulu: same undefined temporal refinement semantics.',
     'date_leap': 'See ts_zulu: same undefined temporal refinement semantics.',
+}
+
+
+def _temporal_refusal(element):
+    """The measured UMF refusal shared by every temporal-domain case."""
+    return ('refused', (f'CORE_SCHEMA_PROPERTIES@/members/bdiff/CellSample-{element} '
+                        'Value/default semantics for float/temporal domain are not defined',))
+
+
+# Verdict and error carrier pinned per side for every recorded divergence, measured against
+# the pinned evaluator build and the installed PL/pgSQL. Drift on either side (a flipped
+# verdict or a changed error, disagreement remaining) fails the gate through
+# ``outcome_problems``; the keyed negative test below proves exactly that.
+PINNED_DIVERGENCE_OUTCOMES = {
+    'str_nul': {'umf': ('valid', ()),
+                'plpgsql': ('refused', ('storage-error: unsupported Unicode escape sequence',))},
+    'ts_zulu': {'umf': _temporal_refusal('t_instant'), 'plpgsql': ('valid', ())},
+    'ts_offset_fraction': {'umf': _temporal_refusal('t_instant'), 'plpgsql': ('valid', ())},
+    'date_plain': {'umf': _temporal_refusal('t_day'), 'plpgsql': ('valid', ())},
+    'date_leap': {'umf': _temporal_refusal('t_day'), 'plpgsql': ('valid', ())},
 }
 
 FIELDS = {el['id']: el for m in CATALOG['modules'] for el in m['elements'] if el.get('kind') == 'field'}
@@ -185,24 +208,72 @@ def plpgsql_verdicts(umf_verdicts):
         shutil.rmtree(root, ignore_errors=True)
 
 
-def test_umf_evaluator_and_plpgsql_agree_on_every_corpus_case(umf_verdicts, plpgsql_verdicts):
+def outcome_problems(umf_verdicts, plpgsql_verdicts, cases, recorded, pinned):
+    """Pure gate check: every drift problem as a human-readable string (empty = agree).
+
+    A recorded divergence must still diverge with the pinned verdict and error carrier on
+    both sides; an unrecorded divergence, a stale record, or a measured verdict contradicting
+    the corpus expectation is drift too. Split out from the test body so the keyed negative
+    test can feed deliberately wrong verdicts through the exact production path.
+    """
+    problems = []
     divergences = {}
-    expect_mismatches = []
-    for case in CASES:
+    for case in cases:
         cid = case['id']
         umf, pg = umf_verdicts[cid], plpgsql_verdicts[cid]
-        if pg['wire']:
+        if pg.get('wire'):
             # Refused by the wire parser on both paths before any evaluator runs.
-            assert umf['verdict'] == 'refused', (cid, umf)
+            if umf['verdict'] != 'refused':
+                problems.append(f'{cid}: wire-refused case but UMF measured {umf["verdict"]}')
             continue
-        if umf['verdict'] != pg['verdict']:
-            divergences[cid] = f'umf={umf["verdict"]} {umf["codes"][:2]} plpgsql={pg["verdict"]} {pg["invalid"][:3]}'
-        elif case['expect'] != 'unmeasured' and umf['verdict'] != case['expect']:
-            expect_mismatches.append(f'{cid}: measured {umf["verdict"]} but corpus expects {case["expect"]}')
-    assert set(divergences) == set(RECORDED_DIVERGENCES), json.dumps(
-        {'unexpected': {k: v for k, v in divergences.items() if k not in RECORDED_DIVERGENCES},
-         'stale': [k for k in RECORDED_DIVERGENCES if k not in divergences]}, indent=1)
-    assert not expect_mismatches, '\n'.join(expect_mismatches)
+        u_side = (umf['verdict'], tuple(umf['codes']))
+        p_side = (pg['verdict'], tuple(pg['invalid']))
+        if cid in pinned:
+            if u_side != tuple(pinned[cid]['umf']):
+                problems.append(f'{cid}: UMF drifted from pinned {pinned[cid]["umf"]} to {u_side}')
+            if p_side != tuple(pinned[cid]['plpgsql']):
+                problems.append(f'{cid}: PL/pgSQL drifted from pinned {pinned[cid]["plpgsql"]} to {p_side}')
+        if u_side[0] != p_side[0]:
+            divergences[cid] = f'umf={u_side[0]} {u_side[1][:2]} plpgsql={p_side[0]} {p_side[1][:3]}'
+        elif case['expect'] != 'unmeasured' and u_side[0] != case['expect']:
+            problems.append(f'{cid}: measured {u_side[0]} but corpus expects {case["expect"]}')
+    unexpected = {k: v for k, v in divergences.items() if k not in recorded}
+    stale = [k for k in recorded if k not in divergences]
+    if unexpected or stale:
+        problems.append('divergence set drift: ' + json.dumps(
+            {'unexpected': unexpected, 'stale': stale}, indent=1))
+    return problems
+
+
+def test_umf_evaluator_and_plpgsql_agree_on_every_corpus_case(umf_verdicts, plpgsql_verdicts):
+    problems = outcome_problems(umf_verdicts, plpgsql_verdicts, CASES,
+                                RECORDED_DIVERGENCES, PINNED_DIVERGENCE_OUTCOMES)
+    assert not problems, '\n'.join(problems)
+
+
+def test_pinned_divergence_outcomes_fail_on_drift(umf_verdicts, plpgsql_verdicts):
+    """Keyed negatives: a deliberately wrong verdict or error on either side of every
+    recorded divergence must fail the gate, naming that case id."""
+    for cid, pin in PINNED_DIVERGENCE_OUTCOMES.items():
+        for side, other in (('umf', 'plpgsql'), ('plpgsql', 'umf')):
+            tampered = {'umf': {k: dict(v) for k, v in umf_verdicts.items()},
+                        'plpgsql': {k: dict(v) for k, v in plpgsql_verdicts.items()}}
+            entry = tampered[side][cid]
+            pinned_side = pin[side]
+            # Flip the verdict alone (errors untouched): still drift.
+            entry['verdict'] = 'valid' if pinned_side[0] == 'refused' else 'refused'
+            problems = outcome_problems(tampered['umf'], tampered['plpgsql'], CASES,
+                                        RECORDED_DIVERGENCES, PINNED_DIVERGENCE_OUTCOMES)
+            assert any(cid in p for p in problems), (cid, side, 'verdict flip undetected')
+            # Keep the pinned verdict but perturb the error carrier: still drift.
+            entry['verdict'] = pinned_side[0]
+            if side == 'umf':
+                entry['codes'] = ['DRIFTED_CODE']
+            else:
+                entry['invalid'] = ['drifted-field']
+            problems = outcome_problems(tampered['umf'], tampered['plpgsql'], CASES,
+                                        RECORDED_DIVERGENCES, PINNED_DIVERGENCE_OUTCOMES)
+            assert any(cid in p for p in problems), (cid, side, 'error drift undetected')
 
 
 def test_recorded_divergences_carry_their_measured_cause(umf_verdicts, plpgsql_verdicts):
