@@ -4,20 +4,12 @@ version = "0.0.0"
 edition = "2021"
 publish = false
 
-# Needs a UMF checkout next to the truss checkout (<projects>/umf); see ../README.md.
-# The [patch] table repeats UMF's workspace patches; crate versions are UMF's.
+# Built against the pinned UMF git revision -- the same rev loader/Cargo.toml
+# pins -- so the gate compiles from the pin alone and never from an unpinned
+# sibling checkout. The UMF_REPO argument still supplies the runtime spec
+# resources the engine reads; CI points it at cargo's own checkout of this rev.
 [dependencies]
-umf-core = { path = "../../../../umf/crates/umf-core", default-features = false, features = ["full-core"] }
+umf-core = { git = "https://github.com/DocumentDrivenDX/umf.git", rev = "4577ea6ddf84be9c8649d428ed38216925009342", default-features = false, features = ["full-core"] }
 serde_json = "1"
 
 [workspace]
-
-[patch.crates-io]
-json-ld-compaction = { path = "../../../../umf/crates/umf-core/vendor/json-ld-compaction-0.21.4" }
-json-ld-expansion = { path = "../../../../umf/crates/umf-core/vendor/json-ld-expansion-0.21.4" }
-hashbrown-012 = { package = "hashbrown", path = "../../../../umf/crates/umf-core/vendor/hashbrown-0.12.3" }
-hashbrown-013 = { package = "hashbrown", path = "../../../../umf/crates/umf-core/vendor/hashbrown-0.13.2" }
-json-ld-core = { path = "../../../../umf/crates/umf-core/vendor/json-ld-core-0.21.4" }
-json-ld-syntax = { path = "../../../../umf/crates/umf-core/vendor/json-ld-syntax-0.21.4" }
-json-syntax = { path = "../../../../umf/crates/umf-core/vendor/json-syntax-0.12.5" }
-json-ld-context-processing = { path = "../../../../umf/crates/umf-core/vendor/json-ld-context-processing-0.21.4" }

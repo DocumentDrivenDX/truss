@@ -16,8 +16,13 @@ a new divergence fails the gate until its cause is understood and documented her
 recorded divergence additionally pins the measured verdict *and* error carrier of both
 sides (``PINNED_DIVERGENCE_OUTCOMES``), so a flipped verdict or a changed error fails the
 gate even while the two sides still disagree; keyed negative tests prove that drift is
-caught. The gate requires cargo and a sibling ``umf`` checkout (``TRUSS_BULK_DIFF_UMF_REPO``);
-where those are unavailable it skips, and the claim stays experimental rather than CI-backed.
+caught. The gate requires cargo and a UMF checkout (``TRUSS_BULK_DIFF_UMF_REPO``,
+defaulting to the sibling ``umf``): the evaluator compiles from the pinned git revision,
+while the checkout supplies the runtime spec resources. Missing prerequisites fail the
+gate instead of skipping silently -- a skipped gate on CI leaves ADR-014 Part A
+unqualified -- unless ``TRUSS_ALLOW_SKIP_DIFFERENTIAL=1`` opts out deliberately; the CI
+``bulk-differential`` job runs both differential gates against cargo's checkout of the
+pinned revision.
 """
 import hashlib
 import json
@@ -83,6 +88,28 @@ MEMBERS = [mem['element'] for m in CATALOG['modules'] for el in m['elements']
            if el.get('kind') == 'record' and el['id'] == RECORD for mem in el.get('members', [])]
 
 
+def differential_prerequisites(label):
+    """Shared S1b prerequisite check for the differential gates (value and record path).
+
+    Returns ``(umf_repo, script_dir)``. Missing cargo or checkout fails the gate rather
+    than skipping silently: the gates back an acceptance claim, so a deliberate opt-out
+    requires ``TRUSS_ALLOW_SKIP_DIFFERENTIAL=1`` (CI sets neither and runs them fully).
+    """
+    repo_root = Path(__file__).resolve().parents[3]
+    umf_repo = Path(os.environ.get('TRUSS_BULK_DIFF_UMF_REPO', repo_root.parents[1] / 'umf'))
+    missing = []
+    if shutil.which('cargo') is None:
+        missing.append('cargo is not installed')
+    if not (umf_repo / 'spec' / 'core' / 'schema.json').is_file():
+        missing.append(f'the umf checkout {umf_repo} (set TRUSS_BULK_DIFF_UMF_REPO)')
+    if missing:
+        reason = f'{label} needs ' + ' and '.join(missing)
+        if os.environ.get('TRUSS_ALLOW_SKIP_DIFFERENTIAL') != '1':
+            pytest.fail(reason + '; set TRUSS_ALLOW_SKIP_DIFFERENTIAL=1 to skip deliberately')
+        pytest.skip(reason)
+    return umf_repo, repo_root / 'scripts' / 'bulk-diff-evaluator'
+
+
 def filler(member_id):
     """Deterministic cell for a required member the case does not probe."""
     el = FIELDS[member_id]
@@ -118,11 +145,7 @@ def wire_refusal(line):
 
 @pytest.fixture(scope='module')
 def umf_verdicts():
-    repo_root = Path(__file__).resolve().parents[3]
-    umf_repo = Path(os.environ.get('TRUSS_BULK_DIFF_UMF_REPO', repo_root.parents[1] / 'umf'))
-    script = repo_root / 'scripts' / 'bulk-diff-evaluator'
-    if not (umf_repo / 'crates' / 'umf-core').is_dir() or shutil.which('cargo') is None:
-        pytest.skip('S1b gate needs cargo and a sibling umf checkout (TRUSS_BULK_DIFF_UMF_REPO)')
+    umf_repo, script = differential_prerequisites('the S1b value gate')
     target = Path(tempfile.gettempdir()) / 'truss-bulk-diff-target'
     built = subprocess.run(['cargo', 'build', '--release'], cwd=script,
                            env={**os.environ, 'CARGO_TARGET_DIR': str(target)},
