@@ -255,17 +255,116 @@ fn link_ends_resolve_typed_against_the_node_map() {
     assert_eq!(err.reason, "LOADER_LINK_END_REFUSED");
     assert!(err.detail.contains("duplicate end"), "{err}");
     // A wrong-type end refuses: the key values exist but belong to another type
-    // than the relationship declares, here a note instead of a document.
+    // than any admitted endpoint pair, here a note where the relationship admits
+    // documents. Resolution runs on native key-tuple bytes, so the note key does not
+    // even reach the document pair.
     let mut loader = open_with(&note_source(), &note_context());
     loader.batch_rows("71005", &[note(201, "scope-a", "000001")]).unwrap();
     let err = loader.batch_rows("71005", &[link(701, "l-1", ["scope-a", "000001"], ["scope-a", "000001"])]).unwrap_err();
     assert_eq!(err.reason, "LOADER_LINK_END_REFUSED");
-    assert!(err.detail.contains("wrong end type") && err.detail.contains("docs.Note"), "{err}");
+    assert!(err.detail.contains("missing end") || err.detail.contains("wrong end type"), "{err}");
     // Ends resolve across batches: the node map outlives one batch.
     let mut loader = new_loader();
     loader.batch_rows("71006", &[doc(101, "scope-a", "000001", None), doc(102, "scope-a", "000002", None)]).unwrap();
     let rows = loader.batch_rows("71007", &[link(703, "l-3", ["scope-a", "000001"], ["scope-a", "000002"])]).unwrap();
     assert_eq!(rows_of(&rows, "truss.edge"), ["900\t3\t101\t1\t102\t1\tl-3\t3"]);
+}
+
+#[test]
+fn decimal_and_integer_spellings_are_one_key_and_stored_spelling_renders() {
+    // CONTRACT-016: the decimals 1.0 and 1.00, and the integers 0 and -0, derive the
+    // same native key-tuple bytes, so they are one key. An end given in another
+    // spelling resolves to the stored node and every rendered view reports the
+    // stored key spelling, never the end's own.
+    let mut loader = open_with(&amount_source(), &amount_context());
+    loader.batch_rows("71300", &[amount(101, "m", "1.0", "0")]).unwrap();
+    let rows = loader.batch_rows("71301", &[amount_link(701, "l-1", "1.00", "-0", "1.00", "-0")]).unwrap();
+    let edges = rows_of(&rows, "truss.edge");
+    assert_eq!(edges, ["900\t6\t101\t5\t101\t5\tl-1\t3"]);
+    let items = rows_of(&rows, "truss.graph_copy_item");
+    let item = items.last().unwrap();
+    // The stored spellings 1.0 and 0 render; the end's 1.00 and -0 never appear.
+    assert!(item.contains("\"text\": \"1.0\""), "{item}");
+    assert!(item.contains("\"text\": \"0\""), "{item}");
+    assert!(!item.contains("1.00") && !item.contains("-0"), "{item}");
+    // The reverse direction resolves too: store 1.00/-0 first, end at 1.0/0.
+    let mut loader = open_with(&amount_source(), &amount_context());
+    loader.batch_rows("71302", &[amount(102, "m", "1.00", "-0")]).unwrap();
+    let rows = loader.batch_rows("71303", &[amount_link(702, "l-2", "1.0", "0", "1.0", "0")]).unwrap();
+    assert_eq!(rows_of(&rows, "truss.edge"), ["900\t6\t102\t5\t102\t5\tl-2\t3"]);
+    let item = rows_of(&rows, "truss.graph_copy_item").pop().unwrap();
+    assert!(item.contains("\"text\": \"1.00\"") && item.contains("\"text\": \"-0\""), "{item}");
+}
+
+#[test]
+fn endpoint_pairs_select_by_present_types_and_ambiguity_refuses() {
+    // One relationship admitting both (Document, Document) and (Note, Note): the
+    // pair whose ends resolve wins when exactly one matches, two matching pairs are
+    // ambiguous and refuse, and none matching refuses.
+    let mut ctx = note_context();
+    ctx["rels"] = json!([{"rel_type_id": 3, "document_id": "docs", "module": "docs", "element": "links",
+        "assoc": {"module": "docs", "element": "Link"},
+        "endpoints": [{"source": {"module": "docs", "element": "Document"}, "target": {"module": "docs", "element": "Document"}},
+                      {"source": {"module": "docs", "element": "Note"}, "target": {"module": "docs", "element": "Note"}}]}]);
+    // Only a note is loaded: the Note pair is the one that resolves.
+    let mut loader = open_with(&note_source(), &ctx);
+    loader.batch_rows("71400", &[note(201, "p", "1")]).unwrap();
+    let rows = loader.batch_rows("71401", &[link(701, "l-1", ["p", "1"], ["p", "1"])]).unwrap();
+    assert_eq!(rows_of(&rows, "truss.edge"), ["900\t3\t201\t4\t201\t4\tl-1\t3"]);
+    // Both types hold the key: two admitted pairs resolve, which is ambiguous.
+    let mut loader = open_with(&note_source(), &ctx);
+    loader.batch_rows("71402", &[doc(101, "p", "1", None), note(201, "p", "1")]).unwrap();
+    let err = loader.batch_rows("71403", &[link(702, "l-2", ["p", "1"], ["p", "1"])]).unwrap_err();
+    assert_eq!(err.reason, "LOADER_LINK_END_REFUSED");
+    assert!(err.detail.contains("ambiguous endpoint pair"), "{err}");
+    // Neither type holds the key: no admitted pair resolves.
+    let mut loader = open_with(&note_source(), &ctx);
+    let err = loader.batch_rows("71404", &[link(703, "l-3", ["gone", "1"], ["gone", "1"])]).unwrap_err();
+    assert_eq!(err.reason, "LOADER_LINK_END_REFUSED");
+    assert!(err.detail.contains("no admitted endpoint pair"), "{err}");
+}
+
+fn amount_source() -> String {
+    let mut doc: J = serde_json::from_str(&source_text()).unwrap();
+    let elements = doc["modules"][0]["elements"].as_array_mut().unwrap();
+    elements.push(json!({"id": "Amount", "name": "Amount", "kind": "record",
+        "members": [{"module": "docs", "element": "Amount-label"}, {"module": "docs", "element": "Amount-value"}, {"module": "docs", "element": "Amount-count"}],
+        "keys": [{"id": "amount-key", "name": "key", "primary": true,
+                  "fields": [{"module": "docs", "element": "Amount-label"}, {"module": "docs", "element": "Amount-value"}, {"module": "docs", "element": "Amount-count"}]}],
+        "extensions": {}}));
+    for (element, scalar, facets) in [("Amount-label", "string", json!({})), ("Amount-value", "decimal", json!({"precision": 18, "scale": 2})), ("Amount-count", "integer", json!({}))] {
+        elements.push(json!({"id": element, "name": element.rsplit('-').next().unwrap(), "kind": "field",
+            "scalarType": scalar, "nullability": "required", "cardinality": "one", "facets": facets, "extensions": {}}));
+    }
+    doc.to_string()
+}
+
+fn amount_context() -> J {
+    let mut ctx = context_with(&[json!({"type_id": 5, "document_id": "docs", "module": "docs", "element": "Amount",
+        "namespace_hex": "131415",
+        "key": {"key_id": "amount-key", "key_num": 1, "prop_ids": [51, 52, 53]},
+        "props": [{"prop_id": 51, "element": "Amount-label", "name": "label"},
+                  {"prop_id": 52, "element": "Amount-value", "name": "value"},
+                  {"prop_id": 53, "element": "Amount-count", "name": "count"}]})]);
+    ctx["rels"] = json!([{"rel_type_id": 6, "document_id": "docs", "module": "docs", "element": "amount-links",
+        "assoc": {"module": "docs", "element": "Link"},
+        "endpoints": [{"source": {"module": "docs", "element": "Amount"}, "target": {"module": "docs", "element": "Amount"}}]}]);
+    ctx
+}
+
+fn amount(id: i64, label: &str, value: &str, count: &str) -> J {
+    json!({"id": id, "module": "docs", "element": "Amount",
+        "values": [{"field": {"module": "docs", "element": "Amount-label"}, "state": "present", "value": {"string": label}},
+                   {"field": {"module": "docs", "element": "Amount-value"}, "state": "present", "value": {"decimalToken": value}},
+                   {"field": {"module": "docs", "element": "Amount-count"}, "state": "present", "value": {"integerToken": count}}]})
+}
+
+fn amount_link(id: i64, name: &str, sv: &str, sc: &str, tv: &str, tc: &str) -> J {
+    let end = |v: &str, c: &str| json!([{"string": "m"}, {"decimalToken": v}, {"integerToken": c}]);
+    json!({"id": id, "module": "docs", "element": "Link",
+        "values": [{"field": {"module": "docs", "element": "Link-id"}, "state": "present", "value": {"string": name}},
+                   {"field": {"module": "docs", "element": "Link-kind"}, "state": "absent"}],
+        "source": end(sv, sc), "target": end(tv, tc)})
 }
 
 #[test]
