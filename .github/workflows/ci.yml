@@ -49,6 +49,275 @@ jobs:
           path: dist/
           retention-days: 7
 
+  # Bulk-load slice P1: prove the shipped wheel payload builds and runs, not just
+  # that its sources are present. Reuses the dist artifact build-lint already
+  # produced (no second package build): unpack truss/_bulk_loader from the wheel,
+  # compile that payload against the pinned UMF git dependency, run the payload's
+  # bundled tests, then run the binary on an invented request and assert the framed
+  # output. The spec resources the engine reads at runtime are not in the payload;
+  # the request's umf_root points at cargo's own checkout of the pinned revision,
+  # fetched by the same build, so resources and compiled dependency always agree.
+  # The first run clones the UMF repository; the cargo cache keeps later runs cheap.
+  bulk-loader:
+    needs: build-lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/git
+            ~/.cargo/registry
+          key: ${{ runner.os }}-bulk-loader-${{ hashFiles('loader/Cargo.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-bulk-loader-
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+      - name: Unpack the wheel's loader payload
+        run: |
+          python - <<'PY'
+          import glob, pathlib, zipfile
+          wheel = glob.glob("dist/*.whl")[0]
+          prefix = "truss/_bulk_loader/"
+          dest = pathlib.Path("payload")
+          with zipfile.ZipFile(wheel) as zf:
+              members = [n for n in zf.namelist() if n.startswith(prefix) and not n.endswith("/")]
+              assert members, f"{wheel} ships no {prefix} payload"
+              for name in members:
+                  target = dest / name[len(prefix):]
+                  target.parent.mkdir(parents=True, exist_ok=True)
+                  target.write_bytes(zf.read(name))
+          for rel in ("Cargo.toml", "build.rs", "src/lib.rs", "src/main.rs",
+                      "tests/record_path.rs", "tests/fixtures/docs.umf.json"):
+              assert (dest / rel).is_file(), f"the wheel payload lacks {rel}"
+          print(f"unpacked {len(members)} payload entries from {wheel}")
+          PY
+      - name: Build the loader binary from the unpacked payload
+        run: cargo build --release --manifest-path payload/Cargo.toml
+      - name: Locate cargo's checkout of the pinned UMF revision
+        id: umf-root
+        run: |
+          rev=$(sed -nE 's/.*rev = "([0-9a-f]{40})".*/\1/p' payload/Cargo.toml | head -n1)
+          test -n "$rev" || { echo "no pinned umf-core rev in payload/Cargo.toml" >&2; exit 1; }
+          # Cargo names git checkouts <repo>-<hash>/<short-rev>/ where short-rev is
+          # the first 7 characters, so match that prefix rather than the full rev.
+          short=${rev:0:7}
+          root=""
+          for dir in "$HOME"/.cargo/git/checkouts/umf-*/"$short"*; do
+            if [ -f "$dir/spec/core/schema.json" ]; then
+              root="$dir"
+            fi
+          done
+          test -n "$root" || { echo "cargo left no checkout of $rev (prefix $short) under ~/.cargo/git/checkouts" >&2; exit 1; }
+          echo "runtime spec resources come from cargo's own checkout: $root"
+          echo "root=$root" >> "$GITHUB_OUTPUT"
+      - name: Run the payload's bundled tests against that checkout
+        env:
+          TRUSS_BULK_LOADER_UMF_ROOT: ${{ steps.umf-root.outputs.root }}
+        run: cargo test --release --manifest-path payload/Cargo.toml
+      - name: Run the binary on an invented request and assert the frames
+        env:
+          TRUSS_BULK_LOADER_UMF_ROOT: ${{ steps.umf-root.outputs.root }}
+        run: |
+          python - <<'PY'
+          import json, os, pathlib, re, struct, subprocess
+
+          manifest = pathlib.Path("payload/Cargo.toml").read_text()
+          rev = re.search(r'rev = "([0-9a-f]{40})"', manifest).group(1)
+          umf_root = os.environ["TRUSS_BULK_LOADER_UMF_ROOT"]
+          source = pathlib.Path("payload/tests/fixtures/docs.umf.json").read_text()
+
+          def doc(id, number, title):
+              values = [
+                  {"field": {"module": "docs", "element": "Document-project"}, "state": "present", "value": {"string": "ci-smoke"}},
+                  {"field": {"module": "docs", "element": "Document-id"}, "state": "present", "value": {"string": number}}]
+              if title is not None:
+                  values.append({"field": {"module": "docs", "element": "Document-title"}, "state": "present", "value": {"string": title}})
+              return {"id": id, "module": "docs", "element": "Document", "values": values}
+
+          def link(id, name, source_key, target_key):
+              return {"id": id, "module": "docs", "element": "Link", "values": [
+                  {"field": {"module": "docs", "element": "Link-id"}, "state": "present", "value": {"string": name}},
+                  {"field": {"module": "docs", "element": "Link-kind"}, "state": "absent"}],
+                  "source": [{"string": k} for k in source_key],
+                  "target": [{"string": k} for k in target_key]}
+
+          # An invented request over the bundled fixture's types: two documents and
+          # one link between them; everything here is invented data, nothing repo-only.
+          context = {
+              "rev": 3, "timestamp": "2026-02-14 09:00:00.000000+00",
+              "bucket_id_base": 500, "edge_id_base": 900,
+              "umf_marker": {"commit": rev},
+              "types": [
+                  {"type_id": 1, "document_id": "docs", "module": "docs", "element": "Document",
+                   "namespace_hex": "0a0b0c",
+                   "key": {"key_id": "document-key", "key_num": 1, "prop_ids": [11, 12]},
+                   "props": [{"prop_id": 11, "element": "Document-project", "name": "project"},
+                             {"prop_id": 12, "element": "Document-id", "name": "id"},
+                             {"prop_id": 13, "element": "Document-title", "name": "title"}]},
+                  {"type_id": 2, "document_id": "docs", "module": "docs", "element": "Link",
+                   "namespace_hex": "0d0e0f",
+                   "key": {"key_id": "link-key", "key_num": 1, "prop_ids": [21]},
+                   "props": [{"prop_id": 21, "element": "Link-id", "name": "id"},
+                             {"prop_id": 22, "element": "Link-kind", "name": "kind"}]}],
+              "rels": [{"rel_type_id": 3, "document_id": "docs", "module": "docs", "element": "links",
+                        "assoc": {"module": "docs", "element": "Link"},
+                        "source": {"module": "docs", "element": "Document"},
+                        "target": {"module": "docs", "element": "Document"}}]}
+          records = [doc(201, "e3-000001", "First invented document"),
+                     doc(202, "e3-000002", None),
+                     link(701, "e3-link-1", ["ci-smoke", "e3-000001"], ["ci-smoke", "e3-000002"])]
+          request = {"umf_root": umf_root, "context": context, "sources": {"docs": source},
+                     "batches": [{"xid": "71000", "records": records}]}
+
+          binary = "payload/target/release/truss-bulk-loader"
+          proc = subprocess.run([binary], input=json.dumps(request).encode(),
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+          if proc.returncode != 0:
+              raise SystemExit(f"the loader refused the invented request: {proc.stderr.decode()}")
+
+          def frames(stream):
+              out = []
+              while stream:
+                  assert len(stream) >= 4, "truncated frame header"
+                  (length,) = struct.unpack(">I", stream[:4])
+                  body = stream[4:4 + length]
+                  assert len(body) == length, "truncated frame body"
+                  out.append(body)
+                  stream = stream[4 + length:]
+              return out
+
+          segments, report = [], None
+          for body in frames(proc.stdout):
+              tag, payload = body[0], body[1:]
+              if tag == ord("S"):
+                  name_len = payload[0]
+                  table = payload[1:1 + name_len].decode("utf-8")
+                  chunk = payload[1 + name_len:]
+                  assert table.isidentifier(), f"qualified or malformed table name {table!r}"
+                  assert b"\x00" not in chunk, "segment chunk carries NUL"
+                  assert chunk.endswith(b"\n"), "segment chunk is not LF-terminated"
+                  assert all(chunk.split(b"\n")[:-1]), "empty COPY line"
+                  segments.append((table, chunk))
+              elif tag == ord("R"):
+                  assert report is None, "more than one report frame"
+                  assert payload.endswith(b"\n"), "report frame is not LF-terminated"
+                  report = json.loads(payload[:-1])
+              else:
+                  raise SystemExit(f"unknown frame tag {tag:#x}")
+          assert segments, "the stream carried no segment frame"
+          assert report is not None, "the stream never closed with a report frame"
+
+          counts = {}
+          for table, chunk in segments:
+              counts[table] = counts.get(table, 0) + chunk.count(b"\n")
+          assert counts == {"object": 3, "key_bucket_guard": 3, "object_key_bucket": 3,
+                            "graph_copy_item": 3, "edge": 1}, counts
+          assert report["rows"] == sum(counts.values()) == 13, report
+          # Objects and the edge drew from id_seq past the bases; buckets from
+          # key_storage_row_seq: 500, 501, 502 for the three records, edge 900.
+          assert report["id_high_water"] == 900 and report["key_storage_high_water"] == 502, report
+
+          # A skewed installation marker refuses before any frame reaches stdout.
+          skewed = dict(request, context=dict(context, umf_marker={"commit": "0" * 40}))
+          bad = subprocess.run([binary], input=json.dumps(skewed).encode(),
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+          assert bad.returncode != 0 and bad.stdout == b"", "a skewed marker must refuse silently"
+          error = json.loads(bad.stderr.decode().splitlines()[0])
+          assert error["error"] == "LOADER_UMF_SKEW", error
+          print("framed output asserted: 13 rows over five tables, report marks 900/502, skew refusal named")
+          PY
+
+  # S1b differential gate (ADR-014 Part A): run the value gate and the record-path
+  # gate against cargo's own checkout of the pinned UMF revision -- the same mechanism
+  # as the bulk-loader job above, so the gates measure the compiled dependency's
+  # resources instead of skipping. Neither skip escape hatch is set here; both gates
+  # fail closed when their prerequisites are missing.
+  bulk-differential:
+    needs: build-lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.3
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/git
+            ~/.cargo/registry
+          key: ${{ runner.os }}-bulk-diff-${{ hashFiles('loader/Cargo.toml', 'scripts/bulk-diff-evaluator/Cargo.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-bulk-diff-
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+      - name: Install the built wheel and test dependencies
+        run: |
+          python -m venv "$RUNNER_TEMP/v"
+          "$RUNNER_TEMP/v/bin/pip" install "$(ls "$PWD"/dist/*.whl)[local,native,query]" pytest
+      - name: Build the differential evaluator against the pinned UMF revision
+        env:
+          CARGO_TARGET_DIR: /tmp/truss-bulk-diff-target
+        run: cargo build --release --manifest-path scripts/bulk-diff-evaluator/Cargo.toml
+      - name: Build the loader binary the preflight spawns
+        # The gates import truss from the installed wheel, whose module cannot derive the
+        # repository checkout's loader/target path; build it here and name it through
+        # TRUSS_BULK_LOADER_BIN below. The test fixture's own build reuses this target.
+        run: cargo build --release --manifest-path loader/Cargo.toml
+      - name: Point the gates at cargo's checkout of the pinned revision
+        id: umf-root
+        run: |
+          rev=$(sed -nE 's/.*rev = "([0-9a-f]{40})".*/\1/p' scripts/bulk-diff-evaluator/Cargo.toml | head -n1)
+          test -n "$rev" || { echo "no pinned umf-core rev in scripts/bulk-diff-evaluator/Cargo.toml" >&2; exit 1; }
+          # Cargo names git checkouts <repo>-<hash>/<short-rev>/ where short-rev is
+          # the first 7 characters, so match that prefix rather than the full rev.
+          short=${rev:0:7}
+          root=""
+          for dir in "$HOME"/.cargo/git/checkouts/umf-*/"$short"*; do
+            if [ -f "$dir/spec/core/schema.json" ]; then
+              root="$dir"
+            fi
+          done
+          test -n "$root" || { echo "cargo left no checkout of $rev (prefix $short) under ~/.cargo/git/checkouts" >&2; exit 1; }
+          echo "runtime spec resources come from cargo's own checkout: $root"
+          echo "root=$root" >> "$GITHUB_OUTPUT"
+      - name: Run the S1b differential gates serially
+        env:
+          TRUSS_BULK_DIFF_UMF_REPO: ${{ steps.umf-root.outputs.root }}
+          # The wheel-imported truss resolves neither the payload nor the repository
+          # binary candidate, so name the built binary explicitly; without it the
+          # canary's umf leg raises LOADER_BINARY_MISSING and every record refuses
+          # closed as canary_key_mismatch.
+          TRUSS_BULK_LOADER_BIN: ${{ github.workspace }}/loader/target/release/truss-bulk-loader
+          # The canary binding resolves its UMF root from the environment; point it at the
+          # same qualified checkout the record-path gate measures, or every canary leg
+          # mismatch refuses the load closed.
+          TRUSS_BULK_LOADER_UMF_ROOT: ${{ steps.umf-root.outputs.root }}
+        working-directory: packages/python/tests
+        run: |
+          "$RUNNER_TEMP/v/bin/python" -m pytest -q -p no:cacheprovider \
+            test_bulk_differential_corpus.py \
+            test_bulk_differential_gate_native.py \
+            test_bulk_differential_loader_native.py
+
   python:
     needs: build-lint
     runs-on: ubuntu-24.04
@@ -73,6 +342,12 @@ jobs:
           "$RUNNER_TEMP/v/bin/pip" install "$(ls "$PWD"/dist/*.whl)[local,native,query,experimental-pg8000]" pytest pytest-xdist umf-core==0.10.8
       - name: Python tests (fast subset)
         working-directory: packages/python/tests
+        env:
+          # The S1b differential gates run in full in the bulk-differential job,
+          # against cargo's checkout of the pinned revision; this job has neither
+          # cargo nor a UMF checkout, so it opts out of their prerequisites rather
+          # than failing the fast subset.
+          TRUSS_ALLOW_SKIP_DIFFERENTIAL: '1'
         run: |
           "$RUNNER_TEMP/v/bin/python" -m pytest -q -n 4 -m "not slow" -p no:cacheprovider --durations=25 .
 

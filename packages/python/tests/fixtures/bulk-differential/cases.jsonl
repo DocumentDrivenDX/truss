@@ -1,0 +1,51 @@
+{"id": "str_ordinary", "field": "CellSample-s_plain", "value": {"kind": "string", "text": "hello world"}, "expect": "valid"}
+{"id": "str_empty", "field": "CellSample-s_plain", "value": {"kind": "string", "text": ""}, "expect": "valid"}
+{"id": "str_astral_pair", "field": "CellSample-s_plain", "value": {"kind": "string", "text": "\ud83d\ude00\ud83d\ude80"}, "expect": "valid"}
+{"id": "str_combining", "field": "CellSample-s_plain", "value": {"kind": "string", "text": "e\u0301x"}, "expect": "valid"}
+{"id": "str_crlf_tab", "field": "CellSample-s_plain", "value": {"kind": "string", "text": "a\r\n\tb"}, "expect": "valid"}
+{"id": "str_u2028", "field": "CellSample-s_plain", "value": {"kind": "string", "text": "\u2028split"}, "expect": "valid"}
+{"id": "str_noncharacter", "field": "CellSample-s_plain", "value": {"kind": "string", "text": "\ufffe"}, "expect": "valid"}
+{"id": "str_nul", "field": "CellSample-s_plain", "value": {"kind": "string", "text": "a\u0000b"}, "expect": "refused", "probe": "LOADER_NUL_REFUSED", "note": "UMF accepts; PostgreSQL cannot store; the loader refuses before any work"}
+{"id": "str_lone_surrogate", "field": "CellSample-s_plain", "value": {"kind": "string", "text": "\ud800x"}, "expect": "unmeasured", "probe": "LONE_SURROGATE_UNTESTED", "note": "no implementation measured yet; S1b must measure both and record agreement"}
+{"id": "str_length_boundary", "field": "CellSample-s_limited", "value": {"kind": "string", "text": "abcdefgh"}, "expect": "valid"}
+{"id": "str_over_length", "field": "CellSample-s_limited", "value": {"kind": "string", "text": "abcdefghi"}, "expect": "refused"}
+{"id": "str_integer_carrier", "field": "CellSample-s_plain", "value": {"kind": "integer", "text": "5"}, "expect": "refused", "crossFamily": true}
+{"id": "str_null_cell", "field": "CellSample-s_plain", "value": {"kind": "null"}, "expect": "valid"}
+{"id": "int_zero", "field": "CellSample-i_plain", "value": {"kind": "integer", "text": "0"}, "expect": "valid"}
+{"id": "int_negative", "field": "CellSample-i_plain", "value": {"kind": "integer", "text": "-42"}, "expect": "valid"}
+{"id": "int_max_width", "field": "CellSample-i_wide", "value": {"kind": "integer", "text": "9223372036854775807"}, "expect": "valid"}
+{"id": "int_over_width", "field": "CellSample-i_wide", "value": {"kind": "integer", "text": "9223372036854775808"}, "expect": "refused"}
+{"id": "int_leading_zeros", "field": "CellSample-i_plain", "value": {"kind": "integer", "text": "007"}, "expect": "refused"}
+{"id": "int_plus_sign", "field": "CellSample-i_plain", "value": {"kind": "integer", "text": "+7"}, "expect": "refused"}
+{"id": "int_decimal_carrier", "field": "CellSample-i_plain", "value": {"kind": "decimal", "text": "1.5"}, "expect": "refused", "crossFamily": true}
+{"id": "dec_plain", "field": "CellSample-d_plain", "value": {"kind": "decimal", "text": "1.5"}, "expect": "valid"}
+{"id": "dec_negative_zero", "field": "CellSample-d_plain", "value": {"kind": "decimal", "text": "-0.0000"}, "expect": "valid"}
+{"id": "dec_scale_boundary", "field": "CellSample-d_precise", "value": {"kind": "decimal", "text": "1.0000"}, "expect": "valid"}
+{"id": "dec_over_scale", "field": "CellSample-d_precise", "value": {"kind": "decimal", "text": "1.00001"}, "expect": "refused"}
+{"id": "dec_over_precision", "field": "CellSample-d_precise", "value": {"kind": "decimal", "text": "12345678901"}, "expect": "refused"}
+{"id": "dec_string_carrier", "field": "CellSample-d_plain", "value": {"kind": "string", "text": "1.5"}, "expect": "refused", "crossFamily": true}
+{"id": "bool_true", "field": "CellSample-b_flag", "value": {"kind": "boolean", "value": true}, "expect": "valid"}
+{"id": "bool_false", "field": "CellSample-b_flag", "value": {"kind": "boolean", "value": false}, "expect": "valid"}
+{"id": "bool_string_carrier", "field": "CellSample-b_flag", "value": {"kind": "string", "text": "true"}, "expect": "refused", "crossFamily": true}
+{"id": "ts_zulu", "field": "CellSample-t_instant", "value": {"kind": "timestamp", "text": "2026-12-15T10:30:00Z"}, "expect": "valid"}
+{"id": "ts_offset_fraction", "field": "CellSample-t_instant", "value": {"kind": "timestamp", "text": "2026-12-15T10:30:00.123456+02:00"}, "expect": "valid"}
+{"id": "ts_hour_overflow", "field": "CellSample-t_instant", "value": {"kind": "timestamp", "text": "2026-12-15T25:30:00Z"}, "expect": "refused"}
+{"id": "ts_february_overflow", "field": "CellSample-t_instant", "value": {"kind": "timestamp", "text": "2026-02-30T00:00:00Z"}, "expect": "refused"}
+{"id": "date_plain", "field": "CellSample-t_day", "value": {"kind": "date", "text": "2026-12-15"}, "expect": "valid"}
+{"id": "date_leap", "field": "CellSample-t_day", "value": {"kind": "date", "text": "2024-02-29"}, "expect": "valid"}
+{"id": "date_month_thirteen", "field": "CellSample-t_day", "value": {"kind": "date", "text": "2026-13-01"}, "expect": "refused"}
+{"id": "date_timestamp_carrier", "field": "CellSample-t_day", "value": {"kind": "timestamp", "text": "2026-12-15T00:00:00Z"}, "expect": "refused", "crossFamily": true}
+{"id": "bin_base64", "field": "CellSample-x_bytes", "value": {"kind": "binary", "text": "dHJ1c3M="}, "expect": "valid"}
+{"id": "bin_not_base64", "field": "CellSample-x_bytes", "value": {"kind": "binary", "text": "not base64!"}, "expect": "refused"}
+{"id": "bin_length_boundary", "field": "CellSample-x_small", "value": {"kind": "binary", "text": "AQIDBA=="}, "expect": "valid"}
+{"id": "bin_over_length", "field": "CellSample-x_small", "value": {"kind": "binary", "text": "AAECAwQ="}, "expect": "refused"}
+{"id": "col_tags_ok", "field": "CellSample-arr_tags", "value": {"kind": "sequence", "items": [{"kind": "string", "text": "alpha"}, {"kind": "string", "text": "beta"}]}, "expect": "valid"}
+{"id": "col_tags_empty", "field": "CellSample-arr_tags", "value": {"kind": "sequence", "items": []}, "expect": "valid"}
+{"id": "col_tags_wrong_member", "field": "CellSample-arr_tags", "value": {"kind": "sequence", "items": [{"kind": "string", "text": "ok"}, {"kind": "integer", "text": "1"}]}, "expect": "refused", "crossFamily": true}
+{"id": "col_amts_ok", "field": "CellSample-map_amts", "value": {"kind": "map", "entries": [{"key": "a", "value": {"kind": "decimal", "text": "1.2300"}}, {"key": "b", "value": {"kind": "decimal", "text": "0.0000"}}]}, "expect": "valid"}
+{"id": "col_amts_duplicate_key", "field": "CellSample-map_amts", "value": {"kind": "map", "entries": [{"key": "a", "value": {"kind": "decimal", "text": "1.0000"}}, {"key": "a", "value": {"kind": "decimal", "text": "2.0000"}}]}, "expect": "refused", "probe": "DUPLICATE_MAP_KEY", "note": "refused by the wire parser on both paths before any evaluator runs"}
+{"id": "col_amts_item_over_scale", "field": "CellSample-map_amts", "value": {"kind": "map", "entries": [{"key": "a", "value": {"kind": "decimal", "text": "1.00001"}}]}, "expect": "refused"}
+{"id": "col_quants_ok", "field": "CellSample-arr_quants", "value": {"kind": "sequence", "items": [{"kind": "integer", "text": "9007199254740993"}, {"kind": "integer", "text": "-9223372036854775808"}]}, "expect": "valid"}
+{"id": "col_quants_over_width", "field": "CellSample-arr_quants", "value": {"kind": "sequence", "items": [{"kind": "integer", "text": "9223372036854775808"}]}, "expect": "refused"}
+{"id": "col_grid_ok", "field": "CellSample-nest_grid", "value": {"kind": "sequence", "items": [{"kind": "map", "entries": [{"key": "cell-1", "value": {"kind": "string", "text": "v1"}}]}, {"kind": "map", "entries": [{"key": "cell-2", "value": {"kind": "string", "text": "v2"}}]}]}, "expect": "valid"}
+{"id": "col_grid_bad_leaf", "field": "CellSample-nest_grid", "value": {"kind": "sequence", "items": [{"kind": "map", "entries": [{"key": "cell-1", "value": {"kind": "integer", "text": "1"}}]}]}, "expect": "refused", "crossFamily": true}
