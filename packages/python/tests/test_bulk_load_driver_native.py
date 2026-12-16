@@ -4,12 +4,18 @@ with invented rows only. Locks, refuses open transactions, non-empty graphs,
 tampered sources and missing markers, commits a small graph with its indexes and
 constraints restored."""
 from hashlib import sha256
+import json
+import struct
 
 import psycopg
 import pytest
 
-from truss._bulk_load_catalog import BulkLoadRefused, LoaderBinding
+import test_bulk_load_process_native as process_native
+from truss import _bulk_load_process
+from truss._bulk_load_catalog import (BulkLoadRefused, LoaderBinding, read_bulk_catalog,
+                                      read_stored_document)
 from truss._bulk_load_driver import (WRITER_LOCK_KEY, LoadReport, load_single_transaction)
+from truss._bulk_load_process import default_loader_binding, probe_loader_pin
 from test_graph_copy_store_native import database, install_copy_store, postgres  # noqa: F401  (pytest fixtures)
 from test_bulk_load_process_native import loader_binary  # noqa: F401 -- builds the crate; skips without it
 
@@ -207,3 +213,50 @@ def test_a_missing_installation_marker_refuses_the_load(database):
     assert caught.value.reason == 'BULK_INSTALLATION_MARKER_INVALID'
     assert 'installed catalog runtime' in caught.value.detail
     assert database.execute('SELECT count(*) FROM truss.object').fetchone() == (0,)
+
+
+def test_the_probe_answers_the_compiled_pin_and_resource_digests(database, loader_binary):
+    install_copy_store(database)
+    # The batch-less probe runs every open gate and answers with the dependency this
+    # binary compiled: its embedded revision and the resource digests it checks against.
+    binary, umf_root, rev = loader_binary
+    with database.cursor() as cursor:
+        catalog = read_bulk_catalog(cursor)
+        documents = {selected.document_id: read_stored_document(cursor, selected.document_id).decode('utf-8')
+                     for selected in catalog.types}
+        binding = default_loader_binding(cursor, catalog)
+    assert binding.binary is None or binding.binary == binary
+    report = probe_loader_pin(binding, documents)
+    assert (report.rows, report.id_high_water, report.key_storage_high_water) == (0, 0, 0)
+    assert report.tables == {}
+    assert report.umf_rev == rev
+    assert len(report.resource_digests) == 5 * 64
+    assert all(character in '0123456789abcdef' for character in report.resource_digests)
+
+
+def test_a_binary_reporting_another_compiled_pin_refuses_before_copy_begin(
+        database, monkeypatch, loader_binary):
+    install_copy_store(database)
+    # A loader whose report frame names another revision than the installation marker
+    # this load's context records refuses inside the locked transaction, before any
+    # segment renders and before copy_begin drops the write surface.
+    body = b'R' + json.dumps({'rows': 0, 'id_high_water': 0, 'key_storage_high_water': 0,
+                              'tables': {}, 'umf_rev': '0' * 40,
+                              'resource_digests': '0' * (5 * 64)}).encode('utf-8') + b'\n'
+    canned = struct.pack('>I', len(body)) + body
+    monkeypatch.setattr(_bulk_load_process, 'Popen',
+                        lambda argv, **kw: process_native._ScriptedLoader(
+                            argv, stdout=canned, stderr=b'', code=0, canary_binary=loader_binary[0]))
+    called = []
+
+    def spy(xid):
+        called.append(xid)
+        return []
+
+    with pytest.raises(BulkLoadRefused) as caught:
+        load_single_transaction(database, spy)
+    assert caught.value.reason == 'BULK_UMF_PIN_SKEW'
+    assert 'installation marker pins' in caught.value.detail and '0' * 40 in caught.value.detail
+    assert not called  # nothing streamed, so copy_begin never ran
+    assert database.execute('SELECT count(*) FROM truss.object').fetchone() == (0,)
+    assert database.execute('SELECT writing FROM truss.graph_copy_state').fetchone() == (False,)

@@ -129,21 +129,27 @@ def run_loader_canary(binding: LoaderBinding, sources: dict, module: str, elemen
 
 @dataclass(frozen=True, slots=True)
 class LoaderReport:
-    """The final ``R`` frame: rendered row counts plus the two sequence high-water marks."""
+    """The final ``R`` frame: rendered row counts, both sequence high-water marks, and
+    the dependency this binary compiled -- the UMF revision embedded at build time and
+    the SHA-256 digests its engine resources were checked against."""
 
     rows: int
     id_high_water: int
     key_storage_high_water: int
     tables: dict
+    umf_rev: str
+    resource_digests: str
 
     @classmethod
     def parse(cls, body: bytes) -> 'LoaderReport':
         try:
             report = json.loads(body)
-            # The binary's report frame carries the totals and both marks; the per-table
-            # counts ride along only when the host library renders them, so they stay optional.
+            # The binary's report frame carries the totals, both marks and the compiled
+            # dependency's pin and resource digests; the per-table counts ride along only
+            # when the host library renders them, so they stay optional.
             values = (int(report['rows']), int(report['id_high_water']),
-                      int(report['key_storage_high_water']), dict(report.get('tables') or {}))
+                      int(report['key_storage_high_water']), dict(report.get('tables') or {}),
+                      str(report['umf_rev']), str(report['resource_digests']))
         except (ValueError, KeyError, TypeError) as error:
             raise BulkLoadRefused('LOADER_REPORT_INVALID', f'report frame is not a complete report: {error}') from error
         return cls(*values)
@@ -243,6 +249,20 @@ class LoaderRun:
                 _refuse('LOADER_BINARY_FAILED', f'exit {code}: {detail}')
         if self.report is None:
             _refuse('LOADER_FRAME_INVALID', 'the loader exited cleanly without a report frame')
+
+
+def probe_loader_pin(binding: LoaderBinding, sources: dict) -> LoaderReport:
+    """Spawn the binary with the preflight's context and stored documents but no batches,
+    and answer with its closing report frame. ``RecordLoader::open`` runs every gate first
+    (marker skew, resource digests, NUL scan), so the report names the UMF revision and
+    resource digests the binary actually compiled -- the pin a host binds its installation
+    record to, never one copied from a manifest (``loader/README.md``'s report frame).
+    """
+    request = {'umf_root': binding.umf_root, 'context': binding.context,
+               'sources': sources, 'batches': []}
+    run = LoaderRun(request, binary=binding.binary)
+    list(run)  # no batches render no segments; the stream closes with the report
+    return run.report
 
 
 def reserve_loader_sequences(connection, report: LoaderReport) -> None:

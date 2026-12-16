@@ -4,7 +4,8 @@
 Runs the procedure of graph-bulk-load.md on one owner connection inside one
 transaction: require an idle connection, take the writer lock, preflight the
 installed store (stored catalog, source digests, canary keys, installation
-marker), verify the graph is empty, call copy_begin,
+marker, the loader binary's compiled UMF pin), verify the graph is empty,
+call copy_begin,
 drop the write surface (indexes plus the key constraints of the five written
 tables and every foreign key touching them), stream the loader's COPY-text
 segments over STDIN (slice T1), rebuild indexes and constraints, ANALYZE, call
@@ -19,7 +20,8 @@ from psycopg import pq, sql
 
 from truss._bulk_load_catalog import (BulkLoadRefused, LoaderBinding, read_bulk_catalog,
                                       read_stored_document, verify_canary_keys)
-from truss._bulk_load_process import default_loader_binding, reserve_loader_sequences, run_loader_canary
+from truss._bulk_load_process import (default_loader_binding, probe_loader_pin,
+                                      reserve_loader_sequences, run_loader_canary)
 from truss._bulk_load_transport import CopyReceipt, stream_load
 
 # The same writer lock ApplyBatch and Replace take (graph-apply-batch.sql).
@@ -86,11 +88,26 @@ def verify_installation_marker(connection) -> None:
                               'no installed catalog runtime attests this store')
 
 
-def _canary_producer(cursor, catalog, loader: LoaderBinding | None):
-    """The loader leg of the canary check: the host's binding when it supplies one,
-    otherwise the default built from the installed catalog and the loader crate's pin."""
-    binding = loader if loader is not None else default_loader_binding(cursor, catalog)
+def _canary_producer(binding: LoaderBinding):
+    """The loader leg of the canary check: ask the spawned binary itself."""
     return lambda sources, module, element, key_values: run_loader_canary(binding, sources, module, element, key_values)
+
+
+def verify_loader_pin(binding: LoaderBinding, documents: dict[str, bytes]) -> None:
+    """The load records the dependency the binary actually runs, not one copied from a
+    manifest: the spawned binary answers a batch-less probe with the UMF revision and
+    resource digests embedded at build time (``loader/README.md``'s report frame), and
+    the installation marker the context carries -- what this release was qualified
+    against -- has to equal the revision it reports. A binary built from another pin
+    refuses here, inside the locked transaction and before copy_begin, instead of
+    rendering segments against a dependency nobody recorded.
+    """
+    report = probe_loader_pin(binding, {doc_id: raw.decode('utf-8') for doc_id, raw in documents.items()})
+    marker = (binding.context.get('umf_marker') or {}).get('commit')
+    if marker != report.umf_rev:
+        raise BulkLoadRefused(
+            'BULK_UMF_PIN_SKEW',
+            f'installation marker pins {marker!r}, the loader binary compiles UMF {report.umf_rev!r}')
 
 
 def preflight_installed_store(connection, loader: LoaderBinding | None = None) -> None:
@@ -98,10 +115,11 @@ def preflight_installed_store(connection, loader: LoaderBinding | None = None) -
 
     Reads the stored catalog, verifies each source document against its stored
     digest, derives one canary key per type through the loader binary's Rust encoder
-    and both installed SQL derivations, and confirms the installation marker. Runs
-    before copy_begin, so nothing streams into a store that failed any of these gates.
-    ``loader`` is the host's :class:`LoaderBinding` for the canary leg; without one the
-    default binding is built from the installed catalog and the loader crate's pin.
+    and both installed SQL derivations, confirms the installation marker, and compares
+    that marker with the pin the spawned binary reports compiling (:func:`verify_loader_pin`).
+    Runs before copy_begin, so nothing streams into a store that failed any of these gates.
+    ``loader`` is the host's :class:`LoaderBinding` for the canary and pin legs; without
+    one the default binding is built from the installed catalog and the loader crate's pin.
     """
     # The canary context reads through the installation, so its attestation comes first.
     verify_installation_marker(connection)
@@ -109,7 +127,9 @@ def preflight_installed_store(connection, loader: LoaderBinding | None = None) -
         catalog = read_bulk_catalog(cursor)
         documents = {selected.document_id: read_stored_document(cursor, selected.document_id)
                      for selected in catalog.types}
-        verify_canary_keys(cursor, catalog, documents, umf_key=_canary_producer(cursor, catalog, loader))
+        binding = loader if loader is not None else default_loader_binding(cursor, catalog)
+        verify_canary_keys(cursor, catalog, documents, umf_key=_canary_producer(binding))
+        verify_loader_pin(binding, documents)
 
 
 def capture_write_surface(connection) -> tuple[list[tuple[str, str, str]], list[tuple[str, str]]]:
@@ -183,8 +203,9 @@ def load_single_transaction(connection, segments_of: Callable[[str], Iterable[tu
     encoder renders the segments); without one the default binding is built from the
     installed catalog and the loader crate's pin. Commits when the
     procedure completes; raises :class:`BulkLoadRefused` on a named refusal -- an
-    open transaction, a busy writer, an unverified installed store, a non-empty
-    graph -- and any exception rolls the transaction back to the empty graph.
+    open transaction, a busy writer, an unverified installed store, a loader pin
+    skew, a non-empty graph -- and any exception rolls the transaction back to the
+    empty graph.
     """
     require_idle_connection(connection)
     with connection.transaction():

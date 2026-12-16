@@ -72,6 +72,8 @@ The first body byte is the frame tag:
 
 ```json
 {"rows": 13, "id_high_water": 900, "key_storage_high_water": 502,
+ "umf_rev": "4577ea6ddf84be9c8649d428ed38216925009342",
+ "resource_digests": "<the five per-resource SHA-256 digests concatenated, in ENGINE_RESOURCES order>",
  "tables": {"object": {"rows": 3, "bytes": 412},
             "key_bucket_guard": {"rows": 3, "bytes": 96},
             "object_key_bucket": {"rows": 3, "bytes": 318},
@@ -83,8 +85,13 @@ The first body byte is the frame tag:
 row count and its COPY byte count (LF-terminated lines, escaping applied); the two
 high-water marks are what the driver reserves against `truss.id_seq` and
 `truss.key_storage_row_seq` before ordinary writes continue (0 means nothing stored yet).
+The report also names the dependency this binary compiled: `umf_rev` is the umf-core git
+revision embedded at build time from `Cargo.toml`, and `resource_digests` holds the five
+per-resource SHA-256 digests of that revision's engine resources, concatenated. A host
+binds its own installation record to those members rather than to a pin copied from a
+manifest, so the load records the dependency the binary actually runs.
 The library's own `LoadReport::report()` emits the same totals and marks with `tables`
-as bare per-table row counts.
+as bare per-table row counts; the pin and digests ride on the CLI frame alone.
 
 The library mirrors this format: `LoadReport::segments()` groups rows into
 `(table, chunk)` runs, `encode_segment_body`/`encode_report_body` build bodies, and

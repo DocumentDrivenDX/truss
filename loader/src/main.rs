@@ -24,7 +24,8 @@
 use serde_json::{json, Map, Value as J};
 use std::collections::HashMap;
 use std::io::{Read, Write};
-use truss_bulk_loader::{encode_report_body, encode_segment_body, RecordLoader};
+use truss_bulk_loader::{encode_report_body, encode_segment_body, RecordLoader,
+                        PINNED_RESOURCE_DIGESTS, PINNED_UMF_REV};
 
 fn fail(reason: &str, detail: impl Into<String>) -> ! {
     eprintln!("{}", json!({"error": reason, "detail": detail.into()}));
@@ -49,8 +50,10 @@ fn common(request: &J) -> Result<(&str, &J, HashMap<String, String>), (&'static 
 
 /// Render every batch through one loader run and emit the framed stream: one segment
 /// frame per contiguous table run of each batch, then a single report frame carrying
-/// the whole-run row counts, per-table row counts and COPY byte counts, and the two
-/// sequence high-water marks.
+/// the whole-run row counts, per-table row counts and COPY byte counts, the two
+/// sequence high-water marks, and the dependency this binary compiled (the UMF pin and
+/// the resource digests embedded at build time, for hosts that bind their installation
+/// record to what actually ran).
 fn run(request: &J) -> Result<Vec<u8>, (&'static str, String)> {
     let bad = |d: &str| ("LOADER_REQUEST_INVALID", d.to_string());
     let (umf_root, context, sources) = common(request)?;
@@ -86,7 +89,8 @@ fn run(request: &J) -> Result<Vec<u8>, (&'static str, String)> {
         tables.insert(table.to_string(), json!({"rows": rows, "bytes": table_bytes[table]}));
     }
     let body = encode_report_body(&json!({"rows": total_rows, "id_high_water": id_high_water,
-        "key_storage_high_water": key_storage_high_water, "tables": tables}));
+        "key_storage_high_water": key_storage_high_water, "tables": tables,
+        "umf_rev": PINNED_UMF_REV, "resource_digests": PINNED_RESOURCE_DIGESTS}));
     out.extend_from_slice(&(body.len() as u32).to_be_bytes());
     out.extend_from_slice(&body);
     Ok(out)
