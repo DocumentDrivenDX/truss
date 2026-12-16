@@ -20,9 +20,11 @@ from setuptools.command.sdist import sdist
 PYTHON_ROOT = Path(__file__).resolve().parent
 LOADER_ROOT = PYTHON_ROOT.parent.parent / "loader"
 DEST = PYTHON_ROOT / "src" / "truss" / "_bulk_loader"
-# The crate manifest and its Rust sources; no Cargo.lock, so the payload does
-# not carry one machine's transitive resolution.
-PAYLOAD = ("Cargo.toml", "src", "tests")
+# The crate manifest, its build script and its Rust sources; no Cargo.lock, so the
+# payload does not carry one machine's transitive resolution. build.rs matters at
+# runtime, not just build time: lib.rs reads the pinned UMF revision it embeds
+# (TRUSS_LOADER_UMF_PINNED_REV) through env!(), so a payload without it does not compile.
+PAYLOAD = ("Cargo.toml", "build.rs", "src", "tests")
 
 
 def copy_bulk_loader() -> None:
