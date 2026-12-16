@@ -1,0 +1,49 @@
+Round 6, 2026-12-15. Measurement summary transcribed from 717548e9.
+Corpus: 100,000 documents, 500 folders and 299,998 links, 400,498 logical records.
+All 12 completed loads had 400,498 rows each in object, object_key_bucket, key_bucket_guard
+and graph_copy_item, and 299,998 rows in edge.
+
+PostgreSQL 18.7 (Homebrew) on Apple Silicon, 24 logical cores, private Unix socket.
+Shipped server profile: shared_buffers=8MB, io_method=sync, wal_level=replica,
+max_wal_size=1GB, fsync=on, synchronous_commit=on. One-minute load average 6–18.
+Index work uses 1GB maintenance_work_mem per build, with max_parallel_maintenance_workers
+set to 8 (single transaction) or 2 (multiple sessions) and an eight-worker server pool.
+UMF 1fc933724f28 with evaluate_core_record_values_body exposed, compact=false.
+
+Full load: bulk-e3.py --pipeline --stdin --verify none, eight loader threads,
+20,000-record chunks. Used --single-txn for one guarded COPY session and
+--live --copy-sessions S for 4, 8 or 12 unguarded sessions. Trials ran in order
+1/4/8/12, 12/8/4/1, 1/4/8/12. The clock included the catalog context, loader,
+COPY, constraints, indexes, ANALYZE, staging-file cleanup and commit. Corpus
+generation, layout capture, empty-store setup and the post-load count check
+were outside the clock. The timed prototype still wrote a scratch bookkeeping
+row and used a session advisory lock in --single-txn. The review fix changed
+that path to one transaction with a transaction advisory lock. These are the
+original timings.
+
+Seconds by configuration in its trial order:
+COPY sessions      Loader + COPY       Deferred checks     Indexes             Full load
+1, guards on       22.74 20.49 20.25    1.86 1.82 1.79      7.67 6.87 6.74       34.95 30.84 30.46
+4, guards off      12.94 11.92 11.77    —                   8.35 7.81 7.30       22.88 21.28 20.63
+8, guards off      11.96 12.69 11.78    —                   6.76 6.15 6.08       20.23 20.63 19.43
+12, guards off     11.77 11.12 10.37    —                   7.19 7.96 7.46       20.59 20.63 19.57
+
+Standalone patched loader with eight threads, no PostgreSQL workload: 7.80, 7.53, 7.84 s.
+
+Storage replay: link-storage-floor.py, one or eight concurrent COPY transactions
+followed by parallel creation of all 17 installed indexes on fresh logged clones.
+Clone tables apply CHECK constraints and compute generated columns. Export, clone
+creation and count checks are untimed. The replay omits the loader, graph guards,
+foreign keys, ANALYZE and publication. Every clone's row counts matched the source.
+Binary input: 1,167,652,742 bytes. Text input: 1,339,877,679 bytes.
+Binary ran first. Within each format, session order was 1/8, 8/1, 1/8.
+
+Seconds by configuration in its trial order:
+Format, sessions   COPY + commit       Indexes              Storage replay
+Text, 1            14.60 15.05 15.26    6.37 6.14 5.44       20.97 21.19 20.70
+Text, 8             4.34  4.90  4.99    5.90 5.52 7.94       10.24 10.42 12.93
+Binary, 1          11.47 12.28 11.82    9.37 5.61 5.89       20.84 17.89 17.71
+Binary, 8          11.18  4.48  4.39    7.33 6.54 6.08       18.52 11.02 10.47
+
+Totals use the unrounded phase timings. The best full load was 19.43 s
+(eight COPY sessions). The best storage-only run was 10.24 s (eight text sessions).

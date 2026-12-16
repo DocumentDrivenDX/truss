@@ -46,31 +46,31 @@ same per-document cost for one change (about 0.08 ms either way) and, once UMF e
 evaluator, lets a loader use all cores: `graph-bulk-load.md` has the measurements. ADR-008 makes
 the embedding host trusted.
 
-**This reverses a standing owner rule; it does not amend it.** ADR-003 ("Owner-directed
-database key derivation — 2026-10-15") says PostgreSQL MUST derive key bytes and that ordinary
-group, predicate, lookup, import and key-backfill calls MUST NOT require client encoding.
-Part A makes the bulk path require client encoding. Part B would extend that to ordinary writes.
-Accepting this ADR therefore reverses the rule for those calls, and the documents below
-must be amended in the same change that lands the code:
+ADR-003 ("Owner-directed database key derivation — 2026-10-15") puts key derivation in
+PostgreSQL. Part A makes the bulk loader responsible for key encoding. Part B moves
+small-change value validation and rendering. Ordinary group and import key derivation
+continues under ADR-003. Update the affected contracts when landing each part.
 
 | Document | What changes |
 |---|---|
-| ADR-003, "Owner-directed database key derivation — 2026-10-15" | Add a pointer to this ADR; the MUST NOT require client encoding sentence no longer holds for the bulk path (A) and, later, small changes (B) |
-| CONTRACT-001, "Database-owned portable-key realization" (line 36) | Same: the PostgreSQL runtime derives keys for lookups, backfill and rebind; bulk loads supply them |
-| `architecture.md`, "Database-owned key derivation" (line 146) | Same; hosts then do pass tuple bytes on the bulk path |
+| ADR-003, "Owner-directed database key derivation — 2026-10-15" | Add a pointer to the bulk-loader exception in Part A |
+| CONTRACT-001, "Database-owned portable-key realization" (line 36) | Document that bulk loads supply key tuples and that PostgreSQL derives keys for ordinary groups, imports, lookups, backfill and rebind |
+| `architecture.md:154`, "Database-owned key derivation" | Scope the host tuple-byte rule and the Python encoder and dependency statement to ordinary runtime calls. Document the native bulk loader |
+| `groups.sql:494`, `imports.sql:104`, `operations.sql:751` in the installed runtime | Keep the three `client key encoding is no longer accepted` refusals for ordinary group, import and object-update key inputs. The bulk COPY path supplies key bytes through its own interface |
 | CONTRACT-003 (selected key execution support, around line 213) | Key execution support gains the loader as a second realization with its own qualification |
 | CONTRACT-016 | Part A: the writer opens the guard for a bulk load of an empty graph (still its own xid). Part A2 only: a bulk-load state row, a writer state that readers check |
 | CONTRACT-006 (feed) | Items of a bulk load share one xid and appear at its commit (Part A); live-mode visibility only under Part A2 |
-| ADR-004 | The loader reads and digest-checks the stored document (see Part A, item 4) |
+| ADR-004 | The loader reads and digest-checks the stored document (see Part A, item 3) |
 
 ## Part A: the bulk path (accept now)
 
 1. **Scope: a verified-empty graph only.** Step 1 of a load, inside its transaction, checks that the
    five written tables are empty and that no key reservation exists; otherwise it refuses with a named
    error. The Replace contract is not a bulk-load target (no shadow set, no swap).
-2. **One transaction, one connection.** The loader validates, derives keys and renders rows with the
-   pinned UMF native library; the host sends them over `COPY FROM STDIN` on the connection that holds
-   the writer lock and the open transaction (no server-side file, so no superuser or shared filesystem is
+2. **One transaction, one connection.** The host takes the writer lock with
+   `pg_try_advisory_xact_lock` on the existing graph writer key. Commit and rollback release it.
+   The loader validates, derives keys and renders rows with the pinned UMF native library.
+   The host sends them over `COPY FROM STDIN` on that connection (no server-side file, so no superuser or shared filesystem is
    needed). Inside that transaction: `copy_begin`, drop the indexes and constraints of the five tables,
    COPY, `SET CONSTRAINTS ALL IMMEDIATE`, rebuild, `copy_end`, commit. The guard triggers stay enabled
    (they accept the writer's own transaction). DDL is transactional, so any failure or crash rolls back
@@ -127,9 +127,9 @@ callers). It happens only when all gates hold:
 - G3 the differential gate (S1) runs in CI against both paths;
 - G4 the small-change cost measured at that time is not worse than 0.08 ms per document.
 
-**Key lookups, key-backfill and rebind stay in the database. This ADR does not design them.**
-They derive key bytes inside PostgreSQL from final values after alias/update resolution;
-a client cannot do that without a read-all, derive, write-all cycle. Until a separate ADR chooses
+**Key lookups, key-backfill, rebind, imports and ordinary groups keep database-owned key derivation.**
+Operations that depend on final values after alias or update resolution derive keys within the
+database transaction. Until a separate ADR chooses
 a design (or keeps the functions), `derive_catalog_key_tuple`, the `umf_key_*` chain and
 `runtime_graph_replace_key` stay and are not removed. Part B's removal list therefore excludes
 them, and the loader's derived keys are held equal to the database's by the standing
@@ -170,12 +170,17 @@ ships the loader and CI needs the UMF dependency.
 - Divergence between loader and database output while both exist (mitigated by S1).
 - UMF's prepared evaluator is unreleased: the loader can run on the public API at 5.8 ms per
   record until then, far too slow, so Part A waits for it.
-- Crash recovery code (`abort`) is new and runs against production tables.
+- Part A2 adds crash recovery code (`abort`) that runs against production tables.
 
 ## Validation
 
-S1 differential gate; `begin`, `end` and `abort` crash tests at every phase; reader refusal and
-live-mode feed tests; the audit suite; closure check regenerated; `quickstart.py` still works.
+- **Part A:** S1 differential gate, rollback at every phase with the graph and layout restored,
+  writer-lock release, readers seeing the complete graph at commit, installed writer closure check,
+  and `quickstart.py`.
+- **Part A2:** `begin`, `end` and `abort` crash and takeover tests, reader refusal during the load,
+  live-mode feed tests and regenerated closure evidence.
+- **Part B:** audit defect suite and gates G1–G4, parity for migrated routines and regenerated
+  closure evidence where routines change.
 
 ## References
 

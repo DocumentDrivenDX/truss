@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 """App-side pipeline: validate, derive keys and render rows in the loader (Rust, UMF native library) and let
 PostgreSQL only store: COPY of ready rows, index build, constraint checks, optional full verify, publish.
-Same begin/lock/publish transactions as bulk-e2e2.py (imported). Needs an emptied scratch store (empty-store.sql).
+Needs an emptied scratch store (empty-store.sql).
 
 usage: bulk-e3.py SOCKET_DIR CORPUS_DIR N UMF_REPO UMF_DOC LOADER_BIN [--verify full|none] [--novalidate] [--keep-rows]
                   [--live [--copy-sessions S]] [--single-txn] [--stdin] [--pipeline] [--keep-rows]
@@ -11,6 +11,9 @@ usage: bulk-e3.py SOCKET_DIR CORPUS_DIR N UMF_REPO UMF_DOC LOADER_BIN [--verify 
 guard triggers are disabled and the indexes and constraints dropped on the (empty) live tables, the rows are COPYed into them
 by S committed sessions, the indexes and constraints are rebuilt, the triggers restored, and the open transaction that owns the
 xid commits. A failure before the final commit leaves rows in the live tables: the empty graph is truncated again.
+
+--single-txn uses one writer transaction and leaves the guard triggers enabled. Full verification
+is opt-in for this mode and uses the owner connection.
 """
 import importlib.util, json, os, re, shutil, subprocess, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -43,8 +46,8 @@ COPY = {'object': 'object(id,type_id,props,retained,root_id,root_type,rev,ver,cr
 def main():
     sock, corpus, N, repo, umfdoc, loader = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4], sys.argv[5], sys.argv[6]
     args = sys.argv[7:]
-    verify = args[args.index('--verify') + 1] if '--verify' in args else 'full'
     single = '--single-txn' in args
+    verify = args[args.index('--verify') + 1] if '--verify' in args else ('none' if single else 'full')
     live = '--live' in args or single
     S = int(args[args.index('--copy-sessions') + 1]) if '--copy-sessions' in args else N
     shadow = 'truss' if live else 'bulk_shadow'
@@ -52,9 +55,9 @@ def main():
     layout = e2.capture_layout(sock)  # untimed
     pre = [] if live else bulk_sql.statements(bulk_sql.to_shadow(layout['pre-data'], shadow))
     idx, fks, trig = bulk_sql.classify(bulk_sql.statements(bulk_sql.to_shadow(layout['post-data'], shadow) if not live else layout['post-data']))
-    e2.oneshot(sock, "CREATE SCHEMA IF NOT EXISTS bulk_scratch; " + ("" if live else "DROP SCHEMA IF EXISTS %s CASCADE;" % shadow) +
-               "CREATE TABLE IF NOT EXISTS bulk_scratch.bulk_load(id bigserial PRIMARY KEY, state text NOT NULL, leader_pid int, started timestamptz DEFAULT now(), shadow text, writer_xid xid8);")
-    rev = e2.oneshot(sock, "SELECT rev FROM truss.schema_head")
+    if not single:
+        e2.oneshot(sock, "CREATE SCHEMA IF NOT EXISTS bulk_scratch; " + ("" if live else "DROP SCHEMA IF EXISTS %s CASCADE;" % shadow) +
+                   "CREATE TABLE IF NOT EXISTS bulk_scratch.bulk_load(id bigserial PRIMARY KEY, state text NOT NULL, leader_pid int, started timestamptz DEFAULT now(), shadow text, writer_xid xid8);")
     shutil.rmtree(rows_dir, ignore_errors=True)
     marks = []
     t_start = t_last = time.time()
@@ -64,33 +67,51 @@ def main():
         now = time.time(); marks.append((name, now - t_last)); print(f'PHASE {name} {now - t_last:.2f}', flush=True); t_last = now
 
     L = e2.Psql(sock)
-    if L.run(f"SELECT pg_try_advisory_lock({e2.LOCKKEY})") != 't':
-        sys.exit('busy: another writer holds the lock')
-    base = int(L.run("SELECT last_value FROM truss.id_seq")) + 10
-    L.run("BEGIN;")
-    load_id = L.run("INSERT INTO bulk_scratch.bulk_load(state, leader_pid, shadow) VALUES ('staging', pg_backend_pid(), '%s') RETURNING id" % shadow)
-    if not live:
-        L.run(f"CREATE SCHEMA {shadow};")
-    for st in pre:
-        L.run(st)
-    L.run(f"SELECT setval('truss.id_seq', {base} + 1000000);")
-    L.run("COMMIT;")
-    phase('begin_commit')
-    L.run("BEGIN;")
+    load_id = None
+    if single:
+        L.run("BEGIN;")
+        if L.run(f"SELECT pg_try_advisory_xact_lock({e2.LOCKKEY})") != 't':
+            sys.exit('busy: another writer holds the lock')
+        tables = bulk_sql.TABLES + ['object_key_reservation_bucket']
+        occupied = ' OR '.join(f'EXISTS (SELECT 1 FROM truss.{table})' for table in tables)
+        if L.run(f"SELECT {occupied}") == 't':
+            sys.exit('BULK_GRAPH_NOT_EMPTY: the scratch graph or its reservations are nonempty')
+        base = int(L.run("SELECT last_value FROM truss.id_seq")) + 10
+        # Reserve the benchmark's explicit ID range transactionally.
+        L.run(f"ALTER SEQUENCE truss.id_seq RESTART WITH {base + 1000001};")
+    else:
+        if L.run(f"SELECT pg_try_advisory_lock({e2.LOCKKEY})") != 't':
+            sys.exit('busy: another writer holds the lock')
+        base = int(L.run("SELECT last_value FROM truss.id_seq")) + 10
+        L.run("BEGIN;")
+        load_id = L.run("INSERT INTO bulk_scratch.bulk_load(state, leader_pid, shadow) VALUES ('staging', pg_backend_pid(), '%s') RETURNING id" % shadow)
+        if not live:
+            L.run(f"CREATE SCHEMA {shadow};")
+        for st in pre:
+            L.run(st)
+        L.run(f"SELECT setval('truss.id_seq', {base} + 1000000);")
+        L.run("COMMIT;")
+        phase('begin_commit')
+        L.run("BEGIN;")
     xid = L.run("SELECT pg_current_xact_id()")
     phase('open_publish_txn')
+    read_sql = L.run if single else lambda sql, **params: e2.oneshot(sock, sql, **params)
 
     # catalog context (a real loader reads it once from the installed catalog)
     os.makedirs(rows_dir, exist_ok=True)
     ctxfile = os.path.join(rows_dir, 'context.json')
-    open(ctxfile, 'w').write(e2.oneshot(sock, CTX_SQL, base=base))
+    read_context = read_sql(CTX_SQL, base=base)
+    open(ctxfile, 'w').write(read_context)
+    rev = json.loads(read_context)['rev']
     phase('catalog_context')
 
     if live:
         # Prepare the empty live tables: record and disable the guard triggers, drop constraints and indexes.
         names = ' ,'.join(f"'truss.{t}'::regclass" for t in bulk_sql.TABLES + ['object_key_reservation_bucket'])
-        e2.oneshot(sock, f"DROP TABLE IF EXISTS bulk_scratch.trg; CREATE TABLE bulk_scratch.trg AS SELECT tgrelid::regclass::text AS rel, tgname, tgenabled FROM pg_trigger WHERE NOT tgisinternal AND tgrelid IN ({names});")
-        assert e2.oneshot(sock, "SELECT count(*) FROM bulk_scratch.trg WHERE tgenabled='D'") == '0', 'triggers already disabled: restore the scratch store'
+        triggers = f"FROM pg_trigger WHERE NOT tgisinternal AND tgrelid IN ({names})"
+        assert read_sql(f"SELECT count(*) {triggers} AND tgenabled='D'") == '0', 'triggers already disabled: restore the scratch store'
+        if not single:
+            e2.oneshot(sock, f"DROP TABLE IF EXISTS bulk_scratch.trg; CREATE TABLE bulk_scratch.trg AS SELECT tgrelid::regclass::text AS rel, tgname, tgenabled {triggers};")
         drops = []
         for st in fks + [x for t in bulk_sql.TABLES for x in idx[t]]:
             m = re.search(r'ALTER TABLE (?:ONLY )?(\w+\.\w+)\s+ADD CONSTRAINT (\w+)', st)
@@ -148,11 +169,15 @@ def main():
             sys.exit(out.stderr)
         print(out.stdout.strip().splitlines()[-1])
         phase('loader_validate_render')
-        jobs = []
-        for k in range(S):
-            sql = ' '.join(f"COPY {shadow}.{COPY[t]} FROM '{rows_dir}/{t}.{i}.0';" for i in range(k, N, S) for t in COPY)
-            jobs.append((sql, {}))
-        e2.par(sock, jobs)
+        if single:
+            for i in range(N):
+                L.run(copy_sql(f'{i}.0'))
+        else:
+            jobs = []
+            for k in range(S):
+                sql = ' '.join(f"COPY {shadow}.{COPY[t]} FROM '{rows_dir}/{t}.{i}.0';" for i in range(k, N, S) for t in COPY)
+                jobs.append((sql, {}))
+            e2.par(sock, jobs)
         phase('copy')
 
     pm = "SET maintenance_work_mem='1GB'; SET max_parallel_maintenance_workers=2;"
@@ -181,13 +206,13 @@ def main():
         e2.par(sock, [(f"ANALYZE {shadow}.{t};", {}) for t in bulk_sql.TABLES])
     phase('build_triggers_analyze')
 
-    expected = int((L.run if single else (lambda q: e2.oneshot(sock, q)))(f"SELECT count(*) FROM {shadow}.graph_copy_item"))
+    expected = int(read_sql(f"SELECT count(*) FROM {shadow}.graph_copy_item"))
     if verify == 'full':
-        nl = int(e2.oneshot(sock, f"SELECT count(*) FROM {shadow}.graph_copy_item WHERE kind='link'"))
-        lo0, hi0 = base + 1, base + 101000 + nl + 100000
-        hi0 = int(e2.oneshot(sock, f"SELECT max(id) FROM {shadow}.object"))
-        jobs = [(bulk_sql.VERIFY, dict(lo=lo0 + (hi0 - lo0 + 1) * i // N, hi=lo0 + (hi0 - lo0 + 1) * (i + 1) // N - 1, rev=rev, shadow=shadow)) for i in range(N)]
-        outs = e2.par(sock, jobs)
+        lo0 = base + 1
+        hi0 = int(read_sql(f"SELECT coalesce(max(id), {base}) FROM {shadow}.object"))
+        workers = 1 if single else N
+        jobs = [(bulk_sql.VERIFY, dict(lo=lo0 + (hi0 - lo0 + 1) * i // workers, hi=lo0 + (hi0 - lo0 + 1) * (i + 1) // workers - 1, rev=rev, shadow=shadow)) for i in range(workers)]
+        outs = [L.run(sql, **params) for sql, params in jobs] if single else e2.par(sock, jobs)
         assert all('mismatches=0' in o for o in outs), outs
         phase('verify_full')
     else:
@@ -200,9 +225,13 @@ def main():
     if live:
         t = time.time()
         L.run("SELECT truss.runtime_graph_copy_end();" if single else "SELECT truss.runtime_graph_copy_begin(); SELECT truss.runtime_graph_copy_end();")
-        L.run(f"UPDATE bulk_scratch.bulk_load SET state = 'published' WHERE id = {load_id};")
+        if not single:
+            L.run(f"UPDATE bulk_scratch.bulk_load SET state = 'published' WHERE id = {load_id};")
         L.run("COMMIT;")
-        L.run(f"SELECT pg_advisory_unlock({e2.LOCKKEY});")
+        if single:
+            L.close()
+        else:
+            L.run(f"SELECT pg_advisory_unlock({e2.LOCKKEY});")
         print(f'PHASE publish_commit {time.time() - t:.2f}')
         print(f'TOTAL {time.time() - t_start:.2f}')
         return ctx

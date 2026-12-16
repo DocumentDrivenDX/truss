@@ -54,3 +54,14 @@ PostgreSQL started on a Unix socket (never TCP), with build and data directories
   `footprint-sample.py` is a macOS memory sampler that proved unusable for PSS (see the results file).
 - Results: `results-round5-2026-12-15.txt`. Loader build: a UMF checkout at `<projects>/umf` (commit `1fc933724f28`) with
   `evaluate_core_record_values_body` made `pub` in a scratch copy, `--features patched`.
+
+## Round 6 (the 10-second budget with links)
+
+- [Results](results-round6-2026-12-15.txt) for the complete 400,498-record corpus on
+  shipped settings. `bulk-e3.py --pipeline --stdin --verify none` uses eight loader
+  threads with `--single-txn` or `--live --copy-sessions S` (4, 8 or 12).
+  The current single-transaction prototype uses the graph writer's transaction advisory lock and
+  keeps its setup and writes together through commit.
+- Run `python3 link-storage-floor.py SOCKET_DIR` against the populated scratch store.
+  This replays text and binary STDIN with one and eight COPY sessions and rebuilds the
+  installed indexes. Run the replay before emptying the scratch store.

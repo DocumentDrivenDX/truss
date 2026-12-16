@@ -125,7 +125,7 @@ No Engine change is needed because the document validation result is a plain
 
 ## Acceptance
 
-- `cargo test -p umf-core --features full-core` passes with the new test file.
+- `cargo test -p umf-core --features full-core` passes with the extended `r5_record_values.rs` suite.
 - Release build of the Truss loader against the PR branch reproduces
   `diff-values.py`: 14 value cases, 13 agree, the NUL-character case is documented
   (UMF accepts, PostgreSQL `jsonb` refuses).
