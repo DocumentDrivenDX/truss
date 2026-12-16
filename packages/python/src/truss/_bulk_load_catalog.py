@@ -7,9 +7,6 @@ from hashlib import sha256
 import base64
 import json
 
-from .contracts import BooleanValue, TextValue
-from ._umf_key_tuples import KeyTupleRequest, encode_key_tuples
-
 _CANARY_STRING = 'truss-canary'
 
 
@@ -52,6 +49,59 @@ class CatalogRelationship:
 
 @dataclass(frozen=True, slots=True)
 class BulkCatalog: revision: int; types: tuple[CatalogType, ...]; relationships: tuple[CatalogRelationship, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class LoaderBinding:
+    """What the canary check needs to ask the shipped loader binary itself: the UMF
+    resource root, the RecordLoader context (whose ``umf_marker`` pins the compiled
+    revision), and an optional binary override resolved like :func:`resolve_loader_binary`
+    in :mod:`_bulk_load_process`. Building one and running the canary live in the
+    process adapter; this module only carries the data."""
+    umf_root: str
+    context: dict
+    binary: str | None = None
+
+
+# A placeholder timestamp: the loader validates its shape but a canary renders and
+# reserves nothing, so no wall-clock value ever reaches the database.
+_CONTEXT_TIMESTAMP = '2026-02-14T09:00:00+00:00'
+
+
+def loader_context(cursor, catalog: BulkCatalog, commit: str) -> dict:
+    """The loader context read from the installed catalog: every live record type with
+    its canary key, namespace bytes and declared properties, every relationship with its
+    assoc type and admitted endpoint pairs, and the marker pinning the compiled UMF
+    revision. The id bases and timestamp are placeholders -- a canary renders and
+    reserves nothing."""
+    def end(type_id):
+        if type_id is None:
+            raise BulkLoadRefused('catalog_incomplete', 'relationship binds no endpoint type')
+        module, element = _rows(cursor, 'SELECT module, element FROM truss.type_def WHERE type_id=%s',
+                                (type_id,))[0]
+        return {'module': module, 'element': element}
+
+    types = []
+    for selected in catalog.types:
+        key = selected.canary_key()
+        if key is None:
+            raise BulkLoadRefused('catalog_incomplete', f'{selected.element} declares no key')
+        namespace = _rows(cursor, 'SELECT truss.runtime_graph_copy_key_namespace(%s,%s)',
+                          (selected.type_id, key.key_num))[0][0]
+        types.append({'type_id': selected.type_id, 'document_id': selected.document_id,
+                      'module': selected.module, 'element': selected.element,
+                      'namespace_hex': bytes(namespace).hex(),
+                      'key': {'key_id': key.key_id, 'key_num': key.key_num, 'prop_ids': list(key.prop_ids)},
+                      'props': [{'prop_id': prop.prop_id, 'element': prop.element, 'name': prop.name}
+                                for prop in selected.properties]})
+    rels = [{'rel_type_id': rel.rel_type_id, 'document_id': rel.document_id, 'module': rel.module,
+             'element': rel.rel_id, 'assoc': end(rel.assoc_type_id),
+             'endpoints': [{'source': end(source), 'target': end(target)}
+                           for source, target in rel.endpoints]}
+            for rel in catalog.relationships]
+    return {'rev': catalog.revision, 'timestamp': _CONTEXT_TIMESTAMP,
+            'bucket_id_base': 1, 'edge_id_base': 1,
+            'types': types, 'rels': rels, 'umf_marker': {'commit': commit}}
 
 
 def _rows(cursor, statement, parameters=()):
@@ -113,12 +163,12 @@ def _canary_cell(field, facet):
         token = literal.get({'string': 'string', 'integer': 'integerToken', 'decimal': 'decimalToken',
                              'binary': 'binaryHex'}.get(family, '')) if type(literal) is dict else None
         if family == 'boolean' and type(token := literal.get('boolean') if type(literal) is dict else None) is bool:
-            return BooleanValue(value=token), {'kind': 'boolean', 'value': token}
+            return {'kind': 'boolean', 'value': token}
         if type(token) is not str:
             raise BulkLoadRefused('canary_key_domain', f'admitted literal outside {family}')
         if family == 'binary':
             token = base64.b64encode(bytes.fromhex(token)).decode('ascii')
-        return (token if family == 'string' else TextValue(kind=family, text=token)), {'kind': family, 'text': token}
+        return {'kind': family, 'text': token}
     limit = (facet or {}).get('length', {}).get('max') if family in ('string', 'binary') else None
     if limit is not None and limit < 1:
         raise BulkLoadRefused('canary_key_domain', f'empty admitted length for {family}')
@@ -129,12 +179,26 @@ def _canary_cell(field, facet):
     elif family == 'decimal':
         text = '0'
     elif family == 'boolean':
-        return BooleanValue(value=True), {'kind': 'boolean', 'value': True}
+        return {'kind': 'boolean', 'value': True}
     elif family == 'binary':
         text = base64.b64encode(b'\x00').decode('ascii')
     else:
         raise BulkLoadRefused('canary_key_domain', f'key family {family} outside admitted scalars')
-    return (text if family == 'string' else TextValue(kind=family, text=text)), {'kind': family, 'text': text}
+    return {'kind': family, 'text': text}
+
+
+_CELL_CARRIER_FAMILY = {'string': 'string', 'integer': 'integerToken', 'decimal': 'decimalToken'}
+
+
+def _cell_carrier(cell):
+    """One truss scalar cell back to the UMF dataset-value carrier shape the loader's
+    encoder consumes (records hand it their ``values`` entries as-is)."""
+    kind = cell['kind']
+    if kind == 'boolean':
+        return {'boolean': cell['value']}
+    if kind == 'binary':
+        return {'binaryHex': base64.b64decode(cell['text']).hex()}
+    return {_CELL_CARRIER_FAMILY[kind]: cell['text']}
 
 
 def _derive_sql(cursor, statement, parameters) -> bytes:
@@ -142,22 +206,19 @@ def _derive_sql(cursor, statement, parameters) -> bytes:
     return bytes(cursor.fetchone()[0])
 
 
-def _derive_pair(cursor, selected_type, key, metadata, document_bytes, bun_executable):
+def _derive_pair(cursor, selected_type, key, metadata, sources, umf_key):
     """Derive one key tuple through every realization the load trusts and require their agreement.
 
-    Alongside the UMF encoder and the low-level scalar SQL encoder, the canary also runs
-    ``truss.derive_catalog_key_tuple`` -- the installed catalog key derivation path ApplyBatch
-    itself uses -- so an encoder drifting from the installed derivation refuses the load instead
-    of copying keys the database would later re-derive differently.
+    Alongside the low-level scalar SQL encoder and ``truss.derive_catalog_key_tuple``, the
+    canary asks ``umf_key`` -- the shipped loader binary's ``canary`` request, supplied by
+    the caller from :mod:`_bulk_load_process` -- the same Rust encoder that writes the rows'
+    key bytes -- so an encoder drifting from the installed derivation refuses the load
+    instead of copying keys the database would later re-derive differently.
     """
-    carriers, cells = [], []
-    for field, facet in zip(metadata['fields'], metadata['facets']):
-        carrier, cell = _canary_cell(field, facet)
-        carriers.append(carrier)
-        cells.append(cell)
-    request = KeyTupleRequest(selected_type.module, selected_type.element, key.key_id, tuple(carriers))
+    cells = [_canary_cell(field, facet) for field, facet in zip(metadata['fields'], metadata['facets'])]
+    key_values = [_cell_carrier(cell) for cell in cells]
     producers = (
-        ('umf', lambda: encode_key_tuples(document_bytes, (request,), bun_executable=bun_executable)[0].tuple_bytes),
+        ('umf', lambda: umf_key(sources, selected_type.module, selected_type.element, key_values)),
         ('sql', lambda: _derive_sql(cursor, 'SELECT truss.encode_umf_scalar_key_tuple(%s::jsonb,%s::jsonb)',
                                     (json.dumps(cells), json.dumps(metadata['facets'])))),
         ('catalog', lambda: _derive_sql(cursor, 'SELECT truss.derive_catalog_key_tuple(%s,%s,%s::jsonb)',
@@ -176,9 +237,12 @@ def _derive_pair(cursor, selected_type, key, metadata, document_bytes, bun_execu
         raise BulkLoadRefused('canary_key_mismatch', identity)
 
 
-def verify_canary_keys(cursor, catalog, documents, *, bun_executable='bun') -> tuple[tuple[int, int], ...]:
-    """One canary key per type derived through the UMF encoder and both installed SQL
-    derivations; refuses whenever they differ."""
+def verify_canary_keys(cursor, catalog, documents: dict[str, bytes], *, umf_key) -> tuple[tuple[int, int], ...]:
+    """One canary key per type derived through the loader binary's Rust encoder and both
+    installed SQL derivations; refuses whenever they differ. ``umf_key(sources, module,
+    element, key_values)`` produces the loader leg's key bytes; the driver supplies it
+    from the host's :class:`LoaderBinding` via :mod:`_bulk_load_process`."""
+    sources = {document_id: raw.decode('utf-8') for document_id, raw in documents.items()}
     checked = []
     for selected_type in catalog.types:
         key = selected_type.canary_key()
@@ -187,6 +251,6 @@ def verify_canary_keys(cursor, catalog, documents, *, bun_executable='bun') -> t
         if selected_type.document_id not in documents:
             raise BulkLoadRefused('stored_document_missing', selected_type.document_id)
         cursor.execute('SELECT truss.runtime_owned_key_codec_metadata(%s,%s)', (selected_type.type_id, key.key_num))
-        _derive_pair(cursor, selected_type, key, cursor.fetchone()[0], documents[selected_type.document_id], bun_executable)
+        _derive_pair(cursor, selected_type, key, cursor.fetchone()[0], sources, umf_key)
         checked.append((selected_type.type_id, key.key_num))
     return tuple(checked)

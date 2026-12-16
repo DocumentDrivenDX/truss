@@ -4,14 +4,14 @@ with invented rows only. Locks, refuses open transactions, non-empty graphs,
 tampered sources and missing markers, commits a small graph with its indexes and
 constraints restored."""
 from hashlib import sha256
-from types import SimpleNamespace
 
 import psycopg
 import pytest
 
-from truss._bulk_load_catalog import BulkLoadRefused
+from truss._bulk_load_catalog import BulkLoadRefused, LoaderBinding
 from truss._bulk_load_driver import (WRITER_LOCK_KEY, LoadReport, load_single_transaction)
 from test_graph_copy_store_native import database, install_copy_store, postgres  # noqa: F401  (pytest fixtures)
+from test_bulk_load_process_native import loader_binary  # noqa: F401 -- builds the crate; skips without it
 
 NS_BYTES = bytes.fromhex('aa' * 32)
 KEY_BYTES = bytes.fromhex('bb' * 32)
@@ -79,7 +79,7 @@ def surface_shape(connection):
             'triggers': triggers, 'constraint_triggers': constraint_triggers}
 
 
-def test_single_transaction_load_commits_the_graph_with_its_surface_restored(database):
+def test_single_transaction_load_commits_the_graph_with_its_surface_restored(database, loader_binary):
     install_copy_store(database)
     before = surface_shape(database)
     report = load_single_transaction(database, lambda xid: segments_for(database, xid))
@@ -94,7 +94,7 @@ def test_single_transaction_load_commits_the_graph_with_its_surface_restored(dat
     assert surface_shape(database) == before  # every dropped index and constraint came back
 
 
-def test_a_non_empty_graph_refuses_before_any_streaming(database):
+def test_a_non_empty_graph_refuses_before_any_streaming(database, loader_binary):
     install_copy_store(database)
     first = load_single_transaction(database, lambda xid: segments_for(database, xid))
     assert first.receipts['edge'].rows == 1
@@ -110,7 +110,7 @@ def test_a_non_empty_graph_refuses_before_any_streaming(database):
     assert database.execute('SELECT count(*) FROM truss.object').fetchone() == (2,)
 
 
-def test_another_writer_holding_the_lock_refuses_the_load(database):
+def test_another_writer_holding_the_lock_refuses_the_load(database, loader_binary):
     install_copy_store(database)
     rival = psycopg.connect(database.info.dsn)
     try:
@@ -123,7 +123,7 @@ def test_another_writer_holding_the_lock_refuses_the_load(database):
     assert load_single_transaction(database, lambda xid: []).receipts == {}
 
 
-def test_a_mid_stream_refusal_rolls_the_whole_load_back(database):
+def test_a_mid_stream_refusal_rolls_the_whole_load_back(database, loader_binary):
     install_copy_store(database)
     before = surface_shape(database)
     clean = object_line(900001, database.execute("SELECT type_id FROM truss.type_def "
@@ -141,7 +141,7 @@ def test_a_mid_stream_refusal_rolls_the_whole_load_back(database):
     assert surface_shape(database) == before
 
 
-def test_an_open_transaction_refuses_before_the_load_starts(database):
+def test_an_open_transaction_refuses_before_the_load_starts(database, loader_binary):
     install_copy_store(database)
     called = []
 
@@ -177,13 +177,15 @@ def test_a_tampered_source_digest_refuses_inside_the_locked_transaction(database
     assert database.execute('SELECT count(*) FROM truss.object').fetchone() == (0,)  # nothing streamed
 
 
-def test_a_divergent_canary_encoder_refuses_before_copy_begin(database, monkeypatch):
+def test_a_divergent_canary_encoder_refuses_before_copy_begin(database, tmp_path):
     install_copy_store(database)
-    # The UMF encoder reports a key tuple the installed catalog derivation cannot reproduce.
-    monkeypatch.setattr('truss._bulk_load_catalog.encode_key_tuples',
-                        lambda *args, **kwargs: [SimpleNamespace(tuple_bytes=b'\xff\xff')])
+    # A loader binary answering a key tuple the installed catalog derivation cannot reproduce.
+    divergent = tmp_path / 'divergent-loader'
+    divergent.write_text('#!/bin/sh\nprintf \'{"key_hex": "ffff"}\\n\'\n')
+    divergent.chmod(0o755)
+    binding = LoaderBinding(umf_root='', context={}, binary=str(divergent))
     with pytest.raises(BulkLoadRefused) as caught:
-        load_single_transaction(database, lambda xid: [])
+        load_single_transaction(database, lambda xid: [], loader=binding)
     assert caught.value.reason == 'canary_key_mismatch'
     assert database.execute('SELECT count(*) FROM truss.object').fetchone() == (0,)
 

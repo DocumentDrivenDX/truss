@@ -17,9 +17,9 @@ from typing import Callable, Iterable
 
 from psycopg import pq, sql
 
-from truss._bulk_load_catalog import (BulkLoadRefused, read_bulk_catalog, read_stored_document,
-                                      verify_canary_keys)
-from truss._bulk_load_process import reserve_loader_sequences
+from truss._bulk_load_catalog import (BulkLoadRefused, LoaderBinding, read_bulk_catalog,
+                                      read_stored_document, verify_canary_keys)
+from truss._bulk_load_process import default_loader_binding, reserve_loader_sequences, run_loader_canary
 from truss._bulk_load_transport import CopyReceipt, stream_load
 
 # The same writer lock ApplyBatch and Replace take (graph-apply-batch.sql).
@@ -86,20 +86,30 @@ def verify_installation_marker(connection) -> None:
                               'no installed catalog runtime attests this store')
 
 
-def preflight_installed_store(connection) -> None:
+def _canary_producer(cursor, catalog, loader: LoaderBinding | None):
+    """The loader leg of the canary check: the host's binding when it supplies one,
+    otherwise the default built from the installed catalog and the loader crate's pin."""
+    binding = loader if loader is not None else default_loader_binding(cursor, catalog)
+    return lambda sources, module, element, key_values: run_loader_canary(binding, sources, module, element, key_values)
+
+
+def preflight_installed_store(connection, loader: LoaderBinding | None = None) -> None:
     """Everything the COPY stream trusts, verified inside the locked transaction.
 
     Reads the stored catalog, verifies each source document against its stored
-    digest, derives one canary key per type through the UMF encoder and both
-    installed SQL derivations, and confirms the installation marker. Runs before
-    copy_begin, so nothing streams into a store that failed any of these gates.
+    digest, derives one canary key per type through the loader binary's Rust encoder
+    and both installed SQL derivations, and confirms the installation marker. Runs
+    before copy_begin, so nothing streams into a store that failed any of these gates.
+    ``loader`` is the host's :class:`LoaderBinding` for the canary leg; without one the
+    default binding is built from the installed catalog and the loader crate's pin.
     """
+    # The canary context reads through the installation, so its attestation comes first.
+    verify_installation_marker(connection)
     with connection.cursor() as cursor:
         catalog = read_bulk_catalog(cursor)
         documents = {selected.document_id: read_stored_document(cursor, selected.document_id)
                      for selected in catalog.types}
-        verify_canary_keys(cursor, catalog, documents)
-    verify_installation_marker(connection)
+        verify_canary_keys(cursor, catalog, documents, umf_key=_canary_producer(cursor, catalog, loader))
 
 
 def capture_write_surface(connection) -> tuple[list[tuple[str, str, str]], list[tuple[str, str]]]:
@@ -161,13 +171,17 @@ def build_write_surface(connection, plan) -> None:
         connection.execute(sql.SQL('ANALYZE truss.{}').format(sql.Identifier(table)))
 
 
-def load_single_transaction(connection, segments_of: Callable[[str], Iterable[tuple[str, Iterable]]]) -> LoadReport:
+def load_single_transaction(connection, segments_of: Callable[[str], Iterable[tuple[str, Iterable]]],
+                            loader: LoaderBinding | None = None) -> LoadReport:
     """Run the whole load procedure in one transaction on ``connection``.
 
     ``segments_of(xid)`` returns the loader's ``(table, chunks)`` segments rendered
     for the load's publishing xid, the value copy_begin assigns. A segment source
     carrying a parsed loader report (slice D2's ``LoaderRun``) gets both allocation
-    sequences reserved past its high-water marks before copy_end. Commits when the
+    sequences reserved past its high-water marks before copy_end. ``loader`` is the
+    host's :class:`LoaderBinding` for the preflight's canary leg (the same Rust
+    encoder renders the segments); without one the default binding is built from the
+    installed catalog and the loader crate's pin. Commits when the
     procedure completes; raises :class:`BulkLoadRefused` on a named refusal -- an
     open transaction, a busy writer, an unverified installed store, a non-empty
     graph -- and any exception rolls the transaction back to the empty graph.
@@ -176,7 +190,7 @@ def load_single_transaction(connection, segments_of: Callable[[str], Iterable[tu
     with connection.transaction():
         connection.execute("SET LOCAL search_path TO truss, pg_catalog, pg_temp")
         take_writer_lock(connection)
-        preflight_installed_store(connection)
+        preflight_installed_store(connection, loader)
         verify_empty_graph(connection)
         xid = connection.execute('SELECT truss.runtime_graph_copy_begin()', prepare=False).fetchone()[0]
         plan = capture_write_surface(connection)

@@ -21,6 +21,7 @@ from truss._bulk_load_driver import WRITER_LOCK_KEY, load_single_transaction
 from test_graph_copy_store_native import database, install_copy_store, postgres  # noqa: F401  (pytest fixtures)
 from test_bulk_load_driver_native import (NS_BYTES, KEY_BYTES, _bytea,  # noqa: F401
                                           object_line, segments_for, surface_shape)
+from test_bulk_load_process_native import loader_binary  # noqa: F401 -- builds the crate; skips without it
 
 WRITTEN = ('object', 'edge', 'key_bucket_guard', 'object_key_bucket', 'graph_copy_item')
 
@@ -130,7 +131,7 @@ def _paused_loader(proceed, facts):
 
 
 @pytest.mark.parametrize('phase', sorted(PHASE_TRIGGERS))
-def test_a_failure_after_any_phase_leaves_the_empty_graph(database, phase):
+def test_a_failure_after_any_phase_leaves_the_empty_graph(database, phase, loader_binary):
     install_copy_store(database)
     before = surface_shape(database)
     crashing = CrashingConnection(database, PHASE_TRIGGERS[phase])
@@ -143,7 +144,7 @@ def test_a_failure_after_any_phase_leaves_the_empty_graph(database, phase):
     assert report.receipts['object'].rows == 2  # the graph still accepts its next load
 
 
-def test_a_reader_blocks_until_commit_and_then_sees_the_whole_graph(database):
+def test_a_reader_blocks_until_commit_and_then_sees_the_whole_graph(database, loader_binary):
     install_copy_store(database)
     facts = _graph_facts(database)
     proceed = threading.Event()
@@ -186,7 +187,7 @@ def test_a_reader_blocks_until_commit_and_then_sees_the_whole_graph(database):
     assert seen.get('rows') == [('first',), ('second',)]
 
 
-def test_a_second_writer_is_refused_while_a_load_holds_the_lock(database):
+def test_a_second_writer_is_refused_while_a_load_holds_the_lock(database, loader_binary):
     install_copy_store(database)
     facts = _graph_facts(database)
     proceed = threading.Event()
@@ -229,7 +230,7 @@ def _writer_activity(connection):
 
 
 @pytest.mark.parametrize('phase', ('mid-copy', 'mid-ddl'))
-def test_a_disconnected_writer_rolls_the_load_back_to_the_empty_graph(database, phase):
+def test_a_disconnected_writer_rolls_the_load_back_to_the_empty_graph(database, phase, loader_binary):
     """Real connection loss instead of an exception raised on a live connection:
     another connection terminates the writer while its COPY stream holds delivered
     rows (mid-copy) or while its DDL waits on a lock taken by that other

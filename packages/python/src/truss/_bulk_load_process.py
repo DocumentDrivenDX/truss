@@ -21,16 +21,24 @@ from subprocess import PIPE, Popen
 
 from psycopg import sql
 
-from truss._bulk_load_catalog import BulkLoadRefused
+from truss._bulk_load_catalog import BulkLoadRefused, LoaderBinding, loader_context
 
 # Where a packaged payload build leaves the binary (setup.py ships the crate under
 # truss/_bulk_loader); an explicit argument or this environment variable wins.
 PAYLOAD_BINARY = Path(__file__).resolve().parent / '_bulk_loader' / 'target' / 'release' / 'truss-bulk-loader'
 
+# A repository checkout builds beside the crate instead; installed wheels only carry
+# the payload sources, so this candidate is absent there and the named refusal stands.
+_PARENTS = Path(__file__).resolve().parents
+REPO_BINARY = (_PARENTS[4] / 'loader' / 'target' / 'release' / 'truss-bulk-loader'
+               if len(_PARENTS) > 4 else None)
+
 
 def resolve_loader_binary(binary=None) -> str:
-    """The binary path: an explicit argument, ``TRUSS_BULK_LOADER_BIN``, then the payload."""
-    candidates = [binary, os.environ.get('TRUSS_BULK_LOADER_BIN'), str(PAYLOAD_BINARY)]
+    """The binary path: an explicit argument, ``TRUSS_BULK_LOADER_BIN``, the payload,
+    then a repository checkout build."""
+    candidates = [binary, os.environ.get('TRUSS_BULK_LOADER_BIN'), str(PAYLOAD_BINARY),
+                  str(REPO_BINARY) if REPO_BINARY else None]
     for candidate in candidates:
         if candidate and Path(candidate).is_file():
             return str(candidate)
@@ -38,6 +46,85 @@ def resolve_loader_binary(binary=None) -> str:
         'LOADER_BINARY_MISSING',
         'no truss-bulk-loader binary found; pass one explicitly, set TRUSS_BULK_LOADER_BIN, '
         'or build the packaged loader payload')
+
+
+_REV_MARKER = 'rev = "'
+
+
+def pinned_umf_revision() -> str:
+    """The UMF rev the loader crate compiles against, read from its Cargo.toml: the
+    packaged payload beside this module first, then the repository checkout."""
+    candidates = [Path(__file__).resolve().parent / '_bulk_loader' / 'Cargo.toml']
+    if REPO_BINARY is not None:
+        candidates.append(_PARENTS[4] / 'loader' / 'Cargo.toml')
+    for candidate in candidates:
+        if not candidate.is_file():
+            continue
+        text = candidate.read_text(encoding='utf-8')
+        at = text.find(_REV_MARKER)
+        while at >= 0:
+            rev = text[at + len(_REV_MARKER):].split('"', 1)[0]
+            if len(rev) >= 7 and all(character in '0123456789abcdef' for character in rev):
+                return rev
+            at = text.find(_REV_MARKER, at + 1)
+    raise BulkLoadRefused('LOADER_UMF_SKEW', 'no loader Cargo.toml found to read the compiled UMF pin from')
+
+
+def _default_umf_root() -> str:
+    """``TRUSS_BULK_LOADER_UMF_ROOT`` when set, otherwise the nearest ancestor's sibling
+    ``umf`` git checkout (the repository layout's own convention), and finally the
+    loader's own ``../umf`` default, which its named refusals police."""
+    configured = os.environ.get('TRUSS_BULK_LOADER_UMF_ROOT')
+    if configured:
+        return configured
+    for parent in _PARENTS:
+        candidate = parent.parent / 'umf'
+        if (candidate / '.git').is_dir():
+            return str(candidate)
+    return '../umf'
+
+
+def default_loader_binding(cursor, catalog) -> LoaderBinding:
+    """The binding the preflight builds when the host supplies none: the UMF root from
+    the environment (the loader's own default otherwise), the context read from the
+    installed catalog, and the pin from the loader crate's Cargo.toml."""
+    return LoaderBinding(umf_root=_default_umf_root(),
+                         context=loader_context(cursor, catalog, pinned_umf_revision()))
+
+
+def run_loader_canary(binding: LoaderBinding, sources: dict, module: str, element: str,
+                      key_values: list) -> bytes:
+    """Spawn the loader binary with one canary request and answer its exactly-one JSON
+    line ``{"key_hex": "<hex>"}`` as the key bytes (``loader/README.md``) -- the same Rust
+    encoder that writes the rows' key bytes.
+
+    A non-zero exit passes the loader's named refusal reason through unchanged -- the
+    same stderr-and-nonzero-exit rule as the load path above; stdout that is not that one
+    line is a named ``LOADER_CANARY_INVALID``.
+    """
+    request = {'kind': 'canary', 'umf_root': binding.umf_root, 'context': binding.context,
+               'sources': sources, 'type': {'module': module, 'element': element},
+               'key_values': key_values}
+    process = Popen([resolve_loader_binary(binding.binary)], stdin=PIPE, stdout=PIPE, stderr=PIPE)
+    try:
+        process.stdin.write(json.dumps(request).encode('utf-8'))
+    except BrokenPipeError:
+        pass  # the loader may refuse before reading; its exit codes below name it
+    finally:
+        process.stdin.close()
+    line = process.stdout.readline()
+    code = process.wait()
+    if code != 0:
+        detail = process.stderr.read().decode('utf-8', 'replace').strip()
+        try:
+            refusal = json.loads(detail.splitlines()[-1])
+            _refuse(refusal['error'], refusal.get('detail', ''))
+        except (ValueError, KeyError, TypeError):
+            _refuse('LOADER_BINARY_FAILED', f'exit {code}: {detail}')
+    try:
+        return bytes.fromhex(json.loads(line)['key_hex'])
+    except (ValueError, KeyError, TypeError) as error:
+        raise BulkLoadRefused('LOADER_CANARY_INVALID', f'canary answer is not one key_hex line: {error}') from error
 
 
 @dataclass(frozen=True, slots=True)

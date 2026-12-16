@@ -164,22 +164,56 @@ def test_bulk_load_round_trips_a_corpus_and_reserves_sequences(database, loader_
     assert drawn[0][1] > report.key_storage_high_water
 
 
-class _ScriptedLoader:
-    """Stands in for the spawned binary: canned stdout/stderr, fixed exit code."""
+class _CapturedStdin(io.BytesIO):
+    """A scripted stdin that keeps its bytes: the loader may close before reading."""
 
-    def __init__(self, argv, *, stdout, stderr, code):
-        self.stdin, self.stdout, self.stderr = io.BytesIO(), io.BytesIO(stdout), io.BytesIO(stderr)
-        self.code = code
+    def __init__(self):
+        super().__init__()
+        self.captured = b''
+
+    def close(self):
+        if not self.closed:
+            self.captured = self.getvalue()
+        super().close()
+
+
+class _ScriptedLoader:
+    """Stands in for the spawned binary: canned stdout/stderr, fixed exit code.
+
+    The preflight's canary spawn shares this fake, so a canary request is answered by
+    the real binary instead -- the scripted framing stays the only synthetic part of
+    the run and the canary leg keeps checking real agreement.
+    """
+
+    def __init__(self, argv, *, stdout, stderr, code, canary_binary):
+        self.stdin, self.stderr = _CapturedStdin(), io.BytesIO(stderr)
+        self.code, self._canned, self._canary_binary = code, stdout, canary_binary
+        self._stdout = None
+
+    @property
+    def stdout(self):
+        # Resolved on first read: the caller has written and closed its request by then.
+        if self._stdout is None:
+            request = self.stdin.captured
+            if b'"kind": "canary"' in request:
+                answer = subprocess.run([self._canary_binary], input=request, capture_output=True)
+                # The real binary owns this spawn's outcome: its exit code and stderr.
+                self.code, self.stderr = answer.returncode, io.BytesIO(answer.stderr)
+                self._stdout = io.BytesIO(answer.stdout)
+            else:
+                self._stdout = io.BytesIO(self._canned)
+        return self._stdout
 
     def wait(self):
         return self.code
 
 
-def test_truncated_frame_is_named_and_rolls_back(database, monkeypatch):
+def test_truncated_frame_is_named_and_rolls_back(database, monkeypatch, loader_binary):
     store.install_copy_store(database)
     truncated = struct.pack('>I', 80) + b'S\x06object\ncut-mid-frame'  # declares 80, carries 21
     monkeypatch.setattr(_bulk_load_process, 'Popen',
-                        lambda argv, **kw: _ScriptedLoader(argv, stdout=truncated, stderr=b'', code=0))
+                        lambda argv, **kw: _ScriptedLoader(argv, stdout=truncated, stderr=b'', code=0,
+                                                           canary_binary=loader_binary[0]))
     with pytest.raises(BulkLoadRefused) as refused:
         load_single_transaction(database, lambda xid: LoaderRun({}, binary=__file__))
     assert refused.value.reason == 'LOADER_FRAME_INVALID'
@@ -187,11 +221,12 @@ def test_truncated_frame_is_named_and_rolls_back(database, monkeypatch):
     assert_empty_graph(database)
 
 
-def test_nonzero_exit_passes_the_loader_reason_through(database, monkeypatch):
+def test_nonzero_exit_passes_the_loader_reason_through(database, monkeypatch, loader_binary):
     store.install_copy_store(database)
     refusal = json.dumps({'error': 'LOADER_RECORD_INVALID', 'detail': 'synthetic refusal'}).encode() + b'\n'
     monkeypatch.setattr(_bulk_load_process, 'Popen',
-                        lambda argv, **kw: _ScriptedLoader(argv, stdout=b'', stderr=refusal, code=1))
+                        lambda argv, **kw: _ScriptedLoader(argv, stdout=b'', stderr=refusal, code=1,
+                                                           canary_binary=loader_binary[0]))
     with pytest.raises(BulkLoadRefused) as refused:
         load_single_transaction(database, lambda xid: LoaderRun({}, binary=__file__))
     assert refused.value.reason == 'LOADER_RECORD_INVALID'

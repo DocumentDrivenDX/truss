@@ -88,6 +88,9 @@ continues under ADR-003. Update the affected contracts when landing each part.
    against; the loader refuses a different linked version with the named error `LOADER_UMF_SKEW`.
 5. **NUL.** The loader refuses any string containing U+0000 before doing any work
    (`LOADER_NUL_REFUSED`): UMF accepts it and PostgreSQL cannot store it.
+   The shipped loader renders scalar cells only while Part A stays experimental: collections refuse
+   every present cell with LOADER_CELL_FAMILY_UNSUPPORTED, temporal values fail UMF record evaluation
+   before any cell renders, and ApplyBatch still accepts both families.
 
 **Acceptance gate for Part A (slice S1):** a differential corpus covering all value families, facets,
 collections, integer, decimal, timestamp, date, binary, array and map values and non-string key components,
