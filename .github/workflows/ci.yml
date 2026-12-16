@@ -108,13 +108,16 @@ jobs:
         run: |
           rev=$(sed -nE 's/.*rev = "([0-9a-f]{40})".*/\1/p' payload/Cargo.toml | head -n1)
           test -n "$rev" || { echo "no pinned umf-core rev in payload/Cargo.toml" >&2; exit 1; }
+          # Cargo names git checkouts <repo>-<hash>/<short-rev>/ where short-rev is
+          # the first 7 characters, so match that prefix rather than the full rev.
+          short=${rev:0:7}
           root=""
-          for dir in "$HOME"/.cargo/git/checkouts/umf-*/[0-9a-f]*; do
-            case "$(basename "$dir")" in
-              "$rev"*) [ -f "$dir/spec/core/schema.json" ] && root="$dir" ;;
-            esac
+          for dir in "$HOME"/.cargo/git/checkouts/umf-*/"$short"*; do
+            if [ -f "$dir/spec/core/schema.json" ]; then
+              root="$dir"
+            fi
           done
-          test -n "$root" || { echo "cargo left no checkout of $rev" >&2; exit 1; }
+          test -n "$root" || { echo "cargo left no checkout of $rev (prefix $short) under ~/.cargo/git/checkouts" >&2; exit 1; }
           echo "runtime spec resources come from cargo's own checkout: $root"
           echo "root=$root" >> "$GITHUB_OUTPUT"
       - name: Run the payload's bundled tests against that checkout
@@ -279,13 +282,16 @@ jobs:
         run: |
           rev=$(sed -nE 's/.*rev = "([0-9a-f]{40})".*/\1/p' scripts/bulk-diff-evaluator/Cargo.toml | head -n1)
           test -n "$rev" || { echo "no pinned umf-core rev in scripts/bulk-diff-evaluator/Cargo.toml" >&2; exit 1; }
+          # Cargo names git checkouts <repo>-<hash>/<short-rev>/ where short-rev is
+          # the first 7 characters, so match that prefix rather than the full rev.
+          short=${rev:0:7}
           root=""
-          for dir in "$HOME"/.cargo/git/checkouts/umf-*/[0-9a-f]*; do
-            case "$(basename "$dir")" in
-              "$rev"*) [ -f "$dir/spec/core/schema.json" ] && root="$dir" ;;
-            esac
+          for dir in "$HOME"/.cargo/git/checkouts/umf-*/"$short"*; do
+            if [ -f "$dir/spec/core/schema.json" ]; then
+              root="$dir"
+            fi
           done
-          test -n "$root" || { echo "cargo left no checkout of $rev" >&2; exit 1; }
+          test -n "$root" || { echo "cargo left no checkout of $rev (prefix $short) under ~/.cargo/git/checkouts" >&2; exit 1; }
           echo "runtime spec resources come from cargo's own checkout: $root"
           echo "root=$root" >> "$GITHUB_OUTPUT"
       - name: Run the S1b differential gates serially
