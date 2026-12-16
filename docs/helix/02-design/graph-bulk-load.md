@@ -48,6 +48,13 @@ Round 5 ran on a busier machine and with the loader built for the mode UMF will 
   median on shipped settings.
 - **The 512 MB profile requires memory qualification.** The first implementation targets the
   shipped 8 MB profile. See the 1,200 MB first-start gate under "Memory".
+- **With links, the experimental parallel path is close to 10 s.** Round 7 measured
+  10.12 / 10.24 / 10.60 s on the tuned host profile with 5,000-record chunks.
+  The best median on the shipped server profile was 17.64 s with zstd WAL compression.
+  The tuned one-transaction trial took 27.89 s median.
+- **The tuned host profiles still need Linux PSS qualification** against the 1,200 MB
+  first-start gate. The 8 MB combined WAL profile reached a 10.59 s full-load median
+  and a 5.16 s best storage-replay median in round 7.
 - With links, 400,498 logical records fan out to 1,901,990 physical rows across five tables.
   PostgreSQL also builds 17 indexes and restores the foreign keys. See the phase breakdown below.
 
@@ -243,7 +250,9 @@ median around 30 s and a separate 10 s target.
 The tuned pipeline spent 8 to 9 s on loader plus COPY and about 2.5 s on index builds before
 finishing the foreign keys and publication. The next section measures the shipped profile directly.
 
-## The 10-second budget with links (round 6)
+## The 10-second budget with links
+
+### Shipped-profile baseline (round 6)
 
 The reference corpus is 100,000 documents, 500 folders and 299,998 links. Each record writes an
 object, a key bucket, a key guard and a feed item. A link also writes an edge. The 10 s budget
@@ -323,15 +332,216 @@ mode could allocate 6 s to loader/COPY and 2.5 s to index builds. The measured l
 about 8 s and the shipped-profile index phase takes 6–8 s. Shaving a link lookup, growing from
 eight to twelve COPY sessions, or changing transport alone leaves substantial work over budget.
 
-The next qualification step is to measure the real one-transaction driver on a quiet Linux
-reference host, with full durability and a PSS sample. If the owner approves a storage-profile
-experiment, vary the buffer and WAL/checkpoint settings independently while holding the corpus,
-COPY sessions and indexes fixed. The shipped-profile runs logged repeated WAL-triggered
-checkpoints. The 512 MB results changed several settings together, so they cannot attribute
-the gain to any one setting. Any faster profile needs its own repeated full-load results and
-the 1,200 MB PSS gate. A physical change to the index set or an overlapping build schedule
-would need evidence of query and write parity and separate owner approval. The Weft audit and
-optional in-database comparison stay outside the load deadline.
+### Link storage experiments (round 7)
+
+PostgreSQL 18.7 on the 24-logical-core Apple M2 Ultra, private Unix socket, warm filesystem
+cache, synthetic round 6 corpus. The storage replay uses 48 text shards per table (1.333 GB
+of input); 4, 8, 12 and 16 sessions each process an equal number of shards. The edge export
+uses ID ranges to let the partition variants consume the same input. The other four exports
+use physical block ranges. Clones retain defaults, generated columns and CHECK constraints.
+Each trial starts from a checkpoint. Autovacuum is disabled in the scratch cluster.
+The clock includes any index drops, COPY and its commits, logged conversion and attachment
+where applicable, and index builds. Exports, creating the empty clone, an explicit checkpoint
+and verification sit outside the clock. “Prebuilt” means the indexes already exist on the
+empty tables at the start of the load. Every replay checks the five row counts,
+an order-independent fingerprint over all edge columns, the number of indexes and final
+table persistence. Foreign keys, graph guards, the loader, ANALYZE and feed publication
+belong to the full-load trials.
+
+The full-load harness found a trigger restoration error in the live prototype. Its psql
+wrapper terminates SQL with a semicolon, which turned the final meta-command into invalid
+`\gexec;`. The prototype now executes the generated SQL directly. The full-load trials
+below compare the restored trigger states, constraints and indexes to the installed catalog
+after each run. The single-transaction trials start with the installed guards enabled.
+
+The baseline uses the shipped settings (8 MB shared buffers, synchronous I/O, 256 kB WAL
+buffers, `max_wal_size=1GB`, replica WAL level, full-page writes, `fsync=on` and synchronous commit).
+Eight COPY sessions, the 17 installed indexes built after COPY, 1 GB maintenance memory per
+index build and two requested parallel maintenance workers are the defaults unless the row
+specifies a change. Each row is three shuffled trials, measured in seconds as
+minimum / median / maximum.
+
+| Storage replay variant | COPY and commits | Total |
+|---|---:|---:|
+| 4 COPY sessions | 5.37 / 5.62 / 5.77 | 11.16 / 12.73 / 13.50 |
+| 8 COPY sessions (baseline) | 4.59 / 4.62 / 4.82 | 10.73 / 11.77 / 12.55 |
+| 12 COPY sessions | 4.67 / 4.79 / 5.17 | 11.44 / 11.56 / 12.78 |
+| 16 COPY sessions | 5.22 / 5.65 / 6.62 | 11.80 / 12.04 / 12.80 |
+| Drop all indexes on the empty clone, then rebuild | 4.35 / 4.70 / 4.78 | 10.83 / 10.93 / 11.06 |
+| Keep all five edge indexes through COPY | 5.63 / 5.72 / 6.54 | 10.54 / 10.76 / 13.05 |
+| Submit deferred builds largest first by index bytes | 4.34 / 4.98 / 5.10 | 12.73 / 13.11 / 14.57 |
+| Build indexes serially per table, with tables in parallel | 4.57 / 5.01 / 5.13 | 12.06 / 12.81 / 12.95 |
+| 64 MB maintenance memory per build | 4.32 / 4.76 / 5.94 | 11.35 / 12.77 / 14.97 |
+| 256 MB maintenance memory per build | 4.34 / 4.39 / 5.36 | 11.26 / 11.59 / 13.26 |
+| Asynchronous COPY commits plus synchronous publication fence | 4.42 / 4.42 / 4.64 | 12.01 / 12.28 / 12.63 |
+| zstd WAL compression | 4.37 / 4.42 / 4.96 | 8.68 / 9.49 / 9.59 |
+| Five unlogged tables, then parallel `SET LOGGED` | 2.36 / 2.43 / 2.49 | 12.80 / 13.36 / 13.39 |
+| Reorder edge columns by alignment | 4.17 / 4.60 / 4.76 | 10.97 / 11.63 / 13.52 |
+| Omit `edge_in`, `edge_out` and `edge_association_key` | 4.50 / 5.24 / 6.45 | 11.99 / 13.46 / 13.97 |
+| Eight logged edge ID range partitions, one per COPY stream | 4.49 / 4.64 / 5.05 | 11.81 / 12.12 / 12.16 |
+| Eight unlogged edge leaves, convert to logged and attach | 4.98 / 5.07 / 5.29 | 11.82 / 12.04 / 13.07 |
+
+zstd reduced median WAL volume from 1.93 GB to 1.13 GB and median requested checkpoints
+from three to two. The index phase fell from 7.18 s to 4.63 s. The eight- and twelve-session
+totals overlap. Sixteen sessions made COPY slower than eight in all three runs.
+Dropping the indexes took 15–17 ms, so the different drop-and-rebuild total shows the
+size of the timing variation around the deferred baseline. Reordering kept the column
+types and reduced the edge heap from 39.22 MB to 36.67 MB. Loading all five tables unlogged
+cut the COPY median by 2.19 s, then the rewrite alone cost 4.45 / 4.51 / 4.62 s.
+Converting and attaching only the edge leaves took 0.31 / 0.31 / 0.36 s with
+the other four tables still logged.
+
+The follow-up replay repeated the baseline and timed cleaning the GIN pending list when
+indexes stayed in place. Building the constraint indexes separately uses concurrent
+sessions with ordinary `CREATE UNIQUE INDEX`, then installs the original PK and UNIQUE
+constraints with `ADD CONSTRAINT ... USING INDEX`. [PostgreSQL 18 ALTER TABLE](https://www.postgresql.org/docs/18/sql-altertable.html)
+
+| Follow-up on the shipped profile | Storage replay |
+|---|---:|
+| Repeat 8-session baseline | 11.30 / 11.61 / 12.56 |
+| Keep all 17 indexes, with final GIN cleanup | 10.66 / 10.84 / 11.64 |
+| Keep all 17 indexes plus zstd, with final GIN cleanup | 9.57 / 10.03 / 10.43 |
+| Build unique indexes separately, then attach constraints | 15.66 / 17.73 / 18.58 |
+| Build unique indexes separately, then attach constraints, with zstd | 10.59 / 11.12 / 13.80 |
+| lz4 WAL compression, deferred builds | 9.97 / 10.51 / 10.87 |
+| zstd WAL compression, deferred builds, 12 COPY sessions | 8.77 / 9.44 / 10.34 |
+| `wal_skip_threshold=0`, replica WAL level | 11.02 / 11.65 / 12.55 |
+
+The combined host profile sets `shared_buffers=512MB`, `wal_buffers=16MB` and
+`max_wal_size=4GB`, retaining synchronous I/O, replica WAL level, full-page writes,
+`fsync=on` and synchronous commit. No timed storage trial on this profile requested
+a checkpoint. Its fastest replay retained all 17 indexes with deferred builds and used
+eight streams. zstd reduced WAL from 998 MB to 866 MB in that comparison, while the
+median replay went from 6.96 s to 7.42 s.
+
+| Combined host profile | COPY and commits | Storage replay |
+|---|---:|---:|
+| 8 COPY sessions, deferred builds | 3.91 / 4.11 / 4.36 | 6.82 / 6.96 / 7.12 |
+| 12 COPY sessions, deferred builds | 4.30 / 4.76 / 4.81 | 7.60 / 7.66 / 7.83 |
+| 16 COPY sessions, deferred builds | 4.34 / 4.38 / 4.49 | 7.03 / 7.29 / 7.32 |
+| 8 COPY sessions, deferred builds, zstd | 4.20 / 4.49 / 4.83 | 6.98 / 7.42 / 7.71 |
+| 12 COPY sessions, deferred builds, zstd | 4.62 / 4.90 / 5.00 | 7.49 / 7.71 / 7.85 |
+| 8 COPY sessions, keep all indexes, zstd | 10.81 / 11.21 / 11.68 | 10.84 / 11.23 / 11.71 |
+
+The host setting isolation runs change one parameter at a time from the shipped profile,
+with eight COPY sessions, deferred builds and compression off. The 8 MB combined profile
+then raises WAL buffers and the WAL size limit together while keeping the shipped
+shared buffers.
+
+| Host setting change | COPY and commits | Storage replay | Median requested checkpoints |
+|---|---:|---:|---:|
+| Only `max_wal_size=4GB` | 4.31 / 4.68 / 4.92 | 7.24 / 7.74 / 7.96 | 0 |
+| Only `wal_buffers=16MB` | 2.39 / 2.40 / 2.42 | 5.69 / 5.74 / 5.90 | 3 |
+| Only `shared_buffers=512MB` | 4.82 / 5.22 / 5.28 | 10.55 / 10.80 / 11.29 | 3 |
+| `wal_buffers=16MB` and `max_wal_size=4GB` | 2.35 / 2.39 / 2.40 | 5.13 / 5.24 / 5.37 | 0 |
+| Same two WAL settings plus zstd and 12 COPY sessions | 2.22 / 2.24 / 2.25 | 5.07 / 5.16 / 5.49 | 0 |
+
+Increasing just WAL buffers yielded the largest isolated replay improvement. Increasing
+the WAL size limit alone eliminated timed checkpoint requests and mainly sped index builds.
+Increasing shared buffers alone had a smaller effect. The profiles were run in separate
+blocks with a restart between them. Their ranges include host drift.
+
+On a repeat with only `wal_buffers=16MB`, storage replay took 5.55 / 5.77 / 5.93 s.
+Adding session zstd to that profile took 5.58 / 5.62 / 6.07 s, with median WAL volume
+falling from 1.87 GB to 1.32 GB. The fastest observed replay across all profiles was
+**5.07 / 5.16 / 5.49 s** with 8 MB shared buffers, 16 MB WAL buffers, a 4 GB WAL
+limit, zstd, 12 COPY sessions and all 17 indexes rebuilt.
+
+### Full-load trials with the leading levers
+
+The full trials start from an emptied copy of the same installed graph. They use
+`bulk-e3.py --pipeline --stdin --verify none`, 20,000-record chunks and the round 6
+patched UMF build with `compact=false`. The clock includes loader validation and key
+derivation, COPY, index maintenance, foreign-key validation, ANALYZE, staging file
+cleanup and publication. zstd applies to COPY and index-build sessions. A retained
+GIN index has its pending list cleaned before publication. Catalog and row checks
+sit outside the clock.
+
+| Shipped server settings, guards off during COPY | Loader + COPY | Index work | Full load |
+|---|---:|---:|---:|
+| 8 COPY sessions, deferred builds | 10.78 / 11.23 / 11.97 | 5.59 / 6.05 / 7.94 | 18.34 / 18.40 / 21.56 |
+| 16 COPY sessions, deferred builds | 11.66 / 12.19 / 12.72 | 7.96 / 8.07 / 8.34 | 21.63 / 21.80 / 22.33 |
+| 12 COPY sessions, deferred builds, zstd | 10.69 / 11.17 / 12.51 | 4.04 / 4.94 / 5.05 | 17.30 / 17.64 / 18.21 |
+| 8 COPY sessions, keep all indexes, zstd | 15.37 / 16.10 / 16.43 | 0.02 / 0.02 / 0.02 | 19.85 / 20.74 / 21.86 |
+
+The shipped full-load comparison used eight loader threads throughout. Keeping indexes
+through COPY moved the work into the overlapping phase and led to a slower full load.
+Foreign-key validation in that variant also took 2.94 s median, against 0.91 s for
+12 COPY sessions with deferred builds and zstd. The comparison retains and verifies
+both inbound FKs from the other tables in the final schema.
+
+| Combined host profile | Loader + COPY | Index work | Full load |
+|---|---:|---:|---:|
+| 8 loader threads and 8 COPY sessions | 8.91 / 9.09 / 9.16 | 2.74 / 2.76 / 2.88 | 13.25 / 13.27 / 13.32 |
+| 8 loader threads, 12 COPY sessions, zstd | 8.84 / 9.08 / 9.40 | 2.75 / 2.80 / 3.27 | 13.19 / 13.47 / 13.68 |
+| 12 loader threads and 12 COPY sessions | 9.12 / 9.92 / 11.06 | 2.71 / 2.78 / 2.85 | 13.27 / 14.07 / 15.39 |
+| 12 loader threads and 12 COPY sessions, zstd | 8.94 / 9.19 / 9.97 | 2.71 / 2.75 / 2.75 | 13.12 / 13.41 / 14.15 |
+| Guards on, one transaction, 8 loader threads, zstd | 18.10 / 18.37 / 18.64 | 6.27 / 6.32 / 6.36 | 27.58 / 27.89 / 28.29 |
+
+Reducing the chunk to 5,000 records lets COPY start earlier. In the matched 12-loader,
+12-COPY comparison with compression off, the overlapped phase dropped from 9.92 s to
+6.62 s median while index time held at 2.78 s. Eight COPY streams gave the lowest
+full-load median with the smaller chunks. The timings include durable commits and
+restoring all 17 indexes, foreign keys and guard states.
+
+| Combined host profile, 5,000-record chunks | Loader + COPY | Index work | Full load |
+|---|---:|---:|---:|
+| 12 loader threads and 8 COPY sessions | 5.99 / 6.06 / 6.27 | 2.71 / 2.75 / 2.83 | **10.12 / 10.24 / 10.60** |
+| 12 loader threads and 12 COPY sessions | 6.27 / 6.62 / 6.81 | 2.67 / 2.78 / 2.80 | 10.37 / 10.79 / 11.05 |
+
+A separate load with the 10.24 s configuration passed the stored SQL checks and the
+Rust audit for all 400,498 records, with no findings. The observed storage floor on
+this profile was **6.82 / 6.96 / 7.12 s**. The full result is close to 10 s and still
+exceeds the strict 10 s deadline. It uses the experimental parallel writer. Shipping
+that mode requires the durable load state, reader gating and crash recovery in
+ADR-014 Part A2 as well as the host memory qualification. The guards-on single
+transaction remains the first implementation.
+
+The 8 MB combined WAL profile ran the same 12-loader, 8-COPY, 5,000-record
+configuration in **10.33 / 10.59 / 10.79 s**. Loader plus COPY took
+5.92 / 6.07 / 6.30 s and index builds took 2.76 / 2.87 / 2.88 s.
+It retains the shipped shared-buffer size and comes within 0.35 s of the 512 MB
+profile's full-load median. Both require Linux PSS measurements before a first-start
+memory claim.
+
+Raising only WAL buffers on the 8 MB profile gave full-load times of
+10.67 / 10.91 / 11.08 s with zstd off and 10.61 / 11.01 / 11.07 s with it on,
+using the same 12-loader, 8-COPY, 5,000-record configuration. Compression
+made the largest difference with the default small WAL buffers. Deferred index
+builds, larger WAL buffers, and earlier COPY overlap account for the strongest
+repeatable gains. Narrower edges, fewer edge indexes, partitioning, async commits,
+and unlogged staging provided no sufficient gain to warrant a layout or durability
+change.
+
+`synchronous_commit=off` may lose recently acknowledged commits after a crash. The
+replay tests it on COPY transactions and includes a logged synchronous commit after all
+streams complete. A live loader would have to gate publication on that durability point
+and be able to abort or restart an interrupted load. WAL compression preserves the
+configured durability and replication level. PostgreSQL can set it per session with
+the required privilege and codec support. `wal_skip_threshold` applies at
+`wal_level=minimal` to transactions that create or rewrite a permanent relation. The
+shared tables in this parallel replay are created before the COPY transactions and use
+`wal_level=replica`. `max_wal_size` is a host reload setting. `wal_buffers` and
+`shared_buffers` require a host restart. [PostgreSQL 18 WAL settings](https://www.postgresql.org/docs/18/runtime-config-wal.html)
+
+Unlogged staging is disposable until the logged rewrite commits. The measured attach
+uses logged leaves with matching range CHECKs, so an interrupted load can discard its
+stage and a published partition can survive a crash. Direct COPY into a leaf would need
+its own guard and access checks. Edge ID range partitioning can keep both installed
+unique keys, which include edge ID, but endpoint lookups can span all leaves. Reordering
+edge columns preserves their types and values and still requires a layout migration.
+Removing the three nonunique edge indexes leaves the keys intact and would change
+forward, inverse and association lookup plans. Each layout needs read, write and
+installation parity before adoption. [PostgreSQL 18 partitioning](https://www.postgresql.org/docs/18/ddl-partitioning.html)
+
+The Linux PSS run is a separate qualification step. On a quiet Linux host with PostgreSQL
+18.7 and the same synthetic corpus, sample `Pss:` from `/proc/PID/smaps_rollup` throughout
+the full load through the real host driver, starting before the postmaster and client
+warm-up. Sum each sample across the postmaster and its children, the loader, the driver
+and COPY clients, including transient index workers. Report the peak simultaneous sum
+against the 1,200 MB first-start gate and repeat the timings for the shipped and candidate
+profiles with full durability. The Weft audit and optional in-database comparison stay
+outside the load deadline.
 
 ## Decisions for the owner
 
@@ -340,9 +550,13 @@ optional in-database comparison stay outside the load deadline.
    amend for bulk-loader key encoding. Ordinary groups and imports keep database key derivation.
 2. **Build order and target (decided, item 124).** Build the guards-on single transaction first.
    The 10 s target covers the full link corpus. Report it as unmet until a complete load qualifies.
-3. **Performance follow-up.** Revisit the storage profile and physical index costs if the first implementation
-   misses the target. The guards-off design needs separate approval once a measured path to the target exists.
-4. **512 MB profile:** needs a Linux PSS run against the 1,200 MB gate before it is offered.
+3. **Performance follow-up.** Decide whether to qualify the parallel writer and the tuned host profile
+   after the one-transaction implementation. The 10.24 s median requires reader gating, a durable load
+   record and crash recovery before the parallel writer is eligible to ship.
+4. **Server settings.** Decide whether to qualify the 8 MB combined WAL profile alongside the
+   512 MB profile on Linux. Raising the WAL size limit changes disk and recovery budgets. Decide
+   whether to make session zstd available on the shipped server profile where codec support
+   and parameter permissions permit it.
 5. **UMF change:** approve sending the [request](umf-prepared-evaluator-request.md).
 6. **Weft:** the audit's operations, proposed upstream (three jobs).
 7. **Small-change path:** keep in-database checking; ADR-014 Part B lists the gates for moving it. Key lookups,

@@ -196,8 +196,19 @@ def main():
     phase('build_foreign_keys')
     if live:
         (L.run if single else (lambda q: e2.oneshot(sock, q)))("ALTER TABLE truss.edge_limit ADD CONSTRAINT edge_limit_edge_id_fkey FOREIGN KEY (edge_id) REFERENCES truss.edge(id) ON DELETE CASCADE;"
-                   "ALTER TABLE truss.object_key_reservation_bucket ADD CONSTRAINT object_key_reservation_guard_fk FOREIGN KEY (namespace_sha256, key_sha256) REFERENCES truss.key_bucket_guard(namespace_sha256, key_sha256);"
-                   + ('' if single else "SELECT format('ALTER TABLE %s %s TRIGGER %I', rel, CASE tgenabled WHEN 'A' THEN 'ENABLE ALWAYS' WHEN 'R' THEN 'ENABLE REPLICA' WHEN 'D' THEN 'DISABLE' ELSE 'ENABLE' END, tgname) FROM bulk_scratch.trg \\gexec"))
+                   "ALTER TABLE truss.object_key_reservation_bucket ADD CONSTRAINT object_key_reservation_guard_fk FOREIGN KEY (namespace_sha256, key_sha256) REFERENCES truss.key_bucket_guard(namespace_sha256, key_sha256);")
+        if not single:
+            # Psql.run appends a semicolon, which would turn a trailing \gexec into an invalid meta-command.
+            restore = e2.oneshot(sock, """
+                SELECT format('ALTER TABLE %s %s TRIGGER %I;', rel,
+                    CASE tgenabled WHEN 'A' THEN 'ENABLE ALWAYS'
+                                   WHEN 'R' THEN 'ENABLE REPLICA'
+                                   WHEN 'D' THEN 'DISABLE'
+                                   ELSE 'ENABLE' END,
+                    tgname)
+                FROM bulk_scratch.trg
+            """)
+            e2.oneshot(sock, restore)
     else:
         e2.oneshot(sock, ' '.join(trig))
     if single:
