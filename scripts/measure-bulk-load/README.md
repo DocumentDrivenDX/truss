@@ -10,6 +10,7 @@ PostgreSQL started on a Unix socket (never TCP), with build and data directories
 | `prep-setup.sql`, `prep-range.sql`, `prep-parallel.sh` | validation, key derivation and item rendering with the installed UMF functions, set-based, N sessions |
 | `verify-range.sql`, `verify-parallel.sh` | the `verify_rows` comparison over id ranges, N sessions |
 | `bulk-e2e.py` | the whole prototype pipeline: stage, validate and write shadow tables, indexes, foreign keys, verify, publish rename |
+| `bench-shipped.py` | one `load_single_transaction` of the shipped driver against an invented corpus: phase seconds, receipts, loader report, child roots and the five table counts (M1a; experimental until a CI test exercises a claim) |
 | `../../hosts/go/bulk_measure_test.go` | Weft compile cost per document and its scaling across goroutines (`-tags bulkmeasure`) |
 | `results-2026-12-15.txt` | the raw output the design document quotes |
 
@@ -65,3 +66,47 @@ PostgreSQL started on a Unix socket (never TCP), with build and data directories
 - Run `python3 link-storage-floor.py SOCKET_DIR` against the populated scratch store.
   This replays text and binary STDIN with one and eight COPY sessions and rebuilds the
   installed indexes. Run the replay before emptying the scratch store.
+
+## M1a (the shipped-driver bench runner)
+
+- `bench-shipped.py` times the production path -- `truss._bulk_load_driver.load_single_transaction`,
+  the release `truss-bulk-loader` binary from this checkout's `loader/` crate and the installed copy
+  store -- not the patched `bulk-e3.py` prototype. Its corpus generator is a direct port of
+  `bulk-client/main.go`'s `gen` (same seed derivation, word list, layout), so data is seeded and
+  repeatable without Go; a `TRUSS_BATCH_SCALE=1 go run . gen -dir DIR -docs N -folders M` corpus
+  converts identically because both read the same JSONL fields (`s k p i t n sp si tp ti l`).
+- Build first, with the scratch target directory outside the repository:
+  `export CARGO_TARGET_DIR=/mnt/scratch/cargo-target/$(basename "$PWD") CARGO_INCREMENTAL=0
+  CARGO_BUILD_JOBS=4 && cargo build -j 4 --release --manifest-path loader/Cargo.toml`.
+  Then `python scripts/measure-bulk-load/bench-shipped.py --work WORK --documents 25 --folders 5
+  --runs 1`. The runner finds the binary via `--loader-bin`, `TRUSS_BULK_LOADER_BIN` or
+  `$CARGO_TARGET_DIR/release/truss-bulk-loader` before falling back to `loader/target/release`.
+  The UMF root must be a checkout at the revision `loader/Cargo.toml` pins (git worktrees
+  count); pass `--umf-root` when more than one candidate exists.
+- Catalog setup per trial installs the empty store and accepts `catalog/docs.umf.json` (built by
+  `scripts/build-go-catalog.py`) through the same adoption/prepare/accept flow as the native tests;
+  `bun` must be on PATH (`TRUSS_BUN_EXECUTABLE` overrides). PostgreSQL comes from `LocalPostgres`
+  (pgserver-pg18, private Unix socket, never TCP); the runner verifies the server version band,
+  fsync/synchronous_commit durability and reports the actual shared_buffers rather than assuming
+  them. Corpus generation, catalog install, corpus conversion to authored records, sequence
+  probing and the post-load count check are all outside the clock; only encoding each request's
+  JSON payload happens inside it. The clock covers exactly one `load_single_transaction`: writer
+  lock, preflight canary/pin probes, copy_begin, surface capture+drop, the whole loader render
+  (the binary renders everything before writing its first frame), draining the COPY stream,
+  constraint/index rebuild, ANALYZE, staging cleanup and commit.
+- Output is one line set per trial plus a JSON results file under `--work` (written even when a
+  count check fails, with an `all_counts_match` flag); every trial checks all five counts
+  (`object`, `edge`, `key_bucket_guard`, `object_key_bucket`, `graph_copy_item`) against
+  the corpus formula and captures the roots: driver, postmaster tree and loader spawns. The
+  postmaster-tree peak is a per-sample sum across the whole tree (which is what attributes shared
+  pages proportionally); the largest single process in the tree is reported alongside it. Peak
+  memory is PSS where the kernel exposes it and RSS otherwise — the metric used
+  is reported, and a root that was never cleanly sampled says `unavailable` instead of a fake
+  zero. F4m reuses the timed region through `prepare_plan(connection, umf_root, binary, records)`
+  and `timed_trial(connection, plan, postmaster_pid=...)`; keep everything expensive in
+  `prepare_plan`.
+- Smoke coverage: `packages/python/tests/test_bench_shipped_native.py`
+  (`test_bench_corpus_named_counts`, `test_bench_shipped_smoke`) runs the converter and one full
+  small trial on a private socket; it skips where cargo or a pinned UMF checkout is absent.
+  The full-trial test carries `@pytest.mark.slow` because it cargo-builds the release loader;
+  run it explicitly with `-m slow`.
