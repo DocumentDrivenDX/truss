@@ -25,7 +25,10 @@ import json
 PROTOCOL = 'truss-host/0.1'
 PROTOCOL_GRAPH = 'truss-host/0.2'
 PROTOCOL_V3 = 'truss-host/0.3'
-_COPY_OPERATIONS = frozenset({'graph.replace', 'graph.apply_batch', 'graph.changes', 'graph.reset_positions'})
+# Operations that require the truss-host/0.3 protocol: the copy-store writers, and
+# records.read, whose Weft program admits 0.3 only (it refuses 0.2 as unsupported).
+_V3_OPERATIONS = frozenset({'graph.replace', 'graph.apply_batch', 'graph.changes',
+                            'graph.reset_positions', 'records.read'})
 _KNOWN_OBLIGATIONS = frozenset({
     'text_results', 'operation_savepoint', 'transaction_setup', 'checked_savepoint', 'stream_rows',
 })
@@ -495,7 +498,7 @@ def _drive(operation: str, input, pair, execute):
 
 
 def _protocol(operation: str, input=None) -> str:
-    if operation in _COPY_OPERATIONS or (operation == 'graph.closure.inspect' and type(input) is dict and 'fixed_body' in input):
+    if operation in _V3_OPERATIONS or (operation == 'graph.closure.inspect' and type(input) is dict and 'fixed_body' in input):
         return PROTOCOL_V3
     return PROTOCOL if operation == 'installation.inspect' else PROTOCOL_GRAPH
 

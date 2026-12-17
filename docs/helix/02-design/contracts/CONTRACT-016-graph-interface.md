@@ -580,6 +580,41 @@ and checks the bounded result. Weft v0.4.62 ships that pair under protocol
 `truss-host/0.3`; the request carries the four arrays and Weft injects
 `interfaceVersion` into the stored batch.
 
+#### Bulk-load audit back-check (experimental)
+
+`truss._bulk_load_audit.audit_bulk_load(connection, *, release_input, receipt=None,
+limit='128', umf_root=None)` pages the records a bulk load stored out through Weft's
+`records.read` program and feeds every checked page into the record-audit bridge
+(CONTRACT-020 sections 14.7 and 14.8), then compares the five written tables against
+the caller-held initial-load receipt the PR 99 driver produced at commit time. It is
+experimental until a published `umf-weft` distribution carries `records.read` and the
+bridge; the dependency pin stays at 0.4.60 and an unsupported bridge refuses with a
+named reason before any SQL is issued.
+
+The entry point owns nothing but its own read-only REPEATABLE READ transaction on an
+idle host-owned connection: catalog and document context, every page and every count
+come from that one snapshot, and the connection returns to idle committed or rolled
+back, including under cancellation. Refusals -- bridge missing or unsupported, invalid
+options or receipt, unreadable snapshot, malformed page -- raise named reasons; dirty
+records are findings inside the returned report, never exceptions. The receipt
+comparison applies to an unmodified load: a written table the receipt does not carry
+was never COPYed and expects zero rows, and any drift makes the pass mismatched even
+when every stored record audits clean, so drift stays distinct from dirt.
+
+One gap is reported rather than worked around: the record-audit context identifies a
+relationship by its association record type -- the relationship's id and `module.element`
+estate the association type's -- while PR 99's catalog keeps `rel_def` in its own id
+space and the loader stamps link items with `rel_def.rel_type_id`. An audit over a
+relationship-bearing catalog therefore refuses at context preparation
+(`RECORD_AUDIT_CONTEXT_INVALID`) before any row is counted. Aligning the two
+identities is upstream work in Truss's UMF extension vocabulary or Weft's contract,
+not something this entry point papers over.
+
+`packages/python/tests/test_bulk_load_audit_native.py` exercises the entry point on a
+private native cluster: clean across bounded pages, matched and mismatched receipts,
+refusal before SQL when the bridge is absent, and a read failure that never reports
+clean.
+
 ## Implementation notes (2026-12-08, updated 2026-12-11)
 
 - Every operation is a Weft compile/check pair (`truss-host/0.3`, Weft
