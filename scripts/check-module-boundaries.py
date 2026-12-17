@@ -27,6 +27,9 @@ ALLOWED = {
     # Bulk-load slice D2 process adapter: spawn the loader binary, frame its stdout,
     # parse the report and reserve both allocation sequences past its high-water marks.
     '_bulk_load_process': {'dataclasses','json','os','pathlib','struct','subprocess','psycopg','truss._bulk_load_catalog'},
+    # Bulk-load slice A1 audit runner: page stored records through Weft's records.read
+    # into the record-audit bridge and compare against a caller-held load receipt.
+    '_bulk_load_audit': {'__future__','base64','dataclasses','json','os','pathlib','typing','psycopg.pq','truss.host_operations','truss._bulk_load_catalog','truss._bulk_load_driver','truss.catalog_runtime','weft'},
     '_initialization_custody': {'dataclasses','hashlib','importlib.resources','json','re','uuid','jsonschema','jsonschema.exceptions','truss._migration_verify'},
     '_migration_recipe': {'truss._initialization_custody','functools','hashlib','importlib.resources','json','truss.catalog_preparation'},
     '_migration_verify': {'truss._installation_spec','truss._server_profile','truss._initialization_custody','hashlib','json','psycopg','truss._installation_privileges','truss._graph_copy_boundary'},
