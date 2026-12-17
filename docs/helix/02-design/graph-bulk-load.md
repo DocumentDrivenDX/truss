@@ -213,9 +213,23 @@ also detects a whole-record deletion when the record has no edges. The earlier "
 test of single-cell mutations the author designed, not a detection rate. **What escapes:** common-mode UMF bugs;
 a record deleted from all five tables when there is no receipt count.
 
-**Weft.** Not yet possible: Weft compiles requests and never executes. It lacks (1) a read operation for whole
-stored records, (2) a check step that runs UMF's evaluator and key encoder, (3) the prepared evaluator, (4) sampling.
-These are separate jobs in three repositories (slices below).
+**Weft.** W1–W3 have since landed: Weft ships `records.read` (a read operation for whole stored
+records), a check step that runs UMF's evaluator and key encoder, the prepared evaluator and sampling,
+and the record-audit bridge (`weft-record-audit/0.1`) under protocol `truss-host/0.3`. They ride a verified
+local build (umf-weft 0.4.62); the published pin stays at 0.4.60 until that distribution is released.
+
+**A1 runner (experimental).** `truss._bulk_load_audit.audit_bulk_load` composes them on Truss's side:
+one read-only REPEATABLE READ transaction on an idle host-owned connection pages `records.read`
+under the installed runtime's exact release manifest, feeds every checked page into the bridge under
+the full policy, and compares the five written tables against the caller-held PR 99 `LoadReport` receipt
+(a table the receipt omits was never COPYed and expects zero rows; drift makes the pass mismatched even
+when everything audits clean, so drift stays distinct from dirt). Refusals raise named reasons before
+any SQL when the bridge cannot serve `records.read`; dirty records are findings, never exceptions.
+The relation-identity gap between Truss's `rel_def` id space and the bridge's association-type identity
+refuses relationship-bearing catalogs at context preparation, reported upstream rather than worked around.
+`packages/python/tests/test_bulk_load_audit_native.py` gates it; see CONTRACT-016's bulk-load audit section.
+The SQL-check half of this section stays where it is (`scripts/measure-bulk-load/`); the entry point adds
+the record-path back-check the Rust check could not provide outside Weft.
 
 **The gate.** The audit and the optional in-database comparison run outside the timed bulk path.
 Before the small-change path moves its validation out of the database, the audit must run clean on
