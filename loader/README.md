@@ -98,6 +98,71 @@ The library mirrors this format: `LoadReport::segments()` groups rows into
 `decode_frames` parses a stream back; a truncated frame, bad tag, NUL chunk or missing
 report is a named refusal (`LOADER_FRAME_INVALID`).
 
+## Go guest (G2r)
+
+The same typed ends, allocation and rendering are reachable from Go through a small
+wazero-compatible guest (`src/wasm.rs`), so a Go host never carries a second loader
+implementation. The release cdylib builds only under the explicit `go-guest` feature:
+
+```sh
+export CARGO_TARGET_DIR=/mnt/scratch/cargo-target/truss
+CARGO_INCREMENTAL=0 CARGO_BUILD_JOBS=4 \
+cargo build -j 4 --release --lib --target wasm32-unknown-unknown \
+  --features go-guest --manifest-path loader/Cargo.toml
+# -> $CARGO_TARGET_DIR/wasm32-unknown-unknown/release/truss_bulk_loader.wasm
+```
+
+Parity is verified by the crate suite: `loader_guest_matches_native_frames` drives the
+library API exactly as `main.rs` does over one open run and asserts the guest stream is
+byte-identical to the native framed stream; `loader_guest_resources_required` walks the
+resource gate and handle rules; `loader_guest_native_path_unchanged` keeps the file-rooted
+open intact.
+
+```sh
+TRUSS_BULK_LOADER_UMF_ROOT=<cargo checkout of the pinned umf-core rev> \
+cargo test -j 4 --release --manifest-path loader/Cargo.toml
+```
+
+### ABI
+
+Profile `truss.loader-abi/1`, following the G1a prepared guest's conventions
+(`umf.prepared-abi/1`): plain C signatures over linear-memory spans, i32 status returns
+(0 OK, 1 BAD_ARGUMENT, 2 DIGEST_MISMATCH, 3 OUT_OF_SPACE, 4 ENGINE_ERROR,
+5 INVALID_HANDLE), JSON envelopes `{"profile", "status", ...}`, with errors carrying
+`code`, `path` and `message`, and a monotonic handle table, so one host binding drives
+both guests alike. Exports:
+
+- `loader_guest_revisions(out, out_cap)` — the guest's profile, the convention, the
+  embedded `umf_rev` and the five resource digests; hosts bind their installation record
+  to these rather than to a copied pin.
+- `loader_guest_open(context_ptr, context_len, resources_ptr, resources_len,
+  sources_ptr, sources_len, out, out_cap)` — opens a run. `resources` is one JSON object
+  carrying the five engine resources as the exact text of each pinned-revision file,
+  keyed by `RESOURCE_MEMBERS`; every text is SHA-256 checked against the build-time pin
+  before the engine builds, so `LOADER_UMF_RESOURCE_MISMATCH` (status DIGEST_MISMATCH)
+  applies on the guest path exactly as on the file path. Returns `{"handle": <u64>}`.
+- `loader_guest_batch(handle, xid_ptr, xid_len, records_ptr, records_len, out,
+  out_cap)` — renders one batch through the open loader and returns
+  `{"segments": [{"table", "chunk"}], "report": {...}}`: the existing `(table, chunk)`
+  COPY segments plus the library's per-batch report body verbatim. Node-before-link,
+  stable ids across batches of one run and every named refusal carry over unchanged;
+  a refused batch leaves the run retryable. The whole-run report frame stays the host's
+  composition from these batches plus `loader_guest_revisions`, mirroring `main.rs`.
+- `loader_guest_close(handle)` — drops the run; unknown or reused handles refuse
+  `LOADER_ABI_HANDLE` (INVALID_HANDLE).
+
+Loader refusals travel verbatim in the envelope's `code` member — no existing `LOADER_*`
+name is lost or renamed crossing the boundary.
+
+### Size bounds
+
+Input spans cap at 32 MiB per call (`MAX_SPAN_BYTES`); an output span too small for the
+response refuses OUT_OF_SPACE and nothing partial is written, so batch size in practice
+is bounded by the guest's linear memory and the host-chosen output capacity. The G1b Go
+host currently provisions the instance with a 4 GiB maximum memory, a 1 MiB default
+output capacity and discards poisoned instances on trap; large loads split into multiple
+batch calls accordingly.
+
 ## Scalar cells only
 
 This loader renders scalar cells only, while the bulk path stays experimental:
