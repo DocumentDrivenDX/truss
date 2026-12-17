@@ -585,11 +585,27 @@ and checks the bounded result. Weft v0.4.62 ships that pair under protocol
 `truss._bulk_load_audit.audit_bulk_load(connection, *, release_input, receipt=None,
 limit='128', umf_root=None)` pages the records a bulk load stored out through Weft's
 `records.read` program and feeds every checked page into the record-audit bridge
-(CONTRACT-020 sections 14.7 and 14.8), then compares the five written tables against
-the caller-held initial-load receipt the PR 99 driver produced at commit time. It is
-experimental until a published `umf-weft` distribution carries `records.read` and the
-bridge; the dependency pin stays at 0.4.60 and an unsupported bridge refuses with a
-named reason before any SQL is issued.
+(CONTRACT-020 sections 14.7 and 14.8), compares the five written tables against
+the caller-held initial-load receipt the PR 99 driver produced at commit time, and --
+since A1s -- projects the whole physical store into bounded normalized facts and checks
+them through the storage-fact bridge (`weft-storage-facts/0.1`, CONTRACT-020 section
+14.9). It is experimental until a published `umf-weft` distribution carries
+`records.read`, the record-audit bridge and `check_storage_facts`; the dependency pin
+stays at 0.4.60 (the 0.4.62 candidate wheel carries the pair) and an unsupported
+bridge refuses with a named reason before any SQL is issued.
+
+The structural projection lives in `truss._bulk_load_audit_storage`: per-relation counts,
+duplicate key groups, the ten companion anti-joins evaluated in both directions, guard
+digest hashes, every column the loader writes, key spellings and edge end types, each
+invariant traceable to its documented source. Backend-specific SQL stays at this Python
+adapter boundary; Weft's pure checker owns the fact schema and the invariants, so the
+same checker runs on any conforming backend. Facts carry id-only digests bounded to eight
+examples per companion group and never quote stored payloads or key bytes. Structural
+checks always run over the whole store regardless of the record page limit. The report
+states receipt coverage explicitly: `complete` only when a present receipt proved the
+whole-load item count, otherwise `absent` -- a receipt-less audit cannot verify
+whole-record removal and says so, while companion failures remain findings in either
+case. `BulkLoadAudit.clean` additionally requires zero storage-fact findings.
 
 The entry point owns nothing but its own read-only REPEATABLE READ transaction on an
 idle host-owned connection: catalog and document context, every page and every count
@@ -613,7 +629,11 @@ not something this entry point papers over.
 `packages/python/tests/test_bulk_load_audit_native.py` exercises the entry point on a
 private native cluster: clean across bounded pages, matched and mismatched receipts,
 refusal before SQL when the bridge is absent, and a read failure that never reports
-clean.
+clean. The A1s additions cover the eleven prototype defects injected natively (missing
+companions refuse the read; duplicates, wrong guard hashes, removed rows and receipt
+drift surface as named storage findings; identity permutations and payload tampering are
+reported as documented blind spots), receipt-less coverage reporting, structural checks
+that stay whole-store under tiny page limits, and the clean-with-receipt positive control.
 
 ## Implementation notes (2026-12-08, updated 2026-12-11)
 

@@ -178,3 +178,326 @@ def test_audit_read_failure_is_not_clean(database, audit_env, loaded):
     assert refused.value.reason == 'BULK_AUDIT_READ_REFUSED'
     assert '42P01' in refused.value.detail
     require_idle_connection(database)  # the read-only transaction rolled back
+
+# --------------------------------------------------------------------------- A1s storage half
+
+_GUARD_TRIGGER_TABLES = ('object', 'edge', 'object_key_bucket', 'key_bucket_guard',
+                         'graph_copy_item')
+
+
+def _inject_defect(database, statements):
+    """Inject defects into the committed store, adapted from
+    ``scripts/measure-bulk-load/audit-inject.sh`` for this fixture corpus.
+
+    The scratch script bypasses guards with ``session_replication_role = replica``; a
+    probe on this cluster showed that does not work here: ``truss.runtime_copy_guard()``
+    is installed ``ENABLE ALWAYS``, so it fires under any role and refuses with
+    ``copy-store writes require a guarded graph writer``. The working recipe instead
+    disables every ``runtime_*`` trigger on the guarded tables in its own transaction
+    (ALTER TABLE cannot share a transaction with pending trigger events on the same
+    table), runs each defect statement, then restores the triggers. The database fixture
+    is private per test, so the window without guards never leaves this test. Returns
+    ``(statement, rowcount)`` pairs so callers pin which injections actually fired.
+
+    Unlike the scratch script's offset-500 targets (written against a large measured
+    load), every statement here targets the first/minimal row so the four-record
+    fixture corpus is actually modified.
+    """
+    import psycopg
+    results = []
+    with psycopg.connect(database.info.dsn, autocommit=True) as injector:
+        disabled = []
+        for table in _GUARD_TRIGGER_TABLES:
+            rows = injector.execute(
+                'SELECT tgname FROM pg_trigger WHERE NOT tgisinternal '
+                f'AND tgrelid = %s::regclass', (f'truss.{table}',)).fetchall()
+            for (trigger_name,) in rows:
+                injector.execute(f'ALTER TABLE truss.{table} '
+                                 f'DISABLE TRIGGER "{trigger_name}"')
+                disabled.append((table, trigger_name))
+        try:
+            for statement in statements:
+                # FK enforcement rides on internal RI triggers, so bypass it with the
+                # replica role inside the DML transaction -- exactly what lets the
+                # prototype defects create the orphans the audit must see.
+                with injector.transaction():
+                    injector.execute('SET LOCAL session_replication_role = replica')
+                    cursor = injector.execute(statement)
+                results.append((statement, cursor.rowcount))
+        finally:
+            for table, trigger_name in disabled:
+                injector.execute(f'ALTER TABLE truss.{table} '
+                                 f'ENABLE TRIGGER "{trigger_name}"')
+    return results
+
+
+_FIRST_NODE = ("(SELECT object_id FROM truss.graph_copy_item "
+               "WHERE kind = 'node' ORDER BY object_id LIMIT 1)")
+_MIN_NODE = "(SELECT min(object_id) FROM truss.graph_copy_item WHERE kind = 'node')"
+_MAX_NODE = "(SELECT max(object_id) FROM truss.graph_copy_item WHERE kind = 'node')"
+_ANY_GUARD = ("(SELECT ctid FROM truss.key_bucket_guard "
+              "ORDER BY namespace_sha256, key_sha256 LIMIT 1)")
+
+_ORPHAN = 'STORAGE_FACT_ORPHAN'
+_DUPLICATE = 'STORAGE_FACT_DUPLICATE'
+_GUARD_HASH = 'STORAGE_FACT_GUARD_HASH'
+_METADATA = 'STORAGE_FACT_METADATA'
+_COUNT_MISMATCH = 'STORAGE_FACT_COUNT_MISMATCH'
+_RECEIPT_MISMATCH = 'STORAGE_FACT_RECEIPT_MISMATCH'
+
+# Sentinel: the record-side read refuses before any report can render, so the defect
+# surfaces as BULK_AUDIT_READ_REFUSED -- a missing-companion failure that can never
+# look clean, in either direction.
+_READ_REFUSED = 'refused'
+
+# The eleven prototype defects from scripts/measure-bulk-load/audit-inject.sh, re-targeted
+# at the first row of the four-record corpus. Each entry pins what the bounded structural
+# projection sees; degenerate cases are documented, not hidden.
+_DEFECT_CASES = [
+    pytest.param('delete_object_row',
+                 [f'DELETE FROM truss.object WHERE id = {_FIRST_NODE}'],
+                 _READ_REFUSED, True, None,
+                 'The record-side read hits the missing companion and refuses: a '
+                 'missing-companion failure never renders a report, clean or otherwise.'),
+    pytest.param('delete_bucket_row',
+                 [f'DELETE FROM truss.object_key_bucket WHERE object_id = {_FIRST_NODE}'],
+                 _READ_REFUSED, True, None,
+                 'Same refusal path as delete_object_row: the lost key bucket makes the '
+                 'stored record unreadable rather than silently audited.'),
+    pytest.param('delete_item_row',
+                 [f'DELETE FROM truss.graph_copy_item WHERE object_id = {_FIRST_NODE}'],
+                 {_ORPHAN, _RECEIPT_MISMATCH}, True, 'absent',
+                 'The object lost its only carrier and the receipt no longer matches.'),
+    pytest.param('delete_guard_row',
+                 [f'DELETE FROM truss.key_bucket_guard WHERE ctid = {_ANY_GUARD}'],
+                 {_ORPHAN}, True, 'complete',
+                 'One bucket lost its guard digest.'),
+    pytest.param('delete_edge_row',
+                 ['DELETE FROM truss.edge WHERE id = (SELECT min(id) FROM truss.edge)'],
+                 set(), False, 'complete',
+                 'Degenerate on this corpus: the fixture catalog declares no relations, '
+                 'so the injection fires on zero rows and the edge companion arms stay '
+                 'armed at zero. Edge detection needs a relation-bearing corpus.'),
+    pytest.param('wrong_guard_hash',
+                 ["UPDATE truss.key_bucket_guard SET key_sha256 = sha256('x'::bytea) "
+                  f'WHERE ctid = {_ANY_GUARD}'],
+                 {_ORPHAN, _GUARD_HASH}, True, 'complete',
+                 'The tampered digest matches neither direction and fails the hash arm.'),
+    pytest.param('duplicate_object_and_bucket',
+                 ['INSERT INTO truss.object SELECT id + 900000000, type_id, props, '
+                  'retained, root_id, root_type, rev, ver, created_at, updated_at '
+                  f'FROM truss.object WHERE id = {_FIRST_NODE}',
+                  'INSERT INTO truss.object_key_bucket(storage_row_id,type_id,key_num,'
+                  'object_id,namespace_bytes,key_bytes,original_context_bytes) '
+                  'SELECT storage_row_id + 900000000, type_id, key_num, '
+                  'object_id + 900000000, namespace_bytes, key_bytes, '
+                  'original_context_bytes FROM truss.object_key_bucket '
+                  f'WHERE object_id = {_FIRST_NODE}'],
+                 {_ORPHAN, _DUPLICATE, _COUNT_MISMATCH}, True, 'complete',
+                 'The cloned bucket repeats a key group, the clone names no item, and '
+                 'the extra bucket has no guard counterpart, breaking the bucket/guard '
+                 'closure count.'),
+    pytest.param('swap_two_edge_targets',
+                 ['UPDATE truss.edge SET target_id = s.source_id, target_type = s.source_type '
+                  'FROM truss.edge s WHERE truss.edge.id = (SELECT min(id) FROM truss.edge) '
+                  'AND s.id = (SELECT max(id) FROM truss.edge)'],
+                 set(), False, 'complete',
+                 'Degenerate on this corpus like delete_edge_row: no relations exist, so '
+                 'the swap fires on zero rows.'),
+    pytest.param('swap_ids_of_two_documents',
+                 [f'UPDATE truss.object SET id = CASE id WHEN {_MIN_NODE} THEN {_MAX_NODE} '
+                  f'WHEN {_MAX_NODE} THEN {_MIN_NODE} ELSE id END',
+                  f'UPDATE truss.graph_copy_item SET object_id = CASE object_id '
+                  f'WHEN {_MIN_NODE} THEN {_MAX_NODE} '
+                  f'WHEN {_MAX_NODE} THEN {_MIN_NODE} ELSE object_id END',
+                  f'UPDATE truss.object_key_bucket SET object_id = CASE object_id '
+                  f'WHEN {_MIN_NODE} THEN {_MAX_NODE} '
+                  f'WHEN {_MAX_NODE} THEN {_MIN_NODE} ELSE object_id END'],
+                 set(), True, 'complete',
+                 'A consistent permutation of generated ids preserves every structural '
+                 'invariant: all companions still join, keys and counts do not move. '
+                 'Bounded normalized facts never quote id identities beyond digests of '
+                 'unchanged keys, so catching an identity permutation needs whole-store '
+                 'dump comparison -- the separate A2 gate, not this audit.'),
+    pytest.param('delete_whole_record_all_tables',
+                 ["WITH o AS (SELECT object_id FROM truss.graph_copy_item "
+                  "WHERE kind = 'node' ORDER BY object_id LIMIT 1), "
+                  'd1 AS (DELETE FROM truss.graph_copy_item WHERE object_id IN '
+                  '(SELECT object_id FROM o)), '
+                  'd2 AS (DELETE FROM truss.object_key_bucket WHERE object_id IN '
+                  '(SELECT object_id FROM o)), '
+                  'd3 AS (DELETE FROM truss.key_bucket_guard WHERE (namespace_sha256, '
+                  'key_sha256) IN (SELECT sha256(namespace_bytes), sha256(key_bytes) '
+                  'FROM truss.object_key_bucket WHERE object_id IN '
+                  '(SELECT object_id FROM o))) '
+                  'DELETE FROM truss.object WHERE id IN (SELECT object_id FROM o);'],
+                 {_RECEIPT_MISMATCH}, True, 'absent',
+                 'Removing every companion of one record leaves the store internally '
+                 'consistent; only the receipt cross-check sees the removed record.'),
+    pytest.param('change_item_value_not_props',
+                 ["UPDATE truss.graph_copy_item SET item = replace(item, "
+                  "'invented payload', 'tampered note body') "
+                  f"WHERE ctid = (SELECT ctid FROM truss.graph_copy_item "
+                  "WHERE kind = 'node' ORDER BY object_id LIMIT 1)"],
+                 set(), True, 'complete',
+                 'Payload text is deliberately outside the bounded projection: the storage '
+                 'half normalizes structure and key material only, never quotes values. '
+                 'Value drift inside an otherwise valid cell is the record-side scan\'s '
+                 'and the A2 gate\'s territory; this audit reports the gap rather than '
+                 'claiming coverage.'),
+]
+
+
+def _defect_statements(name):
+    """The injected statements of one named prototype defect."""
+    for case in _DEFECT_CASES:
+        if case.values[0] == name:
+            return case.values[1]
+    raise AssertionError(f'no defect case named {name}')
+
+
+@pytest.mark.parametrize(('name', 'statements', 'expected_codes', 'fires',
+                          'expected_coverage', 'rationale'),
+                         _DEFECT_CASES,
+                         ids=[case.values[0] for case in _DEFECT_CASES])
+def test_audit_storage_defects(database, audit_env, loaded, name, statements,
+                               expected_codes, fires, expected_coverage, rationale):
+    # The eleven prototype defects, each injected through the guard-disable recipe and
+    # audited with the caller-held receipt. What the structural half must see is pinned
+    # per defect; what it must not claim is pinned just as firmly.
+    results = _inject_defect(database, statements)
+    affected = sum(rowcount for _, rowcount in results)
+    assert (affected > 0) is fires, f'{name}: injection changed {affected} rows'
+
+    if expected_codes == _READ_REFUSED:
+        with pytest.raises(BulkLoadRefused) as refused:
+            audit_bulk_load(database,
+                            release_input=release_input_from_installed_catalog(),
+                            receipt=loaded, umf_root=audit_env['umf_root'])
+        assert refused.value.reason == 'BULK_AUDIT_READ_REFUSED'
+        require_idle_connection(database)  # the read-only transaction rolled back
+        return
+
+    audit = audit_bulk_load(database, release_input=release_input_from_installed_catalog(),
+                            receipt=loaded, umf_root=audit_env['umf_root'])
+    codes = {finding['code'] for finding in audit.storage['findings']}
+    assert codes == expected_codes, f'{name}: {rationale}'
+    assert audit.storage['receiptCoverage'] == expected_coverage
+    if expected_codes:
+        assert not audit.clean
+        assert audit.storage['verified'] is False
+        assert audit.storage['findingsTotal'] >= len(expected_codes)
+    elif not fires:
+        # Degenerate injections leave the store untouched: the audit stays clean and the
+        # zero-row companion arms are the honest result, documented in the case tuple.
+        assert audit.clean
+        assert audit.storage['verified'] is True
+    else:
+        # Fires but invisible to bounded structural facts (identity permutation, payload
+        # text): the report says so through its coverage state instead of claiming more.
+        assert audit.storage['findingsTotal'] == 0
+    require_idle_connection(database)  # audits stayed read-only
+
+
+def test_audit_receiptless_coverage(database, audit_env, loaded):
+    # Whole-record removal is detected with a receipt; without one the coverage limit is
+    # reported, never laundered into a complete-looking verdict. And a missing companion
+    # never looks clean whether or not a receipt was supplied.
+    release = release_input_from_installed_catalog()
+    umf_root = audit_env['umf_root']
+
+    _inject_defect(database, _defect_statements('delete_whole_record_all_tables'))
+    receiptless = audit_bulk_load(database, release_input=release, umf_root=umf_root)
+    assert receiptless.receipt_status == NOT_SUPPLIED
+    assert receiptless.counts['graph_copy_item']['receipt_rows'] is None
+    assert receiptless.extra_items_since_load is None
+    # Documented coverage limit: one record was removed, the store is internally
+    # consistent, and no receipt exists to cross-check against. The report states the
+    # absence -- it does not report completeness.
+    assert receiptless.storage['receiptCoverage'] == 'absent'
+    assert receiptless.storage['verified'] is False
+    assert receiptless.storage['findingsTotal'] == 0
+
+    # Structural companions fail loudly even without a receipt: a missing guard digest
+    # leaves every record readable, so the report renders -- with findings, never clean.
+    _inject_defect(database, _defect_statements('delete_guard_row'))
+    companionless = audit_bulk_load(database, release_input=release, umf_root=umf_root)
+    codes = {finding['code'] for finding in companionless.storage['findings']}
+    assert _ORPHAN in codes
+    assert not companionless.clean
+    assert companionless.storage['receiptCoverage'] == 'absent'
+    require_idle_connection(database)
+
+
+# The literal-bytes orphan bucket for test_sample_keeps_structural_checks. A deleted
+# guard row cannot carry a reproducible digest: namespace_bytes embeds the install's
+# random installationId, so the digest changes with every store install. This bucket's
+# bytes are chosen by the test instead, and both anti-joins that name an unguarded,
+# objectless bucket then report sha256(namespace_bytes || key_bytes) of these literals --
+# a value computed offline (printf '%s%s' <namespace> <key> | sha256sum), never by
+# running the production projection's SQL against the store.
+_ORPHAN_BUCKET_NAMESPACE = 'truss/a1s-sample-test/orphan-namespace/v1'
+_ORPHAN_BUCKET_KEY = 'umf-key-tuple-v1:hex:a1ssampletestorphanbucket'
+_ORPHAN_BUCKET_CONTEXT = 'truss a1s sample-test original context'
+#: Offline sha256sum of the two literals above: lowercase hex, even length, at most 64
+#: characters, per the wire spec's example-digest shape.
+_ORPHAN_BUCKET_DIGEST = '8812be15e3d5a136b2fc6ec605fbd3302fd3ad40cab909b8437ca6fac4055808'
+_ORPHAN_BUCKET_INSERT = (
+    'INSERT INTO truss.object_key_bucket '
+    '(type_id, key_num, object_id, namespace_bytes, key_bytes, original_context_bytes) '
+    f"VALUES (999999, 7, -1, convert_to('{_ORPHAN_BUCKET_NAMESPACE}', 'UTF8'), "
+    f"convert_to('{_ORPHAN_BUCKET_KEY}', 'UTF8'), "
+    f"convert_to('{_ORPHAN_BUCKET_CONTEXT}', 'UTF8'))")
+
+
+def test_sample_keeps_structural_checks(database, audit_env, loaded):
+    # Bounded pages sample the record stream; the structural projection is whole-store by
+    # construction. A paged audit and a full-window audit over the same damaged store must
+    # agree exactly on storage facts, and tiny pages must not shrink any check.
+    release = release_input_from_installed_catalog()
+    umf_root = audit_env['umf_root']
+    results = _inject_defect(database, [_ORPHAN_BUCKET_INSERT])
+    assert sum(rowcount for _, rowcount in results) == 1
+
+    paged = audit_bulk_load(database, release_input=release, receipt=loaded,
+                            limit='1', umf_root=umf_root)
+    full = audit_bulk_load(database, release_input=release, receipt=loaded,
+                           umf_root=umf_root)
+    assert paged.pages >= len(LOADED)
+    assert full.pages == 1
+    assert paged.storage == full.storage
+    findings = paged.storage['findings']
+    codes = {finding['code'] for finding in findings}
+    assert codes == {_ORPHAN}
+    # Independent expected value: the offline-computed digest of the test-chosen bucket
+    # bytes -- not a re-run of the production anti-join and digest SQL, which would only
+    # agree with the projection by sharing its bugs. Every orphan finding names exactly
+    # this identity, so the structural projection saw the whole store, not the sampled
+    # record window; each reported digest also keeps the wire-spec shape.
+    identities = {finding['identity'] for finding in findings
+                  if finding['code'] == _ORPHAN}
+    assert identities == {_ORPHAN_BUCKET_DIGEST}
+    for digest in identities:
+        assert re.fullmatch(r'[0-9a-f]+', digest)
+        assert len(digest) % 2 == 0 and len(digest) <= 64
+    assert not paged.clean and not full.clean
+    require_idle_connection(database)
+
+
+def test_clean_bulk_audit_with_receipt(database, audit_env, loaded):
+    # The positive control: an untouched load audited with its caller-held receipt is
+    # verified complete on both halves -- every record scanned clean and every structural
+    # invariant holding against the receipt.
+    audit = audit_bulk_load(database, release_input=release_input_from_installed_catalog(),
+                            receipt=loaded, umf_root=audit_env['umf_root'])
+    assert audit.receipt_status == MATCHED
+    assert audit.clean
+    assert audit.extra_items_since_load == 0
+    assert all(entry['match'] is True for entry in audit.counts.values())
+    assert audit.storage['verified'] is True
+    assert audit.storage['receiptCoverage'] == 'complete'
+    assert audit.storage['audit'] == 'weft-storage-facts/0.1'
+    assert audit.storage['findingsTotal'] == 0
+    assert audit.storage['findings'] == []
+    assert audit.storage['findingsOmitted'] == 0
+    require_idle_connection(database)

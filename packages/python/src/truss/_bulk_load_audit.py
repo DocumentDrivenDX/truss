@@ -4,7 +4,11 @@
 :func:`audit_bulk_load` pages the records stored by a bulk load out of PostgreSQL
 through Weft's ``records.read`` program and feeds every page into W3's record-audit
 bridge (CONTRACT-020 sections 14.7 and 14.8), then compares the store against the
-caller-held initial-load receipt the PR 99 driver produced at commit time.
+caller-held initial-load receipt the PR 99 driver produced at commit time. Alongside
+the served-record half it projects the physical rows ``records.read`` cannot see --
+the five written tables' raw columns -- into one closed ``weft-storage-facts/0.1``
+document and hands it to Weft's storage-fact checker, whose findings join the pass
+(see :mod:`truss._bulk_load_audit_storage`).
 
 Everything here is experimental until the published ``umf-weft`` distribution carries
 the ``records.read`` SQL program and the record-audit bridge; the entry point refuses
@@ -34,6 +38,7 @@ from pathlib import Path
 from typing import Any
 
 from truss import host_operations
+from truss._bulk_load_audit_storage import project_storage_facts
 from truss._bulk_load_catalog import (BulkLoadRefused, read_bulk_catalog,
                                      read_stored_document)
 from truss._bulk_load_driver import LoadReport, WRITTEN_TABLES
@@ -89,6 +94,12 @@ class BulkLoadAudit:
     between transactions, yet any item written under a later xid forces :attr:`clean`
     False on its own.
 
+    ``storage`` is the parsed storage-fact report of the physical-store projection
+    (:mod:`truss._bulk_load_audit_storage`): receipt coverage state, per-relation
+    companions, duplicates, guard hashes, metadata checks and findings. A receipt-less
+    audit reports ``receiptCoverage='absent'`` and cannot verify whole-record removal;
+    structural companion failures are findings in either case.
+
     :attr:`clean` is True only when every scanned record verified, the report rendered
     fully, and -- when a receipt was supplied -- the store still matches it. A refusal
     never produces a ``BulkLoadAudit``: it raises instead, so an incomplete pass can
@@ -100,13 +111,15 @@ class BulkLoadAudit:
     receipt_status: str
     counts: dict[str, dict[str, Any]]
     extra_items_since_load: int | None
+    storage: dict[str, Any]
 
     @property
     def clean(self) -> bool:
         return (self.report.get('verifiedFully') is True
                 and self.report.get('findingsTotal') == 0
                 and self.receipt_status != MISMATCHED
-                and self.extra_items_since_load in (None, 0))
+                and self.extra_items_since_load in (None, 0)
+                and self.storage.get('findingsTotal') == 0)
 
 
 def release_input_from_installed_catalog() -> dict[str, str]:
@@ -159,8 +172,9 @@ def _validate_receipt(receipt: LoadReport | None) -> dict[str, Any] | None:
 
 
 def _require_bridge():
-    """The installed Weft must carry the ``records.read`` program and the record-audit
-    bridge, at the protocol they require. Checked before any SQL is issued."""
+    """The installed Weft must carry the ``records.read`` program, the record-audit
+    bridge and the pure storage-fact checker, at the protocols they require. Checked
+    before any SQL is issued."""
     try:
         import weft
     except ImportError as exc:
@@ -181,7 +195,13 @@ def _require_bridge():
     if not callable(prepare):
         raise BulkLoadRefused('BULK_AUDIT_WEFT_BRIDGE_MISSING',
                               'the installed umf-weft provides no prepare_record_audit_json bridge')
-    return prepare
+    check_storage = getattr(weft, 'check_storage_facts', None)
+    if not callable(check_storage):
+        raise BulkLoadRefused(
+            'BULK_AUDIT_WEFT_BRIDGE_MISSING',
+            'the installed umf-weft provides no check_storage_facts bridge; the audit needs '
+            'a distribution carrying W3s\' storage-fact checker')
+    return prepare, check_storage
 
 
 def _read_engine_resources(umf_root: str | None) -> list[str]:
@@ -280,8 +300,9 @@ def audit_bulk_load(connection, *, release_input: dict[str, str],
     REPEATABLE READ READ ONLY transaction, reads the catalog and document context from
     it, pages ``records.read`` one bounded page at a time following opaque continuations
     until null, feeds every page into the W3 record-audit bridge under the full policy,
-    counts the five written tables in the same snapshot, and closes the transaction --
-    committed or rolled back, including under cancellation.
+    counts the five written tables in the same snapshot, projects the raw physical rows
+    into the closed ``weft-storage-facts/0.1`` document W3s checks, and closes the
+    transaction -- committed or rolled back, including under cancellation.
 
     ``release_input`` is the installed runtime's exact release manifest bytes (see
     :func:`release_input_from_installed_catalog`). ``receipt`` is the caller-held PR 99
@@ -296,7 +317,7 @@ def audit_bulk_load(connection, *, release_input: dict[str, str],
     """
     _check_limit(limit)
     expected = _validate_receipt(receipt)
-    prepare_audit = _require_bridge()          # refuse an unsupported bridge before any SQL
+    prepare_audit, check_storage_facts = _require_bridge()   # refuse an unsupported bridge before any SQL
     resources = _read_engine_resources(umf_root)
     if not isinstance(release_input, dict) or set(release_input) != {'manifest_base64'}:
         raise BulkLoadRefused('BULK_AUDIT_RELEASE_INVALID',
@@ -355,6 +376,7 @@ def audit_bulk_load(connection, *, release_input: dict[str, str],
 
         stored = {}
         extra = None
+        facts = None
         with connection.cursor() as cursor:
             for table in sorted(_RECEIPT_TABLES):
                 stored[table] = cursor.execute(f'SELECT count(*) FROM truss.{table}').fetchone()[0]
@@ -362,6 +384,14 @@ def audit_bulk_load(connection, *, release_input: dict[str, str],
                 extra = cursor.execute(
                     'SELECT count(*) FROM truss.graph_copy_item WHERE xid <> %s::xid8',
                     (expected['xid'],)).fetchone()[0]
+            facts = project_storage_facts(cursor, receipt_expected=expected)
+        try:
+            storage = json.loads(check_storage_facts(
+                json.dumps(facts, separators=(',', ':'), sort_keys=True)))
+        except ValueError as exc:
+            # The checker is pure over the projected document: only a malformed
+            # projection refuses here; dirty stores surface as findings, never exceptions.
+            raise _refusal_from_weft(exc) from exc
 
         counts = {}
         mismatched = False
@@ -382,4 +412,4 @@ def audit_bulk_load(connection, *, release_input: dict[str, str],
             raise _refusal_from_weft(exc) from exc
 
     return BulkLoadAudit(report=report, pages=pages, receipt_status=receipt_status,
-                         counts=counts, extra_items_since_load=extra)
+                         counts=counts, extra_items_since_load=extra, storage=storage)

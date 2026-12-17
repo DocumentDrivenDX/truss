@@ -149,11 +149,35 @@ comparison against database validation is optional and runs outside the timed lo
 Part B, it must check the counts against the loader's receipt, detect orphans (edges without
 endpoints, buckets without objects, guard rows without buckets), check every column the loader
 writes, recompute key tuples, compare properties with the item and verify link ends.
+Since A1s the audit also carries a structural half: `truss._bulk_load_audit_storage`
+projects bounded normalized facts of the whole physical store -- per-table counts, duplicate
+key groups, all ten companion anti-joins in both directions, guard digest hashes, the columns
+the loader writes, key spellings and edge end types -- and hands the document to Weft's
+`check_storage_facts`, which evaluates the invariants over those facts and returns the
+findings (`weft-storage-facts/0.1`). Backend-specific SQL stays
+at the Python adapter boundary; the checker stays generic and pure. Structural checks always
+run in full regardless of the record page limit, and no stored payload is ever quoted.
 The suite in `scripts/measure-bulk-load/audit-inject.sh` injects eleven defects (deleted rows in each table, a duplicate, swapped edge
 targets and swapped ids, a wrong guard hash, a changed item value); each was caught by at least one of the two halves (SQL checks, Rust check)
-and by different ones. Before G1 passes a second author adds defects of their own. It does not catch a
+and by different ones. The same eleven run natively in
+`test_bulk_load_audit_native.py::test_audit_storage_defects` through the working injection
+recipe -- disabling the `ENABLE ALWAYS` copy-guard triggers around each statement, because
+`session_replication_role = replica` alone does not bypass them. Verification status
+against the Weft pin: CI installs the wheel's `query` extra, which pins
+`umf-weft==0.4.60` -- a distribution carrying neither the `prepare_record_audit_json` nor
+the `check_storage_facts` bridge -- so a configured run of this audit against that pin
+refuses with `BULK_AUDIT_WEFT_BRIDGE_MISSING`, and the fast-subset job skips these native
+gates through `TRUSS_ALLOW_SKIP_DIFFERENTIAL=1` (that job has neither cargo nor a UMF
+checkout). Until the pin moves to a distribution carrying W3s, the audit is verified only
+locally against the candidate 0.4.62 wheel. What the structural half
+cannot see is reported, not hidden: missing companions refuse the record-side read before any
+report renders; a consistent permutation of generated ids preserves every structural invariant
+(whole-store dump comparison is the separate A2 gate); tampered payload text stays outside the
+bounded projection; and the edge defects are degenerate on the relation-free fixture corpus.
+Before G1 passes a second author adds defects of their own. It does not catch a
 bug common to UMF's evaluator and the audit (both use UMF) or deleted rows when no receipt
-count exists. Cost is the dump plus the check (measured 16.2 to 17.3 s end to end on 8 threads for
+count exists -- without a receipt the report states `receiptCoverage='absent'` and cannot
+verify whole-record removal, though companion failures still surface as findings. Cost is the dump plus the check (measured 16.2 to 17.3 s end to end on 8 threads for
 400,498 records: dump, SQL checks and the Rust check); a sample is a spot check.
 
 ## Alternatives
