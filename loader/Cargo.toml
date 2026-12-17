@@ -19,4 +19,14 @@ umf-core = { git = "https://github.com/DocumentDrivenDX/umf.git", rev = "4577ea6
 serde_json = "1"
 sha2 = "0.10"
 
+# G2r: the wazero-compatible guest ABI (src/wasm.rs) compiles only under this
+# explicit feature, so ordinary library and wheel-payload builds never carry the
+# guest exports; the release cdylib for `wasm32-unknown-unknown` is produced by
+# `cargo build --release --lib --target wasm32-unknown-unknown --features go-guest`.
+[features]
+go-guest = []
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
 [workspace]

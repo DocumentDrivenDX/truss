@@ -59,6 +59,12 @@ use umf_core::{
     Context, Utf16, Value,
 };
 
+// G2r: the wazero-compatible guest ABI over this record path. Compiles under the
+// explicit `go-guest` feature (release cdylib) and under `cfg(test)` so the crate's
+// own suite exercises the ABI without a special flag; ordinary builds never see it.
+#[cfg(any(feature = "go-guest", test))]
+mod wasm;
+
 /// No extension packages are loaded, so no extension validation is owed.
 pub struct NoCaps;
 impl Capabilities for NoCaps {
@@ -509,11 +515,121 @@ pub struct RecordLoader {
     nodes: HashMap<String, Vec<NodeEnd>>,
 }
 
+/// The five engine resources' member names on the guest open path, in
+/// `ENGINE_RESOURCES` order. They name the same payloads the truss Python
+/// resource set and the G1a prepared guest carry, so one host binding names
+/// both guests' resources alike.
+pub const RESOURCE_MEMBERS: [&str; 5] = [
+    "coreSchema",
+    "referenceSchema",
+    "packageSchema",
+    "constraints",
+    "domainPolicy",
+];
+
+/// Pull the five engine-resource texts out of a guest `resources` object: exactly
+/// the five `RESOURCE_MEMBERS`, each the exact text of the pinned revision's file
+/// at the matching `ENGINE_RESOURCES` path. Anything else is a named refusal;
+/// the digest gate then proves the texts belong to the compiled dependency.
+fn resource_texts(resources: &J) -> Result<[&str; 5], LoaderError> {
+    let bad = |d: String| refuse("LOADER_RESOURCES_INVALID", d);
+    let J::Object(map) = resources else {
+        return Err(bad("resources must be one JSON object".into()));
+    };
+    if map.len() != RESOURCE_MEMBERS.len() {
+        return Err(bad(format!(
+            "resources must carry exactly the {} members {}, found {}",
+            RESOURCE_MEMBERS.len(),
+            RESOURCE_MEMBERS.join(", "),
+            map.len()
+        )));
+    }
+    let mut texts = [""; 5];
+    for (i, name) in RESOURCE_MEMBERS.iter().enumerate() {
+        let value = map.get(*name).ok_or_else(|| bad(format!("resources missing member {name}")))?;
+        texts[i] = value.as_str().ok_or_else(|| {
+            bad(format!("resources member {name} must be the exact text of {}", ENGINE_RESOURCES[i]))
+        })?;
+    }
+    for key in map.keys() {
+        if !RESOURCE_MEMBERS.contains(&key.as_str()) {
+            return Err(bad(format!("resources carries unknown member {key}")));
+        }
+    }
+    Ok(texts)
+}
+
+/// Build the core engine from caller-supplied resource texts (G2r guest open).
+/// Every text is SHA-256 checked against the pinned revision's embedded digest
+/// before it parses, exactly as `core_engine` checks the bytes it reads from
+/// disk, so the in-memory path keeps the same `LOADER_UMF_RESOURCE_MISMATCH`
+/// gate while the native file path stays untouched.
+pub fn core_engine_from_texts(texts: [&str; 5]) -> Result<Engine, LoaderError> {
+    let mismatch = |member: &str, actual: &str, expected: &str| {
+        refuse(
+            "LOADER_UMF_RESOURCE_MISMATCH",
+            format!(
+                "{member}: sha256 {actual} is not the pinned revision {PINNED_UMF_REV}'s {expected}; \
+                 the supplied resources do not belong to the compiled dependency"
+            ),
+        )
+    };
+    let read = |i: usize| -> Result<Value, LoaderError> {
+        let expected = PINNED_RESOURCE_DIGESTS
+            .get(i * 64..(i + 1) * 64)
+            .ok_or_else(|| refuse("LOADER_CONTEXT_INVALID", "build.rs embedded no complete resource digest set"))?;
+        let text = texts[i];
+        let actual = sha(text.as_bytes());
+        if actual != expected {
+            return Err(mismatch(RESOURCE_MEMBERS[i], &actual, expected));
+        }
+        parse(text)
+    };
+    Engine::new(
+        ResourceSet::new(read(0)?, read(1)?, read(2)?, read(3)?, read(4)?),
+        &mut Context::ordinary(),
+    )
+    .map_err(|e| refuse("LOADER_CONTEXT_INVALID", format!("engine: {} {}", e.code, e.message.to_utf8().unwrap_or_default())))
+}
+
+/// Where `RecordLoader::open`'s engine resources come from: the native path
+/// digests files read from a UMF checkout root; the G2r guest path takes the
+/// exact resource texts the host supplies at open and digest-checks them the
+/// same way in memory (`open_with_resources`).
+enum ResourceSource<'a> {
+    Root(&'a str),
+    Texts([&'a str; 5]),
+}
+
 impl RecordLoader {
     /// `sources` maps each context `document_id` to its stored UMF document text
     /// (already digest-checked by the host, slice L1). Every document is prepared
     /// once here; records then cost one evaluation and one key encoding each.
     pub fn open(umf_root: &str, context: &J, sources: &HashMap<String, String>) -> Result<Self, LoaderError> {
+        Self::open_with(ResourceSource::Root(umf_root), context, sources)
+    }
+
+    /// G2r in-memory open for guest hosts: `resources` carries the five engine
+    /// resources as the exact text of each pinned-revision file, keyed by
+    /// `RESOURCE_MEMBERS`. Each text is digest-checked against the digests
+    /// embedded at build time before the engine builds, so the gate is the same
+    /// `LOADER_UMF_RESOURCE_MISMATCH` the file path owes; everything after the
+    /// engine build — context validation, prepared documents, relationships — is
+    /// the code path `open` runs unchanged.
+    pub fn open_with_resources(
+        resources: &J,
+        context: &J,
+        sources: &HashMap<String, String>,
+    ) -> Result<Self, LoaderError> {
+        let texts = resource_texts(resources)?;
+        Self::open_with(ResourceSource::Texts(texts), context, sources)
+    }
+
+    fn open_with(
+        source: ResourceSource<'_>,
+        context: &J,
+        sources: &HashMap<String, String>,
+    ) -> Result<Self, LoaderError> {
         let bad = |d: String| refuse("LOADER_CONTEXT_INVALID", d);
         // Slice L3b gate two first (ADR-014 Part A item 5): context strings reach
         // rendered data (timestamps, type names, namespace bytes' hex), so a NUL
@@ -541,7 +657,10 @@ impl RecordLoader {
         let bucket_base = context.get("bucket_id_base").and_then(J::as_i64).filter(|b| *b >= 1).ok_or_else(|| bad("bucket_id_base must be at least 1".into()))?;
         let edge_base = context.get("edge_id_base").and_then(J::as_i64).filter(|b| *b >= 1).ok_or_else(|| bad("edge_id_base must be at least 1".into()))?;
         let types = context.get("types").and_then(J::as_array).ok_or_else(|| bad("types must be an array".into()))?;
-        let engine = core_engine(umf_root)?;
+        let engine = match source {
+            ResourceSource::Root(root) => core_engine(root)?,
+            ResourceSource::Texts(texts) => core_engine_from_texts(texts)?,
+        };
         let registry = Registry::new();
         let mut caps = NoCaps;
         let mut prepared_docs: HashMap<String, DocPrep> = HashMap::new();
