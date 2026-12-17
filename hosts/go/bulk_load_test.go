@@ -11,8 +11,8 @@ package truss
 // (the G1b prepared-evaluator artifact) and TRUSS_BULK_LOADER_WASM (the loader
 // guest built from loader/ at the revision pinned in loader/Cargo.toml); the
 // five engine-resource texts resolve from TRUSS_BULK_LOADER_UMF_ROOT or the
-// cargo git checkout carrying that pinned revision. Without those artifacts the
-// tests skip, exactly as the prepared-evaluator tests do.
+// cargo git checkout carrying that pinned revision. Setting the loader path
+// opts into the suite and requires both artifacts and the resource texts.
 
 import (
 	"context"
@@ -20,16 +20,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // bulkWriteSurfaceTables lists the tables the emptiness guard covers and the
@@ -45,6 +46,14 @@ var bulkLoaderResourceFiles = [][2]string{
 	{"packageSchema", "spec/core/extension-package.schema.json"},
 	{"constraints", "spec/metamodel/generated/core-constraints.json"},
 	{"domainPolicy", "spec/metamodel/generated/domain-policy.json"},
+}
+
+// Share guest compilation across the suite. Every loader run still opens its
+// own instance, and each test can configure its own loader output capacity.
+var bulkTestGuests struct {
+	sync.Mutex
+	loader   *BulkLoaderHost
+	prepared *UMFHost
 }
 
 // bulkPinnedUMFRev reads the revision loader/Cargo.toml pins for umf-core; the
@@ -70,11 +79,15 @@ func bulkPinnedResources(t *testing.T, rev string) map[string]string {
 	if env := os.Getenv("TRUSS_BULK_LOADER_UMF_ROOT"); env != "" {
 		roots = append(roots, env)
 	} else {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			t.Skipf("resolve home for the cargo git checkouts: %v", err)
+		cargoHome := os.Getenv("CARGO_HOME")
+		if cargoHome == "" {
+			home, err := os.UserHomeDir()
+			if err != nil {
+				t.Fatalf("resolve home for the cargo git checkouts: %v", err)
+			}
+			cargoHome = filepath.Join(home, ".cargo")
 		}
-		matches, err := filepath.Glob(filepath.Join(home, ".cargo", "git", "checkouts", "umf-*", "*", "spec", "core", "schema.json"))
+		matches, err := filepath.Glob(filepath.Join(cargoHome, "git", "checkouts", "umf-*", "*", "spec", "core", "schema.json"))
 		if err != nil {
 			t.Fatalf("glob cargo git checkouts: %v", err)
 		}
@@ -93,7 +106,7 @@ func bulkPinnedResources(t *testing.T, rev string) map[string]string {
 		}
 	}
 	if chosen == "" {
-		t.Skipf("no UMF checkout at %s; set TRUSS_BULK_LOADER_UMF_ROOT", rev)
+		t.Fatalf("no UMF checkout at %s; set TRUSS_BULK_LOADER_UMF_ROOT", rev)
 	}
 	resources := map[string]string{}
 	for _, pair := range bulkLoaderResourceFiles {
@@ -116,19 +129,29 @@ func bulkLoadGuests(t *testing.T) (*BulkLoaderHost, *UMFHost, string, map[string
 	if loaderPath == "" {
 		t.Skip("TRUSS_BULK_LOADER_WASM not set; skipping Go bulk load tests")
 	}
-	loaderWasm, err := os.ReadFile(loaderPath)
-	if err != nil || len(loaderWasm) == 0 {
-		t.Fatalf("read %s: %v", loaderPath, err)
+	if os.Getenv("UMF_PREPARED_WASM") == "" {
+		t.Fatal("UMF_PREPARED_WASM is required when TRUSS_BULK_LOADER_WASM is set")
 	}
-	loader, err := NewBulkLoaderHost(loaderWasm, "", UMFOptions{})
-	if err != nil {
-		t.Fatalf("NewBulkLoaderHost: %v", err)
+	bulkTestGuests.Lock()
+	defer bulkTestGuests.Unlock()
+	if bulkTestGuests.loader == nil {
+		loaderWasm, err := os.ReadFile(loaderPath)
+		if err != nil {
+			t.Fatalf("read %s: %v", loaderPath, err)
+		}
+		loader, err := NewBulkLoaderHost(loaderWasm, "", UMFOptions{})
+		if err != nil {
+			t.Fatalf("NewBulkLoaderHost: %v", err)
+		}
+		prepared, err := NewUMFHost(umfTestArtifact(t), "", UMFOptions{})
+		if err != nil {
+			t.Fatalf("NewUMFHost: %v", err)
+		}
+		bulkTestGuests.loader = loader
+		bulkTestGuests.prepared = prepared
 	}
-	prepared, err := NewUMFHost(umfTestArtifact(t), "", UMFOptions{})
-	if err != nil {
-		t.Fatalf("NewUMFHost: %v", err)
-	}
-	return loader, prepared, rev, bulkPinnedResources(t, rev)
+	loader := *bulkTestGuests.loader
+	return &loader, bulkTestGuests.prepared, rev, bulkPinnedResources(t, rev)
 }
 
 // bulkNodeRecord renders one admitted Document record: project and id present,
@@ -302,6 +325,9 @@ func TestGoBulkLoadParity(t *testing.T) {
 	loader, prepared, rev, resources := bulkLoadGuests(t)
 	c, db := bulkLoadFixture(t, "go_bulk_parity")
 	before := bulkSurfaceShape(t, db)
+	if _, err := db.Exec(ctx, "SELECT setval('truss.id_seq', 1), setval('truss.key_storage_row_seq', 100)"); err != nil {
+		t.Fatal(err)
+	}
 
 	records := bulkChainRecords(6, 5, 0)
 	in := bulkLoadTestInput(loader, prepared, rev, resources, records, 2)
@@ -358,7 +384,8 @@ func TestGoBulkLoadParity(t *testing.T) {
 		t.Errorf("write surface was not restored:\nbefore %v\nafter  %v", before, got)
 	}
 
-	// Sequence reservations landed past the run's high-water marks.
+	// The 11 explicit record ids end at 11 and the five edge ids occupy
+	// 12–16. The bucket draw is 101, then 11 rows occupy 102–112.
 	var idSeq, bucketSeq int64
 	if err := db.QueryRow(ctx, "SELECT last_value FROM truss.id_seq").Scan(&idSeq); err != nil {
 		t.Fatal(err)
@@ -366,8 +393,8 @@ func TestGoBulkLoadParity(t *testing.T) {
 	if err := db.QueryRow(ctx, "SELECT last_value FROM truss.key_storage_row_seq").Scan(&bucketSeq); err != nil {
 		t.Fatal(err)
 	}
-	if idSeq < report.IDHighWater || bucketSeq < report.KeyStorageHighWater {
-		t.Errorf("sequences (%d, %d) below high-water marks (%d, %d)", idSeq, bucketSeq, report.IDHighWater, report.KeyStorageHighWater)
+	if idSeq != 16 || bucketSeq != 112 {
+		t.Errorf("sequences (%d, %d), want (16, 112)", idSeq, bucketSeq)
 	}
 
 	// Parity with the prepared ABI: every stored key bucket byte-for-byte equals
@@ -629,8 +656,8 @@ func TestGoBulkLoadRefusals(t *testing.T) {
 		in := bulkLoadTestInput(loader, prepared, rev, resources, []json.RawMessage{record}, 0)
 		_, err := BulkLoad(ctx, db, in)
 		reason := bulkRefusalReason(t, err)
-		if reason != "LOADER_CELL_FAMILY_UNSUPPORTED" && reason != "LOADER_RECORD_REFUSED" {
-			t.Fatalf("want a named cell/refusal code, got %q (%v)", reason, err)
+		if reason != "LOADER_RECORD_REFUSED" {
+			t.Fatalf("want LOADER_RECORD_REFUSED, got %q (%v)", reason, err)
 		}
 		empty(t, db)
 	})
@@ -647,98 +674,247 @@ func TestGoBulkLoadRefusals(t *testing.T) {
 	})
 }
 
+func TestGoBulkLoadOutputCapacity(t *testing.T) {
+	ctx := t.Context()
+	loader, prepared, rev, resources := bulkLoadGuests(t)
+	loader.cap = 4 << 10
+	_, db := bulkLoadFixture(t, "go_bulk_capacity")
+
+	tooWide := bulkChainRecords(1, 0, 8<<10)
+	_, err := BulkLoad(ctx, db, bulkLoadTestInput(loader, prepared, rev, resources, tooWide, 0))
+	if reason := bulkRefusalReason(t, err); reason != loaderOutOfSpace {
+		t.Fatalf("want %s for an oversized single response, got %v", loaderOutOfSpace, err)
+	}
+	for table, count := range bulkTableCounts(t, db) {
+		if count != 0 {
+			t.Fatalf("oversized batch left %d rows in %s", count, table)
+		}
+	}
+	var bucketBase int64
+	if err := db.QueryRow(ctx, "SELECT last_value FROM truss.key_storage_row_seq").Scan(&bucketBase); err != nil {
+		t.Fatal(err)
+	}
+
+	// The default batch's titles alone exceed the output cap, but each
+	// record fits. Links still resolve across the smaller successful batches.
+	records := bulkChainRecords(6, 5, 1<<10)
+	report, err := BulkLoad(ctx, db, bulkLoadTestInput(loader, prepared, rev, resources, records, 0))
+	if err != nil {
+		t.Fatalf("split and retry: %v", err)
+	}
+	if report.Receipts["object"].Rows != 11 || report.Receipts["edge"].Rows != 5 {
+		t.Fatalf("unexpected receipts after retries: %+v", report.Receipts)
+	}
+	var first, last int64
+	if err := db.QueryRow(ctx, "SELECT min(storage_row_id), max(storage_row_id) FROM truss.object_key_bucket").Scan(&first, &last); err != nil {
+		t.Fatal(err)
+	}
+	if first != bucketBase+2 || last != bucketBase+12 {
+		t.Fatalf("refused batches advanced bucket ids: got %d–%d, want %d–%d", first, last, bucketBase+2, bucketBase+12)
+	}
+}
+
+func TestGoBulkLoaderScratchReuse(t *testing.T) {
+	ctx := t.Context()
+	loader, prepared, rev, resources := bulkLoadGuests(t)
+	loader.cap = 8 << 10
+	_, db := bulkLoadFixture(t, "go_bulk_scratch")
+	tx, err := db.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	catalog, err := bulkReadCatalog(ctx, tx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	documents, err := bulkReadStoredDocuments(ctx, tx, catalog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sourcesText, err := json.Marshal(documents)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := bulkLoadTestInput(loader, prepared, rev, resources, nil, 0)
+	resourcesText, err := in.bulkResourceText()
+	if err != nil {
+		t.Fatal(err)
+	}
+	contextText, err := bulkLoaderContext(ctx, tx, catalog, rev, 10, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := loader.Open(ctx, contextText, resourcesText, sourcesText)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer run.Close()
+
+	recordsText, err := json.Marshal(bulkChainRecords(1, 0, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, report, err := run.Batch(ctx, "42", recordsText); err != nil || report.IDHighWater != 1 {
+		t.Fatalf("warmup Batch: report %+v, error %v", report, err)
+	}
+	checkReuse := func(empty []byte) {
+		t.Helper()
+		memory := run.instance.module.Memory()
+		size := memory.Size()
+		start, end := run.instance.arena.start, run.instance.arena.end
+		for i := range 500 {
+			segments, report, err := run.Batch(ctx, "42", empty)
+			if err != nil || len(segments) != 0 || report.Rows != 0 || report.IDHighWater != 1 {
+				t.Fatalf("empty Batch %d: segments %v, report %+v, error %v", i, segments, report, err)
+			}
+			if memory.Size() != size || run.instance.arena.start != start || run.instance.arena.end != end {
+				t.Fatalf("empty Batch %d changed the scratch window or grew memory", i)
+			}
+		}
+	}
+	empty := []byte("[]")
+	checkReuse(empty)
+
+	start, end := run.instance.arena.start, run.instance.arena.end
+	larger := []byte(strings.Repeat(" ", int(end-start)+umfPageBytes) + "[]")
+	if _, _, err := run.Batch(ctx, "42", larger); err != nil {
+		t.Fatalf("growing scratch: %v", err)
+	}
+	if run.instance.arena.end-run.instance.arena.start <= end-start {
+		t.Fatal("larger input did not grow the scratch window")
+	}
+	checkReuse(empty)
+
+	// Corrupt the host scratch window so a write faults before guest entry.
+	// The instance must close immediately, even if the caller tries it again.
+	run.instance.arena.start = umfMaxMemory - umfPageBytes
+	run.instance.arena.end = umfMaxMemory
+	if _, _, err := run.Batch(ctx, "42", empty); !errors.Is(err, errUMFMemory) {
+		t.Fatalf("faulted Batch: %v", err)
+	}
+	if !run.instance.module.IsClosed() {
+		t.Fatal("a scratch fault left the module open")
+	}
+	if _, _, err := run.Batch(ctx, "42", empty); !errors.Is(err, errUMFClosed) {
+		t.Fatalf("Batch after fault: %v", err)
+	}
+}
+
+func TestGoBulkStreamSplitRow(t *testing.T) {
+	ctx := t.Context()
+	_, db := bulkLoadFixture(t, "go_bulk_chunks")
+	tx, err := db.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, "SELECT truss.runtime_graph_copy_begin()"); err != nil {
+		t.Fatal(err)
+	}
+	row := "\\\\x" + strings.Repeat("ab", 32) + "\t\\\\x" + strings.Repeat("cd", 32) + "\t0\n"
+	receipt, err := bulkStreamSegment(ctx, db, "key_bucket_guard", []string{row[:32], "", row[32:]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if receipt.Rows != 1 || receipt.NBytes != int64(len(row)) {
+		t.Fatalf("unexpected COPY receipt: %+v", receipt)
+	}
+}
+
 // @covers ADR-014-V1
 func TestGoBulkLoadInterruptedRestoresStore(t *testing.T) {
 	ctx := t.Context()
 	loader, prepared, rev, resources := bulkLoadGuests(t)
 	_, db := bulkLoadFixture(t, "go_bulk_interrupted")
-	adminURL := os.Getenv("TRUSS_TEST_DATABASE_URL")
+	before := bulkSurfaceShape(t, db)
 
-	// A wide streaming window: enough payload that the COPY phase outlasts the
-	// poller's sight of it, so cancellation lands mid-stream rather than at a gate.
-	records := bulkChainRecords(200, 0, 24*1024)
-	cut, cancel := context.WithCancel(ctx)
+	// Let the first batch finish, then hold the second batch's object COPY
+	// inside an insert until the observer cancels it.
+	if _, err := db.Exec(ctx, `
+		SELECT pg_advisory_lock(481516);
+		CREATE FUNCTION public.bulk_test_hold_copy() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			PERFORM pg_advisory_xact_lock(481516);
+			RETURN NEW;
+		END;
+		$$;
+		CREATE TRIGGER bulk_test_hold_copy BEFORE INSERT ON truss.object
+			FOR EACH ROW WHEN (NEW.id = 2) EXECUTE FUNCTION public.bulk_test_hold_copy();`); err != nil {
+		t.Fatal(err)
+	}
+	loadDB, err := pgx.ConnectConfig(ctx, db.Config())
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid := loadDB.PgConn().PID()
 	done := make(chan error, 1)
+	small := bulkChainRecords(3, 2, 0)
+	cut, cancel := context.WithTimeout(ctx, 90*time.Second)
+	defer cancel()
 	go func() {
-		report, err := BulkLoad(cut, db, bulkLoadTestInput(loader, prepared, rev, resources, records, 25))
-		_ = report
+		_, err := BulkLoad(cut, loadDB, bulkLoadTestInput(loader, prepared, rev, resources, small, 1))
+		_ = loadDB.Close(cut)
 		done <- err
 	}()
 
-	admin, err := pgx.Connect(ctx, adminURL)
-	if err != nil {
-		cancel()
+	poll := time.NewTicker(25 * time.Millisecond)
+	defer poll.Stop()
+	for {
+		select {
+		case err := <-done:
+			t.Fatalf("load finished before cancellation reached COPY: %v", err)
+		case <-cut.Done():
+			t.Fatal("timed out waiting for COPY to block")
+		case <-poll.C:
+		}
+		var copying bool
+		if err := db.QueryRow(cut, `SELECT EXISTS (
+			SELECT FROM pg_stat_activity WHERE pid = $1
+			AND wait_event_type = 'Lock' AND wait_event = 'advisory'
+			AND query LIKE 'COPY truss.%'
+		)`, pid).Scan(&copying); err != nil {
+			t.Fatal(err)
+		}
+		if copying {
+			break
+		}
+	}
+
+	var canceled bool
+	if err := db.QueryRow(cut, "SELECT pg_cancel_backend($1)", pid).Scan(&canceled); err != nil || !canceled {
+		t.Fatalf("cancel blocked COPY: signaled %t, error %v", canceled, err)
+	}
+	select {
+	case err := <-done:
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) || pgErr.Code != "57014" {
+			t.Fatalf("want query_canceled from COPY, got %v", err)
+		}
+	case <-cut.Done():
+		t.Fatal("timed out waiting for the canceled load to settle")
+	}
+
+	for table, n := range bulkTableCounts(t, db) {
+		if n != 0 {
+			t.Errorf("interrupted load left %d rows in %s", n, table)
+		}
+	}
+	if bulkWritingFlag(t, db) {
+		t.Error("interrupted load left the copy state writing")
+	}
+	if got := bulkSurfaceShape(t, db); strings.Join(got, "\n") != strings.Join(before, "\n") {
+		t.Errorf("interrupted load changed the write surface:\nbefore %v\nafter  %v", before, got)
+	}
+	if _, err := db.Exec(ctx, "DROP TRIGGER bulk_test_hold_copy ON truss.object; SELECT pg_advisory_unlock(481516)"); err != nil {
 		t.Fatal(err)
 	}
-	defer admin.Close(ctx)
-	deadline := time.Now().Add(60 * time.Second)
-	// waitForCopy reports whether the poller sighted the COPY phase before the
-	// load settled, plus any error the load finished with first.
-	waitForCopy := func() (sighted bool, earlyErr error) {
-		for time.Now().Before(deadline) {
-			select {
-			case err := <-done:
-				return false, err
-			case <-time.After(time.Millisecond):
-			}
-			var copying int
-			if err := admin.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity
-            WHERE state <> 'idle' AND usename = current_user AND query ILIKE 'COPY truss.%'`).Scan(&copying); err == nil && copying > 0 {
-				cancel()
-				return true, nil
-			}
-		}
-		return false, nil
+	report, err := BulkLoad(ctx, db, bulkLoadTestInput(loader, prepared, rev, resources, small, 0))
+	if err != nil {
+		t.Fatalf("reload after interruption: %v", err)
 	}
-	sighted, earlyErr := waitForCopy()
-	if !sighted && earlyErr != nil {
-		// The load finished before the poller saw its COPY: not an interruption.
-		t.Fatalf("load failed before any interruption: %v", earlyErr)
-	}
-	if !sighted {
-		t.Log("no COPY window observed within the deadline; load ran to completion")
-	}
-	err = <-done
-	interrupted := sighted
-	if interrupted {
-		if err == nil {
-			t.Fatal("cancellation during COPY still reported a committed load")
-		}
-		// pgx retires a connection whose context died mid-COPY; verify through a fresh one.
-		_ = db.Close(context.Background())
-		target, err := url.Parse(adminURL)
-		if err != nil {
-			t.Fatal(err)
-		}
-		target.Path = "/go_bulk_interrupted"
-		q := target.Query()
-		q.Del("dbname")
-		q.Del("database")
-		target.RawQuery = q.Encode()
-		fresh, err := pgx.Connect(ctx, target.String())
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer fresh.Close(context.Background())
-		for table, n := range bulkTableCounts(t, fresh) {
-			if n != 0 {
-				t.Errorf("interrupted load left %d rows in %s", n, table)
-			}
-		}
-		if bulkWritingFlag(t, fresh) {
-			t.Error("interrupted load left the copy state writing")
-		}
-		// The store is reusable: a small clean load commits right behind it.
-		small := bulkChainRecords(3, 2, 0)
-		report, err := BulkLoad(ctx, fresh, bulkLoadTestInput(loader, prepared, rev, resources, small, 0))
-		if err != nil {
-			t.Fatalf("reload after interruption: %v", err)
-		}
-		if report.Receipts["object"].Rows != 5 || report.Receipts["edge"].Rows != 2 {
-			t.Fatalf("reload receipts wrong: %+v", report.Receipts)
-		}
-	} else if err != nil {
-		t.Fatalf("uninterrupted load failed: %v", err)
+	if report.Receipts["object"].Rows != 5 || report.Receipts["edge"].Rows != 2 {
+		t.Fatalf("reload receipts wrong: %+v", report.Receipts)
 	}
 }
 

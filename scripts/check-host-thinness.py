@@ -12,9 +12,13 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+# The experimental ADR-014 bulk loader owns its guarded COPY transaction and
+# catalog preflight outside the CONTRACT-015 thin-host surface.
+GO_BULK_LOADER = ROOT / 'hosts/go/bulk_load.go'
 HOST_SOURCES = [
     *sorted((ROOT / 'hosts/rust/src').rglob('*.rs')),
-    *sorted(p for p in (ROOT / 'hosts/go').rglob('*.go') if not p.name.endswith('_test.go')),
+    *sorted(p for p in (ROOT / 'hosts/go').rglob('*.go')
+            if p != GO_BULK_LOADER and not p.name.endswith('_test.go')),
     *sorted((ROOT / 'hosts/typescript/src').rglob('*.ts')),
     *sorted((ROOT / 'hosts/typescript/bin').rglob('*.ts')),
     ROOT / 'packages/python/src/truss/host_operations.py',

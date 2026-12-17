@@ -34,6 +34,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -56,6 +57,9 @@ const (
 
 	// bulkDocUMFVersion is the only stored document revision the load admits.
 	bulkDocUMFVersion = "0.10.0"
+
+	bulkDefaultBatchSize = 256
+	bulkMaxBatchSize     = 1024
 )
 
 // bulkWrittenTables names the five tables the loader writes; the emptiness
@@ -75,9 +79,8 @@ var bulkLoadColumns = map[string][]string{
 	"edge":              {"id", "rel_type_id", "source_id", "source_type", "target_id", "target_type", "order_key", "rev"},
 }
 
-// BulkLoadRefusal is a named refusal; Reason identifies the exact gate that
-// refused, matching the Python driver's BulkLoadRefused tokens one for one
-// (BULK_*, LOADER_* and canary/catalog/document gate names).
+// BulkLoadRefusal is a named refusal. Reason identifies the refusing gate
+// (BULK_*, LOADER_* or a canary/catalog/document gate) or ABI capacity limit.
 type BulkLoadRefusal struct {
 	Reason string
 	Detail string
@@ -131,8 +134,9 @@ type BulkLoadInput struct {
 	// module, element, values and -- for association records -- source and
 	// target end carriers, exactly the shape the loader guest parses.
 	Records []json.RawMessage
-	// BatchSize chunks the records into guest batches; zero loads every record
-	// in a single batch.
+	// BatchSize caps the record count per guest batch, up to 1024 records.
+	// Nonpositive values use 256. The driver reduces the count when an ABI
+	// span cannot fit.
 	BatchSize int
 	// Loader is the pinned bulk-loader guest host rendering rows for these
 	// records under the truss.loader-abi/1 profile.
@@ -403,18 +407,34 @@ func bulkLoadSegments(ctx context.Context, conn *pgx.Conn, tx pgx.Tx, in BulkLoa
 
 	receipts := map[string]BulkCopyReceipt{}
 	reports := make([]BulkBatchReport, 0, 8)
-	size := in.BatchSize
+	size := min(in.BatchSize, bulkMaxBatchSize)
 	if size <= 0 {
-		size = max(len(in.Records), 1)
+		size = bulkDefaultBatchSize
 	}
-	for start := 0; start < len(in.Records); start += size {
-		end := min(start+size, len(in.Records))
+	for start := 0; start < len(in.Records); {
+		count := min(size, len(in.Records)-start)
+		end := start + count
 		recordsText, err := json.Marshal(in.Records[start:end])
 		if err != nil {
 			return BulkBatchReport{}, nil, err
 		}
+		if len(recordsText) > umfMaxSpan {
+			if count == 1 {
+				return BulkBatchReport{}, nil, &BulkLoadRefusal{Reason: loaderOutOfSpace,
+					Detail: fmt.Sprintf("record %d exceeds the %d-byte input span", start+1, umfMaxSpan)}
+			}
+			size = count / 2
+			continue
+		}
 		segments, batchReport, err := run.Batch(ctx, xid, recordsText)
 		if err != nil {
+			var refusal *BulkLoadRefusal
+			if count > 1 && errors.As(err, &refusal) && refusal.Reason == loaderOutOfSpace {
+				// The guest rolls back its reservations when the response
+				// does not fit. Retry from the same record with fewer rows.
+				size = count / 2
+				continue
+			}
 			return BulkBatchReport{}, nil, bulkRefusal(err)
 		}
 		reports = append(reports, batchReport)
@@ -426,14 +446,14 @@ func bulkLoadSegments(ctx context.Context, conn *pgx.Conn, tx pgx.Tx, in BulkLoa
 			prior := receipts[receipt.Table]
 			receipts[receipt.Table] = BulkCopyReceipt{receipt.Table, receipt.Rows + prior.Rows, receipt.NBytes + prior.NBytes}
 		}
+		start = end
 	}
 	return composeBulkReports(reports), receipts, nil
 }
 
 // bulkStreamSegment streams one table's COPY-text chunks over STDIN on the
 // connection's raw protocol path and counts what reached the wire. Raises the
-// named BULK_TABLE_UNKNOWN before any write and mid-stream on a NUL byte, which
-// leaves the COPY failed for the caller's rollback.
+// named BULK_TABLE_UNKNOWN or LOADER_NUL_REFUSED before any write.
 func bulkStreamSegment(ctx context.Context, conn *pgx.Conn, table string, chunks []string) (BulkCopyReceipt, error) {
 	columns, ok := bulkLoadColumns[table]
 	if !ok {
@@ -444,30 +464,29 @@ func bulkStreamSegment(ctx context.Context, conn *pgx.Conn, table string, chunks
 		quoted[i] = bulkQuoteIdent(column)
 	}
 	statement := fmt.Sprintf("COPY truss.%s (%s) FROM STDIN", bulkQuoteIdent(table), strings.Join(quoted, ", "))
-	rows, nbytes := int64(0), int64(0)
-	openRow := false
+	readers := make([]io.Reader, 0, len(chunks))
+	var nbytes int64
 	for _, data := range chunks {
-		payload := []byte(data)
-		if len(payload) == 0 {
+		if len(data) == 0 {
 			continue // an empty chunk delivers nothing
 		}
-		if bytes.IndexByte(payload, 0) >= 0 {
+		if strings.IndexByte(data, 0) >= 0 {
 			// The loader refuses NUL before rendering (L3b); the transport checks
 			// again because COPY text cannot carry it either way and a silent
 			// truncation would lose meaning.
 			return BulkCopyReceipt{}, &BulkLoadRefusal{Reason: "LOADER_NUL_REFUSED", Detail: table}
 		}
-		if _, err := conn.PgConn().CopyFrom(ctx, bytes.NewReader(payload), statement); err != nil {
-			return BulkCopyReceipt{}, err
-		}
-		nbytes += int64(len(payload))
-		rows += int64(bytes.Count(payload, []byte{'\n'}))
-		openRow = payload[len(payload)-1] != '\n'
+		readers = append(readers, strings.NewReader(data))
+		nbytes += int64(len(data))
 	}
-	if openRow {
-		rows++ // COPY accepts the last row without its newline
+	if nbytes == 0 {
+		return BulkCopyReceipt{Table: table}, nil
 	}
-	return BulkCopyReceipt{Table: table, Rows: rows, NBytes: nbytes}, nil
+	tag, err := conn.PgConn().CopyFrom(ctx, io.MultiReader(readers...), statement)
+	if err != nil {
+		return BulkCopyReceipt{}, err
+	}
+	return BulkCopyReceipt{Table: table, Rows: tag.RowsAffected(), NBytes: nbytes}, nil
 }
 
 // bulkReserveSequences advances truss.id_seq and truss.key_storage_row_seq past
@@ -477,14 +496,14 @@ func bulkReserveSequences(ctx context.Context, tx pgx.Tx, report BulkBatchReport
 		sequence string
 		mark     int64
 	}{
-		{"truss.id_seq", report.IDHighWater},
-		{"truss.key_storage_row_seq", report.KeyStorageHighWater},
+		{"id_seq", report.IDHighWater},
+		{"key_storage_row_seq", report.KeyStorageHighWater},
 	} {
 		if pair.mark <= 0 {
 			continue
 		}
 		statement := fmt.Sprintf("SELECT setval(%s::regclass, GREATEST(COALESCE((SELECT last_value FROM %s), 0), $1))",
-			bulkQuoteLiteral(pair.sequence), bulkQuoteIdent(strings.SplitN(pair.sequence, ".", 2)[1]))
+			bulkQuoteLiteral("truss."+pair.sequence), bulkQuoteIdent("truss")+"."+bulkQuoteIdent(pair.sequence))
 		if _, err := tx.Exec(ctx, statement, pair.mark); err != nil {
 			return err
 		}
@@ -734,6 +753,9 @@ func bulkPrepareCanaryDocs(ctx context.Context, host *UMFHost, documents map[str
 	for documentID, document := range documents {
 		scope, err := host.Prepared(ctx, UMFPrepareInput{Source: []byte(document), Resources: resourcesText})
 		if err != nil {
+			for _, opened := range prepared {
+				_ = opened.Close()
+			}
 			return nil, fmt.Errorf("prepared evaluator refused document %s: %w", documentID, err)
 		}
 		prepared[documentID] = scope

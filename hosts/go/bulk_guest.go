@@ -34,6 +34,7 @@ const (
 	// loaderDefaultOutCap sizes the batch output span: segments render COPY
 	// text for whole batches, which runs far larger than a key tuple.
 	loaderDefaultOutCap = 4 << 20
+	loaderOutOfSpace    = "LOADER_OUT_OF_SPACE"
 )
 
 // BulkRevisions is the loader guest's revisions report: the dependency it
@@ -167,6 +168,10 @@ func (h *BulkLoaderHost) instantiate(ctx context.Context) (_ *umfInstance, _ *Bu
 	if gerr == nil {
 		var buffer []byte
 		buffer, gerr = instance.arena.read(out, umfSmallCap)
+		if gerr != nil {
+			_ = module.Close(context.Background())
+			return nil, nil, gerr
+		}
 		var envelope *umfEnvelope
 		var uerr error
 		envelope, uerr = bulkOutcome(int(int32(results[0])), buffer)
@@ -257,8 +262,8 @@ func (h *BulkLoaderHost) Open(ctx context.Context, contextText, resourcesText, s
 
 // Batch renders one records array through the open run and answers with its
 // segments and per-batch report. A named refusal leaves the run untouched (the
-// guest rolls its reservation state back), so the caller may retry or refuse;
-// either way the surrounding transaction decides what reaches the database.
+// guest rolls its reservation state back), so the caller may retry or refuse.
+// A trap or a memory fault closes the instance immediately.
 func (r *BulkLoaderRun) Batch(ctx context.Context, xid string, records []byte) ([]BulkSegment, BulkBatchReport, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -268,6 +273,9 @@ func (r *BulkLoaderRun) Batch(ctx context.Context, xid string, records []byte) (
 	ins := [][]byte{[]byte(xid), records}
 	ptrs, out, lerr := r.instance.arena.layout(ins, r.outCap)
 	if lerr != nil {
+		if errors.Is(lerr, errUMFMemory) {
+			r.discard()
+		}
 		return nil, BulkBatchReport{}, lerr
 	}
 	args := make([]uint64, 0, 6)
@@ -278,6 +286,7 @@ func (r *BulkLoaderRun) Batch(ctx context.Context, xid string, records []byte) (
 	args = append(args, uint64(out), uint64(r.outCap))
 	results, cerr := umfCallExport(ctx, r.instance.module, "loader_guest_batch", args)
 	if cerr != nil {
+		r.discard()
 		if ctx.Err() != nil {
 			return nil, BulkBatchReport{}, ctx.Err()
 		}
@@ -285,6 +294,7 @@ func (r *BulkLoaderRun) Batch(ctx context.Context, xid string, records []byte) (
 	}
 	buffer, rerr := r.instance.arena.read(out, r.outCap)
 	if rerr != nil {
+		r.discard()
 		return nil, BulkBatchReport{}, rerr
 	}
 	envelope, uerr := bulkOutcome(int(int32(results[0])), buffer)
@@ -317,22 +327,22 @@ func (r *BulkLoaderRun) Close() error {
 	return r.instance.module.Close(context.Background())
 }
 
-// discard drops a run whose open never completed.
+// discard closes an instance without invoking guest code. Callers either own
+// an unpublished run or hold its mutex.
 func (r *BulkLoaderRun) discard() {
 	_ = r.instance.module.Close(context.Background())
 	r.closed = true
 }
 
-// bulkOutcome maps a transport status plus output span onto either the decoded
-// OK envelope or a named *UMFError carrying the guest's LOADER_* code. The
-// profile gate differs from the prepared evaluator's: this guest's envelope
-// profile is truss.loader-abi/1.
+// bulkOutcome decodes the loader's envelope. OUT_OF_SPACE carries no envelope,
+// so the host supplies the loader refusal code.
 func bulkOutcome(status int, buffer []byte) (*umfEnvelope, error) {
+	if status == umfStatusOutOfSpace {
+		return nil, &BulkLoadRefusal{Reason: loaderOutOfSpace, Detail: "guest response exceeds the output span"}
+	}
 	var envelope umfEnvelope
-	if status != umfStatusOutOfSpace {
-		if err := json.NewDecoder(bytes.NewReader(buffer)).Decode(&envelope); err != nil || envelope.Profile != loaderProfile {
-			envelope = umfEnvelope{}
-		}
+	if err := json.NewDecoder(bytes.NewReader(buffer)).Decode(&envelope); err != nil || envelope.Profile != loaderProfile {
+		envelope = umfEnvelope{}
 	}
 	if status == umfStatusOK {
 		if envelope.Status == "ok" {
