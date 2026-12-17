@@ -128,8 +128,9 @@ cargo test -j 4 --release --manifest-path loader/Cargo.toml
 Profile `truss.loader-abi/1`, following the G1a prepared guest's conventions
 (`umf.prepared-abi/1`): plain C signatures over linear-memory spans, i32 status returns
 (0 OK, 1 BAD_ARGUMENT, 2 DIGEST_MISMATCH, 3 OUT_OF_SPACE, 4 ENGINE_ERROR,
-5 INVALID_HANDLE), JSON envelopes `{"profile", "status", ...}`, and a monotonic handle
-table, so one host binding drives both guests alike. Exports:
+5 INVALID_HANDLE), JSON envelopes `{"profile", "status", ...}`, with errors carrying
+`code`, `path` and `message`, and a monotonic handle table, so one host binding drives
+both guests alike. Exports:
 
 - `loader_guest_revisions(out, out_cap)` — the guest's profile, the convention, the
   embedded `umf_rev` and the five resource digests; hosts bind their installation record

@@ -44,9 +44,7 @@ use std::sync::{
     Arc, Mutex, OnceLock,
 };
 
-use crate::{
-    RecordLoader, LoaderError, ENGINE_RESOURCES, PINNED_RESOURCE_DIGESTS, PINNED_UMF_REV,
-};
+use crate::{LoaderError, RecordLoader, ENGINE_RESOURCES, PINNED_RESOURCE_DIGESTS, PINNED_UMF_REV};
 
 /// This guest's ABI profile. Calls, statuses, envelopes and handles follow the G1a
 /// prepared guest so one host binding drives both guests alike.
@@ -81,16 +79,32 @@ struct AbiError {
 }
 impl AbiError {
     fn argument(detail: impl Into<String>) -> Self {
-        AbiError { status: STATUS_BAD_ARGUMENT, code: CODE_ARGUMENT, detail: detail.into() }
+        AbiError {
+            status: STATUS_BAD_ARGUMENT,
+            code: CODE_ARGUMENT,
+            detail: detail.into(),
+        }
     }
     fn request(detail: impl Into<String>) -> Self {
-        AbiError { status: STATUS_BAD_ARGUMENT, code: CODE_REQUEST, detail: detail.into() }
+        AbiError {
+            status: STATUS_BAD_ARGUMENT,
+            code: CODE_REQUEST,
+            detail: detail.into(),
+        }
     }
     fn handle(detail: impl Into<String>) -> Self {
-        AbiError { status: STATUS_INVALID_HANDLE, code: CODE_HANDLE, detail: detail.into() }
+        AbiError {
+            status: STATUS_INVALID_HANDLE,
+            code: CODE_HANDLE,
+            detail: detail.into(),
+        }
     }
     fn internal(detail: impl Into<String>) -> Self {
-        AbiError { status: STATUS_ENGINE_ERROR, code: CODE_INTERNAL, detail: detail.into() }
+        AbiError {
+            status: STATUS_ENGINE_ERROR,
+            code: CODE_INTERNAL,
+            detail: detail.into(),
+        }
     }
     /// Maps a loader refusal onto the status table: the resource-digest gate keeps
     /// its DIGEST_MISMATCH meaning from the G1a convention; every other named
@@ -102,7 +116,11 @@ impl AbiError {
         } else {
             STATUS_ENGINE_ERROR
         };
-        AbiError { status, code: error.reason, detail: error.detail }
+        AbiError {
+            status,
+            code: error.reason,
+            detail: error.detail,
+        }
     }
 }
 
@@ -117,7 +135,10 @@ static TABLE: OnceLock<Mutex<HashMap<u64, Arc<Entry>>>> = OnceLock::new();
 static NEXT_HANDLE: AtomicU64 = AtomicU64::new(1);
 
 fn lock_table() -> std::sync::MutexGuard<'static, HashMap<u64, Arc<Entry>>> {
-    TABLE.get_or_init(Default::default).lock().unwrap_or_else(|p| p.into_inner())
+    TABLE
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
 }
 
 fn lookup(handle: u64) -> Result<Arc<Entry>, AbiError> {
@@ -134,7 +155,9 @@ fn lookup(handle: u64) -> Result<Arc<Entry>, AbiError> {
 /// UTF-8. A null pointer or zero length is a bad argument, never an empty read.
 fn read_span(ptr: *const u8, len: u32, name: &str) -> Result<String, AbiError> {
     if ptr.is_null() || len == 0 {
-        return Err(AbiError::argument(format!("{name} span must be a non-empty readable byte span")));
+        return Err(AbiError::argument(format!(
+            "{name} span must be a non-empty readable byte span"
+        )));
     }
     if len as usize > MAX_SPAN_BYTES {
         return Err(AbiError::argument(format!(
@@ -150,7 +173,8 @@ fn read_span(ptr: *const u8, len: u32, name: &str) -> Result<String, AbiError> {
 }
 
 fn parse_json(text: &str, name: &str) -> Result<J, AbiError> {
-    serde_json::from_str(text).map_err(|e| AbiError::request(format!("{name} is not valid JSON: {e}")))
+    serde_json::from_str(text)
+        .map_err(|e| AbiError::request(format!("{name} is not valid JSON: {e}")))
 }
 
 /// Validates the output span: a capacity above zero requires a live pointer.
@@ -191,7 +215,7 @@ fn finish(result: Result<J, AbiError>, out: *mut u8, out_cap: u32) -> i32 {
             serde_json::to_string(&envelope).expect("envelope renders to JSON")
         }
         Err(error) => {
-            let envelope = json!({"profile": PROFILE, "status": "error", "code": error.code, "detail": error.detail});
+            let envelope = json!({"profile": PROFILE, "status": "error", "code": error.code, "path": "", "message": error.detail});
             match serde_json::to_string(&envelope) {
                 Ok(text) if write_output(out, out_cap, text.as_bytes()) => return error.status,
                 _ => return STATUS_OUT_OF_SPACE,
@@ -215,7 +239,9 @@ pub extern "C" fn loader_guest_revisions(out: *mut u8, out_cap: u32) -> i32 {
         for i in 0..ENGINE_RESOURCES.len() {
             let digest = PINNED_RESOURCE_DIGESTS
                 .get(i * 64..(i + 1) * 64)
-                .ok_or_else(|| AbiError::internal("build.rs embedded no complete resource digest set"))?;
+                .ok_or_else(|| {
+                    AbiError::internal("build.rs embedded no complete resource digest set")
+                })?;
             digests.push(json!(digest));
         }
         Ok(json!({
@@ -246,7 +272,7 @@ pub extern "C" fn loader_guest_open(
     out: *mut u8,
     out_cap: u32,
 ) -> i32 {
-    let result = || -> Result<J, AbiError> {
+    let result = || -> Result<(u64, RecordLoader), AbiError> {
         let context_text = read_span(context_ptr, context_len, "context")?;
         let resources_text = read_span(resources_ptr, resources_len, "resources")?;
         let sources_text = read_span(sources_ptr, sources_len, "sources")?;
@@ -266,10 +292,28 @@ pub extern "C" fn loader_guest_open(
         let loader = RecordLoader::open_with_resources(&resources, &context, &sources)
             .map_err(AbiError::from_loader)?;
         let handle = NEXT_HANDLE.fetch_add(1, Ordering::Relaxed);
-        lock_table().insert(handle, Arc::new(Entry { loader: Mutex::new(loader) }));
-        Ok(json!({"handle": handle}))
+        Ok((handle, loader))
     };
-    finish(result(), out, out_cap)
+    let result = result();
+    let (handle, loader) = match result {
+        Ok(opened) => opened,
+        Err(error) => return finish(Err(error), out, out_cap),
+    };
+    if !output_span_valid(out, out_cap) {
+        return STATUS_BAD_ARGUMENT;
+    }
+    let envelope = json!({"profile": PROFILE, "status": "ok", "result": {"handle": handle}});
+    let bytes = serde_json::to_vec(&envelope).expect("envelope renders to JSON");
+    if !write_output(out, out_cap, &bytes) {
+        return STATUS_OUT_OF_SPACE;
+    }
+    lock_table().insert(
+        handle,
+        Arc::new(Entry {
+            loader: Mutex::new(loader),
+        }),
+    );
+    STATUS_OK
 }
 
 /// Renders one batch through the open loader: the node-before-link contract,
@@ -288,7 +332,8 @@ pub extern "C" fn loader_guest_batch(
     out: *mut u8,
     out_cap: u32,
 ) -> i32 {
-    let result = || -> Result<J, AbiError> {
+    let mut rollback = None;
+    let mut result = || -> Result<J, AbiError> {
         let entry = lookup(handle)?;
         let xid = read_span(xid_ptr, xid_len, "xid")?;
         let records_text = read_span(records_ptr, records_len, "records")?;
@@ -300,7 +345,12 @@ pub extern "C" fn loader_guest_batch(
             // The mutex serializes access to this run's state; the reservation
             // advances live here, exactly as the CLI driver drives it per batch.
             let mut loader = entry.loader.lock().unwrap_or_else(|p| p.into_inner());
-            loader.batch_report(&xid, &records[..]).map_err(AbiError::from_loader)?
+            let checkpoint = loader.batch_checkpoint();
+            let report = loader
+                .batch_report(&xid, &records[..])
+                .map_err(AbiError::from_loader)?;
+            rollback = Some((entry.clone(), checkpoint));
+            report
         };
         let mut segments = Vec::with_capacity(report.rows.len());
         for (table, chunk) in report.segments() {
@@ -313,7 +363,17 @@ pub extern "C" fn loader_guest_batch(
         }
         Ok(json!({"segments": segments, "report": report.report()}))
     };
-    finish(result(), out, out_cap)
+    let status = finish(result(), out, out_cap);
+    if status != STATUS_OK {
+        if let Some((entry, checkpoint)) = rollback {
+            entry
+                .loader
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .rollback_batch(checkpoint);
+        }
+    }
+    status
 }
 
 /// Drops one open run. A second close, or any use of a closed handle, refuses
@@ -344,8 +404,11 @@ mod tests {
     }
 
     fn source_text() -> String {
-        std::fs::read_to_string(format!("{}/tests/fixtures/docs.umf.json", env!("CARGO_MANIFEST_DIR")))
-            .unwrap()
+        std::fs::read_to_string(format!(
+            "{}/tests/fixtures/docs.umf.json",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap()
     }
 
     /// The five engine resources as the guest open path expects them: the exact
@@ -417,8 +480,17 @@ mod tests {
     /// them — the node-before-link contract one open run must hold across calls.
     fn batches() -> Vec<(&'static str, J)> {
         vec![
-            ("tx-g2r-a", json!([doc(1, "alpha", "A1", None), doc(2, "alpha", "A2", Some("second"))])),
-            ("tx-g2r-b", json!([link(3, "l1", ["alpha", "A1"], ["alpha", "A2"])])),
+            (
+                "tx-g2r-a",
+                json!([
+                    doc(1, "alpha", "A1", None),
+                    doc(2, "alpha", "A2", Some("second"))
+                ]),
+            ),
+            (
+                "tx-g2r-b",
+                json!([link(3, "l1", ["alpha", "A1"], ["alpha", "A2"])]),
+            ),
         ]
     }
 
@@ -431,10 +503,14 @@ mod tests {
         let src = serde_json::to_vec(sources).unwrap();
         let mut buf = vec![0u8; cap.max(1) as usize];
         let status = loader_guest_open(
-                ctx.as_ptr(), ctx.len() as u32,
-                res.as_ptr(), res.len() as u32,
-                src.as_ptr(), src.len() as u32,
-                buf.as_mut_ptr(), cap,
+            ctx.as_ptr(),
+            ctx.len() as u32,
+            res.as_ptr(),
+            res.len() as u32,
+            src.as_ptr(),
+            src.len() as u32,
+            buf.as_mut_ptr(),
+            cap,
         );
         let end = buf.iter().position(|b| *b == 0).unwrap_or(buf.len());
         let envelope = if end == 0 {
@@ -450,10 +526,13 @@ mod tests {
         let rec = serde_json::to_vec(records).unwrap();
         let mut buf = vec![0u8; cap.max(1) as usize];
         let status = loader_guest_batch(
-                handle,
-                xid_bytes.as_ptr(), xid_bytes.len() as u32,
-                rec.as_ptr(), rec.len() as u32,
-                buf.as_mut_ptr(), cap,
+            handle,
+            xid_bytes.as_ptr(),
+            xid_bytes.len() as u32,
+            rec.as_ptr(),
+            rec.len() as u32,
+            buf.as_mut_ptr(),
+            cap,
         );
         let end = buf.iter().position(|b| *b == 0).unwrap_or(buf.len());
         let envelope = if end == 0 {
@@ -467,10 +546,18 @@ mod tests {
     /// Rebuilds the framed segment stream from one batch envelope, the way a host
     /// consumer would: each `(table, chunk)` segment behind its big-endian length.
     fn frames_from_envelope(envelope: &J) -> Vec<u8> {
-        let result = envelope["result"].as_object().expect("ok envelope carries a result");
+        let result = envelope["result"]
+            .as_object()
+            .expect("ok envelope carries a result");
         let mut out = Vec::new();
-        for segment in result["segments"].as_array().expect("result carries segments") {
-            let body = encode_segment_body(segment["table"].as_str().unwrap(), segment["chunk"].as_str().unwrap().as_bytes());
+        for segment in result["segments"]
+            .as_array()
+            .expect("result carries segments")
+        {
+            let body = encode_segment_body(
+                segment["table"].as_str().unwrap(),
+                segment["chunk"].as_str().unwrap().as_bytes(),
+            );
             out.extend_from_slice(&(body.len() as u32).to_be_bytes());
             out.extend_from_slice(&body);
         }
@@ -486,8 +573,21 @@ mod tests {
         let mut native = RecordLoader::open(&umf_root(), &context(), &sources_map).unwrap();
         let mut native_stream = Vec::new();
         let mut native_reports: Vec<J> = Vec::new();
+        let mut total_rows = 0usize;
+        let mut table_totals: HashMap<String, (usize, usize)> = HashMap::new();
+        let (mut id_high_water, mut key_storage_high_water) = (0i64, 0i64);
         for (xid, records) in batches() {
-            let report = native.batch_report(&xid, records.as_array().unwrap()).unwrap();
+            let report = native
+                .batch_report(&xid, records.as_array().unwrap())
+                .unwrap();
+            total_rows += report.rows.len();
+            id_high_water = id_high_water.max(report.id_high_water);
+            key_storage_high_water = key_storage_high_water.max(report.key_storage_high_water);
+            for row in &report.rows {
+                let totals = table_totals.entry(row.table().to_string()).or_default();
+                totals.0 += 1;
+                totals.1 += row.copy_line().len();
+            }
             for (table, chunk) in report.segments() {
                 let body = encode_segment_body(table, &chunk);
                 native_stream.extend_from_slice(&(body.len() as u32).to_be_bytes());
@@ -496,7 +596,14 @@ mod tests {
             native_reports.push(report.report());
         }
         // The whole-run report frame comes last, composed from the run's totals.
-        let body = encode_report_body(native_reports.last().unwrap());
+        let tables: serde_json::Map<String, J> = table_totals
+            .into_iter()
+            .map(|(table, (rows, bytes))| (table, json!({"rows": rows, "bytes": bytes})))
+            .collect();
+        let whole_report = json!({"rows": total_rows, "id_high_water": id_high_water,
+            "key_storage_high_water": key_storage_high_water, "tables": tables,
+            "umf_rev": PINNED_UMF_REV, "resource_digests": PINNED_RESOURCE_DIGESTS});
+        let body = encode_report_body(&whole_report);
         native_stream.extend_from_slice(&(body.len() as u32).to_be_bytes());
         native_stream.extend_from_slice(&body);
 
@@ -515,7 +622,7 @@ mod tests {
         }
         // The whole-run report frame comes last, composed from the run's totals —
         // exactly how main.rs composes it over an open run.
-        let body = encode_report_body(guest_reports.last().unwrap());
+        let body = encode_report_body(&whole_report);
         guest_stream.extend_from_slice(&(body.len() as u32).to_be_bytes());
         guest_stream.extend_from_slice(&body);
         assert_eq!(loader_guest_close(handle), STATUS_OK);
@@ -523,15 +630,26 @@ mod tests {
         // Byte-identical streams and identical decoded frames: the guest reused the
         // native rendering, it did not reimplement it.
         assert_eq!(native_stream, guest_stream);
-        assert_eq!(decode_frames(&native_stream).unwrap(), decode_frames(&guest_stream).unwrap());
+        assert_eq!(
+            decode_frames(&native_stream).unwrap(),
+            decode_frames(&guest_stream).unwrap()
+        );
         assert_eq!(native_reports, guest_reports);
-        assert!(matches!(decode_frames(&guest_stream).unwrap().last(), Some(Frame::Report(_))));
+        assert!(matches!(
+            decode_frames(&guest_stream).unwrap().last(),
+            Some(Frame::Report(_))
+        ));
 
         // Stable ids cross the boundary: reservations advance monotonically across
         // the two batches of the one open run.
         let (first, second) = (&guest_reports[0], &guest_reports[1]);
-        assert!(second["id_high_water"].as_i64().unwrap() > first["id_high_water"].as_i64().unwrap());
-        assert!(second["key_storage_high_water"].as_i64().unwrap() >= first["key_storage_high_water"].as_i64().unwrap());
+        assert!(
+            second["id_high_water"].as_i64().unwrap() > first["id_high_water"].as_i64().unwrap()
+        );
+        assert!(
+            second["key_storage_high_water"].as_i64().unwrap()
+                >= first["key_storage_high_water"].as_i64().unwrap()
+        );
     }
 
     #[test]
@@ -548,7 +666,10 @@ mod tests {
 
         // An unknown member refuses likewise.
         let mut extra = resources_object();
-        extra.as_object_mut().unwrap().insert("notes".to_string(), json!("x"));
+        extra
+            .as_object_mut()
+            .unwrap()
+            .insert("notes".to_string(), json!("x"));
         let (status, envelope) = call_open(&ctx, &extra, &src, 1 << 20);
         assert_eq!(status, STATUS_ENGINE_ERROR);
         assert_eq!(envelope["code"].as_str(), Some("LOADER_RESOURCES_INVALID"));
@@ -556,11 +677,24 @@ mod tests {
         // A member that is not the exact file text refuses the digest gate with the
         // existing named token, mapped to DIGEST_MISMATCH like the G1a convention.
         let mut tampered = resources_object();
-        let constraints = tampered.as_object_mut().unwrap().get_mut("constraints").unwrap().as_str().unwrap().to_string();
-        tampered.as_object_mut().unwrap().insert("constraints".to_string(), json!(format!("{constraints}\n")));
+        let constraints = tampered
+            .as_object_mut()
+            .unwrap()
+            .get_mut("constraints")
+            .unwrap()
+            .as_str()
+            .unwrap()
+            .to_string();
+        tampered
+            .as_object_mut()
+            .unwrap()
+            .insert("constraints".to_string(), json!(format!("{constraints}\n")));
         let (status, envelope) = call_open(&ctx, &tampered, &src, 1 << 20);
         assert_eq!(status, STATUS_DIGEST_MISMATCH);
-        assert_eq!(envelope["code"].as_str(), Some("LOADER_UMF_RESOURCE_MISMATCH"));
+        assert_eq!(
+            envelope["code"].as_str(),
+            Some("LOADER_UMF_RESOURCE_MISMATCH")
+        );
 
         // A skewed installation marker refuses with the existing skew token before
         // any resource work, exactly as the native open does.
@@ -576,10 +710,14 @@ mod tests {
         let src_bytes = serde_json::to_vec(&src).unwrap();
         let mut buf = vec![0u8; 4096];
         let status = loader_guest_open(
-                nul_ctx.as_ptr(), nul_ctx.len() as u32,
-                res.as_ptr(), res.len() as u32,
-                src_bytes.as_ptr(), src_bytes.len() as u32,
-                buf.as_mut_ptr(), buf.len() as u32,
+            nul_ctx.as_ptr(),
+            nul_ctx.len() as u32,
+            res.as_ptr(),
+            res.len() as u32,
+            src_bytes.as_ptr(),
+            src_bytes.len() as u32,
+            buf.as_mut_ptr(),
+            buf.len() as u32,
         );
         assert_eq!(status, STATUS_BAD_ARGUMENT);
 
@@ -587,7 +725,40 @@ mod tests {
         // destination with capacity refuses BAD_ARGUMENT.
         let (status, _) = call_open(&ctx, &resources_object(), &src, 8);
         assert_eq!(status, STATUS_OUT_OF_SPACE);
-        let status = loader_guest_open(core::ptr::null(), 1, core::ptr::null(), 1, core::ptr::null(), 1, core::ptr::null_mut(), 16);
+        let handles_before = lock_table().len();
+        let (ctx_bytes, res_bytes, src_bytes) = (
+            serde_json::to_vec(&ctx).unwrap(),
+            serde_json::to_vec(&resources_object()).unwrap(),
+            serde_json::to_vec(&src).unwrap(),
+        );
+        assert_eq!(
+            loader_guest_open(
+                ctx_bytes.as_ptr(),
+                ctx_bytes.len() as u32,
+                res_bytes.as_ptr(),
+                res_bytes.len() as u32,
+                src_bytes.as_ptr(),
+                src_bytes.len() as u32,
+                core::ptr::null_mut(),
+                16
+            ),
+            STATUS_BAD_ARGUMENT
+        );
+        assert_eq!(
+            lock_table().len(),
+            handles_before,
+            "undelivered open must not retain a run"
+        );
+        let status = loader_guest_open(
+            core::ptr::null(),
+            1,
+            core::ptr::null(),
+            1,
+            core::ptr::null(),
+            1,
+            core::ptr::null_mut(),
+            16,
+        );
         assert_eq!(status, STATUS_BAD_ARGUMENT);
 
         // Unknown and closed handles refuse INVALID_HANDLE; a NUL-bearing record
@@ -614,9 +785,13 @@ mod tests {
         sources_map.insert("docs".to_string(), source_text());
         let mut native = RecordLoader::open(&umf_root(), &context(), &sources_map).unwrap();
         let (xid, records) = batches().into_iter().next().unwrap();
-        let native_rows = native.batch_rows(&xid, records.as_array().unwrap()).unwrap();
-        let expected: Vec<(String, String)> =
-            native_rows.iter().map(|row| (row.table().to_string(), row.copy_line())).collect();
+        let native_rows = native
+            .batch_rows(&xid, records.as_array().unwrap())
+            .unwrap();
+        let expected: Vec<(String, String)> = native_rows
+            .iter()
+            .map(|row| (row.table().to_string(), row.copy_line()))
+            .collect();
 
         // The guest path over the same inputs renders the same rows byte for byte.
         let (status, envelope) = call_open(&context(), &resources_object(), &sources(), 1 << 20);
@@ -630,7 +805,10 @@ mod tests {
             .iter()
             .map(|segment| {
                 let table = segment["table"].as_str().unwrap().to_string();
-                (table, segment["chunk"].as_str().unwrap().as_bytes().to_vec())
+                (
+                    table,
+                    segment["chunk"].as_str().unwrap().as_bytes().to_vec(),
+                )
             })
             .collect();
         // Re-split the segment chunks into lines: every rendered row must appear
@@ -638,7 +816,10 @@ mod tests {
         let guest_lines: Vec<(String, String)> = chunks
             .iter()
             .flat_map(|(table, chunk)| {
-                std::str::from_utf8(chunk).unwrap().lines().map(move |line| (table.clone(), line.to_string()))
+                std::str::from_utf8(chunk)
+                    .unwrap()
+                    .lines()
+                    .map(move |line| (table.clone(), line.to_string()))
             })
             .collect();
         let expected_lines: Vec<(String, String)> = expected
@@ -656,13 +837,41 @@ mod tests {
         assert_eq!(status, STATUS_OK);
         let end = buf.iter().position(|b| *b == 0).unwrap_or(buf.len());
         let envelope: J = serde_json::from_slice(&buf[..end]).unwrap();
-        assert_eq!(envelope["result"]["umfRev"].as_str(), Some(PINNED_UMF_REV));
+        assert_eq!(
+            envelope["result"]["umfRev"].as_str(),
+            Some("4577ea6ddf84be9c8649d428ed38216925009342")
+        );
         assert_eq!(envelope["result"]["abiProfile"].as_str(), Some(PROFILE));
         assert_eq!(envelope["result"]["convention"].as_str(), Some(CONVENTION));
         let digests = envelope["result"]["resourceDigests"].as_array().unwrap();
         assert_eq!(digests.len(), ENGINE_RESOURCES.len());
-        for (i, digest) in digests.iter().enumerate() {
-            assert_eq!(digest.as_str(), Some(&PINNED_RESOURCE_DIGESTS[i * 64..(i + 1) * 64]));
+        let expected = [
+            "14b307ac0cc47c42d5c17c7721df7b351ffeba8e04b88c16612af110f4273854",
+            "4f19b1b8625ef9c6b88db910fd16017dc9413131d859c4af7d60213326331ea3",
+            "2a07575e3ac3213cc9835944b2e63cdbe91f80a76354e20db9e6062f171c1014",
+            "3277ff6417c4a029895422d8982ec46140eba4a726f90ef27944f077e2559945",
+            "5a8dcb1c55301641d2f95baf04349fcc4e843e5a1944f7a645230e9e18a9f04a",
+        ];
+        for (digest, expected) in digests.iter().zip(expected) {
+            assert_eq!(digest.as_str(), Some(expected));
         }
+    }
+
+    #[test]
+    fn loader_guest_batch_out_of_space_is_retryable() {
+        let (xid, records) = batches().into_iter().next().unwrap();
+        let (_, opened) = call_open(&context(), &resources_object(), &sources(), 1 << 20);
+        let handle = opened["result"]["handle"].as_u64().unwrap();
+        assert_eq!(call_batch(handle, xid, &records, 8).0, STATUS_OUT_OF_SPACE);
+        let (status, retry) = call_batch(handle, xid, &records, 1 << 22);
+        assert_eq!(status, STATUS_OK, "{}", retry);
+
+        let (_, control_open) = call_open(&context(), &resources_object(), &sources(), 1 << 20);
+        let control = control_open["result"]["handle"].as_u64().unwrap();
+        let (control_status, expected) = call_batch(control, xid, &records, 1 << 22);
+        assert_eq!(control_status, STATUS_OK, "{}", expected);
+        assert_eq!(retry, expected);
+        assert_eq!(loader_guest_close(handle), STATUS_OK);
+        assert_eq!(loader_guest_close(control), STATUS_OK);
     }
 }
