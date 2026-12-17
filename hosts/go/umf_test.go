@@ -3,6 +3,7 @@
 package truss
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"encoding/json"
@@ -24,11 +25,10 @@ func umfFlipHex(digest string) string {
 
 // The prepared evaluator guest is pinned out of tree: point UMF_PREPARED_WASM
 // at a umf-prepared-wasm artifact built from a G1a-or-later umf checkout.
-// Tests skip when it is unset so CI without the artifact stays green.
-
 func umfTestArtifact(t *testing.T) []byte {
 	t.Helper()
 	path := os.Getenv("UMF_PREPARED_WASM")
+	// CI jobs without the out-of-tree artifact skip these integration tests.
 	if path == "" {
 		t.Skip("UMF_PREPARED_WASM not set; skipping UMF prepared evaluator tests")
 	}
@@ -200,5 +200,119 @@ func TestUMFPreparedCloseAndCancel(t *testing.T) {
 	}
 	if err := reused.Close(); err != nil {
 		t.Fatalf("reused Close: %v", err)
+	}
+}
+
+func TestUMFPreparedScratchReuse(t *testing.T) {
+	host, err := NewUMFHost(umfTestArtifact(t), "", UMFOptions{})
+	if err != nil {
+		t.Fatalf("NewUMFHost: %v", err)
+	}
+	ctx := context.Background()
+	in := UMFPrepareInput{Source: umfTestSource(t), Resources: umfTestResources(t)}
+	prepared, err := host.Prepared(ctx, in)
+	if err != nil {
+		t.Fatalf("Prepared: %v", err)
+	}
+	defer prepared.Close()
+
+	identity := []byte(`{"module":"docs","element":"Document"}`)
+	values := []byte(`[{"field":{"module":"docs","element":"Document-project"},"state":"present","value":{"string":"g1b"}},{"field":{"module":"docs","element":"Document-id"},"state":"present","value":{"string":"doc-1"}},{"field":{"module":"docs","element":"Document-title"},"state":"absent"}]`)
+	want, err := prepared.Evaluate(ctx, identity, values)
+	if err != nil {
+		t.Fatalf("warmup Evaluate: %v", err)
+	}
+	memory := prepared.instance.module.Memory()
+	warmSize := memory.Size()
+	for i := range 500 {
+		result, err := prepared.Evaluate(ctx, identity, values)
+		if err != nil || !bytes.Equal(result, want) {
+			t.Fatalf("Evaluate %d: result %s, error %v", i, result, err)
+		}
+		if size := memory.Size(); size != warmSize {
+			t.Fatalf("Evaluate %d changed memory size from %d to %d bytes", i, warmSize, size)
+		}
+	}
+
+	// A larger input needs more scratch space and forces guest heap growth.
+	larger := append(bytes.Repeat([]byte(" "), 2<<20), values...)
+	if result, err := prepared.Evaluate(ctx, identity, larger); err != nil || !bytes.Equal(result, want) {
+		t.Fatalf("larger Evaluate: result %s, error %v", result, err)
+	}
+	grownSize := memory.Size()
+	if grownSize <= warmSize {
+		t.Fatalf("larger Evaluate did not grow memory: %d bytes", grownSize)
+	}
+	if err := prepared.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	reused, err := host.Prepared(ctx, in)
+	if err != nil {
+		t.Fatalf("Prepared after Close: %v", err)
+	}
+	defer reused.Close()
+	if reused.instance != prepared.instance {
+		t.Fatal("Prepared did not reuse the healthy instance")
+	}
+	if result, err := reused.Evaluate(ctx, identity, larger); err != nil || !bytes.Equal(result, want) {
+		t.Fatalf("reused Evaluate: result %s, error %v", result, err)
+	}
+	if size := memory.Size(); size != grownSize {
+		t.Fatalf("pooled scope changed memory size from %d to %d bytes", grownSize, size)
+	}
+}
+
+func TestUMFPreparedMemoryLimitBelowGuestMinimum(t *testing.T) {
+	host, err := NewUMFHost(umfTestArtifact(t), "", UMFOptions{Memory: 46 << 16})
+	if err != nil {
+		t.Fatalf("NewUMFHost: %v", err)
+	}
+	_, err = host.Prepared(context.Background(), UMFPrepareInput{})
+	if err == nil || !strings.Contains(err.Error(), "3080192 bytes (guest minimum)") {
+		t.Fatalf("Prepared error = %v, want the guest minimum in bytes", err)
+	}
+}
+
+func TestUMFPreparedMemoryLimitDiscardsInstance(t *testing.T) {
+	host, err := NewUMFHost(umfTestArtifact(t), "", UMFOptions{Memory: 32 << 20})
+	if err != nil {
+		t.Fatalf("NewUMFHost: %v", err)
+	}
+	ctx := context.Background()
+	in := UMFPrepareInput{Source: umfTestSource(t), Resources: umfTestResources(t)}
+	prepared, err := host.Prepared(ctx, in)
+	if err != nil {
+		t.Fatalf("Prepared: %v", err)
+	}
+	defer prepared.Close()
+	if _, err := prepared.Evaluate(ctx, nil, make([]byte, umfMaxSpan)); !errors.Is(err, errUMFMemory) {
+		t.Fatalf("Evaluate error = %v, want errUMFMemory", err)
+	}
+	if !prepared.instance.module.IsClosed() {
+		t.Fatal("memory limit failure left the module open")
+	}
+	if err := prepared.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	fresh, err := host.Prepared(ctx, in)
+	if err != nil {
+		t.Fatalf("Prepared after memory limit failure: %v", err)
+	}
+	defer fresh.Close()
+	if fresh.instance == prepared.instance {
+		t.Fatal("Prepared reused the discarded instance")
+	}
+}
+
+func TestUMFPreparedInstantiationError(t *testing.T) {
+	// A minimal Wasm module importing the global env.x without a host module.
+	wasm := []byte("\x00asm\x01\x00\x00\x00" + "\x02\x0a\x01\x03env\x01x\x03\x7f\x00")
+	host, err := NewUMFHost(wasm, "", UMFOptions{})
+	if err != nil {
+		t.Fatalf("NewUMFHost: %v", err)
+	}
+	_, err = host.Prepared(context.Background(), UMFPrepareInput{})
+	if err == nil || !strings.Contains(err.Error(), "module[env] not instantiated") {
+		t.Fatalf("Prepared error = %v, want the wazero instantiation error", err)
 	}
 }

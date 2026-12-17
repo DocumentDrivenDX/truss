@@ -7,24 +7,18 @@ package truss
 // one caller-supplied artifact whose SHA-256 pin may be asserted up front; it
 // owns neither release embedding nor operation driving (those belong to G2).
 //
-// Memory protocol. The guest exports no allocator and retains nothing across
-// calls, so this host places every input span and the output span directly in
-// guest linear memory and grows memory itself when a reservation does not fit.
-// Each call lays its buffers out at least one input-total plus one guard page
-// above both the previously used top and the currently mapped size, which
-// keeps the guest's copy phase (the ABI copies every input span before doing
-// any other allocation) from ever overlapping input the guest has not copied
-// yet, and keeps intermediate guest-heap traffic from reaching the output span
-// the guest writes last. A trapped call poisons its instance, which is
-// discarded and never recycled, per the ABI panic contract.
+// Memory protocol. The guest exports no allocator and retains no caller
+// spans. The host uses pages it grows itself for input and output spans.
+// These pages start above mapped memory and sit outside the ranges dlmalloc
+// manages. If the guest heap grows, dlmalloc takes the newly grown pages.
+// A trapped call poisons its instance, which is discarded per the ABI panic
+// contract.
 //
 // Lifetime. One UMFPrepared is one caller scope: a single guest instance
 // owning one prepared handle until Close. Guests are single-threaded by
 // design; methods serialize on a mutex so concurrent Close resolves cleanly.
-// Very long-lived scopes should be recycled (Close and re-Prepare) by their
-// driver so the guest heap high-water mark cannot creep toward reserved host
-// space; reservations here stay monotonically above mapped memory, which
-// bounds that risk per call.
+// Closing a healthy scope drops the handle. The pooled instance keeps its
+// linear memory and scratch window for the next scope.
 
 import (
 	"bytes"
@@ -49,9 +43,11 @@ const (
 	umfKeyTupleProfile = "v1"
 
 	// umfMaxSpan mirrors the guest MAX_SPAN_BYTES bound on individual spans.
-	umfMaxSpan = 32 << 20
-	// umfGuard separates host buffers from guest heap growth by one page.
-	umfGuard = 1 << 16
+	umfMaxSpan   = 32 << 20
+	umfPageBytes = 1 << 16
+	// umfMinMemory is the initial linear memory of the prepared UMF guest.
+	umfMinMemory = 47 * umfPageBytes
+	umfMaxMemory = 1 << 32
 	// umfSmallCap covers the revisions response and prepare receipts, which
 	// are tiny fixed-shape envelopes.
 	umfSmallCap = 8 << 10
@@ -70,8 +66,9 @@ const (
 )
 
 var (
-	errUMFMemory = errors.New("umf wasm memory access out of range")
-	errUMFClosed = errors.New("umf prepared scope is closed")
+	errUMFMemory      = errors.New("umf wasm memory access out of range")
+	errUMFMemoryLimit = fmt.Errorf("umf wasm memory limit reached: %w", errUMFMemory)
+	errUMFClosed      = errors.New("umf prepared scope is closed")
 	// ErrUMFPin reports an artifact whose SHA-256 differs from its pin.
 	ErrUMFPin = errors.New("umf wasm artifact does not match its SHA-256 pin")
 )
@@ -79,7 +76,8 @@ var (
 // UMFOptions controls one prepared-evaluator host.
 type UMFOptions struct {
 	// Memory limits linear memory per instance in bytes. Zero selects 512 MiB.
-	// Other limits must be between 64 MiB and 4 GiB inclusive.
+	// Other limits must be between 3,080,192 bytes (47 Wasm pages) and
+	// 4 GiB inclusive. Limits are rounded down to whole Wasm pages.
 	Memory int64
 	// OutCapacity sizes the output span handed to evaluate and encode-key
 	// calls. Zero selects 1 MiB; larger values must not exceed 32 MiB.
@@ -139,9 +137,8 @@ type umfEnvelope struct {
 }
 
 // umfOutcome maps a transport status plus output span onto either the decoded
-// OK envelope or a named *UMFError. Only OUT_OF_SPACE can leave the span
-// untouched, so every other status reads whatever the guest wrote; a stale or
-// foreign envelope degrades to a bare status error rather than lying.
+// OK envelope or a named *UMFError. OUT_OF_SPACE carries no envelope.
+// An empty, malformed or foreign envelope yields a bare status error.
 func umfOutcome(status int, buffer []byte) (*umfEnvelope, error) {
 	var envelope umfEnvelope
 	if status != umfStatusOutOfSpace {
@@ -162,7 +159,7 @@ func umfOutcome(status int, buffer []byte) (*umfEnvelope, error) {
 type UMFHost struct {
 	wasm   []byte
 	digest string
-	idle   chan api.Module
+	idle   chan *umfInstance
 	engine atomic.Pointer[umfEngine]
 	limit  int64
 	cap    int64
@@ -189,7 +186,7 @@ func NewUMFHost(wasm []byte, pin string, o UMFOptions) (*UMFHost, error) {
 	h := &UMFHost{
 		wasm:   append([]byte(nil), wasm...),
 		digest: digest,
-		idle:   make(chan api.Module, 2),
+		idle:   make(chan *umfInstance, 2),
 		limit:  o.Memory,
 		cap:    capacity,
 	}
@@ -219,7 +216,6 @@ func (h *UMFHost) Prepared(ctx context.Context, in UMFPrepareInput) (*UMFPrepare
 	p := &UMFPrepared{
 		host:     h,
 		instance: instance,
-		arena:    &umfArena{memory: instance.Memory()},
 		outCap:   uint32(h.cap),
 	}
 	receipt, err := p.prepare(ctx, in.Source, sourceDigest, in.Resources, resourcesDigest)
@@ -231,7 +227,7 @@ func (h *UMFHost) Prepared(ctx context.Context, in UMFPrepareInput) (*UMFPrepare
 	return p, nil
 }
 
-func (h *UMFHost) take(ctx context.Context) (api.Module, error) {
+func (h *UMFHost) take(ctx context.Context) (*umfInstance, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -243,12 +239,17 @@ func (h *UMFHost) take(ctx context.Context) (api.Module, error) {
 	return h.engine.Load().instantiate(ctx)
 }
 
-func (h *UMFHost) recycle(instance api.Module) {
+func (h *UMFHost) recycle(instance *umfInstance) {
 	select {
 	case h.idle <- instance:
 	default:
-		_ = instance.Close(context.Background())
+		_ = instance.module.Close(context.Background())
 	}
+}
+
+type umfInstance struct {
+	module api.Module
+	arena  umfArena
 }
 
 type umfEngine struct {
@@ -279,10 +280,10 @@ func (e *umfEngine) compile() (err error) {
 	if limit == 0 {
 		limit = 512 << 20
 	}
-	if limit < 1<<16 || limit > 1<<32 {
-		return errors.New("invalid UMF memory limit")
+	if limit < umfMinMemory || limit > umfMaxMemory {
+		return fmt.Errorf("invalid UMF memory limit %d bytes: must be between %d bytes (guest minimum) and %d bytes", limit, umfMinMemory, umfMaxMemory)
 	}
-	config := wazero.NewRuntimeConfig().WithCloseOnContextDone(true).WithMemoryLimitPages(uint32(limit >> 16))
+	config := wazero.NewRuntimeConfig().WithCloseOnContextDone(true).WithMemoryLimitPages(uint32(limit / umfPageBytes))
 	ctx := context.Background()
 	e.runtime = wazero.NewRuntimeWithConfig(ctx, config)
 	e.compiled, err = e.runtime.CompileModule(ctx, e.wasm)
@@ -291,7 +292,7 @@ func (e *umfEngine) compile() (err error) {
 
 // instantiate gates a fresh instance on the exact ABI revision contract so an
 // incompatible artifact fails closed before any handle exists.
-func (e *umfEngine) instantiate(ctx context.Context) (instance api.Module, err error) {
+func (e *umfEngine) instantiate(ctx context.Context) (_ *umfInstance, err error) {
 	defer umfStartupError(&err)
 	e.start()
 	select {
@@ -302,16 +303,19 @@ func (e *umfEngine) instantiate(ctx context.Context) (instance api.Module, err e
 			return nil, e.err
 		}
 	}
-	instance, err = e.runtime.InstantiateModule(ctx, e.compiled, wazero.NewModuleConfig().WithName(""))
+	module, err := e.runtime.InstantiateModule(ctx, e.compiled, wazero.NewModuleConfig().WithName(""))
 	if err != nil {
-		_ = instance.Close(context.Background())
+		if module != nil {
+			_ = module.Close(context.Background())
+		}
 		return nil, err
 	}
-	arena := &umfArena{memory: instance.Memory()}
+	instance := &umfInstance{module: module, arena: umfArena{memory: module.Memory()}}
+	arena := &instance.arena
 	_, out, gerr := arena.layout(nil, umfSmallCap)
 	var results []uint64
 	if gerr == nil {
-		results, gerr = umfCallExport(ctx, instance, "umf_prepared_revisions", []uint64{uint64(out), umfSmallCap})
+		results, gerr = umfCallExport(ctx, module, "umf_prepared_revisions", []uint64{uint64(out), umfSmallCap})
 	}
 	if gerr == nil {
 		var buffer []byte
@@ -339,7 +343,7 @@ func (e *umfEngine) instantiate(ctx context.Context) (instance api.Module, err e
 		}
 	}
 	if gerr != nil {
-		_ = instance.Close(context.Background())
+		_ = module.Close(context.Background())
 		return nil, gerr
 	}
 	return instance, nil
@@ -349,8 +353,7 @@ func (e *umfEngine) instantiate(ctx context.Context) (instance api.Module, err e
 // one prepared handle until Close.
 type UMFPrepared struct {
 	host     *UMFHost
-	instance api.Module
-	arena    *umfArena
+	instance *umfInstance
 	handle   uint64
 	receipt  UMFReceipt
 	outCap   uint32
@@ -375,7 +378,7 @@ func (p *UMFPrepared) Evaluate(ctx context.Context, identity, values []byte) (js
 		return nil, errUMFClosed
 	}
 	if p.dead {
-		return nil, errors.New("umf prepared instance trapped and was discarded")
+		return nil, errors.New("umf prepared instance was discarded")
 	}
 	result, err := p.exportLocked(ctx, "umf_prepared_evaluate", []uint64{p.handle}, [][]byte{identity, values}, p.outCap)
 	if err != nil {
@@ -397,7 +400,7 @@ func (p *UMFPrepared) EncodeKey(ctx context.Context, identity, values []byte) (s
 		return "", errUMFClosed
 	}
 	if p.dead {
-		return "", errors.New("umf prepared instance trapped and was discarded")
+		return "", errors.New("umf prepared instance was discarded")
 	}
 	result, err := p.exportLocked(ctx, "umf_prepared_encode_key", []uint64{p.handle}, [][]byte{identity, values}, p.outCap)
 	if err != nil {
@@ -416,7 +419,7 @@ func (p *UMFPrepared) EncodeKey(ctx context.Context, identity, values []byte) (s
 
 // Close drops the prepared handle and releases the instance back to the host
 // pool when the instance is still healthy. Close is idempotent and never
-// fails; a trapped or cancelled instance is simply discarded.
+// fails. An unusable instance is discarded.
 func (p *UMFPrepared) Close() error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -425,7 +428,7 @@ func (p *UMFPrepared) Close() error {
 	}
 	p.closed = true
 	if !p.dead && p.handle != 0 {
-		results, err := umfCallExport(context.Background(), p.instance, "umf_prepared_drop", []uint64{p.handle})
+		results, err := umfCallExport(context.Background(), p.instance.module, "umf_prepared_drop", []uint64{p.handle})
 		if err == nil && len(results) == 1 && int(int32(results[0])) == umfStatusOK {
 			p.host.recycle(p.instance)
 			return nil
@@ -444,10 +447,10 @@ func (p *UMFPrepared) discard() {
 }
 
 func (p *UMFPrepared) closeInstanceLocked() {
-	_ = p.instance.Close(context.Background())
+	_ = p.instance.module.Close(context.Background())
 }
 
-// poisonLocked marks a trapped instance unusable; it is never recycled.
+// poisonLocked marks an instance unusable and closes it without recycling.
 func (p *UMFPrepared) poisonLocked() {
 	if !p.dead {
 		p.dead = true
@@ -463,10 +466,8 @@ type umfCallResult struct {
 // exportLocked places every input span plus one output span, invokes one
 // handle-taking export, and reads the output span back.
 func (p *UMFPrepared) exportLocked(ctx context.Context, name string, head []uint64, ins [][]byte, outCap uint32) (umfCallResult, error) {
-	ptrs, out, err := p.arena.layout(ins, outCap)
+	ptrs, out, err := p.instance.arena.layout(ins, outCap)
 	if err != nil {
-		// Refusals before any write leave the instance healthy; a failed
-		// memory write mid-layout poisons it like a trap would.
 		if errors.Is(err, errUMFMemory) {
 			p.poisonLocked()
 		}
@@ -478,7 +479,7 @@ func (p *UMFPrepared) exportLocked(ctx context.Context, name string, head []uint
 		args = append(args, uint64(ptrs[i]), uint64(len(span)))
 	}
 	args = append(args, uint64(out), uint64(outCap))
-	results, cerr := umfCallExport(ctx, p.instance, name, args)
+	results, cerr := umfCallExport(ctx, p.instance.module, name, args)
 	if cerr != nil {
 		p.poisonLocked()
 		if ctx.Err() != nil {
@@ -486,7 +487,7 @@ func (p *UMFPrepared) exportLocked(ctx context.Context, name string, head []uint
 		}
 		return umfCallResult{}, fmt.Errorf("umf prepared evaluator trapped: %w", cerr)
 	}
-	buffer, rerr := p.arena.read(out, outCap)
+	buffer, rerr := p.instance.arena.read(out, outCap)
 	if rerr != nil {
 		p.poisonLocked()
 		return umfCallResult{}, rerr
@@ -500,7 +501,7 @@ func (p *UMFPrepared) prepare(ctx context.Context, source []byte, sourceDigest s
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	ins := [][]byte{source, []byte(sourceDigest), resources, []byte(resourcesDigest)}
-	ptrs, out, err := p.arena.layout(ins, umfSmallCap)
+	ptrs, out, err := p.instance.arena.layout(ins, umfSmallCap)
 	if err != nil {
 		if errors.Is(err, errUMFMemory) {
 			p.poisonLocked()
@@ -512,7 +513,7 @@ func (p *UMFPrepared) prepare(ctx context.Context, source []byte, sourceDigest s
 		args = append(args, uint64(ptrs[i]), uint64(len(span)))
 	}
 	args = append(args, uint64(out), umfSmallCap)
-	results, cerr := umfCallExport(ctx, p.instance, "umf_prepared_prepare", args)
+	results, cerr := umfCallExport(ctx, p.instance.module, "umf_prepared_prepare", args)
 	if cerr != nil {
 		p.poisonLocked()
 		if ctx.Err() != nil {
@@ -520,7 +521,7 @@ func (p *UMFPrepared) prepare(ctx context.Context, source []byte, sourceDigest s
 		}
 		return UMFReceipt{}, fmt.Errorf("umf prepared evaluator trapped: %w", cerr)
 	}
-	buffer, rerr := p.arena.read(out, umfSmallCap)
+	buffer, rerr := p.instance.arena.read(out, umfSmallCap)
 	if rerr != nil {
 		p.poisonLocked()
 		return UMFReceipt{}, rerr
@@ -540,47 +541,43 @@ func (p *UMFPrepared) prepare(ctx context.Context, source []byte, sourceDigest s
 	return receipt, nil
 }
 
-// umfArena places host buffers monotonically above mapped guest memory. The
-// guest never exports an allocator and only ever writes memory it allocated
-// itself, so staying above the mapped top with a guard page keeps calls from
-// interleaving with guest heap traffic. Size() wraps to zero at the WebAssembly
-// maximum of 65536 pages; treat that as the hard limit.
+// umfArena tracks the host-owned scratch window across calls and pooled
+// scopes. Its end is page-aligned and can be as large as 4 GiB.
 type umfArena struct {
 	memory api.Memory
-	top    uint32
+	start  uint64
+	end    uint64
 }
 
 func (a *umfArena) layout(ins [][]byte, outCap uint32) ([]uint32, uint32, error) {
-	total := 0
+	required := uint64(outCap)
 	for _, span := range ins {
 		if len(span) > umfMaxSpan {
 			return nil, 0, fmt.Errorf("umf input span exceeds the %d-byte bound", umfMaxSpan)
 		}
-		total += len(span)
+		required += uint64(len(span))
 	}
-	size := uint64(a.memory.Size())
-	if size == 0 {
-		return nil, 0, errors.New("umf wasm memory limit reached")
-	}
-	base := size
-	if uint64(a.top) > base {
-		base = uint64(a.top)
-	}
-	start := base + uint64(total) + umfGuard
-	end := start + uint64(total) + uint64(outCap)
-	// Round the reservation up to a page so later bases stay aligned.
-	end = (end + 65535) &^ 65535
-	if end > 1<<32 || end > uint64(65536)*65536 {
-		return nil, 0, errors.New("umf wasm memory limit reached")
-	}
-	if end > size {
-		pages := uint32((end - size + 65535) / 65536)
-		if _, ok := a.memory.Grow(pages); !ok {
-			return nil, 0, errors.New("umf wasm memory limit reached")
+	if required > a.end-a.start {
+		// Grow(0) reports the current page count even when Size() wraps.
+		pages, _ := a.memory.Grow(0)
+		size := uint64(pages) * umfPageBytes
+		start := a.start
+		if a.end != size {
+			// Guest allocations can follow the window. Reserve fresh pages
+			// above those allocations when the window cannot extend in place.
+			start = size
 		}
+		end := (start + required + umfPageBytes - 1) &^ (umfPageBytes - 1)
+		if end > umfMaxMemory {
+			return nil, 0, errUMFMemoryLimit
+		}
+		if _, ok := a.memory.Grow(uint32((end - size) / umfPageBytes)); !ok {
+			return nil, 0, errUMFMemoryLimit
+		}
+		a.start, a.end = start, end
 	}
 	ptrs := make([]uint32, 0, len(ins))
-	offset := uint32(start)
+	offset := uint32(a.start)
 	for _, span := range ins {
 		if !a.memory.Write(offset, span) {
 			return nil, 0, errUMFMemory
@@ -588,7 +585,10 @@ func (a *umfArena) layout(ins [][]byte, outCap uint32) ([]uint32, uint32, error)
 		ptrs = append(ptrs, offset)
 		offset += uint32(len(span))
 	}
-	a.top = uint32(end)
+	// Invalidate the old envelope's prefix in case the guest writes nothing.
+	if outCap > 0 && !a.memory.WriteByte(offset, 0) {
+		return nil, 0, errUMFMemory
+	}
 	return ptrs, offset, nil
 }
 
