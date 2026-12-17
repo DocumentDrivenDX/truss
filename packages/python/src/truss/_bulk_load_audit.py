@@ -19,7 +19,9 @@ are findings inside the returned report, never exceptions.
 
 The receipt comparison applies to an unmodified load: it detects rows that appeared,
 disappeared or moved since the loader committed, so a store mutated after its load
-reports ``mismatched`` by design. There is no state table and no write-time check; the
+reports ``mismatched`` by design; items written under a later xid additionally surface
+as ``extra_items_since_load`` and force :attr:`~BulkLoadAudit.clean` False even while
+the five table totals still match. There is no state table and no write-time check; the
 receipt is held by the caller (PR 99's ``LoadReport``) and passed in.
 """
 from __future__ import annotations
@@ -82,7 +84,10 @@ class BulkLoadAudit:
     bridge; ``counts`` compares each written table's stored row count against the
     receipt (or reports ``None`` comparisons when no receipt was supplied);
     ``extra_items_since_load`` counts copy items whose xid differs from the receipt's
-    (``None`` when no receipt was supplied).
+    (``None`` when no receipt was supplied). It stays independent of ``receipt_status``:
+    the status compares the five table totals, which can still match while rows moved
+    between transactions, yet any item written under a later xid forces :attr:`clean`
+    False on its own.
 
     :attr:`clean` is True only when every scanned record verified, the report rendered
     fully, and -- when a receipt was supplied -- the store still matches it. A refusal
@@ -333,7 +338,12 @@ def audit_bulk_load(connection, *, release_input: dict[str, str],
             outcome = host_operations.run_operation(
                 connection, operation=RECORDS_OPERATION, input=operation_input)
             page, raw = _page_or_refuse(outcome)
-            scan.feed_page(raw)
+            try:
+                scan.feed_page(raw)
+            except ValueError as exc:
+                # A page the bridge refuses maps like prepare and finish do, so no
+                # Weft refusal escapes this entry point as a raw ValueError.
+                raise _refusal_from_weft(exc) from exc
             pages += 1
             seen += len(page['records'])
             continuation = page['continuation']
