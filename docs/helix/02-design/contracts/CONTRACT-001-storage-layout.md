@@ -1715,3 +1715,55 @@ bytes retain their original meaning. New feed facts retain their producing
 transaction's release/layout/preparation/settings configuration. Historical and
 empty intervals retain the original genesis expression. Fresh writes use the
 active layout; original request recovery requires exact retained bytes.
+
+## Fast bulk-load state home — 2026-12-17
+
+ADR-014 Part A2 and [graph-bulk-load](../graph-bulk-load.md) fast mode add one fixed
+relation to the layout: the `truss.graph_bulk_load` singleton state home (F1). It is an
+ordinary permanent table with a single row allowed by a primary key and a check on the
+singleton id; it adds no per-type DDL and changes no existing relation.
+
+The row records one fast-load attempt:
+
+- `state`: `loading`, `loaded` or `failed`. No other value is admitted.
+- `generation`: a monotonic load generation. A session whose recorded generation is
+  superseded is stale and must refuse; the fence makes takeover decidable without
+  reading live sessions.
+- Owner identity: `owner_pid` plus `owner_backend_start`, so a recorded owner is only
+  trusted while that backend is still alive.
+- `publishing_xid`: the reserved publishing transaction id while applicable; null when
+  no load has reserved one.
+- `started_at` and `finished_at`: wall-clock bounds of the attempt.
+- Prior write-surface metadata captured before fast mode changes anything, each a JSON
+  array and never a summary: `trigger_surface` (exact guard-trigger enablement),
+  `constraint_surface` (exact external foreign-key constraints dropped for the load)
+  and `index_surface` (exact indexes dropped for the load). End and abort restore from
+  these exact records, not from inference.
+
+The relation is private to the installing owner: installation ownership transfer covers
+it, `PUBLIC` holds no rights, and this release grants it to no other role. The fast-mode
+routines (`runtime_graph_bulk_begin`, `_end`, `_abort`) and the reader gate arrive in
+later slices; no fast writer is reachable from this branch, so no routine the graph
+closure check inspects references the state home, and the check neither observes nor
+gates it in this slice.
+
+The initial state is documented inert: no row exists until a fast load begins. Readers
+therefore treat the absent row as "no fast load in progress"; they gain the check on the
+row in the reader-gate slice. A store installed from an earlier release lacks the
+relation, and nothing can be upgraded into carrying it before 1.0: there is no upgrade
+path between Truss releases before 1.0, so the latest tool refuses such a store
+unchanged (F1m delivery below) and its data moves only through the documented
+re-provisioning path.
+
+F1m delivery: the packaged migration cohort regenerates its baseline so the pinned
+target is exactly this layout (`_migrations/manifest.json` target and renamed endpoint
+JSON), and fresh qualified installations carry the state home. No additive migration is
+shipped for it, and none is admissible: before 1.0 there is no upgrade path between
+Truss releases (PRD owner decision 2026-12-12, ADR-008, FEAT-007 CNF-08), so the cohort
+keeps `historicalMigrationsSupported` false with empty `sources` and `edges`. The latest
+tool refuses a store lacking the relation unchanged instead of repairing it, the prior
+packaged pin cannot qualify a fast load (`load_recipe` refuses the changed cohort), and
+an older store's data moves only through the documented re-provisioning path: a fresh
+database, a fresh installation of the current release, and a reload from source.
+Until a store is replaced that way, fast usage stays confined to fresh qualified
+installations.
