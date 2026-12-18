@@ -117,9 +117,8 @@ quantifies the remaining gap:
   shared transaction barrier. Begin, end and abort take that barrier exclusively after the writer and ownership locks and hold
   it through commit. Begin drains admitted readers before changing the write surface. A gated READ COMMITTED reader holds the
   shared barrier until its transaction ends and checks the state after acquisition, including after a wait behind begin.
-- **Readers.** Every graph read routine checks the row and refuses with a named error while state is `loading` (this changes
-  read routine definitions and closure hashes). COPY sessions commit as they go, so tests read the feed while rows are committed under a
-  still-open xid.
+- **Readers.** Keyed lookups, edge-by-key reads and incident-edge scans refuse with `BULK_READ_BUSY` while state is `loading`.
+  Feed, history and Changes reads are still ungated and are deferred to F3f and F3v.
 
 ## Part B: the end state (direction; separate acceptance)
 
