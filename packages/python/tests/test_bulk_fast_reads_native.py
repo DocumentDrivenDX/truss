@@ -1,24 +1,20 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 """F3 reader-gate native coverage over a durable fast load.
 
-The graph read surfaces that reach the fast-load write tables refuse a loading
-generation through one named host refusal (``BULK_READ_BUSY`` / SQLSTATE 55P03,
-which the psycopg host maps to an observation), while ordinary authorized reads
-keep working before the load begins and again once the generation settles. The
-gate is taken inside each entrypoint after authorization and before the
-first write-surface scan, holding the worker barrier shared for the duration of
-the reading transaction so no scan crosses into a post-admission generation and
-no partial load row is ever observable. Person graph reads admit only read
-committed, so the gate governs read committed readers: they are refused a fresh
-scan while the generation loads and answer again once it settles. A repeatable
-read transaction is fenced earlier still, by catalog admission requiring read
-committed, so it can neither start a scan nor carry a snapshot across the load.
+Keyed lookups, edge-by-key reads and incident-edge scans take the shared worker
+barrier after authorization and hold it until the transaction ends. Begin
+waits for admitted readers before entering loading. The gate checks durable
+state after taking the barrier and refuses a loading generation with
+``BULK_READ_BUSY`` (SQLSTATE 55P03). Reads resume after settlement. Person
+entrypoints require READ COMMITTED before reaching the gate.
 """
+from concurrent.futures import ThreadPoolExecutor
 import json
 
 import psycopg
 import pytest
 
+from test_bulk_fast_control_native import other_connection, wait_until_blocked
 from test_graph_copy_store_native import (
     database, install_copy_store, login, module_roles, native_call, postgres, release_args)
 
@@ -47,6 +43,29 @@ def gated_reads(rel, doc_type_id):
         ('person_graph_incident_edges',
          (doc_type_id, doc_type_id, 'both', None, None, 100, 1048576, *rel)),
     ]
+
+
+def test_fast_begin_waits_for_admitted_reader(database):
+    install_copy_store(database)
+    reader_role, _writer = module_roles(database)
+    _, edge_args = gated_reads(release_args(), document_type_id(database))[1]
+
+    with ThreadPoolExecutor(max_workers=1) as pool, other_connection(database) as owner:
+        with database.transaction():
+            # Pause just after admission, before a scan can take a relation lock
+            # that would independently block begin's DDL.
+            assert database.execute('SELECT truss.runtime_bulk_reader_admit()').fetchone() == (None,)
+            begin = pool.submit(owner.execute, 'SELECT truss.runtime_graph_bulk_begin(0)')
+            wait_until_blocked(database, owner.info.backend_pid, database.info.backend_pid)
+            assert bulk_row(database) is None
+        assert begin.result().fetchone() == (1,)
+        assert bulk_row(owner)[:2] == ('loading', 1)
+
+        with login(database, reader_role) as reader:
+            with pytest.raises(psycopg.errors.LockNotAvailable, match='BULK_READ_BUSY'):
+                native_call(reader, 'person_graph_edge_by_key', edge_args)
+
+        owner.execute('SELECT truss.runtime_graph_bulk_abort(1)')
 
 
 def test_fast_read_key_and_neighbors_busy(database):

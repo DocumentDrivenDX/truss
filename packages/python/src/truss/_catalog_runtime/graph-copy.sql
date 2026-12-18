@@ -437,8 +437,9 @@ REVOKE ALL ON FUNCTION truss.runtime_bulk_restore_surface(jsonb,jsonb,jsonb) FRO
 -- scoped exclusive; admitted workers take only the barrier transaction-scoped
 -- shared until their transaction ends and read the state row without locking,
 -- so cleanup waiting on drain can never deadlock against an admitted worker.
--- Barrier wait failures keep the acquired session locks exactly like a failed
--- restore: the same backend retries and a later authorized start can too.
+-- Settlement barrier wait failures keep the acquired session locks exactly
+-- like a failed restore: the same backend retries and a later authorized start
+-- can too. A refused begin releases both session locks.
 CREATE FUNCTION truss.runtime_bulk_writer_fence()
 RETURNS void LANGUAGE plpgsql STABLE
 SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET row_security=off AS $$
@@ -494,17 +495,12 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_bulk_worker_admit(bigint) FROM PUBLIC;
 
--- F3 reader gate: durable-loading fence for public graph reads. A gated scan
--- takes the worker barrier transaction-shared first -- the same read lease the
--- COPY workers hold -- so end and abort settlement drains admitted readers,
--- and a reader queued behind settlement re-checks the state row afterwards.
--- Readers take only the barrier and never the writer or ownership lock, so
--- the documented order (writer, ownership, barrier) cannot invert, and a
--- refused reader releases nothing it did not acquire. A gated scan is admitted
--- only under READ COMMITTED (require_person_invocation/runtime_person refuse
--- REPEATABLE READ earlier), so the state row is always read against a fresh
--- statement snapshot taken after the barrier acquire: every gated statement
--- refuses while the generation loads and no partially loaded item is observable.
+-- F3 reader gate for keyed lookups, edge-by-key reads and incident-edge scans.
+-- An admitted read holds the shared worker barrier through transaction end.
+-- Begin drains those readers with the exclusive barrier before entering
+-- loading. A READ COMMITTED reader checks the state in a fresh snapshot after
+-- acquiring the barrier, so a reader queued behind begin refuses once loading
+-- commits, and one queued behind end or abort sees the settled state.
 -- Returns the observed generation, or NULL when no fast load has run (an inert
 -- store).
 CREATE FUNCTION truss.runtime_bulk_reader_admit()
@@ -522,7 +518,7 @@ BEGIN
 END;
 $$;
 COMMENT ON FUNCTION truss.runtime_bulk_reader_admit() IS
- 'F3 reader gate: named busy refusal (55P03 BULK_READ_BUSY) for graph reads over the write surface while a fast load generation is loading; holds the worker barrier shared as the read lease until the caller transaction ends.';
+ 'F3 reader gate for keyed lookups, edge-by-key reads and incident-edge scans: holds the shared worker barrier through transaction end so begin waits for admitted reads, and refuses loading with 55P03 BULK_READ_BUSY after acquiring the barrier.';
 REVOKE ALL ON FUNCTION truss.runtime_bulk_reader_admit() FROM PUBLIC;
 
 -- Begin atomically (one transaction; a crash before the caller's commit changes
@@ -574,6 +570,9 @@ BEGIN
     USING ERRCODE='55000';
   END IF;
   owning := true;
+  -- Drain admitted readers before touching the COPY tables. Hold the barrier
+  -- until commit so queued readers check the newly committed loading state.
+  PERFORM pg_catalog.pg_advisory_xact_lock(1953658227, 1735549298);
   IF EXISTS(SELECT FROM truss.object) OR EXISTS(SELECT FROM truss.edge)
    OR EXISTS(SELECT FROM truss.key_bucket_guard) OR EXISTS(SELECT FROM truss.object_key_bucket)
    OR EXISTS(SELECT FROM truss.graph_copy_item) OR EXISTS(SELECT FROM truss.object_key_reservation_bucket) THEN

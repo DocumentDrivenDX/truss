@@ -114,8 +114,9 @@ quantifies the remaining gap:
   `failed`. **`end`** drains admitted workers, verifies that every committed item carries the reserved publishing xid,
   rebuilds, restores triggers, calls `copy_begin` and `copy_end`, and sets `loaded`.
 - **Worker admission and publication** require READ COMMITTED. Workers check their generation before and after acquiring the
-  shared transaction barrier. End and abort take that barrier exclusively after the writer and ownership locks and hold it
-  through settlement.
+  shared transaction barrier. Begin, end and abort take that barrier exclusively after the writer and ownership locks and hold
+  it through commit. Begin drains admitted readers before changing the write surface. A gated READ COMMITTED reader holds the
+  shared barrier until its transaction ends and checks the state after acquisition, including after a wait behind begin.
 - **Readers.** Every graph read routine checks the row and refuses with a named error while state is `loading` (this changes
   read routine definitions and closure hashes). COPY sessions commit as they go, so tests read the feed while rows are committed under a
   still-open xid.

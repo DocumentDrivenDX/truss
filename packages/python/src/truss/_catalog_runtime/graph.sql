@@ -323,8 +323,8 @@ BEGIN
  END IF;
  SELECT * INTO node_owner FROM truss.type_def WHERE type_id=node_type AND retired_rev IS NULL;
  IF NOT FOUND OR NOT truss.runtime_can_read(node_owner.document_id,node_owner.module) THEN RAISE EXCEPTION 'current graph reader required' USING ERRCODE='P1403';END IF;
- -- F3 reader gate: a neighborhood scan may not enter a durable loading
- -- generation; pre-load REPEATABLE READ snapshots still see the old graph.
+ -- F3 reader gate: take the barrier before scanning any edges. Catalog
+ -- admission above requires READ COMMITTED.
  PERFORM truss.runtime_bulk_reader_admit();
  -- The size check always uses more=true, matching the previous candidate encoding. Append is linear; serialize once.
  wrapper:=octet_length(convert_to(jsonb_build_object('edges','[]'::jsonb,'more',true)::text,'UTF8'));
