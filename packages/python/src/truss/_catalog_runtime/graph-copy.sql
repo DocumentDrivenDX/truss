@@ -494,6 +494,37 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_bulk_worker_admit(bigint) FROM PUBLIC;
 
+-- F3 reader gate: durable-loading fence for public graph reads. A gated scan
+-- takes the worker barrier transaction-shared first -- the same read lease the
+-- COPY workers hold -- so end and abort settlement drains admitted readers,
+-- and a reader queued behind settlement re-checks the state row afterwards.
+-- Readers take only the barrier and never the writer or ownership lock, so
+-- the documented order (writer, ownership, barrier) cannot invert, and a
+-- refused reader releases nothing it did not acquire. A gated scan is admitted
+-- only under READ COMMITTED (require_person_invocation/runtime_person refuse
+-- REPEATABLE READ earlier), so the state row is always read against a fresh
+-- statement snapshot taken after the barrier acquire: every gated statement
+-- refuses while the generation loads and no partially loaded item is observable.
+-- Returns the observed generation, or NULL when no fast load has run (an inert
+-- store).
+CREATE FUNCTION truss.runtime_bulk_reader_admit()
+RETURNS bigint LANGUAGE plpgsql VOLATILE
+SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET row_security=off AS $$
+DECLARE rec record;
+BEGIN
+ PERFORM pg_catalog.pg_advisory_xact_lock_shared(1953658227, 1735549298);
+ SELECT state, generation INTO rec FROM truss.graph_bulk_load WHERE singleton_id=1;
+ IF rec.state='loading' THEN
+  RAISE EXCEPTION 'BULK_READ_BUSY: fast load generation % is loading; graph reads refuse until the generation settles', rec.generation
+   USING ERRCODE='55P03';
+ END IF;
+ RETURN rec.generation;
+END;
+$$;
+COMMENT ON FUNCTION truss.runtime_bulk_reader_admit() IS
+ 'F3 reader gate: named busy refusal (55P03 BULK_READ_BUSY) for graph reads over the write surface while a fast load generation is loading; holds the worker barrier shared as the read lease until the caller transaction ends.';
+REVOKE ALL ON FUNCTION truss.runtime_bulk_reader_admit() FROM PUBLIC;
+
 -- Begin atomically (one transaction; a crash before the caller's commit changes
 -- nothing): refuse a live or stale load, require the graph empty including the
 -- reservation bucket, capture the exact prior write surface server-side under

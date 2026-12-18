@@ -14,6 +14,10 @@ BEGIN
  ELSE SELECT rev INTO STRICT revision FROM truss.schema_head WHERE id=1 FOR SHARE NOWAIT;END IF;
  IF revision<1 THEN RAISE EXCEPTION 'accepted key catalog required' USING ERRCODE='0A000';END IF;
  IF NOT truss.runtime_can_read(selected_document,selected_module) THEN RETURN NULL;END IF;
+ -- F3 reader gate: keyed reads (string and temporal profiles alike) refuse a
+ -- durable loading generation here, before any route reaches the write surface;
+ -- unauthorized selections keep their quiet NULL refusal ahead of the gate.
+ PERFORM truss.runtime_bulk_reader_admit();
  SELECT * INTO record_type FROM truss.type_def WHERE document_id=selected_document AND module=selected_module AND element=selected_record AND kind='record' AND NOT provisional AND retired_rev IS NULL AND since_rev<=revision;
  IF NOT FOUND THEN RETURN NULL;END IF;
  IF NOT truss.runtime_object_values_readable(record_type.type_id) THEN RETURN NULL;END IF;
