@@ -1715,3 +1715,41 @@ bytes retain their original meaning. New feed facts retain their producing
 transaction's release/layout/preparation/settings configuration. Historical and
 empty intervals retain the original genesis expression. Fresh writes use the
 active layout; original request recovery requires exact retained bytes.
+
+## Fast bulk-load state home — 2026-12-17
+
+ADR-014 Part A2 and [graph-bulk-load](../graph-bulk-load.md) fast mode add one fixed
+relation to the layout: the `truss.graph_bulk_load` singleton state home (F1). It is an
+ordinary permanent table with a single row allowed by a primary key and a check on the
+singleton id; it adds no per-type DDL and changes no existing relation.
+
+The row records one fast-load attempt:
+
+- `state`: `loading`, `loaded` or `failed`. No other value is admitted.
+- `generation`: a monotonic load generation. A session whose recorded generation is
+  superseded is stale and must refuse; the fence makes takeover decidable without
+  reading live sessions.
+- Owner identity: `owner_pid` plus `owner_backend_start`, so a recorded owner is only
+  trusted while that backend is still alive.
+- `publishing_xid`: the reserved publishing transaction id while applicable; null when
+  no load has reserved one.
+- `started_at` and `finished_at`: wall-clock bounds of the attempt.
+- Prior write-surface metadata captured before fast mode changes anything, each a JSON
+  array and never a summary: `trigger_surface` (exact guard-trigger enablement),
+  `constraint_surface` (exact external foreign-key constraints dropped for the load)
+  and `index_surface` (exact indexes dropped for the load). End and abort restore from
+  these exact records, not from inference.
+
+The relation is private to the installing owner: installation ownership transfer covers
+it, `PUBLIC` holds no rights, and this release grants it to no other role. The fast-mode
+routines (`runtime_graph_bulk_begin`, `_end`, `_abort`) and the reader gate arrive in
+later slices; no fast writer is reachable from this branch, and the graph closure check
+observes only the state home itself.
+
+The initial state is documented inert: no row exists until a fast load begins. Readers
+therefore treat the absent row as "no fast load in progress"; they gain the check on the
+row in the reader-gate slice. A store installed from an earlier release lacks the
+relation, so future fast entrypoints fail closed against it until the store is upgraded;
+the migration cohort regeneration that carries the new layout to upgraded stores is a
+separate delivery step (baseline regeneration through the packaged migration mechanism),
+and until then fast usage is confined to fresh qualified installations.
