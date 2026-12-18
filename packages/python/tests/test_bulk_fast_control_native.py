@@ -6,7 +6,10 @@ atomic begin under rollback, the generation fence and liveness refusals, the
 session-wide writer lock held across the begin commit, owner-private controls
 with no grants to existing module roles, reserved publishing xid proven through
 the committed feed boundary, exact server-side surface restore on end and
-abort, item/xid agreement, and orphan takeover recovery.
+abort, item/xid agreement, orphan takeover recovery, and the F2r crash-recovery
+slice: the transaction worker barrier drain before takeover rebuilds, stale
+lease and reused-connection refusal against settled generations, and the shared
+ordinary-writer fence over durable loading state.
 """
 
 from contextlib import contextmanager, suppress
@@ -19,7 +22,7 @@ from psycopg.types.json import Jsonb
 from truss import ActionBinding, ActionRefusal, ActionWireError, SchemaBinding, TrussActionTransport
 
 from test_graph_apply_batch_native import apply, batch
-from test_graph_copy_store_native import database, install, install_copy_store, login, module_roles, postgres
+from test_graph_copy_store_native import database, install, install_copy_store, login, module_roles, postgres, release_args
 from test_graph_replace_check_native import graph, node, scope
 from test_graph_replace_native import replace
 
@@ -31,6 +34,8 @@ FAST_ROUTINES = {
     'runtime_bulk_lock_active': 'integer',
     'runtime_bulk_reserve_publishing': '',
     'runtime_bulk_restore_surface': 'jsonb, jsonb, jsonb',
+    'runtime_bulk_worker_admit': 'bigint',
+    'runtime_bulk_writer_fence': '',
     'runtime_graph_bulk_abort': 'bigint',
     'runtime_graph_bulk_begin': 'bigint',
     'runtime_graph_bulk_end': 'bigint',
@@ -297,6 +302,133 @@ def test_orphan_takeover_recovers(database):
     assert surface(database) == before
     # The writer lock was released by the takeover: the next generation begins.
     assert database.execute('SELECT truss.runtime_graph_bulk_begin(%s)' % generation).fetchone() == (generation + 1,)
+
+
+def kill_owner(database):
+    """Simulate the controlling session's death beyond pid reuse."""
+    database.execute("""UPDATE truss.graph_bulk_load SET owner_pid=2000000,
+        owner_backend_start='2000-01-01T00:00:00Z' WHERE singleton_id=1""")
+
+
+def test_fast_worker_barrier_drains_before_takeover_rebuild(database):
+    """A takeover abort proves drain before rebuilding: it waits on the
+    exclusive worker barrier while an admitted worker keeps its transaction
+    open, times out without touching the surface, and completes only after the
+    worker rolls back; the stale lease cannot re-admit afterwards."""
+    install_copy_store(database)
+    before = surface(database)
+    with psycopg.connect(database.info.dsn, autocommit=True) as owner:
+        generation = owner.execute('SELECT truss.runtime_graph_bulk_begin(0)').fetchone()[0]
+        insert_item(owner, '4242424242', b'\x01')
+    assert generation == 1
+    kill_owner(database)
+    with psycopg.connect(database.info.dsn, autocommit=False) as worker:
+        try:
+            assert worker.execute('SELECT truss.runtime_bulk_worker_admit(%s)', (generation,)).fetchone() == (generation,)
+            insert_item(worker, str(transaction_xid(worker)), b'\x02')
+            with other_connection(database) as other:
+                other.execute("SET lock_timeout='250ms'")
+                for _ in range(2):
+                    # Drain unproven: each retry times out on the barrier the
+                    # worker holds shared, leaving the load untouched and this
+                    # backend's acquired session locks in place (fail-closed).
+                    with pytest.raises(psycopg.errors.LockNotAvailable, match='lock timeout'):
+                        other.execute('SELECT truss.runtime_graph_bulk_abort(%s)' % generation)
+                    assert bulk_row(database)[:2] == ('loading', generation)
+                    assert initial_table_counts(database) == (0, 0, 0, 0, 1)
+                    held = {row[0] for row in other.execute(
+                        "SELECT objid FROM pg_locks WHERE locktype='advisory'"
+                        ' AND pid=pg_backend_pid() AND granted').fetchall()}
+                    assert held == {1735549296, 1735549297}
+                worker.rollback()
+                other.execute("SET lock_timeout='0'")
+                other.execute('SELECT truss.runtime_graph_bulk_abort(%s)' % generation)
+                assert_locks_available(other, True)
+            assert bulk_row(database)[:2] == ('failed', generation)
+            assert initial_table_counts(database) == (0, 0, 0, 0, 0)
+            assert surface(database) == before
+            # The old worker lease refuses against the settled state, and the
+            # restored guard rejects any late write from the reused connection.
+            with pytest.raises(psycopg.Error, match='BULK_NOT_LOADING'):
+                worker.execute('SELECT truss.runtime_bulk_worker_admit(%s)', (generation,))
+            worker.rollback()
+            with pytest.raises(psycopg.Error, match='guarded graph writer'):
+                insert_item(worker, '4242424242', b'\x03')
+            worker.rollback()
+        finally:
+            worker.close()
+    # The recovered store accepts the next generation.
+    assert database.execute('SELECT truss.runtime_graph_bulk_begin(%s)' % generation).fetchone() == (generation + 1,)
+    database.execute('SELECT truss.runtime_graph_bulk_abort(%s)' % (generation + 1))
+
+
+def test_fast_old_worker_cannot_commit_after_cleanup(database):
+    """After cleanup settles a generation, a reused worker connection and stale
+    generation quotes refuse: no admission against the old lease, no abort into
+    the live new generation, and only a fresh quote of the current generation
+    admits."""
+    install_copy_store(database)
+    before = surface(database)
+    with psycopg.connect(database.info.dsn, autocommit=True) as owner:
+        generation = owner.execute('SELECT truss.runtime_graph_bulk_begin(0)').fetchone()[0]
+    kill_owner(database)
+    with psycopg.connect(database.info.dsn, autocommit=True) as worker:
+        assert worker.execute('SELECT truss.runtime_bulk_worker_admit(%s)', (generation,)).fetchone() == (generation,)
+        with other_connection(database) as other:
+            other.execute('SELECT truss.runtime_graph_bulk_abort(%s)' % generation)
+        assert bulk_row(database)[:2] == ('failed', generation)
+        with pytest.raises(psycopg.Error, match='BULK_NOT_LOADING'):
+            worker.execute('SELECT truss.runtime_bulk_worker_admit(%s)', (generation,))
+        with psycopg.connect(database.info.dsn, autocommit=True) as next_owner:
+            current = next_owner.execute('SELECT truss.runtime_graph_bulk_begin(%s)' % generation).fetchone()[0]
+            assert current == generation + 1
+            # A stale lease quoting the cleaned generation stays out of the new
+            # one, and cannot abort it while its owner lives.
+            with pytest.raises(psycopg.Error, match='BULK_STALE_GENERATION'):
+                worker.execute('SELECT truss.runtime_bulk_worker_admit(%s)', (generation,))
+            with pytest.raises(psycopg.Error, match='BULK_OWNER_ALIVE'):
+                worker.execute('SELECT truss.runtime_graph_bulk_abort(%s)' % current)
+            # A fresh quote of the current generation admits legitimately.
+            assert worker.execute('SELECT truss.runtime_bulk_worker_admit(%s)', (current,)).fetchone() == (current,)
+        # The new generation's owner died too: the takeover still recovers, and
+        # every old quote refuses against the settled state afterwards.
+        next_owner.close()
+        kill_owner(database)
+        with other_connection(database) as other:
+            other.execute('SELECT truss.runtime_graph_bulk_abort(%s)' % current)
+        assert bulk_row(database)[:2] == ('failed', current)
+        with pytest.raises(psycopg.Error, match='BULK_NOT_LOADING'):
+            worker.execute('SELECT truss.runtime_bulk_worker_admit(%s)', (current,))
+        assert initial_table_counts(database) == (0, 0, 0, 0, 0)
+        assert surface(database) == before
+        worker.close()
+
+
+def test_fast_ordinary_writers_refuse_durable_loading_even_after_owner_death(database):
+    """Ordinary writer entries acquire the freed writer lock but still refuse
+    the durable loading generation by name -- ApplyBatch, Replace and reset all
+    share the fence -- until the takeover abort rebuilds the surface."""
+    installed = install_copy_store(database)
+    _, writer_role = module_roles(database)
+    entry = node('alpha', 'fenced.md')
+    before = surface(database)
+    with psycopg.connect(database.info.dsn, autocommit=True) as owner:
+        generation = owner.execute('SELECT truss.runtime_graph_bulk_begin(0)').fetchone()[0]
+    kill_owner(database)
+    with login(database, writer_role) as writer:
+        with pytest.raises(psycopg.Error, match='BULK_LOAD_FENCED'):
+            apply(writer, batch(puts=[entry]))
+        with pytest.raises(psycopg.Error, match='BULK_LOAD_FENCED'):
+            replace(writer, graph(scope('alpha', [entry])))
+    with login(database, installed.registrar_role) as registrar:
+        with pytest.raises(psycopg.Error, match='BULK_LOAD_FENCED'):
+            registrar.execute('SELECT truss.person_graph_reset_positions(%s,%s)', release_args())
+    with other_connection(database) as other:
+        other.execute('SELECT truss.runtime_graph_bulk_abort(%s)' % generation)
+    assert bulk_row(database)[:2] == ('failed', generation)
+    assert surface(database) == before
+    with login(database, writer_role) as writer:
+        assert apply(writer, batch(puts=[entry]))['outcome'] == 'applied'
 
 
 def test_controls_are_owner_only_with_exactly_three_routines(database):
