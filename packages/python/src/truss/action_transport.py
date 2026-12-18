@@ -339,8 +339,9 @@ class TrussActionTransport:
     The host owns credentials and pool policy. The connection factory returns
     an exclusive context-managed lease over an idle, autocommit stock psycopg
     connection; lease exit only releases the resource and does not settle a
-    transaction. This transport owns one READ COMMITTED transaction and never
-    retries a dispatched operation.
+    transaction. A backend holding fast bulk-load ownership is ineligible.
+    This transport owns one READ COMMITTED transaction and never retries a
+    dispatched operation.
     """
 
     def __init__(self, *, connection_factory: Callable[[], Any], assembly_factory: Callable[[Any], Any],
@@ -555,7 +556,8 @@ class TrussActionTransport:
                 raise RuntimeError("Owned BEGIN completion unconfirmed")
             host = adopt_psycopg_host(connection, statement_timeout_ms=self._statement_timeout_ms,
                                       operation_timeout_ms=self._operation_timeout_ms)
-            adopted = host.adopt_transaction(isolation="read_committed", access_mode="read_write")
+            adopted = host.adopt_transaction(isolation="read_committed", access_mode="read_write",
+                                             _reject_bulk_owner=True)
             from .execution import Error
             if isinstance(adopted, Error):
                 raise RuntimeError("Original owned transaction adoption failed")
