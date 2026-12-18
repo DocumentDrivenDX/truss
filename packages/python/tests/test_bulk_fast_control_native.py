@@ -16,7 +16,7 @@ import pytest
 from psycopg import sql
 from psycopg.types.json import Jsonb
 
-from truss import ActionBinding, SchemaBinding, TrussActionTransport
+from truss import ActionBinding, ActionRefusal, ActionWireError, SchemaBinding, TrussActionTransport
 
 from test_graph_apply_batch_native import apply, batch
 from test_graph_copy_store_native import database, install, install_copy_store, login, module_roles, postgres
@@ -588,7 +588,7 @@ def test_abort_truncates_only_the_five_load_tables(database):
     assert surface(database) == before
 
 
-def execute_leased_action(connection, discard):
+def execute_leased_action(connection, discard, *, assembly_factory=None):
     class Lease:
         def __enter__(self):
             return connection
@@ -604,7 +604,7 @@ def execute_leased_action(connection, discard):
     digest = 'a' * 64
     transport = TrussActionTransport(
         connection_factory=Lease,
-        assembly_factory=lambda host: pytest.fail('composed on the load owner'),
+        assembly_factory=assembly_factory or (lambda host: pytest.fail('composed on the load owner')),
         schemas={digest: SchemaBinding(digest, lambda assembly, tx: None, {binding.action_id: binding})},
     )
     return transport.execute({
@@ -624,13 +624,25 @@ def test_action_transport_refuses_a_lease_of_the_owner_backend(database, rolled_
     else:
         database.execute('SELECT truss.runtime_graph_bulk_begin(0)')
 
-    result = execute_leased_action(database, lambda: pytest.fail('refusal should leave the controller connected'))
+    def unexpected_discard():
+        pytest.fail('refusal should leave the leased backend connected')
+
+    result = execute_leased_action(database, unexpected_discard)
     assert result == {'schema': 'a' * 64, 'error': {'code': 'BUSY'}}
     assert database.info.transaction_status == psycopg.pq.TransactionStatus.IDLE
     with other_connection(database) as other:
         assert_locks_available(other, False)
         database.execute('SELECT truss.runtime_graph_bulk_abort(1)')
         assert_locks_available(other, True)
+
+    def observe_admission(host):
+        # A distinct result proves the same backend reached composition after
+        # releasing the locks and the BUSY came from the ownership filter.
+        raise ActionRefusal(ActionWireError.CONFLICT)
+
+    result = execute_leased_action(database, unexpected_discard, assembly_factory=observe_admission)
+    assert result == {'schema': 'a' * 64, 'error': {'code': 'CONFLICT'}}
+    assert database.info.transaction_status == psycopg.pq.TransactionStatus.IDLE
 
 
 @pytest.mark.parametrize('stage', ['probe', 'savepoint rollback', 'transaction rollback'])
