@@ -33,13 +33,14 @@ from truss.migrations import RuntimeMigrations
 from truss.recovery_registry import HostRecoveryRegistry
 
 # Known-answer pins computed outside the code under test (git history and packaged
-# files at F1m time, never recomputed through truss):
+# files at F1m/F2 regeneration time, never recomputed through truss):
 #   * the pre-F1 packaged target pinned by _migrations/manifest.json before regeneration;
-#   * the regenerated qualified target and the layout.sql digest it pins;
+#   * the regenerated qualified target (F2 cohort, after the fast-load controls landed)
+#     and the layout.sql digest it pins;
 #   * a stand-in endpoint body used where the retired pre-F1 endpoint artifact was.
 PRIOR_TARGET = '61ef89a2372aa44f690b9db1bab20ced3548adff81a9d6786400f19317bbd353'
 PRIOR_RELEASE = 'truss-catalog-runtime/0.76-candidate'
-QUALIFIED_TARGET = '49093cd3a43ee4e9b07e11624e5a6cd8e8148eb4198a5528c46de28b6b18526a'
+QUALIFIED_TARGET = '60f618ea3d842c31d8f29ce59347d01c78f5d2ce28eda0c72bb9533b781c9e90'
 QUALIFIED_LAYOUT_SHA256 = 'bcc45900181c76db15a7ef5b055563791755e5045bd1d0e54215e4a3b9677ee4'
 STAND_IN_BODY = b'{"standIn":"pre-F1 endpoint evidence replaced by F1m qualification test"}'
 STAND_IN_SHA256 = '3eb40e866f7a37195a4cca227b6184102356c31a2de527d7397e3c442820c55d'
@@ -63,6 +64,11 @@ def fast_routines(connection):
     return connection.execute("""SELECT p.proname FROM pg_catalog.pg_proc p
         JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
         WHERE n.nspname='truss' AND p.proname LIKE 'runtime_graph_bulk%%'""").fetchall()
+
+
+# F2 adds exactly these three owner-only controls under the family; nothing else
+# may become reachable there without a spec change.
+FAST_CONTROLS = ['runtime_graph_bulk_abort', 'runtime_graph_bulk_begin', 'runtime_graph_bulk_end']
 
 EXPECTED_COLUMNS = {
     'singleton_id': 'smallint',
@@ -188,11 +194,12 @@ def test_fast_state_inventory(database):
     relations = database.execute(installation_spec(manifest)['relations']).fetchall()
     observed = [row for row in relations if row[0] == 'graph_bulk_load']
     assert len(observed) == 1 and observed[0][1] == 'r' and observed[0][2] == 'p'
-    # No fast writer is reachable from this branch: the begin/end/abort routines do not exist yet.
+    # Fast mode arrives as exactly the three owner-only F2 controls; nothing else is
+    # reachable under the family, and an ordinary session holds no rights to enable one.
     routines = database.execute("""SELECT p.proname FROM pg_catalog.pg_proc p
         JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
         WHERE n.nspname='truss' AND p.proname LIKE 'runtime_graph_bulk%%'""").fetchall()
-    assert routines == []
+    assert sorted(name for (name,) in routines) == FAST_CONTROLS
 
 
 def test_fast_state_private(database):
@@ -325,7 +332,7 @@ def test_fast_state_upgrade_preserves_data(postgres, tmp_path):
                     tool.prepare()
                 assert receipt_count(connection) == 0
                 assert inventory_snapshot(connection) == before
-                assert fast_routines(connection) == []
+                assert sorted(row[0] for row in fast_routines(connection)) == FAST_CONTROLS
         finally:
             control.execute(sql.SQL('DROP DATABASE {} WITH (FORCE)').format(sql.Identifier(name)))
 
@@ -386,6 +393,10 @@ def test_fast_state_old_release_refused(database, tmp_path):
         tool.status()
     assert receipt_count(database) == 0
     assert inventory_snapshot(database) == before
-    # Future fast entrypoints fail closed against the refused store: no begin/end/abort
-    # routine exists anywhere in truss, so nothing can enable fast mode here.
-    assert fast_routines(database) == []
+    # The F2 controls exist but fail closed here: they are owned by the installing role,
+    # PUBLIC holds no EXECUTE right, so no ordinary session can enable fast mode on a
+    # refused store.
+    assert sorted(row[0] for row in fast_routines(database)) == FAST_CONTROLS
+    for name in FAST_CONTROLS:
+        assert database.execute('SELECT pg_catalog.has_function_privilege(%s, %s, %s)',
+                                ('public', 'truss.' + name + '(bigint)', 'EXECUTE')).fetchone()[0] is False
