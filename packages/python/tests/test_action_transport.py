@@ -58,8 +58,6 @@ class ActionTransportAdmissionTests(unittest.TestCase):
                 if statement.startswith("BEGIN"):
                     self.info.transaction_status = pq.TransactionStatus.INTRANS
                     return SimpleNamespace(statusmessage="BEGIN")
-                if "FROM pg_catalog.pg_locks" in statement:
-                    return SimpleNamespace(rowcount=0)
                 if statement == "ROLLBACK":
                     self.info.transaction_status = pq.TransactionStatus.IDLE
                     return SimpleNamespace(statusmessage="ROLLBACK")

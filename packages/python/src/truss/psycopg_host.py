@@ -65,16 +65,33 @@ for _query, (_native_name,_expression,_projection) in tuple(_MANAGED_TABLE_CALLS
         _MANAGED_TABLE_CALLS[_query.replace(_qualified,'truss.person_'+_native_name+'(')]=(
             'person_'+_native_name,_expression.replace(_qualified,'truss.person_'+_native_name+'('),_projection)
 
-_IDENTITY_SQL = """SELECT pg_catalog.pg_backend_pid()::pg_catalog.text,
+_IDENTITY_SELECT = """SELECT pg_catalog.pg_backend_pid()::pg_catalog.text,
  l.virtualtransaction::pg_catalog.text,
  pg_catalog.current_setting('transaction_isolation')::pg_catalog.text,
  pg_catalog.current_setting('transaction_read_only')::pg_catalog.text,
  pg_catalog.pg_current_xact_id_if_assigned()::pg_catalog.text,
  (SELECT setting::pg_catalog.text FROM pg_catalog.pg_settings WHERE name OPERATOR(pg_catalog.=) 'statement_timeout'::pg_catalog.text)
  FROM pg_catalog.pg_locks l WHERE l.locktype OPERATOR(pg_catalog.=) 'virtualxid'::pg_catalog.text
- AND l.pid OPERATOR(pg_catalog.=) pg_catalog.pg_backend_pid() AND l.granted AND l.mode OPERATOR(pg_catalog.=) 'ExclusiveLock'::pg_catalog.text
+ AND l.pid OPERATOR(pg_catalog.=) pg_catalog.pg_backend_pid() AND l.granted AND l.mode OPERATOR(pg_catalog.=) 'ExclusiveLock'::pg_catalog.text"""
+_IDENTITY_SELECT = "WITH truss_runtime_admission AS MATERIALIZED (SELECT pg_catalog.set_config('truss.runtime_digest','" + runtime_digest() + "',true)) " + _IDENTITY_SELECT.replace('FROM pg_catalog.pg_locks l WHERE', 'FROM pg_catalog.pg_locks l CROSS JOIN truss_runtime_admission WHERE')
+
+_IDENTITY_SQL = _IDENTITY_SELECT + "\n LIMIT 2"
+
+# Action transport leases can reuse a backend whose advisory locks are still
+# held. Filter the existing adoption row before admitting that transaction.
+_ACTION_IDENTITY_SQL = _IDENTITY_SELECT + """
+ AND NOT EXISTS (
+   SELECT FROM pg_catalog.pg_locks bulk
+   WHERE bulk.locktype OPERATOR(pg_catalog.=) 'advisory'::pg_catalog.text
+     AND bulk.pid OPERATOR(pg_catalog.=) l.pid
+     AND bulk.database OPERATOR(pg_catalog.=) (
+       SELECT d.oid FROM pg_catalog.pg_database d
+       WHERE d.datname OPERATOR(pg_catalog.=) pg_catalog.current_database())
+     AND bulk.classid OPERATOR(pg_catalog.=) 1953658227::pg_catalog.oid
+     AND bulk.objid OPERATOR(pg_catalog.=) 1735549297::pg_catalog.oid
+     AND bulk.objsubid OPERATOR(pg_catalog.=) 2
+     AND bulk.mode OPERATOR(pg_catalog.=) 'ExclusiveLock'::pg_catalog.text AND bulk.granted)
  LIMIT 2"""
-_IDENTITY_SQL = "WITH truss_runtime_admission AS MATERIALIZED (SELECT pg_catalog.set_config('truss.runtime_digest','" + runtime_digest() + "',true)) " + _IDENTITY_SQL.replace('FROM pg_catalog.pg_locks l WHERE', 'FROM pg_catalog.pg_locks l CROSS JOIN truss_runtime_admission WHERE')
 
 # Same six facts, one row, so a single-statement call can carry its own admission
 # check. Evaluated after the payload so a write's assigned xid is visible.
@@ -609,8 +626,9 @@ class PsycopgHost:
         cursor.adapters.register_loader(25, TextLoader)
         return cursor
 
-    def _read_identity(self, cursor):
-        cursor.execute(_IDENTITY_SQL, prepare=False, binary=False)
+    def _read_identity(self, cursor, *, reject_bulk_owner=False):
+        statement = _ACTION_IDENTITY_SQL if reject_bulk_owner else _IDENTITY_SQL
+        cursor.execute(statement, prepare=False, binary=False)
         rows = cursor.fetchmany(2)
         if len(rows) != 1 or len(rows[0]) != 6 or cursor.description is None:
             raise ValueError('One original native identity row required')
@@ -669,7 +687,7 @@ class PsycopgHost:
                 raise
             return False
 
-    def _attempt(self, callback, custody=None, publish=None, *, semantic=False, parameter_producer=None, operation_deadline=None, operation_timeout_ms=None, parameter_limit=4194304, function_call=False, adoption=False, validation=False, attempt_capture=None):
+    def _attempt(self, callback, custody=None, publish=None, *, semantic=False, parameter_producer=None, operation_deadline=None, operation_timeout_ms=None, parameter_limit=4194304, function_call=False, adoption=False, validation=False, attempt_capture=None, reject_bulk_owner=False):
         """Retain one attempt before SQL; contain BaseException and cursor failures."""
         from psycopg import pq, sql
         if (operation_timeout_ms is not None
@@ -769,7 +787,10 @@ class PsycopgHost:
                 cursor.execute(sql.SQL('SAVEPOINT {}').format(name), prepare=False)
                 established = True
                 attempt.phase = 'savepoint'
-                before = (None if function_call else self._apply_admission(self._observe(cursor), custody, None))
+                if not function_call:
+                    observed = (self._read_identity(cursor, reject_bulk_owner=True)
+                                if reject_bulk_owner else self._observe(cursor))
+                    before = self._apply_admission(observed, custody, None)
                 deadline.check()
                 if before is not None and not 1 <= int(before[2]) <= 60000:
                     raise ValueError('Host statement_timeout must be 1..60000 milliseconds')
@@ -910,6 +931,9 @@ class PsycopgHost:
                 if not self._custody.quarantined:
                     self._custody.pending = None
                 if not isinstance(primary, Exception): raise primary
+                if (reject_bulk_owner and attempt.cleanup_error is not None
+                        and not isinstance(attempt.cleanup_error, Exception)):
+                    raise attempt.cleanup_error from primary
                 state = getattr(primary, 'sqlstate', None)
                 if self._custody.quarantined:
                     return _failure('transaction_unusable', 'Original containment or completion unresolved', state)
@@ -930,7 +954,8 @@ class PsycopgHost:
             if not self._stop_deadline(deadline, attempt): self._custody.quarantined = True
             if not reserved:self._custody.lease.release()
 
-    def adopt_transaction(self, *, isolation: Isolation='read_committed', access_mode: AccessMode='read_write'):
+    def adopt_transaction(self, *, isolation: Isolation='read_committed', access_mode: AccessMode='read_write',
+                          _reject_bulk_owner=False):
         if len(self._transactions) >= 256:
             return _failure('execution_obligation', 'Transaction custody capacity reached')
         if isolation not in ('read_committed', 'repeatable_read', 'serializable') or access_mode not in ('read_only', 'read_write'):
@@ -945,7 +970,7 @@ class PsycopgHost:
             return _TransactionCustody(handle, observed[0], observed[1])
         def publish(custody):
             self._transactions[custody.handle._key] = custody
-        result = self._attempt(adopt, publish=publish, adoption=True)
+        result = self._attempt(adopt, publish=publish, adoption=True, reject_bulk_owner=_reject_bulk_owner)
         if isinstance(result, Error): return result
         custody = result.value
         return Ok(custody.handle)

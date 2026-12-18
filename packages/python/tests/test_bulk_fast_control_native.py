@@ -588,19 +588,16 @@ def test_abort_truncates_only_the_five_load_tables(database):
     assert surface(database) == before
 
 
-def test_action_transport_refuses_a_lease_of_the_owner_backend(database):
-    install_copy_store(database)
-    database.execute('SELECT truss.runtime_graph_bulk_begin(0)')
-
+def execute_leased_action(connection, discard):
     class Lease:
         def __enter__(self):
-            return database
+            return connection
 
         def __exit__(self, *args):
             pass
 
         def discard(self):
-            pytest.fail('refusing the lease should leave the controller connected')
+            discard()
 
     binding = ActionBinding('sample.Create', dict, lambda *args: pytest.fail('dispatched on the load owner'),
                             validate_receipt=lambda body, native: True)
@@ -610,11 +607,66 @@ def test_action_transport_refuses_a_lease_of_the_owner_backend(database):
         assembly_factory=lambda host: pytest.fail('composed on the load owner'),
         schemas={digest: SchemaBinding(digest, lambda assembly, tx: None, {binding.action_id: binding})},
     )
-    result = transport.execute({
+    return transport.execute({
         'contract': 'umf.access/1', 'schema': digest, 'kind': 'apply',
         'action': 'sample.Create', 'inputs': {'x': 1}, 'idempotency_key': 'bulk-owner-test',
     })
-    assert result == {'schema': digest, 'error': {'code': 'BUSY'}}
+
+
+@pytest.mark.parametrize('rolled_back', [False, True], ids=['loading', 'rolled-back-begin'])
+def test_action_transport_refuses_a_lease_of_the_owner_backend(database, rolled_back):
+    install_copy_store(database)
+    if rolled_back:
+        with suppress(psycopg.Rollback), database.transaction():
+            database.execute('SELECT truss.runtime_graph_bulk_begin(0)')
+            raise psycopg.Rollback()
+        assert bulk_row(database) is None
+    else:
+        database.execute('SELECT truss.runtime_graph_bulk_begin(0)')
+
+    result = execute_leased_action(database, lambda: pytest.fail('refusal should leave the controller connected'))
+    assert result == {'schema': 'a' * 64, 'error': {'code': 'BUSY'}}
+    assert database.info.transaction_status == psycopg.pq.TransactionStatus.IDLE
     with other_connection(database) as other:
         assert_locks_available(other, False)
-    database.execute('SELECT truss.runtime_graph_bulk_abort(1)')
+        database.execute('SELECT truss.runtime_graph_bulk_abort(1)')
+        assert_locks_available(other, True)
+
+
+@pytest.mark.parametrize('stage', ['probe', 'savepoint rollback', 'transaction rollback'])
+def test_action_transport_reraises_interrupt_from_bulk_owner_admission(database, monkeypatch, stage):
+    from truss import psycopg_host
+
+    install_copy_store(database)
+    database.execute('SELECT truss.runtime_graph_bulk_begin(0)')
+    interruption = KeyboardInterrupt(stage)
+    discarded = []
+    execute_guarded = psycopg_host._GuardedCursor.execute
+    execute_connection = psycopg.Connection.execute
+
+    def interrupt_admission(cursor, statement, *args, **kwargs):
+        if stage == 'probe' and statement == psycopg_host._ACTION_IDENTITY_SQL:
+            raise interruption
+        if (stage == 'savepoint rollback' and isinstance(statement, sql.Composable)
+                and statement.as_string(database).startswith('ROLLBACK TO SAVEPOINT ')):
+            raise interruption
+        return execute_guarded(cursor, statement, *args, **kwargs)
+
+    def interrupt_rollback(connection, statement, *args, **kwargs):
+        if stage == 'transaction rollback' and connection is database and statement == 'ROLLBACK':
+            raise interruption
+        return execute_connection(connection, statement, *args, **kwargs)
+
+    monkeypatch.setattr(psycopg_host._GuardedCursor, 'execute', interrupt_admission)
+    monkeypatch.setattr(psycopg.Connection, 'execute', interrupt_rollback)
+    with pytest.raises(KeyboardInterrupt) as raised:
+        execute_leased_action(database, lambda: discarded.append(True))
+    assert raised.value is interruption
+    assert discarded == ([] if stage == 'probe' else [True])
+    if stage == 'transaction rollback':
+        execute_connection(database, 'ROLLBACK')
+    assert database.info.transaction_status == psycopg.pq.TransactionStatus.IDLE
+    with other_connection(database) as other:
+        assert_locks_available(other, False)
+        database.execute('SELECT truss.runtime_graph_bulk_abort(1)')
+        assert_locks_available(other, True)

@@ -554,22 +554,10 @@ class TrussActionTransport:
             owned_transaction = connection.info.transaction_status == pq.TransactionStatus.INTRANS
             if cursor.statusmessage != "BEGIN" or connection.info.transaction_status != pq.TransactionStatus.INTRANS:
                 raise RuntimeError("Owned BEGIN completion unconfirmed")
-            # Advisory locks are reentrant even across leases of one backend.
-            # The fast loader needs a dedicated connection until settlement.
-            ownership = connection.execute("""
-                SELECT 1 FROM pg_catalog.pg_locks
-                WHERE locktype='advisory' AND pid=pg_catalog.pg_backend_pid()
-                  AND database=(SELECT oid FROM pg_catalog.pg_database
-                                WHERE datname=pg_catalog.current_database())
-                  AND classid=1953658227 AND objid=1735549297 AND objsubid=2
-                  AND mode='ExclusiveLock' AND granted
-                LIMIT 1
-                """, prepare=False)
-            if ownership.rowcount:
-                raise ActionRefusal(ActionWireError.BUSY)
             host = adopt_psycopg_host(connection, statement_timeout_ms=self._statement_timeout_ms,
                                       operation_timeout_ms=self._operation_timeout_ms)
-            adopted = host.adopt_transaction(isolation="read_committed", access_mode="read_write")
+            adopted = host.adopt_transaction(isolation="read_committed", access_mode="read_write",
+                                             _reject_bulk_owner=True)
             from .execution import Error
             if isinstance(adopted, Error):
                 raise RuntimeError("Original owned transaction adoption failed")
