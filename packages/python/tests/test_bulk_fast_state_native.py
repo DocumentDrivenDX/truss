@@ -2,10 +2,23 @@
 """ADR-014 Part A2 / graph-bulk-load.md fast mode, F1: the fixed truss.graph_bulk_load
 state home is installed private to the installing owner and stays inert (no row) until
 a fast load begins. No fast writer is reachable from this branch; older stores lack
-the relation, so future fast entrypoints fail closed until they are upgraded."""
+the relation, so future fast entrypoints fail closed until they are upgraded.
+
+F1m qualification: the packaged migration cohort pins this layout as its single
+qualified target. There is no upgrade path between Truss releases before 1.0 (PRD
+owner decision 2026-12-12, ADR-008, FEAT-007 CNF-08), so the cohort ships no additive
+migration edge for the state home: `sources` and `edges` stay empty and
+`historicalMigrationsSupported` stays false. Stores installed from an earlier release
+keep neither the relation nor a forward route; the latest tool refuses them unchanged,
+and their data moves only through the documented re-provisioning path (fresh
+database, fresh installation of the current release, reload from source). Fast mode
+is never enabled by these tests."""
 import json
+import shutil
 from hashlib import sha256
 from importlib.resources import files
+from unittest.mock import patch
+from uuid import uuid4
 
 import psycopg
 import pytest
@@ -13,6 +26,42 @@ from psycopg import sql
 
 from truss import CatalogRuntimeConfiguration, LocalPostgres, Ok, adopt_psycopg_host, create_reference_assembly
 from truss._installation_spec import installation_spec
+from truss._migration_recipe import load_recipe, plan_route
+from truss._migration_verify import structure
+from truss.migrations import RuntimeMigrations
+from truss.recovery_registry import HostRecoveryRegistry
+
+# Known-answer pins computed outside the code under test (git history and packaged
+# files at F1m time, never recomputed through truss):
+#   * the pre-F1 packaged target pinned by _migrations/manifest.json before regeneration;
+#   * the regenerated qualified target and the layout.sql digest it pins;
+#   * a stand-in endpoint body used where the retired pre-F1 endpoint artifact was.
+PRIOR_TARGET = '61ef89a2372aa44f690b9db1bab20ced3548adff81a9d6786400f19317bbd353'
+PRIOR_RELEASE = 'truss-catalog-runtime/0.76-candidate'
+QUALIFIED_TARGET = '30e91493c2025424920962922f859b13113aa6b779b74bd74af9357ed3ad93ce'
+QUALIFIED_LAYOUT_SHA256 = '2a2856b3af8cce1693ed5caeadd346d330de8f4de7cd22708f5d8d302c9868bd'
+STAND_IN_BODY = b'{"standIn":"pre-F1 endpoint evidence replaced by F1m qualification test"}'
+STAND_IN_SHA256 = '3eb40e866f7a37195a4cca227b6184102356c31a2de527d7397e3c442820c55d'
+PRIOR_BASELINE = {'historicalMigrationsSupported': False, 'historicalReceiptRecoverySupported': False,
+                  'identity': 'truss-fresh-install-baseline/2026-11-02',
+                  'ownerDecision': 'Drop all the old junk. We need a baseline as of now.',
+                  'packageVersion': '0.0.53', 'retiredLineageThrough': '0.0.52'}
+
+
+def inventory_snapshot(connection):
+    with connection.cursor() as cursor:
+        cursor.execute('SET search_path=pg_catalog,pg_temp')
+        return structure(cursor)
+
+
+def receipt_count(connection):
+    return connection.execute('SELECT count(*) FROM truss.runtime_migration_receipt').fetchone()[0]
+
+
+def fast_routines(connection):
+    return connection.execute("""SELECT p.proname FROM pg_catalog.pg_proc p
+        JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
+        WHERE n.nspname='truss' AND p.proname LIKE 'runtime_graph_bulk%%'""").fetchall()
 
 EXPECTED_COLUMNS = {
     'singleton_id': 'smallint',
@@ -170,3 +219,139 @@ def installed_owner(database):
         WHERE n.nspname='truss' AND c.relname='graph_bulk_load'""").fetchone()
     assert row is not None
     return row[0]
+
+
+def test_fast_state_upgrade_preserves_data(postgres, tmp_path):
+    """The sanctioned move to the state home is a fresh qualified installation (no upgrade
+    path exists before 1.0), and qualifying the current release over a populated, granted
+    store rewrites nothing: every seeded object, edge, journal event and role grant
+    survives, the state home stays inert and private, and no migration receipt is manufactured."""
+    from runtime_migration_fixture import seed
+    from test_catalog_relational_support import relational_document
+
+    name = 'fast_upgrade_' + uuid4().hex[:16]
+    with psycopg.connect(postgres, autocommit=True) as control:
+        control.execute(sql.SQL('CREATE DATABASE {}').format(sql.Identifier(name)))
+        try:
+            params = psycopg.conninfo.conninfo_to_dict(postgres)
+            params['dbname'] = name
+            uri = psycopg.conninfo.make_conninfo(**params)
+            model = relational_document()
+            model['id'] = 'adoc'
+            model_path = tmp_path / 'model.json'
+            model_path.write_text(json.dumps(model))
+            seeded = tmp_path / 'seed.json'
+            seed(uri, str(model_path), str(seeded))
+            expectation = json.loads(seeded.read_text())
+            with psycopg.connect(uri, autocommit=True, options='-c statement_timeout=10000') as connection:
+                # The fresh installation records the regenerated qualified target.
+                recorded = connection.execute(
+                    'SELECT release_sha256 FROM truss.catalog_runtime_installation WHERE singleton').fetchone()[0]
+                assert recorded == QUALIFIED_TARGET
+                assert sha256(files('truss').joinpath('_catalog_runtime/layout.sql').read_bytes()).hexdigest() \
+                    == QUALIFIED_LAYOUT_SHA256
+                # The state home exists, is owned by the installing owner, and is inert.
+                relation = connection.execute("""SELECT c.relkind, c.relpersistence FROM pg_catalog.pg_class c
+                    JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+                    WHERE n.nspname='truss' AND c.relname='graph_bulk_load'""").fetchone()
+                assert relation == ('r', 'p')
+                assert connection.execute('SELECT count(*) FROM ONLY truss.graph_bulk_load').fetchone() == (0,)
+                owner_oid = connection.execute('SELECT oid FROM pg_catalog.pg_roles WHERE rolname=%s',
+                                               (expectation['owner'],)).fetchone()[0]
+                relation_owner = connection.execute("""SELECT c.relowner FROM pg_catalog.pg_class c
+                    JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+                    WHERE n.nspname='truss' AND c.relname='graph_bulk_load'""").fetchone()[0]
+                assert relation_owner == owner_oid
+                # Every seeded role kind keeps its membership; the state home stays private
+                # to the owner even against those application roles and PUBLIC.
+                members = sorted(row[0] for row in connection.execute("""SELECT r.rolname FROM pg_catalog.pg_auth_members m
+                    JOIN pg_catalog.pg_roles r ON r.oid=m.roleid
+                    WHERE m.member=(SELECT oid FROM pg_catalog.pg_roles WHERE rolname='migration_person')""").fetchall())
+                assert members == ['migration_audit', 'migration_feed', 'migration_writer']
+                for principal in ('migration_person', 'migration_writer', 'public'):
+                    for privilege in ('SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE'):
+                        assert connection.execute(
+                            'SELECT pg_catalog.has_table_privilege(%s, %s, %s)',
+                            (principal, 'truss.graph_bulk_load', privilege)).fetchone()[0] is False
+                # All seeded data survives: two objects, one typed edge, one import source,
+                # committed journal events, and the acknowledged feed consumer position.
+                assert connection.execute('SELECT count(*) FROM ONLY truss.object').fetchone() == (2,)
+                assert connection.execute('SELECT count(*) FROM ONLY truss.edge').fetchone() == (1,)
+                assert connection.execute(
+                    "SELECT count(*) FROM ONLY truss.record_source WHERE load_id='migration-load'").fetchone() == (1,)
+                assert connection.execute('SELECT count(*) > 0 FROM truss.journal').fetchone() == (True,)
+                # Qualifying the release is observation only: state is current, no migration
+                # is prepared, no receipt is manufactured, and the observed inventory is unchanged.
+                tool = RuntimeMigrations(lambda: psycopg.connect(uri, autocommit=True),
+                                         HostRecoveryRegistry(tmp_path / 'upgrade.sqlite'))
+                before = inventory_snapshot(connection)
+                state = tool.status()
+                assert state['state'] == 'current' and state['manifestSha256'] == QUALIFIED_TARGET
+                with pytest.raises(ValueError, match='Already at latest'):
+                    tool.prepare()
+                assert receipt_count(connection) == 0
+                assert inventory_snapshot(connection) == before
+                assert fast_routines(connection) == []
+        finally:
+            control.execute(sql.SQL('DROP DATABASE {} WITH (FORCE)').format(sql.Identifier(name)))
+
+
+def test_fast_state_old_release_refused(database, tmp_path):
+    """A store qualified before F1 can neither ride the prior manifest nor an additive
+    migration into the state home: the prior packaged pin is refused by load_recipe before
+    any connection, the cohort declares no forward route from the prior generation, and
+    the latest tool refuses a store lacking the relation unchanged instead of repairing it.
+    Fast mode stays disabled throughout."""
+    install(database)
+    # The packaged cohort carries exactly the regenerated target endpoint JSON.
+    names = {entry.name for entry in files('truss').joinpath('_migrations').iterdir()}
+    assert names == {'manifest.json', QUALIFIED_TARGET + '.json'}
+    recorded = database.execute(
+        'SELECT release_sha256 FROM truss.catalog_runtime_installation WHERE singleton').fetchone()[0]
+    assert recorded == QUALIFIED_TARGET
+
+    # The prior manifest cannot qualify a fast load: rebuilt in its historical shape with
+    # a stand-in endpoint whose digest is a known-answer literal, it pins the pre-F1 target
+    # and load_recipe refuses the changed cohort before opening any connection.
+    root = tmp_path / 'prior-package'
+    shutil.copytree(files('truss').joinpath('_catalog_runtime'), root / '_catalog_runtime')
+    migrations = root / '_migrations'
+    migrations.mkdir()
+    (migrations / (PRIOR_TARGET + '.json')).write_bytes(STAND_IN_BODY)
+    prior_manifest = {'baseline': PRIOR_BASELINE, 'edges': [],
+                      'files': {PRIOR_TARGET + '.json': STAND_IN_SHA256},
+                      'interfaceVersion': 'truss-runtime-migration/0.1', 'sourceWheels': {},
+                      'sources': [], 'target': PRIOR_TARGET, 'targetRelease': PRIOR_RELEASE}
+    (migrations / 'manifest.json').write_bytes(
+        json.dumps(prior_manifest, sort_keys=True, separators=(',', ':')).encode())
+    with patch('truss._migration_recipe.files', return_value=root):
+        with pytest.raises(ValueError, match='Migration target cohort changed'):
+            load_recipe()
+
+    # No declared forward route exists from the prior generation, so no additive migration
+    # can ride this cohort; the empty sources/edges are the owner decision, not an omission.
+    manifest, _artifacts, _digest = load_recipe()
+    assert manifest['sources'] == [] and manifest['edges'] == []
+    with pytest.raises(ValueError, match='No declared forward path'):
+        plan_route(manifest, PRIOR_TARGET)
+
+    # A store from before the state home lacks the relation. The latest tool refuses it
+    # unchanged: verification drifts before any routine runs, no receipt is manufactured,
+    # and nothing is repaired back into place.
+    database.execute('DROP TABLE truss.graph_bulk_load')
+    assert database.execute("""SELECT count(*) FROM pg_catalog.pg_class c
+        JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+        WHERE n.nspname='truss' AND c.relname='graph_bulk_load'""").fetchone() == (0,)
+    # The migration tool owns and closes its own connections; hand it a factory over the
+    # same database rather than the fixture connection itself.
+    params = psycopg.conninfo.conninfo_to_dict(database.info.dsn)
+    tool = RuntimeMigrations(lambda: psycopg.connect(**params, autocommit=True),
+                             HostRecoveryRegistry(tmp_path / 'refused.sqlite'))
+    before = inventory_snapshot(database)
+    with pytest.raises(ValueError, match='drifted or source unsupported'):
+        tool.status()
+    assert receipt_count(database) == 0
+    assert inventory_snapshot(database) == before
+    # Future fast entrypoints fail closed against the refused store: no begin/end/abort
+    # routine exists anywhere in truss, so nothing can enable fast mode here.
+    assert fast_routines(database) == []

@@ -1749,7 +1749,17 @@ observes only the state home itself.
 The initial state is documented inert: no row exists until a fast load begins. Readers
 therefore treat the absent row as "no fast load in progress"; they gain the check on the
 row in the reader-gate slice. A store installed from an earlier release lacks the
-relation, so future fast entrypoints fail closed against it until the store is upgraded;
-the migration cohort regeneration that carries the new layout to upgraded stores is a
-separate delivery step (baseline regeneration through the packaged migration mechanism),
-and until then fast usage is confined to fresh qualified installations.
+relation, so future fast entrypoints fail closed against it until the store is upgraded.
+
+F1m delivery: the packaged migration cohort regenerates its baseline so the pinned
+target is exactly this layout (`_migrations/manifest.json` target and renamed endpoint
+JSON), and fresh qualified installations carry the state home. No additive migration is
+shipped for it, and none is admissible: before 1.0 there is no upgrade path between
+Truss releases (PRD owner decision 2026-12-12, ADR-008, FEAT-007 CNF-08), so the cohort
+keeps `historicalMigrationsSupported` false with empty `sources` and `edges`. The latest
+tool refuses a store lacking the relation unchanged instead of repairing it, the prior
+packaged pin cannot qualify a fast load (`load_recipe` refuses the changed cohort), and
+an older store's data moves only through the documented re-provisioning path: a fresh
+database, a fresh installation of the current release, and a reload from source.
+Until a store is replaced that way, fast usage stays confined to fresh qualified
+installations.
