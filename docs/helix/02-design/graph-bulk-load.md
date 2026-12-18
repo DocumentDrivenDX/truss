@@ -128,6 +128,13 @@ tables and restores everything, and the next writer start runs it when it finds 
 owner; and a check of the load row in every graph read routine (it changes closure hashes), because rows
 become visible as the COPY sessions commit. Live-mode feed tests read while rows are committed under a still-open xid.
 
+The controller keeps a dedicated, non-pooled connection from begin through settlement. It reserves the item xid in
+the transaction that calls end. End uses the copy-store publication controls to commit synchronously at that xid.
+Begin, end and abort lock the state row before deciding ownership. End and abort hand off their session locks to
+transaction locks through settlement. If settlement rolls back after that handoff, the loading row is recoverable
+by takeover abort. A rolled-back begin on a surviving connection must be cleared with abort before retrying.
+The Python action transport refuses a lease whose backend holds the bulk-load ownership lock.
+
 ### Earlier phase and transport measurements
 
 Phases in `results-round3-2026-12-15.txt`, links, 512 MB profile, pipelined N=8: loader plus COPY 8.1 to 9.6, index build 2.6 to

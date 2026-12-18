@@ -14,17 +14,29 @@ from contextlib import contextmanager, suppress
 import psycopg
 import pytest
 
-from test_graph_copy_store_native import database, install_copy_store, login, postgres
+from truss import ActionBinding, SchemaBinding, TrussActionTransport
+
+from test_graph_copy_store_native import database, install, install_copy_store, login, postgres
 
 WRITER_LOCK_KEY = '(1953658227, 1735549296)'
+OWNER_LOCK_KEY = '(1953658227, 1735549297)'
 FAST_CONTROLS = ['runtime_graph_bulk_abort', 'runtime_graph_bulk_begin', 'runtime_graph_bulk_end']
+FAST_ROUTINES = {
+    'runtime_bulk_guard': '',
+    'runtime_bulk_lock_active': 'integer',
+    'runtime_bulk_reserve_publishing': '',
+    'runtime_bulk_restore_surface': 'jsonb, jsonb, jsonb',
+    'runtime_graph_bulk_abort': 'bigint',
+    'runtime_graph_bulk_begin': 'bigint',
+    'runtime_graph_bulk_end': 'bigint',
+}
 INITIAL_TABLES = ('object', 'edge', 'key_bucket_guard', 'object_key_bucket', 'graph_copy_item')
 
 
 def surface(connection):
     """The full prior write surface, observed outside truss: constraints, triggers, indexes."""
     constraints = connection.execute("""
-        SELECT c.conrelid::regclass::text, c.conname, c.contype
+        SELECT c.conrelid::regclass::text, c.conname, pg_get_constraintdef(c.oid)
         FROM pg_catalog.pg_constraint c
         JOIN pg_catalog.pg_class t ON t.oid=c.conrelid AND t.relnamespace='truss'::regnamespace
         WHERE c.contype IN ('p','u','f') ORDER BY 1,2""").fetchall()
@@ -34,7 +46,7 @@ def surface(connection):
         JOIN pg_catalog.pg_class t ON t.oid=g.tgrelid AND t.relnamespace='truss'::regnamespace
         WHERE NOT g.tgisinternal ORDER BY 1,2""").fetchall()
     indexes = connection.execute("""
-        SELECT i.indexrelid::regclass::text
+        SELECT pg_get_indexdef(i.indexrelid)
         FROM pg_catalog.pg_index i
         JOIN pg_catalog.pg_class t ON t.oid=i.indrelid AND t.relnamespace='truss'::regnamespace
         WHERE NOT EXISTS(SELECT 1 FROM pg_catalog.pg_constraint pc WHERE pc.conindid=i.indexrelid)
@@ -65,6 +77,17 @@ def insert_item(connection, xid_text, key):
         VALUES('node', 1, %s, true, 1, %s::xid8, '{}')""", (key, xid_text))
 
 
+def transaction_xid(connection):
+    return connection.execute('SELECT pg_current_xact_id()').fetchone()[0]
+
+
+def assert_locks_available(connection, expected):
+    with connection.transaction():
+        for key in (WRITER_LOCK_KEY, OWNER_LOCK_KEY):
+            assert connection.execute(
+                'SELECT pg_try_advisory_xact_lock' + key).fetchone() == (expected,)
+
+
 def test_begin_is_atomic_under_rollback(database):
     """A begin that never commits leaves neither state nor surface changed; the
     session writer lock survives the rollback until the controlling session
@@ -84,10 +107,14 @@ def test_begin_is_atomic_under_rollback(database):
     with other_connection(database) as other:
         with pytest.raises(psycopg.Error, match='BULK_WRITER_BUSY'):
             other.execute('SELECT truss.runtime_graph_bulk_begin(0)')
-    # The quiet abort path releases the controlling session's leaked lock.
+    # An in-place retry must refuse without adding a hold that abort can't clear.
+    with pytest.raises(psycopg.Error, match='BULK_LOAD_ACTIVE'):
+        database.execute('SELECT truss.runtime_graph_bulk_begin(0)')
+    database.execute('SELECT truss.runtime_graph_bulk_abort(1)')
+    assert database.execute('SELECT truss.runtime_graph_bulk_begin(0)').fetchone() == (1,)
     database.execute('SELECT truss.runtime_graph_bulk_abort(1)')
     with other_connection(database) as other:
-        assert other.execute('SELECT pg_try_advisory_xact_lock' + WRITER_LOCK_KEY).fetchone() == (True,)
+        assert_locks_available(other, True)
 
 
 def test_begin_generation_fence(database):
@@ -112,14 +139,16 @@ def test_begin_active_and_stale_after_committed_generation(database):
     install_copy_store(database)
     generation = database.execute('SELECT truss.runtime_graph_bulk_begin(0)').fetchone()[0]
     assert generation == 1
+    with pytest.raises(psycopg.Error, match='BULK_LOAD_ACTIVE'):
+        database.execute('SELECT truss.runtime_graph_bulk_begin(1)')
     # A second session cannot begin while the owner holds the graph lock.
     with other_connection(database) as other:
         with pytest.raises(psycopg.Error, match='BULK_WRITER_BUSY'):
             other.execute('SELECT truss.runtime_graph_bulk_begin(1)')
     with database.transaction():
-        reserved = database.execute('SELECT truss.runtime_bulk_reserve_publishing()').fetchone()[0]
-        assert reserved is not None
-        assert database.execute('SELECT truss.runtime_graph_bulk_end(%s)', (generation,)).fetchone()[0] == reserved
+        observed = transaction_xid(database)
+        assert database.execute('SELECT truss.runtime_bulk_reserve_publishing()').fetchone() == (observed,)
+        assert database.execute('SELECT truss.runtime_graph_bulk_end(%s)', (generation,)).fetchone() == (observed,)
     assert bulk_row(database)[:2] == ('loaded', 1)
     # Zero no longer quotes the recorded fence once a generation completed.
     with pytest.raises(psycopg.Error, match='BULK_STALE_GENERATION'):
@@ -154,18 +183,26 @@ def test_fast_end_surface_and_reserved_xid(database):
     assert database.execute(
         "SELECT count(*) FROM pg_catalog.pg_trigger WHERE NOT tgisinternal AND tgenabled='D'").fetchone()[0] >= 5
 
-    with database.transaction():
-        reserved = database.execute('SELECT truss.runtime_bulk_reserve_publishing()').fetchone()[0]
-        assert reserved is not None
-        insert_item(database, str(reserved), b'\x01')
-        insert_item(database, str(reserved), b'\x02')
-        # Nothing is visible before the publication commit.
-        assert database.execute('SELECT writing FROM truss.graph_copy_state').fetchone() == (False,)
-        published = database.execute('SELECT truss.runtime_graph_bulk_end(%s)', (generation,)).fetchone()[0]
-        assert str(published) == str(reserved)
-    # Committed: the feed boundary moved to the reserved xid and writing closed.
+    owner_timestamp, started_at = database.execute(
+        'SELECT owner_backend_start, started_at FROM truss.graph_bulk_load').fetchone()
+    assert owner_timestamp == started_at
+    (description,) = database.execute(
+        "SELECT obj_description('truss.graph_bulk_load'::regclass, 'pg_class')").fetchone()
+    assert 'informational load start time (owner_backend_start)' in description
+    with other_connection(database) as other:
+        with database.transaction():
+            database.execute('SET LOCAL synchronous_commit=off')
+            observed = transaction_xid(database)
+            assert database.execute('SELECT truss.runtime_bulk_reserve_publishing()').fetchone() == (observed,)
+            insert_item(other, str(observed), b'\x01')
+            insert_item(other, str(observed), b'\x02')
+            assert database.execute('SELECT truss.runtime_graph_bulk_end(%s)', (generation,)).fetchone() == (observed,)
+            assert database.execute('SHOW synchronous_commit').fetchone() == ('on',)
+            assert other.execute('SELECT last_replace_xid, writing FROM truss.graph_copy_state').fetchone() == (None, False)
+            assert_locks_available(other, False)
+        assert_locks_available(other, True)
     assert database.execute(
-        'SELECT last_replace_xid::text, writing FROM truss.graph_copy_state').fetchone() == (str(published), False)
+        'SELECT last_replace_xid, writing FROM truss.graph_copy_state').fetchone() == (observed, False)
     assert bulk_row(database)[:2] == ('loaded', 1)
     # The exact prior surface is back: constraints, triggers (enablement included) and indexes.
     assert surface(database) == before
@@ -189,8 +226,9 @@ def test_fast_end_requires_reserved_publishing_xid(database):
             other.execute('SELECT truss.runtime_graph_bulk_abort(%s)' % generation)
     # Retry from the owning session works: reserve, then end.
     with database.transaction():
-        reserved = database.execute('SELECT truss.runtime_bulk_reserve_publishing()').fetchone()[0]
-        assert database.execute('SELECT truss.runtime_graph_bulk_end(%s)', (generation,)).fetchone()[0] == reserved
+        observed = transaction_xid(database)
+        assert database.execute('SELECT truss.runtime_bulk_reserve_publishing()').fetchone() == (observed,)
+        assert database.execute('SELECT truss.runtime_graph_bulk_end(%s)', (generation,)).fetchone() == (observed,)
     assert bulk_row(database)[:2] == ('loaded', generation)
     assert surface(database) == before
 
@@ -202,12 +240,11 @@ def test_fast_end_item_xid_mismatch_and_abort_recovery(database):
     before = surface(database)
     generation = database.execute('SELECT truss.runtime_graph_bulk_begin(0)').fetchone()[0]
     with database.transaction():
-        reserved = database.execute('SELECT truss.runtime_bulk_reserve_publishing()').fetchone()[0]
-        foreign = '4242424242'
-        assert foreign != str(reserved)
-        insert_item(database, str(reserved), b'\x01')
-        insert_item(database, foreign, b'\x02')
-        with pytest.raises(psycopg.Error, match='BULK_ITEM_XID_MISMATCH'):
+        observed = transaction_xid(database)
+        assert database.execute('SELECT truss.runtime_bulk_reserve_publishing()').fetchone() == (observed,)
+        insert_item(database, str(observed), b'\x01')
+        insert_item(database, '4242424242', b'\x02')
+        with pytest.raises(psycopg.Error, match='BULK_ITEM_XID_MISMATCH'), database.transaction():
             database.execute('SELECT truss.runtime_graph_bulk_end(%s)', (generation,))
     assert bulk_row(database)[:2] == ('loading', generation)
     # The owning session aborts: items truncated, surface restored, failure recorded.
@@ -261,21 +298,21 @@ def test_controls_are_owner_only_with_exactly_three_routines(database):
         WHERE n.nspname='truss' AND p.proname LIKE 'runtime_graph_bulk%%'""").fetchall())
     assert names == FAST_CONTROLS
     properties = database.execute("""
-        SELECT p.proname, p.prosecdef, p.proconfig
-        FROM pg_catalog.pg_proc p WHERE p.proname = ANY(%s)""", (FAST_CONTROLS,)).fetchall()
-    for name, prosecdef, proconfig in properties:
-        assert prosecdef, name
-        assert 'search_path=pg_catalog, pg_temp' in (proconfig or []), name
-    owners = database.execute("""
-        SELECT DISTINCT r.rolname FROM pg_catalog.pg_proc p
-        JOIN pg_catalog.pg_roles r ON r.oid=p.proowner WHERE p.proname = ANY(%s)""",
-        (FAST_CONTROLS,)).fetchall()
-    assert [name for (name,) in owners] == [installed.owner_role]
-    for principal in ('public', installed.registrar_role):
-        for name in FAST_CONTROLS:
-            assert database.execute(
-                'SELECT pg_catalog.has_function_privilege(%s, %s, %s)',
-                (principal, 'truss.' + name + '(bigint)', 'EXECUTE')).fetchone()[0] is False
+        SELECT p.proname, pg_catalog.oidvectortypes(p.proargtypes), p.prosecdef, p.proconfig,
+               r.rolname, pg_catalog.has_function_privilege(p.proowner, p.oid, 'EXECUTE'),
+               ARRAY(SELECT a.grantee FROM pg_catalog.aclexplode(
+                   coalesce(p.proacl, pg_catalog.acldefault('f', p.proowner))) a
+                   WHERE a.grantee<>p.proowner AND a.privilege_type='EXECUTE')
+        FROM pg_catalog.pg_proc p
+        JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
+        JOIN pg_catalog.pg_roles r ON r.oid=p.proowner
+        WHERE n.nspname='truss' AND p.proname = ANY(%s)
+        ORDER BY p.proname""", (list(FAST_ROUTINES),)).fetchall()
+    assert properties == [
+        (name, args, True, ['search_path=pg_catalog, pg_temp', 'row_security=off'],
+         installed.owner_role, True, [])
+        for name, args in FAST_ROUTINES.items()
+    ]
     # An ordinary person role and a module-writer member both refuse by ACL.
     database.execute('CREATE ROLE truss_module_docs_writer NOLOGIN NOINHERIT')
     for memberships in ((), ('truss_module_docs_writer',)):
@@ -287,3 +324,209 @@ def test_controls_are_owner_only_with_exactly_three_routines(database):
     with login(database) as person:
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             person.execute('SELECT count(*) FROM truss.graph_bulk_load')
+
+def test_begin_refuses_nonempty_written_tables(database):
+    install_copy_store(database)
+    with database.transaction():
+        observed = transaction_xid(database)
+        database.execute('SELECT truss.runtime_graph_copy_begin()')
+        insert_item(database, str(observed), b'\x03')
+        database.execute('SELECT truss.runtime_graph_copy_end()')
+    before = surface(database)
+    with pytest.raises(psycopg.Error, match='BULK_GRAPH_NOT_EMPTY'):
+        database.execute('SELECT truss.runtime_graph_bulk_begin(0)')
+    assert bulk_row(database) is None
+    assert initial_table_counts(database) == (0, 0, 0, 0, 1)
+    assert surface(database) == before
+    with other_connection(database) as other:
+        assert_locks_available(other, True)
+
+
+def test_begin_refuses_foreign_ownership_lock(database):
+    install_copy_store(database)
+    with other_connection(database) as other:
+        assert other.execute('SELECT pg_try_advisory_lock' + OWNER_LOCK_KEY).fetchone() == (True,)
+        with pytest.raises(psycopg.Error, match='BULK_LOAD_ACTIVE'):
+            database.execute('SELECT truss.runtime_graph_bulk_begin(0)')
+        assert bulk_row(database) is None
+        assert other.execute('SELECT pg_try_advisory_xact_lock' + WRITER_LOCK_KEY).fetchone() == (True,)
+
+
+@pytest.mark.parametrize('statement', [
+    'SELECT truss.runtime_bulk_reserve_publishing()',
+    'SELECT truss.runtime_graph_bulk_end(1)',
+])
+def test_publication_requires_loading_and_owner(database, statement):
+    install_copy_store(database)
+    with pytest.raises(psycopg.Error, match='BULK_NOT_LOADING'):
+        database.execute(statement)
+    assert database.execute('SELECT truss.runtime_graph_bulk_begin(0)').fetchone() == (1,)
+    with other_connection(database) as other:
+        with pytest.raises(psycopg.Error, match='BULK_OWNER_MISMATCH'):
+            other.execute(statement)
+
+
+def test_committed_reservation_cannot_publish_from_a_different_xid(database):
+    install_copy_store(database)
+    database.execute('SELECT truss.runtime_graph_bulk_begin(0)')
+    with database.transaction():
+        observed = transaction_xid(database)
+        assert database.execute('SELECT truss.runtime_bulk_reserve_publishing()').fetchone() == (observed,)
+        with pytest.raises(psycopg.Error, match='BULK_PUBLISHING_RESERVED'), database.transaction():
+            database.execute('SELECT truss.runtime_bulk_reserve_publishing()')
+    insert_item(database, str(observed), b'\x01')
+    with pytest.raises(psycopg.Error, match='BULK_PUBLISHING_XID_MISMATCH'):
+        database.execute('SELECT truss.runtime_graph_bulk_end(1)')
+    assert bulk_row(database)[3] == observed
+    assert database.execute('SELECT last_replace_xid, writing FROM truss.graph_copy_state').fetchone() == (None, False)
+    assert initial_table_counts(database) == (0, 0, 0, 0, 1)
+    database.execute('SELECT truss.runtime_graph_bulk_abort(1)')
+
+
+@pytest.mark.parametrize('statement', [
+    'SELECT truss.runtime_graph_bulk_begin(1)',
+    'SELECT truss.runtime_graph_bulk_abort(1)',
+])
+def test_takeover_waits_for_current_state_row(database, statement):
+    install_copy_store(database)
+    with other_connection(database) as owner:
+        owner.execute('SELECT truss.runtime_graph_bulk_begin(0)')
+    with other_connection(database) as other, database.transaction():
+        database.execute('SELECT 1 FROM truss.graph_bulk_load FOR UPDATE')
+        other.execute("SET lock_timeout='100ms'")
+        with pytest.raises(psycopg.errors.LockNotAvailable, match='lock timeout'):
+            other.execute(statement)
+        # Neither refusal nor worker recovery may leave the shared lock held.
+        assert_locks_available(database, True)
+    assert bulk_row(database)[:2] == ('loading', 1)
+
+
+def test_end_rollback_keeps_writer_fenced_until_takeover(database):
+    install_copy_store(database)
+    before = surface(database)
+    database.execute('SELECT truss.runtime_graph_bulk_begin(0)')
+    with other_connection(database) as other:
+        with suppress(psycopg.Rollback), database.transaction():
+            observed = transaction_xid(database)
+            assert database.execute('SELECT truss.runtime_bulk_reserve_publishing()').fetchone() == (observed,)
+            insert_item(other, str(observed), b'\x01')
+            assert database.execute('SELECT truss.runtime_graph_bulk_end(1)').fetchone() == (observed,)
+            assert_locks_available(other, False)
+            other.execute("SET lock_timeout='100ms'")
+            with pytest.raises(psycopg.errors.LockNotAvailable, match='lock timeout'):
+                other.execute('SELECT truss.runtime_graph_bulk_abort(1)')
+            raise psycopg.Rollback()
+        assert bulk_row(other)[:2] == ('loading', 1)
+        assert other.execute('SELECT last_replace_xid, writing FROM truss.graph_copy_state').fetchone() == (None, False)
+        assert_locks_available(other, True)
+        other.execute('SELECT truss.runtime_graph_bulk_abort(1)')
+    assert bulk_row(database)[:2] == ('failed', 1)
+    assert initial_table_counts(database) == (0, 0, 0, 0, 0)
+    assert surface(database) == before
+
+
+@pytest.mark.parametrize('surface_column', ['constraint_surface', 'trigger_surface'])
+@pytest.mark.parametrize('takeover', [False, True])
+def test_abort_failed_restore_quotes_relation_and_releases_writer(database, surface_column, takeover):
+    install_copy_store(database)
+    if takeover:
+        with other_connection(database) as owner:
+            owner.execute('SELECT truss.runtime_graph_bulk_begin(0)')
+    else:
+        database.execute('SELECT truss.runtime_graph_bulk_begin(0)')
+    insert_item(database, '4242424242', b'\x01')
+    # This text includes SQL syntax and must be used only as a literal identifier.
+    malformed = 'object ADD CHECK (false)'
+    database.execute(f"""
+        UPDATE truss.graph_bulk_load
+        SET {surface_column}=jsonb_set({surface_column}, '{{0,0}}', to_jsonb(%s::text))
+        """, (malformed,))
+    with pytest.raises(psycopg.errors.UndefinedTable, match=r'truss\.object ADD CHECK \(false\)'):
+        database.execute('SELECT truss.runtime_graph_bulk_abort(1)')
+    assert bulk_row(database)[:2] == ('loading', 1)
+    assert initial_table_counts(database) == (0, 0, 0, 0, 1)
+    with other_connection(database) as other:
+        assert_locks_available(other, True)
+
+
+def test_abort_truncates_only_the_five_load_tables(database):
+    install(database)
+    # Use a pre-existing NOT VALID foreign key so abort can replay its original
+    # definition while preserving a test reservation that refers to a load row.
+    database.execute("""
+        ALTER TABLE truss.object_key_reservation_bucket
+        DROP CONSTRAINT object_key_reservation_guard_fk, ADD CONSTRAINT object_key_reservation_guard_fk
+        FOREIGN KEY (namespace_sha256, key_sha256)
+        REFERENCES truss.key_bucket_guard (namespace_sha256, key_sha256) NOT VALID
+        """)
+    database.execute("""
+        INSERT INTO truss.journal(entity_kind,entity_id,entity_type,ver,op,rev,new_value,origin)
+        VALUES ('o',731,1,1,'create',1,
+                '{"interfaceVersion":"truss-journal-exact-bytes/0.2.0-proposal","component":"event"}',
+                '{"interfaceVersion":"truss-journal-exact-bytes/0.2.0-proposal","component":"origin"}')
+        """)
+    journal_before = database.execute('SELECT * FROM truss.journal').fetchall()
+    feed_before = database.execute('SELECT * FROM truss.graph_copy_state').fetchall()
+    before = surface(database)
+    database.execute('SELECT truss.runtime_graph_bulk_begin(0)')
+    database.execute("INSERT INTO truss.object(id,type_id,rev) VALUES (731,1,1)")
+    database.execute("""
+        INSERT INTO truss.edge (rel_type_id,source_id,source_type,target_id,target_type,rev)
+        VALUES (1,731,1,731,1,1)
+        """)
+    database.execute("""
+        INSERT INTO truss.key_bucket_guard (namespace_sha256,key_sha256) VALUES (sha256('ns'),sha256('key'));
+        INSERT INTO truss.object_key_bucket
+          (type_id,key_num,object_id,namespace_bytes,key_bytes,original_context_bytes)
+          VALUES (1,1,731,'ns','key','context');
+        INSERT INTO truss.object_key_reservation_bucket
+          (namespace_bytes,key_bytes,original_reservation_bytes) VALUES ('ns','key','reservation');
+        """)
+    insert_item(database, '4242424242', b'\x01')
+    assert initial_table_counts(database) == (1, 1, 1, 1, 1)
+    with other_connection(database) as other:
+        with database.transaction():
+            database.execute('SELECT truss.runtime_graph_bulk_abort(1)')
+            assert_locks_available(other, False)
+        assert_locks_available(other, True)
+    assert bulk_row(database)[:2] == ('failed', 1)
+    assert initial_table_counts(database) == (0, 0, 0, 0, 0)
+    assert database.execute('SELECT * FROM truss.journal').fetchall() == journal_before
+    assert database.execute('SELECT * FROM truss.graph_copy_state').fetchall() == feed_before
+    assert database.execute("""
+        SELECT namespace_bytes,key_bytes,original_reservation_bytes
+        FROM truss.object_key_reservation_bucket
+        """).fetchall() == [(b'ns', b'key', b'reservation')]
+    assert surface(database) == before
+
+
+def test_action_transport_refuses_a_lease_of_the_owner_backend(database):
+    install_copy_store(database)
+    database.execute('SELECT truss.runtime_graph_bulk_begin(0)')
+
+    class Lease:
+        def __enter__(self):
+            return database
+
+        def __exit__(self, *args):
+            pass
+
+        def discard(self):
+            pytest.fail('refusing the lease should leave the controller connected')
+
+    binding = ActionBinding('sample.Create', dict, lambda *args: pytest.fail('dispatched on the load owner'),
+                            validate_receipt=lambda body, native: True)
+    digest = 'a' * 64
+    transport = TrussActionTransport(
+        connection_factory=Lease,
+        assembly_factory=lambda host: pytest.fail('composed on the load owner'),
+        schemas={digest: SchemaBinding(digest, lambda assembly, tx: None, {binding.action_id: binding})},
+    )
+    result = transport.execute({
+        'contract': 'umf.access/1', 'schema': digest, 'kind': 'apply',
+        'action': 'sample.Create', 'inputs': {'x': 1}, 'idempotency_key': 'bulk-owner-test',
+    })
+    assert result == {'schema': digest, 'error': {'code': 'BUSY'}}
+    with other_connection(database) as other:
+        assert_locks_available(other, False)
+    database.execute('SELECT truss.runtime_graph_bulk_abort(1)')

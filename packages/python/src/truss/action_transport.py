@@ -339,8 +339,9 @@ class TrussActionTransport:
     The host owns credentials and pool policy. The connection factory returns
     an exclusive context-managed lease over an idle, autocommit stock psycopg
     connection; lease exit only releases the resource and does not settle a
-    transaction. This transport owns one READ COMMITTED transaction and never
-    retries a dispatched operation.
+    transaction. A backend holding fast bulk-load ownership is ineligible.
+    This transport owns one READ COMMITTED transaction and never retries a
+    dispatched operation.
     """
 
     def __init__(self, *, connection_factory: Callable[[], Any], assembly_factory: Callable[[Any], Any],
@@ -553,6 +554,19 @@ class TrussActionTransport:
             owned_transaction = connection.info.transaction_status == pq.TransactionStatus.INTRANS
             if cursor.statusmessage != "BEGIN" or connection.info.transaction_status != pq.TransactionStatus.INTRANS:
                 raise RuntimeError("Owned BEGIN completion unconfirmed")
+            # Advisory locks are reentrant even across leases of one backend.
+            # The fast loader needs a dedicated connection until settlement.
+            ownership = connection.execute("""
+                SELECT 1 FROM pg_catalog.pg_locks
+                WHERE locktype='advisory' AND pid=pg_catalog.pg_backend_pid()
+                  AND database=(SELECT oid FROM pg_catalog.pg_database
+                                WHERE datname=pg_catalog.current_database())
+                  AND classid=1953658227 AND objid=1735549297 AND objsubid=2
+                  AND mode='ExclusiveLock' AND granted
+                LIMIT 1
+                """, prepare=False)
+            if ownership.rowcount:
+                raise ActionRefusal(ActionWireError.BUSY)
             host = adopt_psycopg_host(connection, statement_timeout_ms=self._statement_timeout_ms,
                                       operation_timeout_ms=self._operation_timeout_ms)
             adopted = host.adopt_transaction(isolation="read_committed", access_mode="read_write")

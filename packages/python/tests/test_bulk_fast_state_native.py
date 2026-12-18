@@ -40,8 +40,8 @@ from truss.recovery_registry import HostRecoveryRegistry
 #   * a stand-in endpoint body used where the retired pre-F1 endpoint artifact was.
 PRIOR_TARGET = '61ef89a2372aa44f690b9db1bab20ced3548adff81a9d6786400f19317bbd353'
 PRIOR_RELEASE = 'truss-catalog-runtime/0.76-candidate'
-QUALIFIED_TARGET = '60f618ea3d842c31d8f29ce59347d01c78f5d2ce28eda0c72bb9533b781c9e90'
-QUALIFIED_LAYOUT_SHA256 = 'bcc45900181c76db15a7ef5b055563791755e5045bd1d0e54215e4a3b9677ee4'
+QUALIFIED_TARGET = '878c3f4e3686d9912289dea6fe77972da34446e04cf698f00fd919cecfb1d273'
+QUALIFIED_LAYOUT_SHA256 = '0534ee7135f4175050b46da09eabfd49910110cbedba759113e3e5255705c128'
 STAND_IN_BODY = b'{"standIn":"pre-F1 endpoint evidence replaced by F1m qualification test"}'
 STAND_IN_SHA256 = '3eb40e866f7a37195a4cca227b6184102356c31a2de527d7397e3c442820c55d'
 PRIOR_BASELINE = {'historicalMigrationsSupported': False, 'historicalReceiptRecoverySupported': False,

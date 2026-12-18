@@ -1729,10 +1729,11 @@ The row records one fast-load attempt:
 - `generation`: a monotonic load generation. A session whose recorded generation is
   superseded is stale and must refuse; the fence makes takeover decidable without
   reading live sessions.
-- Owner identity: `owner_pid` plus `owner_backend_start`, so a recorded owner is only
-  trusted while that backend is still alive.
+- Owner identity uses `owner_pid` together with the backend's ownership advisory lock.
+  `owner_backend_start` records the same wall-clock load start as `started_at` and is
+  informational.
 - `publishing_xid`: the reserved publishing transaction id while applicable; null when
-  no load has reserved one.
+  no load has reserved one. Publication must use the transaction that reserved it.
 - `started_at` and `finished_at`: wall-clock bounds of the attempt.
 - Prior write-surface metadata captured before fast mode changes anything, each a JSON
   array and never a summary: `trigger_surface` (exact guard-trigger enablement),
