@@ -345,12 +345,14 @@ REVOKE ALL ON FUNCTION truss.person_graph_reset_positions(text,text) FROM PUBLIC
 -- trusted-COPY connection requirements for the worker sessions are decided in
 -- F4 before any grant changes; nothing in this slice opens one.
 -- Error tokens: BULK_WRITER_BUSY, BULK_STALE_GENERATION, BULK_LOAD_ACTIVE,
--- BULK_LOAD_ORPHAN, BULK_GRAPH_NOT_EMPTY, BULK_NOT_LOADING,
--- BULK_OWNER_MISMATCH, BULK_PUBLISHING_REQUIRED, BULK_ITEM_XID_MISMATCH.
+-- BULK_LOAD_ORPHAN, BULK_GRAPH_NOT_EMPTY, BULK_EXTERNAL_CONSTRAINT,
+-- BULK_NOT_LOADING, BULK_OWNER_MISMATCH, BULK_OWNER_ALIVE,
+-- BULK_PUBLISHING_RESERVED, BULK_PUBLISHING_REQUIRED,
+-- BULK_PUBLISHING_XID_MISMATCH, BULK_ITEM_XID_MISMATCH.
 
 -- Ownership-liveness helper, mirroring truss.runtime_feed_custody_lock_active:
--- the controlling session holds a dedicated session-scoped advisory lock
--- (1953658227, 1735549297) for the whole load; PostgreSQL releases it
+-- the loading or recovering session holds a dedicated session-scoped advisory
+-- lock (1953658227, 1735549297); PostgreSQL releases it
 -- automatically when the backend dies, and pg_locks visibility never depends
 -- on pid reuse or pg_stat_activity column masking (backend_start reads back
 -- NULL under the non-superuser installing role). Separate from the shared
@@ -616,21 +618,21 @@ REVOKE ALL ON FUNCTION truss.runtime_graph_bulk_end(bigint) FROM PUBLIC;
 
 -- Abort a loading generation: truncate only the five initial-load tables (the
 -- journal, feed state and reservation bucket stay untouched), restore the exact
--- prior surface and record the failure. Transaction locks protect the
--- transition through settlement after releasing any session writer lock. Repeat aborts are quiet no-ops
--- once the row is no longer loading, so retries and recovery stay safe. The
--- owning session aborts its own load; any session may take over a load whose
--- owner is gone (the next-writer-start recovery), acquiring the writer lock
--- first and refusing while another writer holds it.
+-- prior surface and record the failure. A failed restore keeps both session
+-- locks so the same backend can retry while ordinary writers remain fenced.
+-- A takeover acquires both locks before touching the surface. The recovery
+-- backend's ownership lock identifies a retry even if the state row still
+-- names the original owner. A successful restore hands both locks off to the
+-- transaction through settlement.
 CREATE FUNCTION truss.runtime_graph_bulk_abort(expected_generation bigint) RETURNS void
 LANGUAGE plpgsql VOLATILE
 SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET row_security=off AS $$
-DECLARE rec record; self_owned boolean;
+DECLARE rec record; caller_pid integer := pg_catalog.pg_backend_pid();
 BEGIN
  SELECT * INTO rec FROM truss.graph_bulk_load WHERE singleton_id=1 FOR UPDATE;
  IF rec IS NULL OR rec.state <> 'loading' THEN
   -- A rolled-back begin can leave both session locks with no recorded load.
-  IF truss.runtime_bulk_lock_active(pg_catalog.pg_backend_pid()) THEN
+  IF truss.runtime_bulk_lock_active(caller_pid) THEN
    PERFORM pg_catalog.pg_advisory_unlock(1953658227, 1735549297);
    PERFORM pg_catalog.pg_advisory_unlock(1953658227, 1735549296);
   END IF;
@@ -640,35 +642,32 @@ BEGIN
   RAISE EXCEPTION 'BULK_STALE_GENERATION: expected %, recorded %', expected_generation, rec.generation
    USING ERRCODE='55000';
  END IF;
- self_owned := rec.owner_pid=pg_catalog.pg_backend_pid()
-   AND truss.runtime_bulk_lock_active(pg_catalog.pg_backend_pid());
- IF NOT self_owned AND truss.runtime_bulk_lock_active(rec.owner_pid) THEN
+ IF rec.owner_pid <> caller_pid AND truss.runtime_bulk_lock_active(rec.owner_pid) THEN
   RAISE EXCEPTION 'BULK_OWNER_ALIVE: fast load generation % belongs to a live backend', rec.generation
    USING ERRCODE='55000';
  END IF;
- BEGIN
-  -- Takeovers acquire only a transaction lock. A failed restore rolls back
-  -- the truncate and this acquisition together.
-  IF NOT pg_catalog.pg_try_advisory_xact_lock(1953658227, 1735549296) THEN
+ IF NOT truss.runtime_bulk_lock_active(caller_pid) THEN
+  IF NOT pg_catalog.pg_try_advisory_lock(1953658227, 1735549296) THEN
    RAISE EXCEPTION 'BULK_WRITER_BUSY: another writer holds the graph lock' USING ERRCODE='55000';
   END IF;
-  TRUNCATE truss.object, truss.edge, truss.key_bucket_guard, truss.object_key_bucket, truss.graph_copy_item;
-  PERFORM truss.runtime_bulk_restore_surface(rec.trigger_surface, rec.constraint_surface, rec.index_surface);
-  UPDATE truss.graph_bulk_load SET state='failed', finished_at=clock_timestamp() WHERE singleton_id=1;
-  IF self_owned THEN
-   PERFORM pg_catalog.pg_advisory_xact_lock(1953658227, 1735549297);
-  END IF;
- EXCEPTION WHEN OTHERS OR query_canceled THEN
-  IF self_owned THEN
-   PERFORM pg_catalog.pg_advisory_unlock(1953658227, 1735549297);
-   PERFORM pg_catalog.pg_advisory_unlock(1953658227, 1735549296);
-  END IF;
-  RAISE;
- END;
- IF self_owned THEN
-  PERFORM pg_catalog.pg_advisory_unlock(1953658227, 1735549297);
-  PERFORM pg_catalog.pg_advisory_unlock(1953658227, 1735549296);
+  BEGIN
+   IF NOT pg_catalog.pg_try_advisory_lock(1953658227, 1735549297) THEN
+    RAISE EXCEPTION 'BULK_LOAD_ACTIVE: the load ownership lock is already held' USING ERRCODE='55000';
+   END IF;
+  EXCEPTION WHEN OTHERS OR query_canceled THEN
+   IF NOT truss.runtime_bulk_lock_active(caller_pid) THEN
+    PERFORM pg_catalog.pg_advisory_unlock(1953658227, 1735549296);
+   END IF;
+   RAISE;
+  END;
  END IF;
+ TRUNCATE truss.object, truss.edge, truss.key_bucket_guard, truss.object_key_bucket, truss.graph_copy_item;
+ PERFORM truss.runtime_bulk_restore_surface(rec.trigger_surface, rec.constraint_surface, rec.index_surface);
+ UPDATE truss.graph_bulk_load SET state='failed', finished_at=clock_timestamp() WHERE singleton_id=1;
+ PERFORM pg_catalog.pg_advisory_xact_lock(1953658227, 1735549296);
+ PERFORM pg_catalog.pg_advisory_xact_lock(1953658227, 1735549297);
+ PERFORM pg_catalog.pg_advisory_unlock(1953658227, 1735549297);
+ PERFORM pg_catalog.pg_advisory_unlock(1953658227, 1735549296);
 END;
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_graph_bulk_abort(bigint) FROM PUBLIC;

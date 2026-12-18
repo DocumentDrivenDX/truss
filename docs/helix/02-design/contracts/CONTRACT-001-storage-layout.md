@@ -1730,11 +1730,11 @@ The row records one fast-load attempt:
   superseded is stale and must refuse; the fence makes takeover decidable without
   reading live sessions.
 - Owner identity uses `owner_pid` together with the backend's ownership advisory lock.
-  `owner_backend_start` records the same wall-clock load start as `started_at` and is
-  informational.
+  `owner_backend_start` and `started_at` record a single wall-clock sample at load start.
 - `publishing_xid`: the reserved publishing transaction id while applicable; null when
   no load has reserved one. Publication must use the transaction that reserved it.
-- `started_at` and `finished_at`: wall-clock bounds of the attempt.
+- `started_at` and `finished_at`: informational wall-clock bounds of the attempt.
+  Ownership and publication use the advisory lock and transaction ID.
 - Prior write-surface metadata captured before fast mode changes anything, each a JSON
   array and never a summary: `trigger_surface` (exact guard-trigger enablement),
   `constraint_surface` (exact external foreign-key constraints dropped for the load)

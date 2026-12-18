@@ -13,10 +13,15 @@ from contextlib import contextmanager, suppress
 
 import psycopg
 import pytest
+from psycopg import sql
+from psycopg.types.json import Jsonb
 
 from truss import ActionBinding, SchemaBinding, TrussActionTransport
 
-from test_graph_copy_store_native import database, install, install_copy_store, login, postgres
+from test_graph_apply_batch_native import apply, batch
+from test_graph_copy_store_native import database, install, install_copy_store, login, module_roles, postgres
+from test_graph_replace_check_native import graph, node, scope
+from test_graph_replace_native import replace
 
 WRITER_LOCK_KEY = '(1953658227, 1735549296)'
 OWNER_LOCK_KEY = '(1953658227, 1735549297)'
@@ -170,7 +175,9 @@ def test_fast_end_surface_and_reserved_xid(database):
         """SELECT c.conname FROM pg_catalog.pg_constraint c
             WHERE c.contype='f' AND c.confrelid::regclass::text = ANY(%s)""",
         (written,)).fetchall()}
+    (before_begin,) = database.execute('SELECT clock_timestamp()').fetchone()
     generation = database.execute('SELECT truss.runtime_graph_bulk_begin(0)').fetchone()[0]
+    (after_begin,) = database.execute('SELECT clock_timestamp()').fetchone()
     assert generation == 1
     row = bulk_row(database)
     owner_pid = database.execute('SELECT pg_backend_pid()').fetchone()[0]
@@ -186,6 +193,7 @@ def test_fast_end_surface_and_reserved_xid(database):
     owner_timestamp, started_at = database.execute(
         'SELECT owner_backend_start, started_at FROM truss.graph_bulk_load').fetchone()
     assert owner_timestamp == started_at
+    assert before_begin <= started_at <= after_begin
     (description,) = database.execute(
         "SELECT obj_description('truss.graph_bulk_load'::regclass, 'pg_class')").fetchone()
     assert 'informational load start time (owner_backend_start)' in description
@@ -196,13 +204,17 @@ def test_fast_end_surface_and_reserved_xid(database):
             assert database.execute('SELECT truss.runtime_bulk_reserve_publishing()').fetchone() == (observed,)
             insert_item(other, str(observed), b'\x01')
             insert_item(other, str(observed), b'\x02')
+            (before_end,) = database.execute('SELECT clock_timestamp()').fetchone()
             assert database.execute('SELECT truss.runtime_graph_bulk_end(%s)', (generation,)).fetchone() == (observed,)
+            (after_end,) = database.execute('SELECT clock_timestamp()').fetchone()
             assert database.execute('SHOW synchronous_commit').fetchone() == ('on',)
             assert other.execute('SELECT last_replace_xid, writing FROM truss.graph_copy_state').fetchone() == (None, False)
             assert_locks_available(other, False)
         assert_locks_available(other, True)
     assert database.execute(
         'SELECT last_replace_xid, writing FROM truss.graph_copy_state').fetchone() == (observed, False)
+    (finished_at,) = database.execute('SELECT finished_at FROM truss.graph_bulk_load').fetchone()
+    assert before_end <= finished_at <= after_end
     assert bulk_row(database)[:2] == ('loaded', 1)
     # The exact prior surface is back: constraints, triggers (enablement included) and indexes.
     assert surface(database) == before
@@ -342,6 +354,29 @@ def test_begin_refuses_nonempty_written_tables(database):
         assert_locks_available(other, True)
 
 
+def test_begin_refuses_foreign_key_from_outside_truss(database):
+    install_copy_store(database)
+    database.execute("""
+        CREATE SCHEMA bulk_reference;
+        CREATE TABLE bulk_reference.anchor (
+            object_id bigint, object_type integer,
+            CONSTRAINT anchor_object_fk FOREIGN KEY (object_id, object_type)
+                REFERENCES truss.object (id, type_id)
+        )
+        """)
+    before = surface(database)
+    with pytest.raises(psycopg.errors.ObjectNotInPrerequisiteState, match='BULK_EXTERNAL_CONSTRAINT'):
+        database.execute('SELECT truss.runtime_graph_bulk_begin(0)')
+    assert bulk_row(database) is None
+    assert surface(database) == before
+    assert database.execute("""
+        SELECT conname FROM pg_catalog.pg_constraint
+        WHERE conrelid='bulk_reference.anchor'::regclass AND contype='f'
+        """).fetchall() == [('anchor_object_fk',)]
+    with other_connection(database) as other:
+        assert_locks_available(other, True)
+
+
 def test_begin_refuses_foreign_ownership_lock(database):
     install_copy_store(database)
     with other_connection(database) as other:
@@ -425,28 +460,81 @@ def test_end_rollback_keeps_writer_fenced_until_takeover(database):
     assert surface(database) == before
 
 
+def assert_copy_writes_busy(database, writer_role):
+    entry = node('alpha', 'fenced.md')
+    with login(database, writer_role) as writer:
+        assert apply(writer, batch(puts=[entry])) == {
+            'outcome': 'refused', 'reason': 'busy', 'diagnostics': [], 'truncated': False,
+        }
+        assert replace(writer, graph(scope('alpha', [entry]))) == {
+            'outcome': 'refused', 'reason': 'busy', 'total': '0', 'scopes': [], 'nodes': [], 'links': [],
+        }
+
+
 @pytest.mark.parametrize('surface_column', ['constraint_surface', 'trigger_surface'])
-@pytest.mark.parametrize('takeover', [False, True])
-def test_abort_failed_restore_quotes_relation_and_releases_writer(database, surface_column, takeover):
+@pytest.mark.parametrize('takeover', [False, True], ids=['owner', 'takeover'])
+def test_abort_failed_restore_quotes_relation_and_keeps_fence(database, surface_column, takeover):
     install_copy_store(database)
+    _, writer_role = module_roles(database)
+    before = surface(database)
     if takeover:
         with other_connection(database) as owner:
             owner.execute('SELECT truss.runtime_graph_bulk_begin(0)')
     else:
         database.execute('SELECT truss.runtime_graph_bulk_begin(0)')
     insert_item(database, '4242424242', b'\x01')
-    # This text includes SQL syntax and must be used only as a literal identifier.
-    malformed = 'object ADD CHECK (false)'
-    database.execute(f"""
+    dismantled = surface(database)
+    column = sql.Identifier(surface_column)
+    (saved_surface,) = database.execute(
+        sql.SQL('SELECT {} FROM truss.graph_bulk_load').format(column)).fetchone()
+    # SQL syntax in this payload must be treated as part of a relation name.
+    database.execute(sql.SQL("""
         UPDATE truss.graph_bulk_load
-        SET {surface_column}=jsonb_set({surface_column}, '{{0,0}}', to_jsonb(%s::text))
-        """, (malformed,))
-    with pytest.raises(psycopg.errors.UndefinedTable, match=r'truss\.object ADD CHECK \(false\)'):
-        database.execute('SELECT truss.runtime_graph_bulk_abort(1)')
-    assert bulk_row(database)[:2] == ('loading', 1)
-    assert initial_table_counts(database) == (0, 0, 0, 0, 1)
+        SET {column}=jsonb_set({column}, '{{0,0}}', to_jsonb(%s::text))
+        """).format(column=column), ('object ADD CHECK (false)',))
+
+    # Two failed attempts on the same backend must leave exactly one hold per
+    # key so a subsequent successful retry can release both.
+    for _ in range(2):
+        with pytest.raises(psycopg.errors.UndefinedTable, match=r'truss\.object ADD CHECK \(false\)'):
+            database.execute('SELECT truss.runtime_graph_bulk_abort(1)')
+        assert bulk_row(database)[:2] == ('loading', 1)
+        assert initial_table_counts(database) == (0, 0, 0, 0, 1)
+        assert surface(database) == dismantled
+        assert_copy_writes_busy(database, writer_role)
+        with other_connection(database) as other:
+            assert_locks_available(other, False)
+    assert database.execute('SELECT last_replace_xid, writing FROM truss.graph_copy_state').fetchone() == (None, False)
+
+    database.execute(sql.SQL('UPDATE truss.graph_bulk_load SET {}=%s').format(column), (Jsonb(saved_surface),))
     with other_connection(database) as other:
+        with database.transaction():
+            database.execute('SELECT truss.runtime_graph_bulk_abort(1)')
+            assert_locks_available(other, False)
         assert_locks_available(other, True)
+    assert bulk_row(database)[:2] == ('failed', 1)
+    assert initial_table_counts(database) == (0, 0, 0, 0, 0)
+    assert surface(database) == before
+
+
+@pytest.mark.parametrize('takeover', [False, True], ids=['owner', 'takeover'])
+def test_canceled_abort_keeps_fence(database, takeover):
+    install_copy_store(database)
+    if takeover:
+        with other_connection(database) as owner:
+            owner.execute('SELECT truss.runtime_graph_bulk_begin(0)')
+    else:
+        database.execute('SELECT truss.runtime_graph_bulk_begin(0)')
+    with other_connection(database) as blocker:
+        with blocker.transaction():
+            blocker.execute('LOCK TABLE truss.graph_copy_item IN ACCESS SHARE MODE')
+            with pytest.raises(psycopg.errors.QueryCanceled, match='statement timeout'), database.transaction():
+                database.execute("SET LOCAL statement_timeout='250ms'")
+                database.execute('SELECT truss.runtime_graph_bulk_abort(1)')
+        assert bulk_row(blocker)[:2] == ('loading', 1)
+        assert_locks_available(blocker, False)
+        database.execute('SELECT truss.runtime_graph_bulk_abort(1)')
+        assert_locks_available(blocker, True)
 
 
 def test_abort_truncates_only_the_five_load_tables(database):
