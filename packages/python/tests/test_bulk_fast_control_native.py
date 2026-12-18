@@ -14,6 +14,7 @@ ordinary-writer fence over durable loading state.
 
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, suppress
+import json
 from time import monotonic, sleep
 
 import psycopg
@@ -27,6 +28,11 @@ from test_graph_apply_batch_native import apply, batch
 from test_graph_copy_store_native import database, install, install_copy_store, login, module_roles, postgres, release_args
 from test_graph_replace_check_native import graph, node, scope
 from test_graph_replace_native import replace
+from test_bulk_load_driver_native import segments_for, surface_shape
+from test_bulk_load_process_native import loader_binary  # noqa: F401 -- builds the crate; skips without it
+from truss._bulk_load_catalog import LoaderBinding, loader_context, read_bulk_catalog
+from truss._bulk_load_driver import load_single_transaction
+from truss._bulk_load_process import pinned_umf_revision
 
 WRITER_LOCK_KEY = '(1953658227, 1735549296)'
 OWNER_LOCK_KEY = '(1953658227, 1735549297)'
@@ -506,6 +512,112 @@ def test_fast_ordinary_writers_refuse_durable_loading_even_after_owner_death(dat
     assert surface(database) == before
     with login(database, writer_role) as writer:
         assert apply(writer, batch(puts=[entry]))['outcome'] == 'applied'
+
+
+def test_loading_refuses_batch_replace_and_reset(database):
+    """F2w interlock: every ordinary write entry refuses while a durable loading
+    generation exists -- busy at the session writer lock while the owner lives,
+    refused by name once the owner died -- and the refusals write or rebuild
+    nothing."""
+    installed = install_copy_store(database)
+    _, writer_role = module_roles(database)
+    entry = node('alpha', 'interlock.md')
+    counts_before = initial_table_counts(database)
+    with psycopg.connect(database.info.dsn, autocommit=True) as owner:
+        generation = owner.execute('SELECT truss.runtime_graph_bulk_begin(0)').fetchone()[0]
+        # Owner alive: the session writer lock refuses every entry as busy.
+        with login(database, writer_role) as writer:
+            assert apply(writer, batch(puts=[entry]))['reason'] == 'busy'
+            assert replace(writer, graph(scope('alpha', [entry])))['reason'] == 'busy'
+        with login(database, installed.registrar_role) as registrar:
+            with pytest.raises(psycopg.errors.LockNotAvailable, match='writer is active'):
+                registrar.execute('SELECT truss.person_graph_reset_positions(%s,%s)', release_args())
+        assert bulk_row(database)[:2] == ('loading', generation)
+        # Begin captured and dropped the write surface; the refusals below must
+        # neither rebuild nor extend it while the load stays durable.
+        loading_surface = surface(database)
+    # The controlling session's exit frees the writer lock like a mid-load death;
+    # the recorded owner no longer exists, and liveness selects recovery, never
+    # whether the surface stays fenced.
+    kill_owner(database)
+    with login(database, writer_role) as writer:
+        with pytest.raises(psycopg.Error, match='BULK_LOAD_FENCED'):
+            apply(writer, batch(puts=[entry]))
+        with pytest.raises(psycopg.Error, match='BULK_LOAD_FENCED'):
+            replace(writer, graph(scope('alpha', [entry])))
+    with login(database, installed.registrar_role) as registrar:
+        with pytest.raises(psycopg.Error, match='BULK_LOAD_FENCED'):
+            registrar.execute('SELECT truss.person_graph_reset_positions(%s,%s)', release_args())
+    # Refusals wrote nothing and rebuilt nothing: the load stays durable with
+    # its captured surface still down.
+    assert initial_table_counts(database) == counts_before
+    assert surface(database) == loading_surface
+    assert bulk_row(database)[:2] == ('loading', generation)
+
+
+def test_failed_load_recovery_allows_writes(database):
+    """A takeover abort settles the dead load to failed and rebuilds the exact
+    prior surface; the recovered store accepts ordinary writes again --
+    ApplyBatch, Replace and position reset all work -- so recovery never leaves
+    the copy store permanently shut. This guards the recovery state (abort must
+    leave state failed and the store writable), not the fence: it runs after the
+    abort, when no durable generation remains to refuse."""
+    installed = install_copy_store(database)
+    _, writer_role = module_roles(database)
+    entry = node('alpha', 'recovered.md')
+    before = surface(database)
+    with psycopg.connect(database.info.dsn, autocommit=True) as owner:
+        generation = owner.execute('SELECT truss.runtime_graph_bulk_begin(0)').fetchone()[0]
+        with owner.transaction():
+            owner.execute('SELECT truss.runtime_bulk_reserve_publishing()').fetchone()
+            insert_item(owner, '1', b'\x01')
+    kill_owner(database)
+    with other_connection(database) as other:
+        other.execute('SELECT truss.runtime_graph_bulk_abort(%s)' % generation)
+    assert bulk_row(database)[:2] == ('failed', generation)
+    assert initial_table_counts(database) == (0, 0, 0, 0, 0)
+    assert surface(database) == before
+    with login(database, writer_role) as writer:
+        assert apply(writer, batch(puts=[entry]))['outcome'] == 'applied'
+        assert replace(writer, graph(scope('alpha', [node('alpha', 'fresh.md')])) )['outcome'] == 'replaced'
+    with login(database, installed.registrar_role) as registrar:
+        assert json.loads(registrar.execute(
+            'SELECT truss.person_graph_reset_positions(%s,%s)', release_args()).fetchone()[0]) == {'outcome': 'reset'}
+
+
+def test_part_a_still_works(database, loader_binary):
+    """The Part A single-transaction load still initializes an installed copy
+    store through the shared gate: it refuses the durable loading generation even
+    after the controlling session died, the takeover abort recovers, and the load
+    then commits its graph with the exact prior surface restored."""
+    binary, umf_root, _commit = loader_binary
+    install_copy_store(database)
+    before = surface_shape(database)
+    # The binding the preflight would build itself, pointed at the checkout and
+    # binary this session verified (the default resolves both from the environment).
+    with database.cursor() as cursor:
+        context = loader_context(cursor, read_bulk_catalog(cursor), pinned_umf_revision())
+    binding = LoaderBinding(umf_root=umf_root, context=context, binary=binary)
+    with psycopg.connect(database.info.dsn, autocommit=True) as owner:
+        generation = owner.execute('SELECT truss.runtime_graph_bulk_begin(0)').fetchone()[0]
+    # The owning session's exit frees the writer lock like a mid-load death; the
+    # durable generation still fences the Part A driver inside copy_begin.
+    kill_owner(database)
+    with pytest.raises(psycopg.Error, match='BULK_LOAD_FENCED'):
+        load_single_transaction(database, lambda xid: segments_for(database, xid), loader=binding)
+    assert initial_table_counts(database) == (0, 0, 0, 0, 0)
+    assert bulk_row(database)[:2] == ('loading', generation)
+    # The takeover abort recovers; the Part A load runs again on the empty store.
+    with other_connection(database) as other:
+        other.execute('SELECT truss.runtime_graph_bulk_abort(%s)' % generation)
+    assert bulk_row(database)[:2] == ('failed', generation)
+    assert surface_shape(database) == before
+    report = load_single_transaction(database, lambda xid: segments_for(database, xid), loader=binding)
+    assert isinstance(report.receipts.get('object'), object) and report.receipts['object'].rows == 2
+    assert database.execute("SELECT props->'title' FROM truss.object ORDER BY id").fetchall() \
+        == [('first',), ('second',)]
+    assert database.execute('SELECT writing FROM truss.graph_copy_state').fetchone() == (False,)
+    assert surface_shape(database) == before  # every dropped index and constraint came back
 
 
 def test_controls_are_owner_only_with_exactly_three_routines(database):
