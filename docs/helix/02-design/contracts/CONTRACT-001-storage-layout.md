@@ -1743,13 +1743,17 @@ The row records one fast-load attempt:
 The relation is private to the installing owner: installation ownership transfer covers
 it, `PUBLIC` holds no rights, and this release grants it to no other role. The fast-mode
 routines (`runtime_graph_bulk_begin`, `_end`, `_abort`) and the reader gate arrive in
-later slices; no fast writer is reachable from this branch, and the graph closure check
-observes only the state home itself.
+later slices; no fast writer is reachable from this branch, so no routine the graph
+closure check inspects references the state home, and the check neither observes nor
+gates it in this slice.
 
 The initial state is documented inert: no row exists until a fast load begins. Readers
 therefore treat the absent row as "no fast load in progress"; they gain the check on the
 row in the reader-gate slice. A store installed from an earlier release lacks the
-relation, so future fast entrypoints fail closed against it until the store is upgraded.
+relation, and nothing can be upgraded into carrying it before 1.0: there is no upgrade
+path between Truss releases before 1.0, so the latest tool refuses such a store
+unchanged (F1m delivery below) and its data moves only through the documented
+re-provisioning path.
 
 F1m delivery: the packaged migration cohort regenerates its baseline so the pinned
 target is exactly this layout (`_migrations/manifest.json` target and renamed endpoint

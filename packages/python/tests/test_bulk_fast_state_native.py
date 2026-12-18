@@ -2,7 +2,8 @@
 """ADR-014 Part A2 / graph-bulk-load.md fast mode, F1: the fixed truss.graph_bulk_load
 state home is installed private to the installing owner and stays inert (no row) until
 a fast load begins. No fast writer is reachable from this branch; older stores lack
-the relation, so future fast entrypoints fail closed until they are upgraded.
+the relation, and there is no upgrade path between Truss releases before 1.0, so the
+latest tool refuses such stores unchanged.
 
 F1m qualification: the packaged migration cohort pins this layout as its single
 qualified target. There is no upgrade path between Truss releases before 1.0 (PRD
@@ -38,8 +39,8 @@ from truss.recovery_registry import HostRecoveryRegistry
 #   * a stand-in endpoint body used where the retired pre-F1 endpoint artifact was.
 PRIOR_TARGET = '61ef89a2372aa44f690b9db1bab20ced3548adff81a9d6786400f19317bbd353'
 PRIOR_RELEASE = 'truss-catalog-runtime/0.76-candidate'
-QUALIFIED_TARGET = '30e91493c2025424920962922f859b13113aa6b779b74bd74af9357ed3ad93ce'
-QUALIFIED_LAYOUT_SHA256 = '2a2856b3af8cce1693ed5caeadd346d330de8f4de7cd22708f5d8d302c9868bd'
+QUALIFIED_TARGET = '49093cd3a43ee4e9b07e11624e5a6cd8e8148eb4198a5528c46de28b6b18526a'
+QUALIFIED_LAYOUT_SHA256 = 'bcc45900181c76db15a7ef5b055563791755e5045bd1d0e54215e4a3b9677ee4'
 STAND_IN_BODY = b'{"standIn":"pre-F1 endpoint evidence replaced by F1m qualification test"}'
 STAND_IN_SHA256 = '3eb40e866f7a37195a4cca227b6184102356c31a2de527d7397e3c442820c55d'
 PRIOR_BASELINE = {'historicalMigrationsSupported': False, 'historicalReceiptRecoverySupported': False,
@@ -147,8 +148,36 @@ def test_fast_state_inventory(database):
         JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
         WHERE n.nspname='truss' AND c.relname='graph_bulk_load' AND con.contype='c'""").fetchall()}
     assert set(checks) >= EXPECTED_CHECK_NAMES
-    assert "'loading'" in checks['graph_bulk_load_state_allowed'] and "'failed'" in checks['graph_bulk_load_state_allowed']
-    assert any('singleton_id = 1' in definition for definition in checks.values())
+    # Each CHECK admits only its documented values, proven by inserting and seeing
+    # rejection rather than by matching constraint-definition text.
+    insert = ('INSERT INTO truss.graph_bulk_load(singleton_id,state,generation,owner_pid,'
+              'owner_backend_start,trigger_surface,constraint_surface,index_surface) '
+              'VALUES (%s,%s,%s,%s,now(),%s,%s,%s)')
+
+    def row(singleton_id=1, state='loading', generation=7, owner_pid=4242,
+            surfaces=('[]', '[]', '[]')):
+        return (singleton_id, state, generation, owner_pid, *surfaces)
+
+    rejected = [
+        (row(state='pending'), 'graph_bulk_load_state_allowed'),
+        (row(generation=-1), 'graph_bulk_load_generation_fence'),
+        (row(owner_pid=0), 'graph_bulk_load_owner_pid_positive'),
+        (row(surfaces=('{"not": "an array"}', '[]', '[]')), 'graph_bulk_load_trigger_surface_array'),
+        (row(surfaces=('[]', '"not an array"', '[]')), 'graph_bulk_load_constraint_surface_array'),
+        (row(surfaces=('[]', '[]', '3')), 'graph_bulk_load_index_surface_array'),
+        # The inline singleton column CHECK carries no name of its own; rejection alone proves it.
+        (row(singleton_id=2), None),
+    ]
+    for params, constraint in rejected:
+        with pytest.raises(psycopg.errors.CheckViolation) as err:
+            database.execute(insert, params)
+        if constraint is not None:
+            assert err.value.diag.constraint_name == constraint, params
+    # A valid row succeeds: state loaded is an admitted value.
+    database.execute(insert, row(state='loaded'))
+    assert database.execute(
+        'SELECT state FROM truss.graph_bulk_load WHERE singleton_id=1').fetchone() == ('loaded',)
+    database.execute('DELETE FROM truss.graph_bulk_load')
     # The release digest mechanism carries the new layout into the installation inventory.
     digest, manifest = manifest_digest()
     raw_layout = files('truss').joinpath('_catalog_runtime/layout.sql').read_bytes()
@@ -273,13 +302,18 @@ def test_fast_state_upgrade_preserves_data(postgres, tmp_path):
                         assert connection.execute(
                             'SELECT pg_catalog.has_table_privilege(%s, %s, %s)',
                             (principal, 'truss.graph_bulk_load', privilege)).fetchone()[0] is False
-                # All seeded data survives: two objects, one typed edge, one import source,
-                # committed journal events, and the acknowledged feed consumer position.
+                # All seeded data survives: two objects, one typed edge, one import source
+                # and committed journal events.
                 assert connection.execute('SELECT count(*) FROM ONLY truss.object').fetchone() == (2,)
                 assert connection.execute('SELECT count(*) FROM ONLY truss.edge').fetchone() == (1,)
                 assert connection.execute(
                     "SELECT count(*) FROM ONLY truss.record_source WHERE load_id='migration-load'").fetchone() == (1,)
                 assert connection.execute('SELECT count(*) > 0 FROM truss.journal').fetchone() == (True,)
+                # The acknowledged feed consumer position really survives: the registered
+                # consumer keeps its advanced cursor from the committed acknowledge.
+                assert connection.execute("""SELECT consumer_id FROM truss.runtime_feed_consumer
+                    WHERE consumer_id='migration-feed' AND last_target IS NOT NULL
+                    AND last_payload_sha256 IS NOT NULL""").fetchall() == [('migration-feed',)]
                 # Qualifying the release is observation only: state is current, no migration
                 # is prepared, no receipt is manufactured, and the observed inventory is unchanged.
                 tool = RuntimeMigrations(lambda: psycopg.connect(uri, autocommit=True),
