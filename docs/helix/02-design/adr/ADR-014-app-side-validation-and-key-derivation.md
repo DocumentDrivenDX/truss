@@ -110,8 +110,12 @@ quantifies the remaining gap:
 - **`begin`** runs in one committed transaction: take the writer lock, verify emptiness, record the row, disable the guard triggers and
   drop the indexes and the two external foreign keys. A crash before its commit changes nothing; a crash after it leaves a
   `loading` row. **`abort`** (called by the loader on failure and by the next writer start when it finds `loading` with no live
-  owner) truncates the five tables, restores indexes, constraints and the recorded trigger states and sets `failed`. **`end`**
-  rebuilds, restores triggers, calls `copy_begin` and `copy_end`, sets `loaded`.
+  owner) drains admitted workers, truncates the five tables, restores indexes, constraints and the recorded trigger states and sets
+  `failed`. **`end`** drains admitted workers, verifies that every committed item carries the reserved publishing xid,
+  rebuilds, restores triggers, calls `copy_begin` and `copy_end`, and sets `loaded`.
+- **Worker admission and publication** require READ COMMITTED. Workers check their generation before and after acquiring the
+  shared transaction barrier. End and abort take that barrier exclusively after the writer and ownership locks and hold it
+  through settlement.
 - **Readers.** Every graph read routine checks the row and refuses with a named error while state is `loading` (this changes
   read routine definitions and closure hashes). COPY sessions commit as they go, so tests read the feed while rows are committed under a
   still-open xid.

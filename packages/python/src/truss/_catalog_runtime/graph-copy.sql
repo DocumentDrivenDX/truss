@@ -460,8 +460,9 @@ REVOKE ALL ON FUNCTION truss.runtime_bulk_writer_fence() FROM PUBLIC;
 
 -- Admit one COPY worker into the current loading generation. The expected
 -- generation quotes the lease the loader issued; admission holds the barrier
--- shared until the worker's transaction ends, so a takeover abort proves drain
--- by acquiring it exclusive. The state row is read again after the barrier
+-- shared until the worker's transaction ends, so end and abort prove drain
+-- by acquiring it exclusive. With READ COMMITTED the state row is read from
+-- a fresh snapshot after the barrier
 -- acquire: a worker queued behind cleanup sees the settled state and refuses
 -- instead of writing into the rebuilt store, and a stale lease or reused pool
 -- connection cannot reach the new generation without quoting it.
@@ -470,6 +471,10 @@ RETURNS bigint LANGUAGE plpgsql VOLATILE
 SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET row_security=off AS $$
 DECLARE rec record;
 BEGIN
+ IF current_setting('transaction_isolation') <> 'read committed' THEN
+  RAISE EXCEPTION 'BULK_READ_COMMITTED_REQUIRED: fast load worker admission requires READ COMMITTED'
+   USING ERRCODE='0A000';
+ END IF;
  SELECT state, generation INTO rec FROM truss.graph_bulk_load WHERE singleton_id=1;
  IF rec IS NULL OR rec.state <> 'loading' THEN
   RAISE EXCEPTION 'BULK_NOT_LOADING: no durable fast load admits workers' USING ERRCODE='55000';
@@ -635,8 +640,8 @@ REVOKE ALL ON FUNCTION truss.runtime_bulk_reserve_publishing() FROM PUBLIC;
 
 -- End a loaded generation (call it inside the still-open publication
 -- transaction; the caller's COMMIT is the single publication commit): validate
--- the owner session, the generation fence and the reserved xid, prove every
--- committed item agrees with it, restore the exact prior surface, publish the
+-- the owner session, the generation fence and the reserved xid, drain workers
+-- and prove every committed item agrees with it, restore the exact prior surface, publish the
 -- feed boundary (copy store: one guarded writing-transition pair raising
 -- last_replace_xid to the reserved xid, visible only at commit), mark the row
 -- loaded and hand off the session locks to the transaction until settlement. Ordinary stores keep no items
@@ -648,6 +653,10 @@ LANGUAGE plpgsql VOLATILE
 SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET row_security=off AS $$
 DECLARE rec record; reserved xid8;
 BEGIN
+ IF current_setting('transaction_isolation') <> 'read committed' THEN
+  RAISE EXCEPTION 'BULK_READ_COMMITTED_REQUIRED: fast load publication requires READ COMMITTED'
+   USING ERRCODE='0A000';
+ END IF;
  SELECT * INTO rec FROM truss.graph_bulk_load WHERE singleton_id=1 FOR UPDATE;
  IF rec IS NULL OR rec.state <> 'loading' THEN
   RAISE EXCEPTION 'BULK_NOT_LOADING: end requires a loading generation (recorded: %)',
@@ -671,6 +680,9 @@ BEGIN
   RAISE EXCEPTION 'BULK_PUBLISHING_XID_MISMATCH: end must run in the transaction that reserved the publishing xid'
    USING ERRCODE='55000';
  END IF;
+ -- The owner already holds the writer and ownership locks. Drain admitted
+ -- workers before taking the fresh snapshot that checks all committed items.
+ PERFORM pg_catalog.pg_advisory_xact_lock(1953658227, 1735549298);
  IF EXISTS(SELECT FROM truss.graph_copy_item WHERE xid <> reserved) THEN
   RAISE EXCEPTION 'BULK_ITEM_XID_MISMATCH: committed items disagree with the reserved publishing xid'
    USING ERRCODE='55000';

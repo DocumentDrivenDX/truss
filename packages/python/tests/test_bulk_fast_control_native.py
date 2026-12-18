@@ -12,7 +12,9 @@ lease and reused-connection refusal against settled generations, and the shared
 ordinary-writer fence over durable loading state.
 """
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, suppress
+from time import monotonic, sleep
 
 import psycopg
 import pytest
@@ -28,6 +30,7 @@ from test_graph_replace_native import replace
 
 WRITER_LOCK_KEY = '(1953658227, 1735549296)'
 OWNER_LOCK_KEY = '(1953658227, 1735549297)'
+BARRIER_LOCK_KEY = '(1953658227, 1735549298)'
 FAST_CONTROLS = ['runtime_graph_bulk_abort', 'runtime_graph_bulk_begin', 'runtime_graph_bulk_end']
 FAST_ROUTINES = {
     'runtime_bulk_guard': '',
@@ -77,8 +80,18 @@ def initial_table_counts(connection):
 
 @contextmanager
 def other_connection(database):
-    with psycopg.connect(database.info.dsn, autocommit=True) as connection:
+    with psycopg.connect(database.info.dsn, autocommit=True, options='-c statement_timeout=10000') as connection:
         yield connection
+
+
+def wait_until_blocked(observer, blocked_pid, blocking_pid):
+    deadline = monotonic() + 5
+    while monotonic() < deadline:
+        blockers = observer.execute('SELECT pg_blocking_pids(%s)', (blocked_pid,)).fetchone()[0]
+        if blocking_pid in blockers:
+            return
+        sleep(0.01)
+    pytest.fail(f'backend {blocked_pid} did not block on backend {blocking_pid}')
 
 
 def insert_item(connection, xid_text, key):
@@ -275,6 +288,41 @@ def test_fast_end_item_xid_mismatch_and_abort_recovery(database):
     assert bulk_row(database)[:2] == ('failed', generation)
 
 
+def test_fast_end_rejects_wrong_xid_committed_while_waiting(database):
+    install_copy_store(database)
+    generation = database.execute('SELECT truss.runtime_graph_bulk_begin(0)').fetchone()[0]
+
+    def publish():
+        with database.transaction():
+            reserved = database.execute('SELECT truss.runtime_bulk_reserve_publishing()').fetchone()[0]
+            assert reserved != '99'
+            database.execute('SELECT truss.runtime_graph_bulk_end(%s)', (generation,))
+
+    with ThreadPoolExecutor() as pool, other_connection(database) as worker:
+        with worker.transaction():
+            assert worker.execute('SELECT truss.runtime_bulk_worker_admit(%s)', (generation,)).fetchone() == (generation,)
+            insert_item(worker, '99', b'\x01')
+            # Without the barrier, end misses the uncommitted item and blocks
+            # on the worker's relation lock during restore instead.
+            publication = pool.submit(publish)
+            wait_until_blocked(worker, database.info.backend_pid, worker.info.backend_pid)
+        with pytest.raises(psycopg.Error, match='BULK_ITEM_XID_MISMATCH'):
+            publication.result()
+
+    assert bulk_row(database)[:2] == ('loading', generation)
+    database.execute('SELECT truss.runtime_graph_bulk_abort(%s)', (generation,))
+
+
+def test_fast_end_requires_read_committed(database):
+    install_copy_store(database)
+    generation = database.execute('SELECT truss.runtime_graph_bulk_begin(0)').fetchone()[0]
+    with pytest.raises(psycopg.errors.FeatureNotSupported, match='BULK_READ_COMMITTED_REQUIRED'), database.transaction():
+        database.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ')
+        database.execute('SELECT truss.runtime_bulk_reserve_publishing()')
+        database.execute('SELECT truss.runtime_graph_bulk_end(%s)', (generation,))
+    database.execute('SELECT truss.runtime_graph_bulk_abort(%s)', (generation,))
+
+
 def test_orphan_takeover_recovers(database):
     """A load whose controlling session died is reported as an orphan to the next
     begin and recovered by any session's takeover abort, which must hold the
@@ -325,7 +373,8 @@ def test_fast_worker_barrier_drains_before_takeover_rebuild(database):
     with psycopg.connect(database.info.dsn, autocommit=False) as worker:
         try:
             assert worker.execute('SELECT truss.runtime_bulk_worker_admit(%s)', (generation,)).fetchone() == (generation,)
-            insert_item(worker, str(transaction_xid(worker)), b'\x02')
+            # Admission alone must block cleanup, before the worker takes any
+            # relation lock on the tables abort truncates or restores.
             with other_connection(database) as other:
                 other.execute("SET lock_timeout='250ms'")
                 for _ in range(2):
@@ -362,46 +411,53 @@ def test_fast_worker_barrier_drains_before_takeover_rebuild(database):
     database.execute('SELECT truss.runtime_graph_bulk_abort(%s)' % (generation + 1))
 
 
-def test_fast_old_worker_cannot_commit_after_cleanup(database):
-    """After cleanup settles a generation, a reused worker connection and stale
-    generation quotes refuse: no admission against the old lease, no abort into
-    the live new generation, and only a fresh quote of the current generation
-    admits."""
+def test_fast_queued_worker_rechecks_state_after_cleanup(database):
     install_copy_store(database)
-    before = surface(database)
-    with psycopg.connect(database.info.dsn, autocommit=True) as owner:
+    with other_connection(database) as owner:
         generation = owner.execute('SELECT truss.runtime_graph_bulk_begin(0)').fetchone()[0]
     kill_owner(database)
-    with psycopg.connect(database.info.dsn, autocommit=True) as worker:
-        assert worker.execute('SELECT truss.runtime_bulk_worker_admit(%s)', (generation,)).fetchone() == (generation,)
-        with other_connection(database) as other:
-            other.execute('SELECT truss.runtime_graph_bulk_abort(%s)' % generation)
-        assert bulk_row(database)[:2] == ('failed', generation)
-        with pytest.raises(psycopg.Error, match='BULK_NOT_LOADING'):
-            worker.execute('SELECT truss.runtime_bulk_worker_admit(%s)', (generation,))
-        with psycopg.connect(database.info.dsn, autocommit=True) as next_owner:
-            current = next_owner.execute('SELECT truss.runtime_graph_bulk_begin(%s)' % generation).fetchone()[0]
-            assert current == generation + 1
-            # A stale lease quoting the cleaned generation stays out of the new
-            # one, and cannot abort it while its owner lives.
-            with pytest.raises(psycopg.Error, match='BULK_STALE_GENERATION'):
+    with ThreadPoolExecutor() as pool, other_connection(database) as worker:
+        with database.transaction():
+            # Let the worker see loading on its first read, then queue it
+            # behind the same exclusive barrier the takeover abort takes.
+            database.execute('SELECT pg_advisory_xact_lock' + BARRIER_LOCK_KEY)
+            admission = pool.submit(worker.execute, 'SELECT truss.runtime_bulk_worker_admit(%s)', (generation,))
+            wait_until_blocked(database, worker.info.backend_pid, database.info.backend_pid)
+            database.execute('SELECT truss.runtime_graph_bulk_abort(%s)', (generation,))
+        with pytest.raises(psycopg.Error, match='BULK_STALE_GENERATION: .* settled to failed'):
+            admission.result()
+    assert bulk_row(database)[:2] == ('failed', generation)
+
+
+def test_fast_stale_worker_refuses_before_waiting_on_barrier(database):
+    install_copy_store(database)
+    generation = database.execute('SELECT truss.runtime_graph_bulk_begin(0)').fetchone()[0]
+    database.execute('SELECT truss.runtime_graph_bulk_abort(%s)', (generation,))
+    current = database.execute('SELECT truss.runtime_graph_bulk_begin(%s)', (generation,)).fetchone()[0]
+    assert current == generation + 1
+
+    with other_connection(database) as worker:
+        worker.execute("SET lock_timeout='250ms'")
+        with database.transaction():
+            database.execute('SELECT pg_advisory_xact_lock' + BARRIER_LOCK_KEY)
+            with pytest.raises(psycopg.Error, match='BULK_STALE_GENERATION: worker quoted'):
                 worker.execute('SELECT truss.runtime_bulk_worker_admit(%s)', (generation,))
-            with pytest.raises(psycopg.Error, match='BULK_OWNER_ALIVE'):
-                worker.execute('SELECT truss.runtime_graph_bulk_abort(%s)' % current)
-            # A fresh quote of the current generation admits legitimately.
-            assert worker.execute('SELECT truss.runtime_bulk_worker_admit(%s)', (current,)).fetchone() == (current,)
-        # The new generation's owner died too: the takeover still recovers, and
-        # every old quote refuses against the settled state afterwards.
-        next_owner.close()
-        kill_owner(database)
-        with other_connection(database) as other:
-            other.execute('SELECT truss.runtime_graph_bulk_abort(%s)' % current)
-        assert bulk_row(database)[:2] == ('failed', current)
-        with pytest.raises(psycopg.Error, match='BULK_NOT_LOADING'):
-            worker.execute('SELECT truss.runtime_bulk_worker_admit(%s)', (current,))
-        assert initial_table_counts(database) == (0, 0, 0, 0, 0)
-        assert surface(database) == before
-        worker.close()
+        assert worker.execute('SELECT truss.runtime_bulk_worker_admit(%s)', (current,)).fetchone() == (current,)
+    database.execute('SELECT truss.runtime_graph_bulk_abort(%s)', (current,))
+
+
+@pytest.mark.parametrize('isolation', ['REPEATABLE READ', 'SERIALIZABLE'])
+def test_fast_worker_refuses_old_transaction_snapshot_after_cleanup(database, isolation):
+    install_copy_store(database)
+    generation = database.execute('SELECT truss.runtime_graph_bulk_begin(0)').fetchone()[0]
+    with other_connection(database) as worker:
+        with worker.transaction():
+            worker.execute('SET TRANSACTION ISOLATION LEVEL ' + isolation)
+            assert bulk_row(worker)[:2] == ('loading', generation)
+            database.execute('SELECT truss.runtime_graph_bulk_abort(%s)', (generation,))
+            assert bulk_row(database)[:2] == ('failed', generation)
+            with pytest.raises(psycopg.errors.FeatureNotSupported, match='BULK_READ_COMMITTED_REQUIRED'), worker.transaction():
+                worker.execute('SELECT truss.runtime_bulk_worker_admit(%s)', (generation,))
 
 
 def test_fast_ordinary_writers_refuse_durable_loading_even_after_owner_death(database):
