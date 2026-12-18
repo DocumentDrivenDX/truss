@@ -129,7 +129,11 @@ owner; and a check of the load row in every graph read routine (it changes closu
 become visible as the COPY sessions commit. Live-mode feed tests read while rows are committed under a still-open xid.
 
 The controller keeps a dedicated, non-pooled connection from begin through settlement. It reserves the item xid in
-the transaction that calls end. End uses the copy-store publication controls to commit synchronously at that xid.
+the READ COMMITTED transaction that calls end. Workers also use READ COMMITTED and hold a shared transaction
+barrier after admission. They check the generation before waiting and check the state and generation again
+after acquiring the barrier. End and abort take the barrier exclusively after the writer and ownership locks
+and retain it through settlement. End checks every committed item's xid after the drain, then uses the
+copy-store publication controls to commit synchronously at the reserved xid.
 Begin, end and abort lock the state row before deciding ownership. A failed abort keeps the writer and ownership
 locks on the controller or takeover backend so that backend can retry. Successful end and abort hand off both
 session locks to transaction locks through settlement. If settlement rolls back after that handoff, the loading

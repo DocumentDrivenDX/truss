@@ -277,6 +277,12 @@ CREATE FUNCTION truss.runtime_graph_copy_begin() RETURNS xid8
 LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,pg_temp AS $$
 DECLARE writer_xid xid8;
 BEGIN
+ -- Shared ordinary-writer gate (F2r): every writer entry that flips writing
+ -- routes through here after holding the writer lock, so a durable loading
+ -- generation fences ApplyBatch, Replace and the Part A driver even when the
+ -- controlling session died. Only the owning backend publishing its own load
+ -- passes (end calls this inside the publication transaction).
+ PERFORM truss.runtime_bulk_writer_fence();
  PERFORM set_config('synchronous_commit','on',true);
  writer_xid:=pg_current_xact_id();
  UPDATE truss.graph_copy_state SET writing=true,write_xid=writer_xid,
@@ -313,6 +319,9 @@ BEGIN
  IF NOT FOUND THEN
   RAISE EXCEPTION 'copy-store writer is active' USING ERRCODE='55P03';
  END IF;
+ -- Reset is an ordinary writer entry: refuse a durable loading generation
+ -- even after the controlling session died (F2r shared gate).
+ PERFORM truss.runtime_bulk_writer_fence();
  PERFORM set_config('synchronous_commit','on',true);
  UPDATE truss.graph_copy_state SET epoch=gen_random_uuid() WHERE singleton;
  RETURN convert_to('{"outcome":"reset"}','UTF8');
@@ -339,7 +348,7 @@ REVOKE ALL ON FUNCTION truss.person_graph_reset_positions(text,text) FROM PUBLIC
 -- is acquired by begin and survives its commit until end/abort completes, so
 -- ordinary writers refuse while a load is open and a dead controlling session
 -- releases it automatically for the next writer's takeover abort.
--- All seven routines are SECURITY DEFINER owned by the installing role, pin
+-- All routines are SECURITY DEFINER owned by the installing role, pin
 -- search_path, revoke PUBLIC and carry no other grants: existing module roles
 -- gain no raw write or DDL privilege here. Loader-role grants and the
 -- trusted-COPY connection requirements for the worker sessions are decided in
@@ -348,7 +357,7 @@ REVOKE ALL ON FUNCTION truss.person_graph_reset_positions(text,text) FROM PUBLIC
 -- BULK_LOAD_ORPHAN, BULK_GRAPH_NOT_EMPTY, BULK_EXTERNAL_CONSTRAINT,
 -- BULK_NOT_LOADING, BULK_OWNER_MISMATCH, BULK_OWNER_ALIVE,
 -- BULK_PUBLISHING_RESERVED, BULK_PUBLISHING_REQUIRED,
--- BULK_PUBLISHING_XID_MISMATCH, BULK_ITEM_XID_MISMATCH.
+-- BULK_PUBLISHING_XID_MISMATCH, BULK_ITEM_XID_MISMATCH, BULK_LOAD_FENCED.
 
 -- Ownership-liveness helper, mirroring truss.runtime_feed_custody_lock_active:
 -- the loading or recovering session holds a dedicated session-scoped advisory
@@ -414,6 +423,76 @@ BEGIN
 END;
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_bulk_restore_surface(jsonb,jsonb,jsonb) FROM PUBLIC;
+
+-- F2r crash recovery: the shared ordinary-writer fence and the transaction
+-- worker barrier, both dedicated owner-only helpers (the names stay outside
+-- the runtime_graph_bulk family). A durable loading generation fences every
+-- ordinary writer entry even after the controlling session died: liveness only
+-- selects who may recover the load, never whether the surface stays fenced.
+-- Recovery runs at the next authorized fast writer start -- the takeover abort
+-- -- which proves worker drain through the barrier before rebuilding.
+-- Lock order everywhere: writer lock (1953658227, 1735549296), ownership lock
+-- (1953658227, 1735549297), then the worker barrier (1953658227, 1735549298).
+-- Controls take the first two session-scoped and the barrier transaction-
+-- scoped exclusive; admitted workers take only the barrier transaction-scoped
+-- shared until their transaction ends and read the state row without locking,
+-- so cleanup waiting on drain can never deadlock against an admitted worker.
+-- Barrier wait failures keep the acquired session locks exactly like a failed
+-- restore: the same backend retries and a later authorized start can too.
+CREATE FUNCTION truss.runtime_bulk_writer_fence()
+RETURNS void LANGUAGE plpgsql STABLE
+SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET row_security=off AS $$
+DECLARE rec record;
+BEGIN
+ SELECT state, generation, owner_pid INTO rec FROM truss.graph_bulk_load WHERE singleton_id=1;
+ -- The exempted caller is the backend that currently owns the loading row and
+ -- holds the ownership lock: it is completing its own publication, not sneaking
+ -- past the fence. A reused pid or connection fails the liveness half.
+ IF rec.state='loading'
+    AND NOT (rec.owner_pid=pg_catalog.pg_backend_pid()
+             AND truss.runtime_bulk_lock_active(rec.owner_pid)) THEN
+  RAISE EXCEPTION 'BULK_LOAD_FENCED: fast load generation % is durable; ordinary writers refuse and recovery runs at the next authorized fast writer start', rec.generation
+   USING ERRCODE='55000';
+ END IF;
+END;
+$$;
+REVOKE ALL ON FUNCTION truss.runtime_bulk_writer_fence() FROM PUBLIC;
+
+-- Admit one COPY worker into the current loading generation. The expected
+-- generation quotes the lease the loader issued; admission holds the barrier
+-- shared until the worker's transaction ends, so end and abort prove drain
+-- by acquiring it exclusive. With READ COMMITTED the state row is read from
+-- a fresh snapshot after the barrier
+-- acquire: a worker queued behind cleanup sees the settled state and refuses
+-- instead of writing into the rebuilt store, and a stale lease or reused pool
+-- connection cannot reach the new generation without quoting it.
+CREATE FUNCTION truss.runtime_bulk_worker_admit(expected_generation bigint)
+RETURNS bigint LANGUAGE plpgsql VOLATILE
+SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET row_security=off AS $$
+DECLARE rec record;
+BEGIN
+ IF current_setting('transaction_isolation') <> 'read committed' THEN
+  RAISE EXCEPTION 'BULK_READ_COMMITTED_REQUIRED: fast load worker admission requires READ COMMITTED'
+   USING ERRCODE='0A000';
+ END IF;
+ SELECT state, generation INTO rec FROM truss.graph_bulk_load WHERE singleton_id=1;
+ IF rec IS NULL OR rec.state <> 'loading' THEN
+  RAISE EXCEPTION 'BULK_NOT_LOADING: no durable fast load admits workers' USING ERRCODE='55000';
+ END IF;
+ IF expected_generation IS DISTINCT FROM rec.generation THEN
+  RAISE EXCEPTION 'BULK_STALE_GENERATION: worker quoted %, current %', expected_generation, rec.generation
+   USING ERRCODE='55000';
+ END IF;
+ PERFORM pg_catalog.pg_advisory_xact_lock_shared(1953658227, 1735549298);
+ SELECT state, generation INTO rec FROM truss.graph_bulk_load WHERE singleton_id=1;
+ IF rec.state <> 'loading' OR rec.generation IS DISTINCT FROM expected_generation THEN
+  RAISE EXCEPTION 'BULK_STALE_GENERATION: generation % settled to % while the worker waited', rec.generation, rec.state
+   USING ERRCODE='55000';
+ END IF;
+ RETURN rec.generation;
+END;
+$$;
+REVOKE ALL ON FUNCTION truss.runtime_bulk_worker_admit(bigint) FROM PUBLIC;
 
 -- Begin atomically (one transaction; a crash before the caller's commit changes
 -- nothing): refuse a live or stale load, require the graph empty including the
@@ -561,8 +640,8 @@ REVOKE ALL ON FUNCTION truss.runtime_bulk_reserve_publishing() FROM PUBLIC;
 
 -- End a loaded generation (call it inside the still-open publication
 -- transaction; the caller's COMMIT is the single publication commit): validate
--- the owner session, the generation fence and the reserved xid, prove every
--- committed item agrees with it, restore the exact prior surface, publish the
+-- the owner session, the generation fence and the reserved xid, drain workers
+-- and prove every committed item agrees with it, restore the exact prior surface, publish the
 -- feed boundary (copy store: one guarded writing-transition pair raising
 -- last_replace_xid to the reserved xid, visible only at commit), mark the row
 -- loaded and hand off the session locks to the transaction until settlement. Ordinary stores keep no items
@@ -574,6 +653,10 @@ LANGUAGE plpgsql VOLATILE
 SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET row_security=off AS $$
 DECLARE rec record; reserved xid8;
 BEGIN
+ IF current_setting('transaction_isolation') <> 'read committed' THEN
+  RAISE EXCEPTION 'BULK_READ_COMMITTED_REQUIRED: fast load publication requires READ COMMITTED'
+   USING ERRCODE='0A000';
+ END IF;
  SELECT * INTO rec FROM truss.graph_bulk_load WHERE singleton_id=1 FOR UPDATE;
  IF rec IS NULL OR rec.state <> 'loading' THEN
   RAISE EXCEPTION 'BULK_NOT_LOADING: end requires a loading generation (recorded: %)',
@@ -597,6 +680,9 @@ BEGIN
   RAISE EXCEPTION 'BULK_PUBLISHING_XID_MISMATCH: end must run in the transaction that reserved the publishing xid'
    USING ERRCODE='55000';
  END IF;
+ -- The owner already holds the writer and ownership locks. Drain admitted
+ -- workers before taking the fresh snapshot that checks all committed items.
+ PERFORM pg_catalog.pg_advisory_xact_lock(1953658227, 1735549298);
  IF EXISTS(SELECT FROM truss.graph_copy_item WHERE xid <> reserved) THEN
   RAISE EXCEPTION 'BULK_ITEM_XID_MISMATCH: committed items disagree with the reserved publishing xid'
    USING ERRCODE='55000';
@@ -622,7 +708,11 @@ REVOKE ALL ON FUNCTION truss.runtime_graph_bulk_end(bigint) FROM PUBLIC;
 -- locks so the same backend can retry while ordinary writers remain fenced.
 -- A takeover acquires both locks before touching the surface. The recovery
 -- backend's ownership lock identifies a retry even if the state row still
--- names the original owner. A successful restore hands both locks off to the
+-- names the original owner. Before rebuilding, the exclusive barrier acquire
+-- drains every admitted worker: each holds the barrier shared until its
+-- transaction ends, new admissions queue behind the exclusive request and then
+-- re-read the settled state, so no old worker commits into the rebuild. A
+-- successful restore hands both locks off to the
 -- transaction through settlement.
 CREATE FUNCTION truss.runtime_graph_bulk_abort(expected_generation bigint) RETURNS void
 LANGUAGE plpgsql VOLATILE
@@ -661,6 +751,10 @@ BEGIN
    RAISE;
   END;
  END IF;
+ -- Drain proof (F2r): wait out every admitted worker before rebuilding. The
+ -- state row is already locked, so nothing can settle under this acquisition;
+ -- a timeout or cancel leaves the session locks held for a retry, fail-closed.
+ PERFORM pg_catalog.pg_advisory_xact_lock(1953658227, 1735549298);
  TRUNCATE truss.object, truss.edge, truss.key_bucket_guard, truss.object_key_bucket, truss.graph_copy_item;
  PERFORM truss.runtime_bulk_restore_surface(rec.trigger_surface, rec.constraint_surface, rec.index_surface);
  UPDATE truss.graph_bulk_load SET state='failed', finished_at=clock_timestamp() WHERE singleton_id=1;

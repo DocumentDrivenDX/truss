@@ -35,12 +35,12 @@ from truss.recovery_registry import HostRecoveryRegistry
 # Known-answer pins computed outside the code under test (git history and packaged
 # files at F1m/F2 regeneration time, never recomputed through truss):
 #   * the pre-F1 packaged target pinned by _migrations/manifest.json before regeneration;
-#   * the regenerated qualified target (F2 cohort, after the fast-load controls landed)
-#     and the layout.sql digest it pins;
+#   * the regenerated qualified target (F2r cohort, after crash-recovery
+#     controls landed) and the layout.sql digest it pins;
 #   * a stand-in endpoint body used where the retired pre-F1 endpoint artifact was.
 PRIOR_TARGET = '61ef89a2372aa44f690b9db1bab20ced3548adff81a9d6786400f19317bbd353'
 PRIOR_RELEASE = 'truss-catalog-runtime/0.76-candidate'
-QUALIFIED_TARGET = '6a76eda4556e3740148c1adb194eda88ef96e883c124aef3cfcae9adedf82190'
+QUALIFIED_TARGET = 'b5d8990f5cb99b7432015230e2da90f8b99469b2f8e0503cd483c4acceb51b21'
 QUALIFIED_LAYOUT_SHA256 = '0534ee7135f4175050b46da09eabfd49910110cbedba759113e3e5255705c128'
 STAND_IN_BODY = b'{"standIn":"pre-F1 endpoint evidence replaced by F1m qualification test"}'
 STAND_IN_SHA256 = '3eb40e866f7a37195a4cca227b6184102356c31a2de527d7397e3c442820c55d'
