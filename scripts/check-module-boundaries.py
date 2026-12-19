@@ -33,6 +33,10 @@ ALLOWED = {
     # Bulk-load slice A1s audit storage half: project raw physical rows of the audit's
     # written tables into a closed weft-storage-facts/0.1 document for W3s's checker.
     '_bulk_load_audit_storage': {'__future__','typing'},
+    # Post-F3v follow-on: the bulk-load reader gate on the direct records.read adapter
+    # surface; session barrier ordering, in-snapshot admission and the sanitized busy
+    # refusal only -- no host custody, no Weft program change.
+    '_bulk_read_gate': {'__future__','psycopg.pq','truss._bulk_load_catalog'},
     '_initialization_custody': {'dataclasses','hashlib','importlib.resources','json','re','uuid','jsonschema','jsonschema.exceptions','truss._migration_verify'},
     '_migration_recipe': {'truss._initialization_custody','functools','hashlib','importlib.resources','json','truss.catalog_preparation'},
     '_migration_verify': {'truss._installation_spec','truss._server_profile','truss._initialization_custody','hashlib','json','psycopg','truss._installation_privileges','truss._graph_copy_boundary'},
@@ -242,7 +246,7 @@ ALLOWED = {
     '__init__': {'truss.contracts','truss.groups','truss.action_transport','truss.catalog_preparation','truss.catalog_report_sources','truss.engine_import','truss.traversal','truss.query','truss.import_source','truss.history','truss.capabilities','truss.feed','truss.import_runtime','truss.receipt_visibility','truss.edge_read','truss.reader_catalog','truss._group_runtime','truss.object_read','truss.catalog_view','truss.catalog_runtime','truss.psycopg_host','truss._borrowed_host','truss.installation', 'truss.host', 'truss.assembly', 'truss.assembly_contracts', 'truss.local_runtime', 'truss.execution', 'truss.preparation','truss.current_query','truss.current_disclosure','truss.preview','truss.lifecycle','truss.load_audit','truss.batched_import'},
     # Thin host over Weft (ADR-010, CONTRACT-015): Weft owns statements and decoding.
     'installation': {'dataclasses','json','typing','weft','truss.host','truss.execution','truss.psycopg_host'},
-    'host_operations': {'json','psycopg','psycopg.generators','psycopg.pq','weft','truss.execution'},
+    'host_operations': {'json','psycopg','psycopg.generators','psycopg.pq','weft','truss.execution','truss._bulk_read_gate'},
     'host_cli': {'json','os','sys','psycopg','truss.host_operations'},
     'host': {'typing', 'truss.execution', 'truss._host_call_recovery', 'dataclasses', 'truss._native_bootstrap', 'truss._host_execution', 'truss._native_transactions', 'truss._native_arbitration', 'truss._host_control_custody', 'truss._host_session'},
     'assembly': {'truss.catalog_runtime','__future__', 'typing', 'dataclasses', 'threading', 'truss.contracts', 'truss.assembly_contracts', 'truss.execution', 'truss.psycopg_host', 'truss.installation'},

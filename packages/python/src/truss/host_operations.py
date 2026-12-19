@@ -29,6 +29,9 @@ PROTOCOL_V3 = 'truss-host/0.3'
 # records.read, whose Weft program admits 0.3 only (it refuses 0.2 as unsupported).
 _V3_OPERATIONS = frozenset({'graph.replace', 'graph.apply_batch', 'graph.changes',
                             'graph.reset_positions', 'records.read'})
+#: The record-reading operation whose direct surface passes the bulk-load reader
+#: gate (CONTRACT-016 post-F3v follow-on) before any program statement runs.
+RECORDS_OPERATION = 'records.read'
 _KNOWN_OBLIGATIONS = frozenset({
     'text_results', 'operation_savepoint', 'transaction_setup', 'checked_savepoint', 'stream_rows',
 })
@@ -511,16 +514,32 @@ def run_operation(connection, operation: str, input: dict | None = None, *, pair
     ``(compile, check)`` functions for tests. ``on_item`` receives each
     provisional streamed item; the items stay provisional until the outcome is
     ``ok``.
+
+    The ``records.read`` operation additionally passes the bulk-load reader gate
+    (``truss._bulk_read_gate``, CONTRACT-016): an idle connection has its read
+    transaction opened under the session worker barrier after authorization and
+    before any row is read, and an open caller transaction must already hold that
+    barrier. A durable loading generation refuses with ``BULK_READ_BUSY`` (55P03)
+    without disclosing the active generation.
     """
     pair = _weft_pair(operation) if pair is None else pair
     if pair is None:
         return _error('execution_obligation', f'Weft binding with {_protocol(operation, input)} {operation} required')
     compile_, check, row_check = _pair_parts(pair)
-    try:
-        return _drive(operation, input, (compile_, check),
-                      lambda program: _execute(connection, program, check=check, row_check=row_check, on_item=on_item))
-    except _CallerStop as stop:
-        raise stop.error
+
+    def drive():
+        try:
+            return _drive(operation, input, (compile_, check),
+                          lambda program: _execute(connection, program, check=check, row_check=row_check, on_item=on_item))
+        except _CallerStop as stop:
+            raise stop.error
+
+    if operation == RECORDS_OPERATION:
+        # CONTRACT-016 post-F3v follow-on: this module stays thin -- the gate
+        # module owns barrier ordering, admission and the sanitized refusal.
+        from truss._bulk_read_gate import guard_records_read
+        return guard_records_read(connection, run=drive)
+    return drive()
 
 
 # SQLSTATEs the host classifies (cancellation, whole-transaction retry) rather than
