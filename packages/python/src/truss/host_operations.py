@@ -567,6 +567,14 @@ def run_operation_in_transaction(host, transaction, operation: str, input: dict 
     The fixed registered-function guard (``_FunctionCursor``) does not apply:
     it admits only one registered function call per statement, which is not the
     shape of Weft's statements. ``on_item`` receives each provisional streamed item.
+
+    The ``records.read`` operation passes the bulk-load reader gate
+    (``truss._bulk_read_gate``, CONTRACT-016) exactly as the bare-connection
+    surface does: the gate runs on the host's borrowed connection before custody
+    is entered -- it settles neither the caller's transaction nor the barrier --
+    and the program still runs underneath as exactly one host operation. A
+    durable loading generation refuses with ``BULK_READ_BUSY`` (55P03) without
+    disclosing the active generation.
     """
     from .execution import Error, Ok
     pair = _weft_pair(operation) if pair is None else pair
@@ -600,10 +608,21 @@ def run_operation_in_transaction(host, transaction, operation: str, input: dict 
         if isinstance(outcome, Error):
             raise _CustodyFailure(outcome)
         return outcome.value
-    try:
-        return Ok(_drive(operation, input, (compile_, check), execute))
-    except _CustodyFailure as failure:
-        return failure.outcome
+
+    def dispatch():
+        try:
+            return Ok(_drive(operation, input, (compile_, check), execute))
+        except _CustodyFailure as failure:
+            return failure.outcome
+
+    if operation == RECORDS_OPERATION:
+        # CONTRACT-016 post-F3v follow-on (review fix): the custody surface is
+        # the same direct adapter path as run_operation and passes the same
+        # gate; this module stays thin -- the gate module owns barrier ordering,
+        # authorization, admission and the sanitized refusal.
+        from truss._bulk_read_gate import guard_records_read
+        return guard_records_read(host.connection, run=dispatch)
+    return dispatch()
 
 
 class _CustodyFailure(Exception):

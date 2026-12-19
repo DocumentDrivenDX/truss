@@ -47,7 +47,7 @@ from typing import Any
 from truss import host_operations
 from truss._bulk_load_audit_storage import project_storage_facts
 from truss._bulk_load_catalog import (BulkLoadRefused, read_bulk_catalog,
-                                     read_stored_document)
+                                     read_stored_document, WORKER_BARRIER_MARKER)
 from truss._bulk_load_driver import LoadReport, WRITTEN_TABLES
 from truss.host_operations import PROTOCOL_V3
 
@@ -384,6 +384,11 @@ def audit_bulk_load(connection, *, release_input: dict[str, str],
                 connection.execute(
                     'SELECT pg_catalog.pg_advisory_lock_shared(%s, %s)', _WORKER_BARRIER)
                 acquired = True
+                # Mark the session-scoped hold so gated records.read calls nested
+                # inside this audit transaction can prove the barrier predates their
+                # REPEATABLE READ snapshot (truss._bulk_read_gate, CONTRACT-016).
+                connection.execute('SELECT set_config(%s, %s, false)',
+                                   (WORKER_BARRIER_MARKER, 'held'))
             return _audit_snapshot(
                 connection, gate=gate, release_input=release_input, limit=limit,
                 expected=expected, prepare_audit=prepare_audit, resources=resources,
@@ -394,6 +399,8 @@ def audit_bulk_load(connection, *, release_input: dict[str, str],
                 connection.close()
             elif acquired and not connection.closed:
                 try:
+                    connection.execute('SELECT set_config(%s, %s, false)',
+                                       (WORKER_BARRIER_MARKER, ''))
                     connection.execute(
                         'SELECT pg_catalog.pg_advisory_unlock_shared(%s, %s)', _WORKER_BARRIER)
                 except BaseException:

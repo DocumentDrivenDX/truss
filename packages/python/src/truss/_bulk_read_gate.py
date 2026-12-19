@@ -23,16 +23,23 @@ Two connection shapes are supported:
   matching the audit's cleanup rule. Stores with neither the gate function nor
   the state table keep their pre-gate behavior; an installation with only one
   of the two refuses with ``BULK_READ_GATE_MISSING``.
-- a connection already inside a caller-owned transaction: the caller must hold
-  the session barrier itself, because it had to take it before opening such a
-  transaction -- a REPEATABLE READ snapshot starts at the first statement, so
-  there is no window between opening the transaction and taking the barrier in
-  which rows could be read ungated. This module verifies the hold on this
-  backend, admits inside the caller's own snapshot within a savepoint -- so a
-  busy refusal cannot abort the caller's transaction -- and drives the operation
-  without touching the transaction boundary. An open transaction that does not
-  hold the barrier refuses with ``BULK_READ_BARRIER_REQUIRED`` rather than
-  reading write-surface rows.
+- a connection already inside a caller-owned transaction (the bare-connection
+  nested shape *and* the ``host_operations.run_operation_in_transaction``
+  custody path): the gate verifies that this backend holds the shared barrier,
+  runs the caller's own catalog-head privilege read, then admits inside a
+  savepoint -- so no refusal aborts the caller's transaction. A hold taken
+  inside the transaction is not enough under REPEATABLE READ or SERIALIZABLE:
+  the snapshot pins at the first statement and may predate the grant, so
+  admission could miss a durable loading generation and let a stale snapshot
+  read. Such a caller must therefore take the barrier at session scope *before*
+  opening the transaction; :func:`hold_barrier` does exactly that and marks the
+  session with :data:`~truss._bulk_load_catalog.WORKER_BARRIER_MARKER` (the
+  bulk-load audit marks its hold the same way), which the gate reads as proof of
+  ordering. The proof is required whatever the isolation level: Weft's own
+  profile check independently demands a read-only REPEATABLE READ snapshot, so
+  every supported nested caller is snapshot-bound. An open transaction without
+  the hold, or with a hold whose ordering it cannot prove, refuses with
+  ``BULK_READ_BARRIER_REQUIRED`` rather than reading write-surface rows.
 
 Refusals raise :class:`~truss._bulk_load_catalog.BulkLoadRefused`; the busy
 refusal carries ``sqlstate = '55P03'``. The program itself refuses a continuation
@@ -48,7 +55,7 @@ from __future__ import annotations
 
 from psycopg.pq import TransactionStatus
 
-from truss._bulk_load_catalog import BulkLoadRefused
+from truss._bulk_load_catalog import BulkLoadRefused, WORKER_BARRIER_MARKER
 
 #: The shared side of the worker barrier used by begin in graph-copy.sql; the
 #: same pair the audit entry point locks at session scope (F3a).
@@ -63,6 +70,11 @@ SELECT EXISTS (
     SELECT FROM pg_catalog.pg_locks
     WHERE pid = pg_backend_pid() AND locktype = 'advisory'
       AND classid = %s AND objid = %s AND objsubid = 2 AND granted)"""
+
+# The session-scope marker proving the barrier was held before the caller's
+# open transaction took its snapshot.
+_SNAPSHOT_ORDER = """
+SELECT coalesce(current_setting(%s, true), '')"""
 
 _BUSY_DETAIL = ('a durable loading generation holds the store; '
                 'records.read refuses until the generation settles')
@@ -90,8 +102,8 @@ def _barrier_required() -> BulkLoadRefused:
         'BULK_READ_BARRIER_REQUIRED',
         'records.read requires the shared worker barrier held at session scope before '
         'its read transaction opens; settle the open transaction and call the gated '
-        'surface from an idle connection, or hold the barrier yourself for the '
-        'duration of your transaction')
+        'surface from an idle connection, or take the barrier with hold_barrier before '
+        'opening your transaction')
 
 
 def _admit(reader) -> None:
@@ -107,6 +119,58 @@ def _admit(reader) -> None:
         raise
 
 
+def hold_barrier(connection):
+    """Take the session shared worker barrier outside any transaction.
+
+    The sanctioned acquisition for a caller that intends to drive gated
+    ``records.read`` calls inside its own transaction: the hold must predate the
+    transaction's snapshot, so this refuses on a connection already inside one
+    and marks the session (:data:`~truss._bulk_load_catalog.WORKER_BARRIER_MARKER`)
+    so the nested gate shape can prove the ordering. Pair with
+    :func:`release_barrier`; an uncertain outcome closes the session, matching
+    the takeover and audit cleanup rules.
+    """
+    if connection.info.transaction_status != TransactionStatus.IDLE:
+        raise ValueError('The worker barrier must be taken before the read transaction opens')
+    autocommit = connection.autocommit
+    acquired = False
+    try:
+        if not autocommit:
+            connection.autocommit = True
+        connection.execute(
+            'SELECT pg_catalog.pg_advisory_lock_shared(%s, %s)', WORKER_BARRIER)
+        acquired = True
+        connection.execute('SELECT set_config(%s, %s, false)', (WORKER_BARRIER_MARKER, 'held'))
+    except BaseException:
+        if acquired and not connection.closed:
+            # Drop a hold whose marking failed rather than leave an unproven one.
+            try:
+                connection.execute(
+                    'SELECT pg_catalog.pg_advisory_unlock_shared(%s, %s)', WORKER_BARRIER)
+            except BaseException:
+                connection.close()
+                raise
+        raise
+    finally:
+        if not autocommit and not connection.closed:
+            connection.autocommit = False
+
+
+def release_barrier(connection):
+    """Drop the session barrier and clear its marker.
+
+    Clears the marker first so a failed unlock cannot leave stale proof behind;
+    an uncertain unlock closes the session, matching the audit's cleanup rule.
+    """
+    connection.execute('SELECT set_config(%s, %s, false)', (WORKER_BARRIER_MARKER, ''))
+    try:
+        connection.execute(
+            'SELECT pg_catalog.pg_advisory_unlock_shared(%s, %s)', WORKER_BARRIER)
+    except BaseException:
+        connection.close()
+        raise
+
+
 def guard_records_read(connection, *, run):
     """Run one ``records.read`` operation behind the bulk-load reader gate.
 
@@ -118,16 +182,29 @@ def guard_records_read(connection, *, run):
     (nested) with no barrier hold left behind by this module.
     """
     if connection.info.transaction_status != TransactionStatus.IDLE:
-        # Caller-owned open transaction: the barrier had to be taken before it
-        # opened, because the snapshot pins at the first statement. Verify the
-        # hold on this backend, then admit inside the caller's own snapshot.
+        # Caller-owned open transaction (bare connection or host custody): verify
+        # the hold on this backend, authorize the caller, then admit inside the
+        # caller's own snapshot.
         held = connection.execute(_BARRIER_HELD, WORKER_BARRIER).fetchone()[0]
         if not held:
             raise _barrier_required()
-        # The savepoint keeps a busy refusal from aborting the caller's
-        # transaction: the gate settles neither a transaction nor a barrier hold
-        # the host owns.
+        # The savepoint keeps every refusal below -- including the catalog
+        # privilege error -- from aborting the caller's transaction: the gate
+        # settles neither a transaction nor a barrier hold the host owns.
         with connection.transaction():
+            with connection.cursor() as cursor:
+                # Authorization precedes admission in this shape too: the caller's
+                # own catalog-head read runs before the definer gate can disclose
+                # anything about a loading generation.
+                cursor.execute('SELECT rev FROM truss.schema_head WHERE id=1')
+            marker, = connection.execute(_SNAPSHOT_ORDER, (WORKER_BARRIER_MARKER,)).fetchone()
+            if not marker:
+                # The caller's snapshot pins at its first statement; unless the
+                # barrier demonstrably predates it -- the session-scope hold set
+                # by hold_barrier or the audit -- the hold may postdate the
+                # snapshot and admission could miss a durable loading generation.
+                # Refuse rather than let a stale snapshot read.
+                raise _barrier_required()
             _admit(connection)
         return run()
     autocommit = connection.autocommit
