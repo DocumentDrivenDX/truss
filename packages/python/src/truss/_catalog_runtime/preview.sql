@@ -157,7 +157,14 @@ DECLARE inventory jsonb;entry jsonb;condition jsonb;owner record;target record;c
  installation truss.catalog_runtime_installation%ROWTYPE;pin record;ns bytea;transport bytea;tuple_bytes bytea;values_text text[];key_facets jsonb;observed record;passed boolean;counted bigint;
  failure_buffer jsonb[]:=ARRAY[]::jsonb[];condition_buffer jsonb[]:=ARRAY[]::jsonb[];failures jsonb;receipt jsonb;scope jsonb;
 BEGIN
+ -- F3v reader gate (CONTRACT-016): per-condition inventory authorization runs first so
+ -- an unauthorized caller refuses with P1403 before any retained row is read, then the
+ -- gate takes admission over the durable loading generation before the key-tuple peek and
+ -- the object, edge and key-bucket reads of every condition kind. A durable generation
+ -- therefore refuses the whole preview with 55P03 BULK_READ_BUSY instead of revealing one
+ -- planted sentinel value at a time.
  inventory:=truss.runtime_condition_inventory_preview(input);
+ PERFORM truss.runtime_bulk_reader_admit();
  IF jsonb_array_length(inventory)>0 THEN key_tuples:=array_fill(NULL::bytea,ARRAY[jsonb_array_length(inventory)]);ELSE key_tuples:=ARRAY[]::bytea[];END IF;
  SELECT * INTO STRICT installation FROM truss.catalog_runtime_installation WHERE singleton;
  FOR entry IN SELECT value FROM jsonb_array_elements(inventory) WHERE value->'condition'->>'condition'='key_absent' LOOP

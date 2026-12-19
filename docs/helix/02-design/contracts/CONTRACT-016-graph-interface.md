@@ -699,7 +699,7 @@ committed transaction.
 | `person_graph_incident_edges` / `graph_incident_edges` | before the neighbourhood scan | module readability and installed release | F3 |
 | `person_graph_changes` / `graph_changes` | before any streamed part row or final position, resume requests included | module membership, READ COMMITTED, committed-position requirement | F3f |
 | `_bulk_load_audit.audit_bulk_load` | in-transaction after the catalog-head read, under the session barrier hold | session-level shared barrier lock, catalog head privilege | F3/F3a |
-| `person_graph_read_after` / `graph_read_after` | after the admission loop, before the first journal statement | store kind (`this store keeps no history` on copy stores), installed release, bounded request, and document/module membership resolved from `truss.schema_doc` for every selected document: an undeclared document or module refuses with P1403 (`authorized feed document required`, `current feed module reader required`) before the gate, so a refused caller never learns about a loading generation | F3v |
+| `person_graph_read_after` / `graph_read_after` | after the admission loop, before the first journal statement | store kind (`this store keeps no history` on copy stores), installed release, bounded request, and document/module membership resolved from `truss.schema_doc` for every selected document: an undeclared document or module refuses with P1403 (`authorized feed document required`, `current feed module reader required`) before the gate, so a refused caller never learns about a loading generation; a selected document that declares no modules authorizes nobody and takes the same refusal, so an empty-modules selection can never skip admission | F3v |
 | `read_history` | after `runtime_history_entity`, before any journal row | store kind, entity authorization and existence | F3v |
 | `person_graph_entity_events` / `graph_entity_events` | after `runtime_history_entity`, before the first journal group is collected | store kind, entity authorization and existence | F3v |
 | `person_graph_association_partner` / `graph_association_partner` | after `current graph reader required` (P1403), before the snapshot-frontier comparison and any journal row is decoded; an invisible xid still answers NULL on an idle store, but a loading generation refuses ahead of that early return | store kind, person invocation, installed release, bounded partner request, association relationship and reader admission | F3v |
@@ -712,6 +712,8 @@ committed transaction.
 | query profiles (the `query_scope` choke point behind every `person_query_*` route: objects, edges, seek, export, selective, entity-load, entity-times) | one gate after `query_scope_at_abi`: binding keys, interface version, installation pin and full document/module authorization run first, so an unauthorized caller never reaches it | person invocation, installed release, document/module membership | F3v |
 | temporal profiles (the `query_temporal_scope` choke point behind `person_query_temporal_objects`, `person_query_temporal_page_objects` and their cursors) | one gate after temporal capability and temporal-ABI binding authorization | person invocation, installed release, temporal ABI 1.3 | F3v |
 | `read_feed` / `reread_feed` | after `runtime_feed_authorize`, before the retained checkpoint or journal interval is read | consumer membership, exact release/digest, complete source authority | F3v |
+| `acknowledge_feed` | after `runtime_feed_authorize` and the custody mutability assertion, before the delivered interval is reproduced through `runtime_feed_page` and the checkpoint moves | consumer membership, exact release/digest, complete source authority, feed custody fence | F3v |
+| `person_preview_group_conditions` / `preview_group_conditions` (`runtime_evaluate_preconditions_preview`) | one gate after `runtime_condition_inventory_preview`: interface/profile/catalog validation, condition count and bound limits, unique condition IDs and every condition's definition, endpoint and owner-read authorization run first, so an unauthorized caller never reaches it and all five condition kinds answer the same refusal over a loading generation | person invocation, installed preview runtime pin, selected condition-preview profile, per-condition owner read authority (P1403) | F3v |
 
 On a copy store the history, feed-read, event, partner and provenance routes keep
 their contractual `this store keeps no history` refusal (SQLSTATE 0A000) ahead of
@@ -720,7 +722,8 @@ shadows nor changes that mapping. The gate function and the `truss.graph_bulk_lo
 state table stay private to the installation owner: module roles hold no table
 read and no direct `EXECUTE` on the gate, reaching it only through the definer
 wrappers. The installed closure qualifies the whole reader call graph -- the
-extended object/edge/page/traversal/query/temporal/feed/provenance readers are
+extended object/edge/page/traversal/query/temporal/feed (reads, acknowledgements),
+condition-preview and provenance readers are
 explicit closure entries alongside the F3/F3f routes -- so a changed route or
 gate definition fails `graph.closure.inspect` with a named definition difference
 (`definition differs from the release`). The shared gate body additionally carries
@@ -733,11 +736,14 @@ Ungated by design: `group_context`, `import_context` and `reached` read catalog
 configuration rather than retained rows, and the load-audit readers
 (`read_import_load_chunk`, `page_import_load_audit`) exist to inspect the load
 surface itself; none reads a COPY-surface retained row, so none takes the gate.
-`acknowledge_feed` and its internal helper `runtime_feed_page` re-read retained
-journal, import-source and reservation rows for the consumption handshake;
-those rows sit outside the five COPY-surface tables, the feed readers that do
-scan them (`read_feed`, `reread_feed`) carry the gate, and an acknowledgement
-never returns a COPY-surface value, so it stays ungated.
+`acknowledge_feed` re-reads retained journal, import-source and reservation rows
+for the consumption handshake through `runtime_feed_page`; those rows sit outside
+the five COPY-surface tables and an acknowledgement never returns a COPY-surface
+value, but the handshake reproduces the delivered interval and moves a durable
+checkpoint during a fenced window, so it takes the gate after consumer admission
+and the custody assertion like `read_feed` and `reread_feed`. An earlier revision
+left it ungated on the strength of that reasoning; the re-review found the
+interval reproducible mid-generation, and the contract now gates it.
 
 The remaining supported non-routine path is the `records.read` audit-adapter
 surface described above: it reaches the write-surface tables outside every graph
@@ -748,9 +754,12 @@ contract will be amended by that follow-on rather than here.
 `packages/python/tests/test_bulk_fast_reads_native.py` exercises the full route set
 natively: every comparable read answers before a load, refuses by name during one,
 and resumes with identical retained values after settlement on both store kinds;
-the extended surfaces, traversal, feed reads, read-after ordering, temporal
+the extended surfaces, traversal, feed reads, acknowledgement, condition preview,
+read-after ordering (including an empty-modules selection), temporal
 profiles and the present-ledger provenance branch each carry a native test that
-fails when its individual gate PERFORM is removed; the copy-store no-history
+fails when its individual gate PERFORM is removed; the object page's cursor-seal
+validation keeps its precedence over the gate, so a malformed or stale-context
+cursor still refuses by its own contract error during a loading generation; the copy-store no-history
 refusal keeps its precedence; the gate-tamper closure check (baseline and fixed
 pin) and the state-table privacy assertions run on the installed copy store.
 

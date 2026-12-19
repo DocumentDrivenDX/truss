@@ -27,10 +27,6 @@ BEGIN
   AND element=selected_record AND kind='record' AND NOT provisional AND retired_rev IS NULL AND since_rev<=captured_revision;
  IF NOT FOUND THEN RETURN NULL;END IF;
  IF NOT truss.runtime_object_values_readable(selected_type.type_id) THEN RETURN NULL;END IF;
- -- F3v reader gate: after module/type/values admission, before any retained
- -- object row or cursor seal secret is touched. A durable loading generation
- -- refuses every reader with 55P03 BULK_READ_BUSY.
- PERFORM truss.runtime_bulk_reader_admit();
  SELECT * INTO STRICT source_pin FROM truss.runtime_owned_definition_metadata('type',selected_type.type_id);
  IF original_cursor IS NOT NULL THEN
   IF octet_length(original_cursor) NOT BETWEEN 1 AND 65536 OR (convert_from(original_cursor,'UTF8') IS JSON OBJECT WITH UNIQUE KEYS) IS NOT TRUE THEN
@@ -70,6 +66,12 @@ BEGIN
    RAISE EXCEPTION 'current page cursor context required' USING ERRCODE='P1002';END IF;
   after_id:=(cursor_value->>'afterId')::bigint;
  END IF;
+ -- F3v reader gate: after bound checks, module/type/values admission, the
+ -- definition-pin read and full cursor-seal validation, before any retained
+ -- object row is read. A cursor-shape refusal therefore never reveals a loading
+ -- generation to an authorized caller, while a valid selection still refuses
+ -- with 55P03 BULK_READ_BUSY over a durable loading generation.
+ PERFORM truss.runtime_bulk_reader_admit();
  FOR candidate IN SELECT id FROM truss.object WHERE type_id=selected_type.type_id AND id>after_id ORDER BY id LIMIT page_limit+1 LOOP
   counted:=counted+1;
   IF counted>page_limit THEN

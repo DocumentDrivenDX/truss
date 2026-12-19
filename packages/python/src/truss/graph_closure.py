@@ -49,7 +49,19 @@ _ORDINARY_GRAPH_ENTRIES = (
     # the check.
     'person_get_object', 'person_page_objects', 'person_get_edge', 'person_page_edges',
     'person_traverse_objects', 'person_query_objects', 'person_query_edges',
-    'read_feed', 'reread_feed', 'person_lookup_import_source',
+    'read_feed', 'reread_feed', 'acknowledge_feed', 'person_lookup_import_source',
+    # The query choke point behind every person_query_* route, its export/seek/
+    # selective/page wrappers and the entity-load/entity-times routes, the temporal
+    # value and temporal-query wrappers, and the condition-preview truth snapshot:
+    # each reaches a gated routine, so removing a gate call anywhere in their call
+    # graph changes a qualified definition and fails the closure.
+    'person_preview_group_conditions',
+    'person_query_scope', 'person_query_export_objects', 'person_query_export_edges',
+    'person_query_export_page_objects', 'person_query_seek_objects', 'person_query_selected_objects',
+    'person_query_page_objects', 'person_query_object_attribution', 'person_query_object_load_id',
+    'person_query_object_times',
+    'person_get_temporal_object', 'person_page_temporal_objects', 'person_lookup_temporal_key',
+    'person_query_temporal_binding', 'person_query_temporal_objects', 'person_query_temporal_page_objects',
 )
 
 _RESET_ENTRY = 'person_graph_reset_positions'

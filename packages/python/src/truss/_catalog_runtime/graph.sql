@@ -45,14 +45,16 @@ REVOKE ALL ON FUNCTION truss.person_graph_original_request(selected_request text
 -- xid at or below the snapshot xmin, so every xid below it had finished when it
 -- was issued: a transaction that commits late is never skipped (CONTRACT-006).
 -- Only journal facts of entities declared by the selected documents are
--- returned, and the caller must read every module those documents declare.
+-- returned, and the caller must read every module those documents declare. A
+-- selected document that declares no modules authorizes nobody: its empty
+-- modules array cannot skip admission and refuses with the same P1403.
 CREATE FUNCTION truss.graph_read_after(after_position text,maximum_transactions int,selected_documents jsonb,maximum_bytes int,
  expected_release text,expected_digest text) RETURNS bytea
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET row_security=off SET TimeZone='UTC' SET bytea_output=hex AS $$
 DECLARE installation truss.catalog_runtime_installation%ROWTYPE;lower_xid numeric:=0;frontier numeric;next_xid numeric;writer xid8;
  documents text[];selected record;transactions jsonb;page_items jsonb[]:='{}';item jsonb;item_bytes int;item_sep int;
  accepted int:=0;accepted_body int:=0;wrapper int;pos text;facts jsonb;found_count int:=0;result bytea;captured_revision int;
- selected_document text;source_document jsonb;feed_module jsonb;
+ selected_document text;source_document jsonb;feed_module jsonb;document_authorized boolean;
 BEGIN
  PERFORM truss.runtime_require_history();
  PERFORM truss.runtime_person(false);
@@ -79,10 +81,15 @@ BEGIN
   SELECT d.document INTO source_document FROM truss.schema_doc d
    WHERE d.doc_id=selected_document AND d.rev<=captured_revision ORDER BY d.rev DESC LIMIT 1;
   IF NOT FOUND THEN RAISE EXCEPTION 'authorized feed document required' USING ERRCODE='P1403';END IF;
+  document_authorized:=false;
   FOR feed_module IN SELECT value FROM jsonb_array_elements(source_document::jsonb->'modules') LOOP
    IF NOT truss.runtime_can_read(selected_document,feed_module->>'id') THEN
     RAISE EXCEPTION 'current feed module reader required' USING ERRCODE='P1403';END IF;
+   document_authorized:=true;
   END LOOP;
+  -- An empty modules array authorizes nobody, so it refuses here with the same
+  -- P1403 instead of falling through to the gate without any authorization.
+  IF NOT document_authorized THEN RAISE EXCEPTION 'current feed module reader required' USING ERRCODE='P1403';END IF;
  END LOOP;
  -- F3v reader gate: the feed read refuses a durable loading generation after
  -- document admission and before the first journal row is scanned.
