@@ -661,31 +661,29 @@ re-check the catalog-head privilege read and admit through
 generation refuses with `BULK_READ_BUSY` (SQLSTATE 55P03) and no generation detail:
 unlike an audit's busy refusal, the refused direct caller never learns which
 generation is active, and the server error is not chained either. A connection
-already inside a caller-owned transaction is admitted within that snapshot only
-when three things hold on this backend, checked inside one savepoint so no refusal
-aborts the caller's transaction: the session barrier is held; the caller's own
-catalog-head privilege read runs before admission, so an EXECUTE-only caller still
-meets the ordinary permission error and never learns a load is running; and the
-hold's ordering is proven -- a session-scope marker (`truss.records_read_barrier`,
-set by `_bulk_read_gate.hold_barrier()` or by the audit immediately after it takes
-the shared barrier) demonstrates the barrier predates the transaction's pinned
-snapshot. A REPEATABLE READ or SERIALIZABLE hold whose ordering cannot be proven
-refuses with `BULK_READ_BARRIER_REQUIRED` rather than admit on a possibly stale
-snapshot: under those isolation levels the snapshot pins at the transaction's first
-statement, so a hold taken inside the transaction may postdate it, and admitting
-could miss a durable loading generation. Callers take the barrier at session scope
-with `hold_barrier(connection)` before opening their transaction and drop it with
-`release_barrier(connection)` after; Weft's own profile check independently demands
-a read-only REPEATABLE READ snapshot, so every supported nested caller is
-snapshot-bound. Continuation
-pages stay a single-transaction property: Weft's program refuses a continuation page
-whose snapshot moved (`snapshot_changed`), so pagination is driven inside one read
-transaction while an idle-connection takeover completes a single page. Stores with
+already inside a caller-owned transaction -- bare or adopted -- always refuses
+`records.read` with `BULK_READ_BARRIER_REQUIRED`, after running the caller's own
+catalog-head privilege read inside one savepoint so neither a permission error nor
+the refusal aborts the caller's transaction: an EXECUTE-only caller still meets the
+ordinary permission error first and never learns a load is running. No
+database-visible state licenses this shape, because every such state is forgeable by
+the session owner: a GUC (set by SQL or even by a startup-packet option), an
+advisory hold visible only in `pg_locks`, and a hold taken inside the transaction
+may postdate the snapshot that pinned at the transaction's first statement, so
+admitting could miss a durable loading generation and read write-surface rows on a
+stale snapshot. The sole sanctioned in-transaction caller is the bulk-load audit,
+which takes the session barrier itself at session scope before opening its
+transaction and runs catalog-head authorization and reader admission inside that
+snapshot; its page calls proceed through the private in-process `_audit_channel`
+argument of `host_operations.run_operation`, which travels with the Python call and
+cannot be forged over SQL. Continuation pages belong to that audit transaction:
+Weft's program refuses a continuation page whose snapshot moved (`snapshot_changed`),
+so multi-page pagination is audit-only while the direct surface completes whatever
+fits in one page from an idle connection. Stores with
 neither gate half retain their pre-gate behavior; an installation with only one
 refuses with `BULK_READ_GATE_MISSING`. The bulk-load audit is unaffected outside a
-load: it holds the session barrier across its own transaction and marks that hold
-with the session-scope marker, so its in-transaction `run_operation` calls pass the
-nested shape with their ordering provable. Trusted raw table access is
+load: it holds the session barrier across its own transaction, and its in-transaction
+`run_operation` calls carry the private channel argument. Trusted raw table access is
 still not a graph API and stays out of scope; fast mode stays disabled, and enabling
 it remains a separate decision with its own qualification.
 
@@ -735,7 +733,7 @@ committed transaction.
 | `person_graph_incident_edges` / `graph_incident_edges` | before the neighbourhood scan | module readability and installed release | F3 |
 | `person_graph_changes` / `graph_changes` | before any streamed part row or final position, resume requests included | module membership, READ COMMITTED, committed-position requirement | F3f |
 | `_bulk_load_audit.audit_bulk_load` | in-transaction after the catalog-head read, under the session barrier hold | session-level shared barrier lock, catalog head privilege | F3/F3a |
-| `host_operations.run_operation(connection, 'records.read', ...)` and `host_operations.run_operation_in_transaction(host, tx, 'records.read', ...)` (the direct adapter surfaces) | before any program statement runs: an idle connection takes the session barrier and pins its REPEATABLE READ snapshot under it; an open caller transaction must already hold the session barrier with a proven pre-snapshot ordering (session-scope marker) and is admitted inside its own snapshot within a savepoint | session-level shared barrier hold with ordering proof, catalog head privilege read ahead of admission, in-snapshot admission | records-read gate follow-on |
+| `host_operations.run_operation(connection, 'records.read', ...)` and `host_operations.run_operation_in_transaction(host, tx, 'records.read', ...)` (the direct adapter surfaces) | before any program statement runs: an idle connection takes the session barrier and pins its REPEATABLE READ snapshot under it; a caller-opened transaction always refuses with `BULK_READ_BARRIER_REQUIRED` after the catalog-head privilege read, inside one savepoint -- no database-visible state (GUC, startup-packet option or `pg_locks` hold) licenses it, because all of it is forgeable by the session owner; only the audit's private in-process `_audit_channel` argument proceeds | session-level shared barrier hold, catalog head privilege read ahead of the refusal | records-read gate follow-on |
 | `person_graph_read_after` / `graph_read_after` | after the admission loop, before the first journal statement | store kind (`this store keeps no history` on copy stores), installed release, bounded request, and document/module membership resolved from `truss.schema_doc` for every selected document: an undeclared document or module refuses with P1403 (`authorized feed document required`, `current feed module reader required`) before the gate, so a refused caller never learns about a loading generation; a selected document that declares no modules authorizes nobody and takes the same refusal, so an empty-modules selection can never skip admission | F3v |
 | `read_history` | after `runtime_history_entity`, before any journal row | store kind, entity authorization and existence | F3v |
 | `person_graph_entity_events` / `graph_entity_events` | after `runtime_history_entity`, before the first journal group is collected | store kind, entity authorization and existence | F3v |
@@ -800,13 +798,18 @@ without a gate. The post-F3v follow-on moved the gate onto that surface -- see
 `truss._bulk_read_gate` and the amendment to the bulk-load audit section -- and
 `packages/python/tests/test_bulk_records_read_gate_native.py` qualifies it natively,
 failing whenever the gate is removed from either `host_operations` surface. The
-independent review follow-on on the same branch closes the three shapes the review
+independent review follow-on on the same branch closed the three shapes that review
 found open -- the custody entry point unguarded, a REPEATABLE READ snapshot pinned
 before the barrier grant admitted while loading, and the nested shape disclosing a
-load before authorizing the caller -- each with a witness test that fails without
-its fix: `test_records_read_in_transaction_surface_is_gated`,
-`test_records_read_snapshot_before_the_barrier_refuses` and
-`test_records_read_nested_privilege_precedes_disclosure`. Fast mode
+load before authorizing the caller. A re-review then showed the marker-based
+ordering proof was forgeable: any SQL-settable state -- including a GUC set by the
+startup packet -- is under the session owner's control, and a second hold leaks a
+shared lock. The gate now consults no database-visible state at all: every
+caller-opened transaction refuses `BULK_READ_BARRIER_REQUIRED` after authorization
+on both surfaces, and only the bulk-load audit proceeds in-transaction through the
+private `_audit_channel` argument (`test_records_read_forged_marker_changes_nothing`
+proves a forged setting -- by SQL or by the startup packet -- changes nothing; the
+audit suite proves its pages still flow). Fast mode
 stays disabled; enabling it remains a separate decision with its own qualification.
 
 `packages/python/tests/test_bulk_fast_reads_native.py` exercises the full route set

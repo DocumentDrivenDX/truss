@@ -24,38 +24,36 @@ Two connection shapes are supported:
   the state table keep their pre-gate behavior; an installation with only one
   of the two refuses with ``BULK_READ_GATE_MISSING``.
 - a connection already inside a caller-owned transaction (the bare-connection
-  nested shape *and* the ``host_operations.run_operation_in_transaction``
-  custody path): the gate verifies that this backend holds the shared barrier,
-  runs the caller's own catalog-head privilege read, then admits inside a
-  savepoint -- so no refusal aborts the caller's transaction. A hold taken
-  inside the transaction is not enough under REPEATABLE READ or SERIALIZABLE:
-  the snapshot pins at the first statement and may predate the grant, so
-  admission could miss a durable loading generation and let a stale snapshot
-  read. Such a caller must therefore take the barrier at session scope *before*
-  opening the transaction; :func:`hold_barrier` does exactly that and marks the
-  session with :data:`~truss._bulk_load_catalog.WORKER_BARRIER_MARKER` (the
-  bulk-load audit marks its hold the same way), which the gate reads as proof of
-  ordering. The proof is required whatever the isolation level: Weft's own
-  profile check independently demands a read-only REPEATABLE READ snapshot, so
-  every supported nested caller is snapshot-bound. An open transaction without
-  the hold, or with a hold whose ordering it cannot prove, refuses with
-  ``BULK_READ_BARRIER_REQUIRED`` rather than reading write-surface rows.
+  shape *and* the ``host_operations.run_operation_in_transaction`` custody
+  path): the gate refuses every such call with ``BULK_READ_BARRIER_REQUIRED``
+  after running the caller's own catalog-head privilege read, inside a savepoint
+  so neither the privilege error nor the refusal aborts the caller's
+  transaction. No database-visible state can license this shape: a GUC -- set
+  by SQL or even by the startup packet -- is forgeable by the session owner,
+  and an advisory hold taken inside the transaction may postdate the pinned
+  REPEATABLE READ snapshot, so admitting could miss a durable loading
+  generation and read write-surface rows on a stale snapshot. The only
+  sanctioned in-transaction caller is the bulk-load audit, which takes the
+  session barrier itself at session scope before opening its transaction and
+  runs catalog-head authorization and reader admission inside that snapshot;
+  its page calls proceed through the private in-process ``audit_channel``
+  argument, which travels with the Python call and cannot be forged over SQL.
 
 Refusals raise :class:`~truss._bulk_load_catalog.BulkLoadRefused`; the busy
 refusal carries ``sqlstate = '55P03'``. The program itself refuses a continuation
-page whose snapshot moved (``snapshot_changed``), so pagination stays a
-single-transaction property: drive continuation pages inside one read
-transaction -- the nested shape below -- while the idle-connection takeover
-completes whatever fits in one page. The gate needs the same privileges as
-the audit: the caller reads ``truss.schema_head`` under its own privileges
-before the definer gate runs, so permission errors stay ordinary catalog
-errors, and ``truss.runtime_bulk_reader_admit()`` stays revoked from PUBLIC.
+page whose snapshot moved (``snapshot_changed``), so multi-page pagination is
+reachable only through the bulk-load audit's own transaction: the direct surface
+completes whatever fits in one page from an idle connection. The gate needs the
+same privileges as the audit: the caller reads ``truss.schema_head`` under its
+own privileges before the definer gate runs, so permission errors stay ordinary
+catalog errors, and ``truss.runtime_bulk_reader_admit()`` stays revoked from
+PUBLIC.
 """
 from __future__ import annotations
 
 from psycopg.pq import TransactionStatus
 
-from truss._bulk_load_catalog import BulkLoadRefused, WORKER_BARRIER_MARKER
+from truss._bulk_load_catalog import BulkLoadRefused
 
 #: The shared side of the worker barrier used by begin in graph-copy.sql; the
 #: same pair the audit entry point locks at session scope (F3a).
@@ -64,17 +62,6 @@ WORKER_BARRIER = (1953658227, 1735549298)
 READER_GATE_PROBE = """
 SELECT to_regprocedure('truss.runtime_bulk_reader_admit()') IS NOT NULL,
        to_regclass('truss.graph_bulk_load') IS NOT NULL"""
-
-_BARRIER_HELD = """
-SELECT EXISTS (
-    SELECT FROM pg_catalog.pg_locks
-    WHERE pid = pg_backend_pid() AND locktype = 'advisory'
-      AND classid = %s AND objid = %s AND objsubid = 2 AND granted)"""
-
-# The session-scope marker proving the barrier was held before the caller's
-# open transaction took its snapshot.
-_SNAPSHOT_ORDER = """
-SELECT coalesce(current_setting(%s, true), '')"""
 
 _BUSY_DETAIL = ('a durable loading generation holds the store; '
                 'records.read refuses until the generation settles')
@@ -100,10 +87,10 @@ def _busy() -> BulkLoadRefused:
 def _barrier_required() -> BulkLoadRefused:
     return BulkLoadRefused(
         'BULK_READ_BARRIER_REQUIRED',
-        'records.read requires the shared worker barrier held at session scope before '
-        'its read transaction opens; settle the open transaction and call the gated '
-        'surface from an idle connection, or take the barrier with hold_barrier before '
-        'opening your transaction')
+        'records.read does not run inside a caller-owned transaction; settle the '
+        'open transaction and call the gated surface from an idle connection, whose '
+        'gate takes the shared worker barrier itself before opening the read '
+        'transaction')
 
 
 def _admit(reader) -> None:
@@ -119,59 +106,7 @@ def _admit(reader) -> None:
         raise
 
 
-def hold_barrier(connection):
-    """Take the session shared worker barrier outside any transaction.
-
-    The sanctioned acquisition for a caller that intends to drive gated
-    ``records.read`` calls inside its own transaction: the hold must predate the
-    transaction's snapshot, so this refuses on a connection already inside one
-    and marks the session (:data:`~truss._bulk_load_catalog.WORKER_BARRIER_MARKER`)
-    so the nested gate shape can prove the ordering. Pair with
-    :func:`release_barrier`; an uncertain outcome closes the session, matching
-    the takeover and audit cleanup rules.
-    """
-    if connection.info.transaction_status != TransactionStatus.IDLE:
-        raise ValueError('The worker barrier must be taken before the read transaction opens')
-    autocommit = connection.autocommit
-    acquired = False
-    try:
-        if not autocommit:
-            connection.autocommit = True
-        connection.execute(
-            'SELECT pg_catalog.pg_advisory_lock_shared(%s, %s)', WORKER_BARRIER)
-        acquired = True
-        connection.execute('SELECT set_config(%s, %s, false)', (WORKER_BARRIER_MARKER, 'held'))
-    except BaseException:
-        if acquired and not connection.closed:
-            # Drop a hold whose marking failed rather than leave an unproven one.
-            try:
-                connection.execute(
-                    'SELECT pg_catalog.pg_advisory_unlock_shared(%s, %s)', WORKER_BARRIER)
-            except BaseException:
-                connection.close()
-                raise
-        raise
-    finally:
-        if not autocommit and not connection.closed:
-            connection.autocommit = False
-
-
-def release_barrier(connection):
-    """Drop the session barrier and clear its marker.
-
-    Clears the marker first so a failed unlock cannot leave stale proof behind;
-    an uncertain unlock closes the session, matching the audit's cleanup rule.
-    """
-    connection.execute('SELECT set_config(%s, %s, false)', (WORKER_BARRIER_MARKER, ''))
-    try:
-        connection.execute(
-            'SELECT pg_catalog.pg_advisory_unlock_shared(%s, %s)', WORKER_BARRIER)
-    except BaseException:
-        connection.close()
-        raise
-
-
-def guard_records_read(connection, *, run):
+def guard_records_read(connection, *, run, audit_channel=False):
     """Run one ``records.read`` operation behind the bulk-load reader gate.
 
     ``run`` is the zero-argument callable that compiles, executes and checks the
@@ -179,34 +114,38 @@ def guard_records_read(connection, *, run):
     run. Returns the operation's outcome envelope unchanged. Raises
     :class:`~truss._bulk_load_catalog.BulkLoadRefused` for every gate refusal,
     leaving the connection idle (takeover) or inside its original transaction
-    (nested) with no barrier hold left behind by this module.
+    (refused caller shape) with no barrier hold left behind by this module.
+
+    ``audit_channel`` is the private in-process trust argument: only
+    :mod:`truss._bulk_load_audit` passes it, from page calls made inside the
+    audit's own transaction, whose session barrier was taken at session scope
+    before the transaction opened and whose catalog-head authorization and reader
+    admission ran inside that snapshot. It travels with the Python call, so no
+    SQL statement, GUC or startup-packet option can set it; public shapes never
+    see it and are refused on caller-opened transactions regardless of any
+    database-visible hold state.
     """
     if connection.info.transaction_status != TransactionStatus.IDLE:
-        # Caller-owned open transaction (bare connection or host custody): verify
-        # the hold on this backend, authorize the caller, then admit inside the
-        # caller's own snapshot.
-        held = connection.execute(_BARRIER_HELD, WORKER_BARRIER).fetchone()[0]
-        if not held:
-            raise _barrier_required()
-        # The savepoint keeps every refusal below -- including the catalog
-        # privilege error -- from aborting the caller's transaction: the gate
-        # settles neither a transaction nor a barrier hold the host owns.
+        # Caller-owned open transaction (bare connection or host custody).
+        if audit_channel:
+            # The bulk-load audit's own transaction: barrier, authorization and
+            # admission already happened in-process, in that order, under the
+            # session hold that predates this snapshot. Proceed unchanged.
+            return run()
+        # Every other caller-opened transaction refuses after authorization.
+        # Nothing the session can express -- a GUC set by SQL or by the startup
+        # packet, an advisory hold visible in pg_locks -- proves the hold
+        # predates the pinned REPEATABLE READ snapshot, so admitting here could
+        # read write-surface rows on a stale snapshot. The savepoint keeps the
+        # catalog privilege error and the refusal from aborting the caller's
+        # transaction: the gate settles neither a transaction nor any lock.
         with connection.transaction():
             with connection.cursor() as cursor:
-                # Authorization precedes admission in this shape too: the caller's
-                # own catalog-head read runs before the definer gate can disclose
-                # anything about a loading generation.
+                # Authorization precedes the refusal: the caller's own
+                # catalog-head read runs first, so permission errors stay
+                # ordinary catalog errors and disclose nothing about the gate.
                 cursor.execute('SELECT rev FROM truss.schema_head WHERE id=1')
-            marker, = connection.execute(_SNAPSHOT_ORDER, (WORKER_BARRIER_MARKER,)).fetchone()
-            if not marker:
-                # The caller's snapshot pins at its first statement; unless the
-                # barrier demonstrably predates it -- the session-scope hold set
-                # by hold_barrier or the audit -- the hold may postdate the
-                # snapshot and admission could miss a durable loading generation.
-                # Refuse rather than let a stale snapshot read.
-                raise _barrier_required()
-            _admit(connection)
-        return run()
+            raise _barrier_required()
     autocommit = connection.autocommit
     try:
         if not autocommit:

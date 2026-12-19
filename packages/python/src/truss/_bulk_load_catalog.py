@@ -9,16 +9,6 @@ import json
 
 _CANARY_STRING = 'truss-canary'
 
-#: Session-scope GUC marking that this backend holds the shared worker barrier
-#: taken at session scope *before* the current read transaction opened. The
-#: sanctioned acquisitions (:func:`truss._bulk_read_gate.hold_barrier` and the
-#: bulk-load audit) set it right after taking the lock, so a gated
-#: ``records.read`` call nested inside a REPEATABLE READ transaction can prove
-#: its snapshot postdates the barrier grant instead of guessing. Empty or unset
-#: means no proof; the name is carried here because the gate and the audit both
-#: consume it and both already import this module.
-WORKER_BARRIER_MARKER = 'truss.records_read_barrier'
-
 
 class BulkLoadRefused(Exception):
     """A named refusal; `reason` identifies the exact gate that refused."""

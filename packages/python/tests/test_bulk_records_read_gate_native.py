@@ -10,16 +10,22 @@ Weft's ``records.read`` program. These tests qualify that surface behind
 :mod:`truss._bulk_read_gate`: a durable loading generation refuses with
 ``BULK_READ_BUSY`` (SQLSTATE 55P03) after authorization and before any program
 statement runs, the refusal discloses no generation number, an idle caller takes
-the session-level shared barrier before its REPEATABLE READ snapshot opens, an
-open caller transaction without the barrier hold is refused, a nested caller
-under the barrier keeps its own transaction intact, and the bulk-load audit
-itself keeps working outside a load. The independent review follow-on adds the
-three surfaces it found open: the custody entry point
-``host_operations.run_operation_in_transaction`` passes the same gate; a
-REPEATABLE READ snapshot pinned *before* the barrier grant refuses instead of
-reading stale rows; and the nested shape authorizes (catalog-head read) before
-the definer gate can disclose anything. Every test here fails when the gate is
-removed from either ``host_operations`` surface.
+the session-level shared barrier before its REPEATABLE READ snapshot opens, and
+the bulk-load audit itself keeps working outside a load.
+
+The independent-review follow-on added marker-based proof of barrier ordering;
+the re-review showed that any SQL-settable state is forgeable by the session
+owner -- a GUC set by SQL or even by the startup packet, a hold visible only in
+``pg_locks`` -- so the gate consults none of it. Every caller-opened transaction
+now refuses ``records.read`` with ``BULK_READ_BARRIER_REQUIRED`` after the
+catalog-head privilege read, on both host surfaces; the sole in-transaction
+caller is the bulk-load audit, which takes the session barrier itself before
+opening its transaction and proceeds through the private in-process
+``_audit_channel`` argument that no SQL statement can set. The tests below prove
+a forged marker changes nothing, caller transactions refuse even under a
+provably ordered hold, authorization precedes the refusal, and no path leaves a
+hold behind. Every test here fails when the gate is removed from either
+``host_operations`` surface.
 
 Prerequisites follow the S1b gates -- cargo-built loader plus a qualified UMF
 checkout (``TRUSS_BULK_DIFF_UMF_REPO`` / ``TRUSS_BULK_LOADER_UMF_ROOT``); missing
@@ -28,6 +34,7 @@ prerequisites fail unless ``TRUSS_ALLOW_SKIP_DIFFERENTIAL=1`` opts out.
 import re
 from concurrent.futures import ThreadPoolExecutor
 
+import psycopg
 import pytest
 from psycopg import errors, sql
 from psycopg.pq import TransactionStatus
@@ -35,12 +42,11 @@ from psycopg.pq import TransactionStatus
 import test_graph_copy_store_native as store
 from test_bulk_fast_control_native import other_connection, wait_until_blocked
 from test_bulk_load_audit_native import (_LOADING_ROW, LOADED, _assert_reader_released,
-                                         audit_catalog, audit_env, load_corpus, loaded)
+                                         audit_catalog, audit_env, loaded)
 from test_graph_copy_store_native import database, postgres  # noqa: F401 -- pytest fixtures
 from truss._bulk_load_audit import (_page_or_refuse, require_idle_connection,
                                     release_input_from_installed_catalog)
 from truss._bulk_load_catalog import BulkLoadRefused
-from truss._bulk_read_gate import hold_barrier, release_barrier
 from truss import host_operations
 
 
@@ -64,8 +70,8 @@ def test_records_read_idle_takeover_reads_and_restores(database, audit_env, load
     """An idle caller -- with either autocommit setting -- owns the whole gated
     sequence: barrier before the REPEATABLE READ snapshot, admission inside it,
     committed read, restored autocommit and a released barrier. A single call
-    completes whatever fits in one page; continuation pages stay a
-    single-transaction property covered by the nested shape below."""
+    completes whatever fits in one page; continuation pages belong to the
+    bulk-load audit's own transaction."""
     release = release_input_from_installed_catalog()
     with other_connection(database) as reader:
         assert reader.autocommit is True
@@ -114,8 +120,9 @@ def test_records_read_loading_refuses_sanitized_before_any_statement(
 
 
 def test_records_read_open_transaction_without_barrier_refuses(database, audit_env, audit_catalog):
-    """An open caller transaction whose snapshot could already have observed rows is
-    refused rather than read ungated: the barrier had to be taken before it opened."""
+    """An open caller transaction is refused rather than read ungated: only the
+    bulk-load audit reads inside a caller-owned transaction, through its private
+    in-process channel -- no database-visible state licenses any other shape."""
     release = release_input_from_installed_catalog()
     with other_connection(database) as caller:
         with pytest.raises(BulkLoadRefused) as refused:
@@ -128,54 +135,39 @@ def test_records_read_open_transaction_without_barrier_refuses(database, audit_e
         _assert_reader_released(database, caller)
 
 
-def test_records_read_nested_caller_under_session_barrier(database, audit_env, audit_catalog):
-    """A caller that took the session barrier at session scope *before* opening its
-    own REPEATABLE READ transaction (``hold_barrier`` marks the hold so the gate
-    can prove the ordering) is admitted inside that snapshot within a savepoint;
-    the gate never settles or joins the caller's transaction. Loading refuses
-    sanitized and leaves the caller's transaction usable; settlement restores
-    reads."""
+def test_records_read_caller_transaction_refused_despite_ordered_hold(
+        database, audit_env, audit_catalog, monkeypatch):
+    """A caller-opened transaction refuses even when its ordering is provable: the
+    session hold was taken *before* this REPEATABLE READ snapshot pinned, yet the
+    gate still refuses, because only the audit's in-process channel may read inside
+    a caller-owned transaction. The refusal reaches no program statement, runs
+    inside a savepoint that keeps the caller's transaction intact, and leaves no
+    hold behind."""
     release = release_input_from_installed_catalog()
-    database.execute(_LOADING_ROW)
+
+    def unexpected_execute(*args, **kwargs):
+        pytest.fail('records.read reached a program statement inside a caller transaction')
+
     with other_connection(database) as caller:
-        hold_barrier(caller)
+        # Session-scope hold taken before any transaction -- exactly the order the
+        # old marker machinery demanded -- and it changes nothing.
+        caller.execute('SELECT pg_catalog.pg_advisory_lock_shared(%s, %s)',
+                       (1953658227, 1735549298))
         try:
             with caller.transaction():
                 caller.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY',
                                prepare=False)
-                with pytest.raises(BulkLoadRefused) as refused:
-                    host_operations.run_operation(caller, 'records.read', {'release': release})
-                _assert_sanitized(refused)
+                caller.execute('SELECT count(*) FROM truss.graph_copy_item')  # pins the snapshot
+                with monkeypatch.context() as patched:
+                    patched.setattr(host_operations, '_execute', unexpected_execute)
+                    with pytest.raises(BulkLoadRefused) as refused:
+                        host_operations.run_operation(caller, 'records.read', {'release': release})
+                assert refused.value.reason == 'BULK_READ_BARRIER_REQUIRED'
                 # The savepoint kept the caller's transaction alive and un-aborted.
                 assert caller.info.transaction_status == TransactionStatus.INTRANS
-                assert caller.execute('SELECT count(*) FROM truss.graph_copy_item').fetchone()[0] == 0
         finally:
-            release_barrier(caller)
-        require_idle_connection(caller)
-        _assert_reader_released(database, caller)
-
-    database.execute("UPDATE truss.graph_bulk_load SET state='loaded', finished_at=now()")
-    load_corpus(database, audit_env)
-    with other_connection(database) as caller:
-        hold_barrier(caller)
-        try:
-            with caller.transaction():
-                caller.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY',
-                               prepare=False)
-                # Pagination stays coherent inside the one caller transaction: every
-                # continuation page sees the same pinned snapshot.
-                seen = pages = 0
-                continuation = None
-                while True:
-                    page, _wire = _read_one_page(caller, release, limit='1', continuation=continuation)
-                    seen += len(page['records'])
-                    pages += 1
-                    continuation = page['continuation']
-                    if continuation is None:
-                        break
-                assert pages >= len(LOADED) and seen == len(LOADED)
-        finally:
-            release_barrier(caller)
+            caller.execute('SELECT pg_catalog.pg_advisory_unlock_shared(%s, %s)',
+                           (1953658227, 1735549298))
         require_idle_connection(caller)
         _assert_reader_released(database, caller)
 
@@ -245,82 +237,94 @@ def test_records_read_catalog_privilege_precedes_disclosure(database, audit_env,
 
 
 def test_records_read_in_transaction_surface_is_gated(database, audit_env, audit_catalog):
-    """Review fix 1: the custody entry point is the same direct adapter path and
-    passes the same gate -- ``run_operation_in_transaction`` refuses a durable
-    loading generation with the sanitized busy refusal before custody is entered,
-    and the caller's transaction survives the refusal."""
+    """The custody entry point adopts a caller-opened transaction, so
+    ``run_operation_in_transaction`` always refuses ``records.read`` with
+    ``BULK_READ_BARRIER_REQUIRED`` after the catalog-head privilege read -- even
+    during a loading generation and even with the session barrier held -- and
+    settles neither the caller's transaction nor any hold."""
     release = release_input_from_installed_catalog()
     database.execute(_LOADING_ROW)
     with other_connection(database) as caller:
-        hold_barrier(caller)
+        caller.execute('SELECT pg_catalog.pg_advisory_lock_shared(%s, %s)',
+                       (1953658227, 1735549298))
         try:
             with store.adopted(caller) as (assembly, tx):
                 with pytest.raises(BulkLoadRefused) as refused:
                     host_operations.run_operation_in_transaction(
                         assembly._host, tx, 'records.read', {'release': release})
-                _assert_sanitized(refused)
-            # The gate settled neither the caller's transaction nor the hold.
+                assert refused.value.reason == 'BULK_READ_BARRIER_REQUIRED'
+                assert not re.search(r'\d', refused.value.detail), refused.value.detail
+                assert refused.value.__cause__ is None
+            # Exiting the adopted scope settled the caller's transaction normally;
+            # the gate itself touched neither transaction nor hold.
             assert caller.info.transaction_status == TransactionStatus.IDLE
         finally:
-            release_barrier(caller)
+            caller.execute('SELECT pg_catalog.pg_advisory_unlock_shared(%s, %s)',
+                           (1953658227, 1735549298))
         require_idle_connection(caller)
         _assert_reader_released(database, caller)
 
 
-def test_records_read_snapshot_before_the_barrier_refuses(
+def test_records_read_forged_marker_changes_nothing(
         database, audit_env, audit_catalog, monkeypatch):
-    """Review fix 2: a REPEATABLE READ snapshot pinned before the barrier grant
-    cannot be made safe -- admission would run on the stale snapshot and could
-    miss a durable loading generation -- so the call refuses instead of reading.
-    The sanctioned recovery takes the barrier at session scope and opens a fresh
-    transaction."""
+    """Re-review follow-on: ``truss.records_read_barrier`` carries no meaning for
+    the gate. A forged setting -- by SQL inside a transaction that also takes the
+    shared barrier after its snapshot pinned, or by the startup packet at backend
+    start -- reads back as set and changes nothing: every caller-opened
+    transaction still refuses after authorization, reaches no program statement,
+    and no path leaves a hold behind."""
     release = release_input_from_installed_catalog()
 
     def unexpected_execute(*args, **kwargs):
-        pytest.fail('records.read reached a program statement behind a stale snapshot')
+        pytest.fail('records.read reached a program statement behind a forged marker')
 
+    # Vector 1: the SQL-set GUC plus an in-transaction hold, all landing after the
+    # transaction's snapshot pinned.
     with other_connection(database) as caller:
         with caller.transaction():
             caller.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ', prepare=False)
-            # The snapshot pins here, before any generation exists.
             caller.execute('SELECT count(*) FROM truss.graph_copy_item')
-            database.execute(_LOADING_ROW)
-            # The hold lands only now -- inside the transaction, after its snapshot.
             caller.execute('SELECT pg_catalog.pg_advisory_lock_shared(%s, %s)',
                            (1953658227, 1735549298))
+            caller.execute("SELECT set_config('truss.records_read_barrier', 'held', false)")
+            forged, = caller.execute("SELECT current_setting('truss.records_read_barrier')").fetchone()
+            assert forged == 'held'  # the state really is set -- and worthless
             with monkeypatch.context() as patched:
                 patched.setattr(host_operations, '_execute', unexpected_execute)
                 with pytest.raises(BulkLoadRefused) as refused:
                     host_operations.run_operation(caller, 'records.read', {'release': release})
             assert refused.value.reason == 'BULK_READ_BARRIER_REQUIRED'
-            # The savepoint kept the caller's transaction alive and un-aborted.
             assert caller.info.transaction_status == TransactionStatus.INTRANS
             caller.execute('SELECT pg_catalog.pg_advisory_unlock_shared(%s, %s)',
                            (1953658227, 1735549298))
         require_idle_connection(caller)
         _assert_reader_released(database, caller)
 
-    # Once the generation settles, the sanctioned recovery -- take the barrier at
-    # session scope, then open a fresh REPEATABLE READ transaction -- reads clean.
-    database.execute("UPDATE truss.graph_bulk_load SET state='loaded', finished_at=now()")
-    with other_connection(database) as caller:
-        hold_barrier(caller)
-        try:
-            with caller.transaction():
-                caller.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY',
-                               prepare=False)
-                page, _wire = _read_one_page(caller, release)
-                assert isinstance(page['records'], list)
-        finally:
-            release_barrier(caller)
-        require_idle_connection(caller)
-        _assert_reader_released(database, caller)
+    # Vector 2: the startup-packet option sets the custom GUC at backend start,
+    # before anything could hold the barrier.
+    with psycopg.connect(database.info.dsn, autocommit=True,
+                         options='-c statement_timeout=10000 '
+                                 '-c truss.records_read_barrier=held') as forged_conn:
+        forged, = forged_conn.execute(
+            "SELECT current_setting('truss.records_read_barrier')").fetchone()
+        assert forged == 'held'
+        with forged_conn.transaction():
+            with monkeypatch.context() as patched:
+                patched.setattr(host_operations, '_execute', unexpected_execute)
+                with pytest.raises(BulkLoadRefused) as refused:
+                    host_operations.run_operation(forged_conn, 'records.read',
+                                                  {'release': release})
+            assert refused.value.reason == 'BULK_READ_BARRIER_REQUIRED'
+        require_idle_connection(forged_conn)
+        _assert_reader_released(database, forged_conn)
 
 
 def test_records_read_nested_privilege_precedes_disclosure(database, audit_env, audit_catalog):
-    """Review fix 3: the nested shape authorizes before it admits -- a caller that
-    holds the barrier inside its own transaction but lacks the catalog-head read
-    meets an ordinary permission error and never learns a load is running."""
+    """Authorization precedes the refusal: a caller that holds the barrier inside
+    its own transaction but lacks the catalog-head read meets an ordinary
+    permission error and never learns a load is running; once the catalog-head
+    privilege exists, the same call proceeds past authorization to the named
+    ``BULK_READ_BARRIER_REQUIRED`` refusal."""
     release = release_input_from_installed_catalog()
     database.execute(_LOADING_ROW)
     with store.login(database) as reader:
@@ -337,8 +341,18 @@ def test_records_read_nested_privilege_precedes_disclosure(database, audit_env, 
                     host_operations.run_operation(reader, 'records.read', {'release': release})
                 # The savepoint rolled back; the caller's transaction survives.
                 assert reader.info.transaction_status == TransactionStatus.INTRANS
+                # With the catalog-head read granted, authorization passes and the
+                # refusal -- and only the refusal -- follows.
+                database.execute(sql.SQL('GRANT SELECT ON TABLE truss.schema_head TO {}')
+                                 .format(sql.Identifier(role)))
+                with pytest.raises(BulkLoadRefused) as refused:
+                    host_operations.run_operation(reader, 'records.read', {'release': release})
+                assert refused.value.reason == 'BULK_READ_BARRIER_REQUIRED'
+                assert reader.info.transaction_status == TransactionStatus.INTRANS
                 reader.execute('SELECT pg_catalog.pg_advisory_unlock_shared(%s, %s)',
                                (1953658227, 1735549298))
         finally:
+            database.execute(sql.SQL('REVOKE SELECT ON TABLE truss.schema_head FROM {}')
+                             .format(sql.Identifier(role)))
             database.execute(sql.SQL('REVOKE EXECUTE ON FUNCTION truss.runtime_bulk_reader_admit() FROM {}')
                              .format(sql.Identifier(role)))

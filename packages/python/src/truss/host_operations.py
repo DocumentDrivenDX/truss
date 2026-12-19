@@ -506,7 +506,8 @@ def _protocol(operation: str, input=None) -> str:
     return PROTOCOL if operation == 'installation.inspect' else PROTOCOL_GRAPH
 
 
-def run_operation(connection, operation: str, input: dict | None = None, *, pair=None, on_item=None) -> dict:
+def run_operation(connection, operation: str, input: dict | None = None, *, pair=None, on_item=None,
+                  _audit_channel: bool = False) -> dict:
     """Run one operation on ``connection``'s open transaction.
 
     ``connection`` is a psycopg 3 connection inside a transaction the caller
@@ -518,9 +519,17 @@ def run_operation(connection, operation: str, input: dict | None = None, *, pair
     The ``records.read`` operation additionally passes the bulk-load reader gate
     (``truss._bulk_read_gate``, CONTRACT-016): an idle connection has its read
     transaction opened under the session worker barrier after authorization and
-    before any row is read, and an open caller transaction must already hold that
-    barrier. A durable loading generation refuses with ``BULK_READ_BUSY`` (55P03)
-    without disclosing the active generation.
+    before any row is read, while any caller-opened transaction refuses with
+    ``BULK_READ_BARRIER_REQUIRED`` after authorization -- no database-visible state
+    can prove barrier ordering against a pinned snapshot. A durable loading
+    generation refuses with ``BULK_READ_BUSY`` (55P03) without disclosing the
+    active generation.
+
+    ``_audit_channel`` is private to truss: only :mod:`truss._bulk_load_audit`
+    passes it, from page calls made inside its own transaction, whose session
+    barrier was taken at session scope before the transaction opened. It travels
+    with the Python call, so no SQL statement, GUC or startup-packet option can
+    forge it; public callers never pass it.
     """
     pair = _weft_pair(operation) if pair is None else pair
     if pair is None:
@@ -538,7 +547,7 @@ def run_operation(connection, operation: str, input: dict | None = None, *, pair
         # CONTRACT-016 post-F3v follow-on: this module stays thin -- the gate
         # module owns barrier ordering, admission and the sanitized refusal.
         from truss._bulk_read_gate import guard_records_read
-        return guard_records_read(connection, run=drive)
+        return guard_records_read(connection, run=drive, audit_channel=_audit_channel)
     return drive()
 
 
@@ -569,12 +578,14 @@ def run_operation_in_transaction(host, transaction, operation: str, input: dict 
     shape of Weft's statements. ``on_item`` receives each provisional streamed item.
 
     The ``records.read`` operation passes the bulk-load reader gate
-    (``truss._bulk_read_gate``, CONTRACT-016) exactly as the bare-connection
-    surface does: the gate runs on the host's borrowed connection before custody
-    is entered -- it settles neither the caller's transaction nor the barrier --
-    and the program still runs underneath as exactly one host operation. A
-    durable loading generation refuses with ``BULK_READ_BUSY`` (55P03) without
-    disclosing the active generation.
+    (``truss._bulk_read_gate``, CONTRACT-016): the gate runs on the host's
+    borrowed connection before custody is entered -- it settles neither the
+    caller's transaction nor any lock -- and adoption requires a caller-opened
+    transaction, so this surface always refuses ``records.read`` with
+    ``BULK_READ_BARRIER_REQUIRED`` after the caller's catalog-head privilege read
+    (the bulk-load audit reaches the gated program through its own idle-transaction
+    path instead). The program itself never runs underneath custody for this
+    operation.
     """
     from .execution import Error, Ok
     pair = _weft_pair(operation) if pair is None else pair

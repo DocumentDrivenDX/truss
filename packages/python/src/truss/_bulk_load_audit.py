@@ -47,7 +47,7 @@ from typing import Any
 from truss import host_operations
 from truss._bulk_load_audit_storage import project_storage_facts
 from truss._bulk_load_catalog import (BulkLoadRefused, read_bulk_catalog,
-                                     read_stored_document, WORKER_BARRIER_MARKER)
+                                     read_stored_document)
 from truss._bulk_load_driver import LoadReport, WRITTEN_TABLES
 from truss.host_operations import PROTOCOL_V3
 
@@ -341,6 +341,12 @@ def audit_bulk_load(connection, *, release_input: dict[str, str],
     into the closed ``weft-storage-facts/0.1`` document W3s checks, and closes the
     transaction -- committed or rolled back, including under cancellation.
 
+    Its ``records.read`` page calls carry the reader gate's private in-process
+    ``audit_channel`` argument: this entry point takes the session barrier itself at
+    session scope before opening its transaction and runs catalog-head authorization
+    and reader admission inside that snapshot, so no SQL-settable state is consulted
+    and no other caller can forge the way through (CONTRACT-016).
+
     ``release_input`` is the installed runtime's exact release manifest bytes (see
     :func:`release_input_from_installed_catalog`). ``receipt`` is the caller-held PR 99
     ``LoadReport``; omit it to audit without the receipt comparison, or pass it to detect
@@ -384,11 +390,6 @@ def audit_bulk_load(connection, *, release_input: dict[str, str],
                 connection.execute(
                     'SELECT pg_catalog.pg_advisory_lock_shared(%s, %s)', _WORKER_BARRIER)
                 acquired = True
-                # Mark the session-scoped hold so gated records.read calls nested
-                # inside this audit transaction can prove the barrier predates their
-                # REPEATABLE READ snapshot (truss._bulk_read_gate, CONTRACT-016).
-                connection.execute('SELECT set_config(%s, %s, false)',
-                                   (WORKER_BARRIER_MARKER, 'held'))
             return _audit_snapshot(
                 connection, gate=gate, release_input=release_input, limit=limit,
                 expected=expected, prepare_audit=prepare_audit, resources=resources,
@@ -399,8 +400,6 @@ def audit_bulk_load(connection, *, release_input: dict[str, str],
                 connection.close()
             elif acquired and not connection.closed:
                 try:
-                    connection.execute('SELECT set_config(%s, %s, false)',
-                                       (WORKER_BARRIER_MARKER, ''))
                     connection.execute(
                         'SELECT pg_catalog.pg_advisory_unlock_shared(%s, %s)', _WORKER_BARRIER)
                 except BaseException:
@@ -442,7 +441,11 @@ def _audit_snapshot(connection, *, gate, release_input, limit, expected, prepare
             if continuation is not None:
                 operation_input['continuation'] = continuation
             outcome = host_operations.run_operation(
-                connection, operation=RECORDS_OPERATION, input=operation_input)
+                connection, operation=RECORDS_OPERATION, input=operation_input,
+                # Private in-process channel: this call runs inside the audit's own
+                # snapshot, taken under the session barrier hold above. The gate trusts
+                # the Python argument, never any database-visible state (CONTRACT-016).
+                _audit_channel=True)
             page, raw = _page_or_refuse(outcome)
             try:
                 scan.feed_page(raw)
