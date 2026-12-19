@@ -5,6 +5,9 @@ LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp SE
 BEGIN
  PERFORM truss.require_temporal_capability(binding->>'releaseId',binding->>'releaseSha256');
  PERFORM truss.query_scope_at_abi(binding,truss.query_temporal_abi());
+ -- F3v reader gate: the choke point for every temporal query profile and
+ -- continuation cursor that reads retained rows, after full ABI authorization.
+ PERFORM truss.runtime_bulk_reader_admit();
 END;
 $$;
 REVOKE ALL ON FUNCTION truss.query_temporal_scope(jsonb) FROM PUBLIC;

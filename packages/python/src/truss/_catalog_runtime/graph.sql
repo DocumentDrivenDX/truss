@@ -52,6 +52,7 @@ LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp SE
 DECLARE installation truss.catalog_runtime_installation%ROWTYPE;lower_xid numeric:=0;frontier numeric;next_xid numeric;writer xid8;
  documents text[];selected record;transactions jsonb;page_items jsonb[]:='{}';item jsonb;item_bytes int;item_sep int;
  accepted int:=0;accepted_body int:=0;wrapper int;pos text;facts jsonb;found_count int:=0;result bytea;captured_revision int;
+ selected_document text;source_document jsonb;feed_module jsonb;
 BEGIN
  PERFORM truss.runtime_require_history();
  PERFORM truss.runtime_person(false);
@@ -71,10 +72,17 @@ BEGIN
  captured_revision:=(SELECT rev FROM truss.schema_head WHERE id=1);
  frontier:=pg_snapshot_xmin(pg_current_snapshot())::text::numeric;
  IF lower_xid>frontier THEN RAISE EXCEPTION 'issued feed position required' USING ERRCODE='22023';END IF;
- FOR selected IN SELECT document_id,module FROM truss.type_def WHERE document_id=ANY(documents)
-  UNION SELECT document_id,module FROM truss.rel_def WHERE document_id=ANY(documents) LOOP
-  IF NOT truss.runtime_can_read(selected.document_id,selected.module) THEN
-   RAISE EXCEPTION 'current feed module reader required' USING ERRCODE='P1403';END IF;
+ -- Authorize every module each selected document declares from its original
+ -- source before the gate, so a selection matching no definition row cannot
+ -- reach the loading check and an EXECUTE-only login learns nothing.
+ FOR selected_document IN SELECT value#>>'{}' FROM jsonb_array_elements(selected_documents) LOOP
+  SELECT d.document INTO source_document FROM truss.schema_doc d
+   WHERE d.doc_id=selected_document AND d.rev<=captured_revision ORDER BY d.rev DESC LIMIT 1;
+  IF NOT FOUND THEN RAISE EXCEPTION 'authorized feed document required' USING ERRCODE='P1403';END IF;
+  FOR feed_module IN SELECT value FROM jsonb_array_elements(source_document::jsonb->'modules') LOOP
+   IF NOT truss.runtime_can_read(selected_document,feed_module->>'id') THEN
+    RAISE EXCEPTION 'current feed module reader required' USING ERRCODE='P1403';END IF;
+  END LOOP;
  END LOOP;
  -- F3v reader gate: the feed read refuses a durable loading generation after
  -- document admission and before the first journal row is scanned.
@@ -403,7 +411,6 @@ BEGIN
   RAISE EXCEPTION 'bounded partner request required' USING ERRCODE='22023';END IF;
  target_xid:=writer_xid::xid8;
  frontier:=pg_snapshot_xmin(pg_current_snapshot());
- IF target_xid>=frontier THEN RETURN NULL;END IF;
  SELECT * INTO relation FROM truss.rel_def WHERE document_id=selected_document AND module=selected_module AND rel_id=selected_relationship AND retired_rev IS NULL;
  IF NOT FOUND OR relation.assoc_type_id IS NULL THEN RAISE EXCEPTION 'association relationship required' USING ERRCODE='22023';END IF;
  SELECT * INTO STRICT assoc_owner FROM truss.type_def WHERE type_id=relation.assoc_type_id;
@@ -412,6 +419,11 @@ BEGIN
  -- F3v reader gate: the association-partner scan refuses a durable loading
  -- generation after admission and before any journal row is decoded.
  PERFORM truss.runtime_bulk_reader_admit();
+ -- An invisible xid answers NULL exactly as an idle store does, but only once
+ -- admission has passed: during a loading generation the gate above refuses
+ -- before this frontier comparison, so no caller learns the generation from a
+ -- silently skipped scan.
+ IF target_xid>=frontier THEN RETURN NULL;END IF;
  target_type:=CASE WHEN partner_kind='o' THEN relation.assoc_type_id ELSE relation.rel_type_id END;
  IF partner_kind='o' THEN
   SELECT prop_ids[1] INTO STRICT key_prop FROM truss.key_def WHERE type_id=relation.assoc_type_id AND is_primary AND retired_rev IS NULL;

@@ -43,6 +43,13 @@ _ORDINARY_GRAPH_ENTRIES = (
     'person_reader_catalog', 'person_lookup_string_key', 'read_history',
     'person_graph_original_request', 'person_graph_read_after', 'person_graph_edge_by_key', 'person_graph_incident_edges',
     'person_graph_association_partner', 'person_graph_entity_events',
+    # The F3v reader closure: every supported reader route of the COPY surface
+    # takes the gate after admission and before any retained row is read, so the
+    # installed closure qualifies each one and a changed route or gate body fails
+    # the check.
+    'person_get_object', 'person_page_objects', 'person_get_edge', 'person_page_edges',
+    'person_traverse_objects', 'person_query_objects', 'person_query_edges',
+    'read_feed', 'reread_feed', 'person_lookup_import_source',
 )
 
 _RESET_ENTRY = 'person_graph_reset_positions'
@@ -92,6 +99,38 @@ _FIXED_BODY = {
 }
 
 _REFERENCE = re.compile(r'truss\.([A-Za-z_][A-Za-z0-9_]*)\s*\(')
+
+# CONTRACT-016 reader-gate qualification independent of the generated migration
+# baseline: regenerating the baseline must never re-qualify a changed gate body,
+# so the shared gate carries its own fixed digest pin checked host-side. The
+# digest is pg_get_functiondef under search_path pg_catalog, pg_temp.
+_GATE_BODY_PIN = {
+    'routine': 'runtime_bulk_reader_admit',
+    'signature': 'runtime_bulk_reader_admit()',
+    'sha256': 'dc9f6b19cabd7c31c2e659cc946fd7aac1d9a86e6d8aa980547dbdca5ae7bfe0',
+}
+
+
+def _gate_body_problems(connection):
+    """Compare the installed reader-gate body against the fixed pin.
+
+    Runs inside a savepoint so the canonical search path never leaks into the
+    caller's transaction.
+    """
+    try:
+        with connection.transaction():
+            connection.execute("SELECT set_config('search_path', 'pg_catalog, pg_temp', true)")
+            row = connection.execute(
+                "SELECT pg_get_functiondef('truss.runtime_bulk_reader_admit()'::regprocedure)").fetchone()
+    except Exception as exc:  # missing routine or driver error: the pin cannot run
+        return [f'reader gate body unavailable for pin check: {exc}']
+    if row is None or row[0] is None:
+        return ['reader gate body unavailable for pin check: no function definition']
+    digest = sha256(row[0].encode('utf8')).hexdigest()
+    if digest != _GATE_BODY_PIN['sha256']:
+        return [f'reader gate body differs from release pin: '
+                f'{_GATE_BODY_PIN["signature"]} observed {digest}']
+    return []
 
 
 @dataclass(frozen=True, slots=True)
@@ -169,6 +208,7 @@ def inspect_graph_closure(connection, *, reader_roles: tuple[str, ...], writer_r
         payload['fixed_body'] = _FIXED_BODY
     report = _inspect(connection, payload)
     routines, problems = set(report['routines']), list(report['problems'])
+    problems.extend(_gate_body_problems(connection))
 
     if _BATCH_ENTRY in entries:
         problems.extend(copy_write_boundary_problems(connection, profile['inventory']))

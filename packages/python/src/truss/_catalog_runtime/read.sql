@@ -131,6 +131,10 @@ BEGIN
  IF NOT truss.runtime_object_values_readable(selected_type.type_id) THEN RETURN NULL;END IF;
  SELECT coalesce(array_agg(p ORDER BY p.prop_id),ARRAY[]::truss.prop_def[]) INTO properties FROM truss.prop_def p WHERE p.type_id=selected_type.type_id AND p.retired_rev IS NULL;
  SELECT d.definition_pin INTO STRICT definition_pin FROM truss.runtime_owned_definition_metadata('type',selected_type.type_id) d;
+ -- F3v reader gate: after full admission (release pin, values readability,
+ -- ownership metadata), before any retained object row is read. A durable
+ -- loading generation refuses every reader with 55P03 BULK_READ_BUSY.
+ PERFORM truss.runtime_bulk_reader_admit();
  SELECT o AS object,ro AS root_object,rt AS root_definition,
  false AS row_home
  INTO frozen FROM truss.object o

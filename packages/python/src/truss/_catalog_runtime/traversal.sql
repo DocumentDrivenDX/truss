@@ -43,6 +43,10 @@ BEGIN
   properties_by_type:=properties_by_type||jsonb_build_object(selected_type.type_id::text,(SELECT coalesce(jsonb_agg(p ORDER BY p.prop_id),'[]') FROM truss.prop_def p WHERE p.type_id=selected_type.type_id AND p.retired_rev IS NULL));
   pins:=pins||jsonb_build_object(selected_type.type_id::text,(SELECT definition_pin FROM truss.runtime_owned_definition_metadata('type',selected_type.type_id)));
  END LOOP;
+ -- F3v reader gate: after hop admission and full expansion-scope authorization,
+ -- before any retained edge or object row is observed. A durable loading
+ -- generation refuses every reader with 55P03 BULK_READ_BUSY.
+ PERFORM truss.runtime_bulk_reader_admit();
  IF octet_length(types::text)+octet_length(properties_by_type::text)+octet_length(pins::text)>maximum_bytes THEN result:=convert_to('{"outcome":"limited","reason":"retained_bytes"}','UTF8');END IF;
  IF result IS NULL THEN
  -- This single data statement freezes existence, all edges, terminal objects

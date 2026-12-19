@@ -19,12 +19,18 @@ positions contractually valid.
 F3v closes the remaining reader routes: the journal feed read,
 retained-history pages, entity events, association-partner scans and provenance
 lookups each take the gate after their ordinary admission and before any
-retained row is read. On a copy store those routes keep their contractual
-``this store keeps no history`` refusal ahead of the gate. The installed closure
-check fails when the shared gate definition changes, and the loading state stays
-private to the installation owner.
+retained row is read. The closure then widens to every supported reader of the
+COPY surface: keyed object and edge point reads, both page routes, neighborhood
+traversal and the query family share the gate behind their admission choke
+points, ``graph_read_after`` authorizes every declared module of each selected
+document from its original source before the gate, and provenance checks its
+output bound before the gate. On a copy store those routes keep their
+contractual ``this store keeps no history`` refusal ahead of the gate. The
+installed closure check fails when the shared gate definition changes, and the
+loading state stays private to the installation owner.
 """
 from concurrent.futures import ThreadPoolExecutor
+import base64
 import json
 
 import psycopg
@@ -37,7 +43,7 @@ from truss.graph_closure import inspect_graph_closure
 from test_bulk_fast_control_native import (
     initial_table_counts, other_connection, wait_until_blocked)
 from test_graph_copy_store_native import (
-    END_REPLACE, START_REPLACE, accept, copy_model, database, group_probes,
+    END_REPLACE, START_REPLACE, accept, adopted, copy_model, database, group_probes,
     install, install_copy_store, login, module_roles, native_call, nested_model,
     postgres, release_args)
 
@@ -577,6 +583,389 @@ def test_fast_every_supported_read_is_gated(database, copy):
             assert feed(reader)
 
 
+def extended_reads(database, rel, doc_type_id):
+    """The surfaces gated beyond the F3/F3v routes: keyed object and edge point
+    reads and both page routes, each carrying its exact qualified identity from
+    the installed catalog."""
+    type_pin = database.execute(
+        "SELECT definition_pin FROM truss.runtime_owned_definition_metadata('type',%s)",
+        (doc_type_id,)).fetchone()[0]
+    rel_type_id = database.execute(
+        "SELECT rel_type_id FROM truss.rel_def WHERE document_id='docs' AND rel_id='links'"
+        " AND retired_rev IS NULL ORDER BY rel_type_id LIMIT 1").fetchone()[0]
+    rel_pin = database.execute('SELECT truss.runtime_relationship_pin(%s)', (rel_type_id,)).fetchone()[0]
+    identity = Jsonb({'id': '1', 'typeId': str(doc_type_id), 'definitionPin': type_pin,
+                      'owner': {'documentId': 'docs', 'moduleId': 'docs'}})
+    return [
+        ('person_get_object', ('docs', 'docs', 'Document', 1, 1048576, *rel)),
+        ('person_page_objects', ('docs', 'docs', 'Document', 64, 1048576, None, *rel)),
+        ('person_get_edge', ('docs', 'docs', 'links', 1, 1048576, *rel)),
+        ('person_page_edges', ('docs', 'docs', 'links', identity, 'outgoing', 64, 1048576, None, *rel)),
+        # The association-partner scan now gates before its future-xid early
+        # return: a loading generation refuses here instead of answering NULL.
+        ('person_graph_association_partner', ('100', 'docs', 'docs', 'links', 'o', 'document-key', *rel)),
+    ]
+
+
+def traversal_model():
+    """The copy model plus one plain directed relationship: neighborhood
+    traversal admits independent, directed, non-association relationships only,
+    and the shipped fixture carries a single association."""
+    model = copy_model()
+    source = model['modules'][0]['relationships'][0]
+    plain = {key: value for key, value in source.items() if key != 'associationRecord'}
+    plain['id'] = plain['name'] = 'refs'
+    model['modules'][0]['relationships'].append(plain)
+    return model
+
+
+def test_fast_temporal_query_profiles_are_gated(database):
+    """@covers CONTRACT-016-AC19 — every temporal profile route shares one
+    choke point: ``query_temporal_objects``/``query_temporal_page_objects``
+    call ``query_temporal_scope`` before any retained row, so each refuses a
+    durable loading generation with BULK_READ_BUSY after its ordinary admission.
+    One PERFORM covers the whole family; removing it fails here."""
+    reader_role, _writer, _selection = ordinary_store_with_history(database)
+    release = release_args()
+    doc_type_id = document_type_id(database)
+    with login(database, reader_role) as reader:
+        raw = native_call(reader, 'person_query_temporal_binding',
+                          (Jsonb(['docs']), 1000, 1000, 1048576, *release))
+        bundle = json.loads(bytes(raw))
+        binding = Jsonb(json.loads(bundle['bindingJson']))
+        record = next(r for r in bundle['binding']['records'] if r['typeId'] == str(doc_type_id))
+        requirements = Jsonb({'version': 'truss.temporal-source-guard/0.2',
+                              'record': record['identity'], 'fields': []})
+        routes = [
+            ('person_query_temporal_objects', (binding, doc_type_id, requirements)),
+            ('person_query_temporal_page_objects', (binding, doc_type_id, 'a-primary', requirements)),
+        ]
+        idle = {name: call_outcome(reader, name, args) for name, args in routes}
+
+    generation = record_loading_generation(database)
+    try:
+        with login(database, reader_role) as reader:
+            for name, args in routes:
+                with pytest.raises(psycopg.errors.LockNotAvailable, match='BULK_READ_BUSY'):
+                    native_call(reader, name, args)
+    finally:
+        database.execute("UPDATE truss.graph_bulk_load SET state='failed', finished_at=now() WHERE singleton_id=1")
+    assert bulk_row(database)[:2] == ('failed', generation)
+    with login(database, reader_role) as reader:
+        assert {name: call_outcome(reader, name, args) for name, args in routes} == idle
+
+
+def test_fast_traversal_is_gated(database):
+    """@covers CONTRACT-016-AC19 — neighborhood traversal takes the gate after
+    hop admission and full expansion-scope authorization and before any retained
+    edge or object row is observed: over a plain directed relationship a durable
+    loading generation refuses the read by name, and settlement restores the
+    same answer."""
+    installed = install(database)
+    with login(database, installed.registrar_role) as registrar:
+        accepted, error = accept(registrar, traversal_model())
+        assert isinstance(accepted, Ok), (accepted, error)
+    reader_role, _writer = module_roles(database)
+    rel = release_args()
+    doc_type_id = document_type_id(database)
+    type_pin = database.execute(
+        "SELECT definition_pin FROM truss.runtime_owned_definition_metadata('type',%s)",
+        (doc_type_id,)).fetchone()[0]
+    rel_type_id = database.execute(
+        "SELECT rel_type_id FROM truss.rel_def WHERE document_id='docs' AND rel_id='refs'"
+        " AND retired_rev IS NULL ORDER BY rel_type_id LIMIT 1").fetchone()[0]
+    rel_pin = database.execute('SELECT truss.runtime_relationship_pin(%s)', (rel_type_id,)).fetchone()[0]
+    identity = Jsonb({'id': '1', 'typeId': str(doc_type_id), 'definitionPin': type_pin,
+                      'owner': {'documentId': 'docs', 'moduleId': 'docs'}})
+    hop = Jsonb([{'direction': 'outgoing', 'relationship': {
+        'kind': 'relationship', 'definitionPin': rel_pin,
+        'owner': {'documentId': 'docs', 'moduleId': 'docs'},
+        'authoredIdentity': 'refs', 'relationshipId': str(rel_type_id)}}])
+    args = (identity, hop, 64, 10000, 1048576, *rel)
+
+    def read(connection):
+        return retained_answer(native_call(connection, 'person_traverse_objects', args))
+
+    with login(database, reader_role) as reader:
+        before = read(reader)
+
+    record_loading_generation(database)
+    with login(database, reader_role) as reader:
+        with pytest.raises(psycopg.errors.LockNotAvailable, match='BULK_READ_BUSY'):
+            native_call(reader, 'person_traverse_objects', args)
+    database.execute("UPDATE truss.graph_bulk_load SET state='failed', finished_at=now() WHERE singleton_id=1")
+
+    with login(database, reader_role) as reader:
+        assert read(reader) == before
+
+
+def build_query_binding(connection):
+    """A current binding for the ``docs`` document, built through the reader's
+    own admitted wrapper; binding creation observes catalog definitions only."""
+    raw = connection.execute(
+        'SELECT truss.person_query_binding(%s::jsonb,10000,10000,16777216,%s,%s)',
+        (json.dumps(['docs']), *release_args())).fetchone()[0]
+    return Jsonb(json.loads(bytes(raw))['binding'])
+
+
+def query_route_ids(database):
+    doc_type_id = database.execute(
+        "SELECT type_id FROM truss.type_def WHERE document_id='docs' AND element='Document'"
+        " AND kind='record' AND retired_rev IS NULL ORDER BY type_id LIMIT 1").fetchone()[0]
+    rel_type_id = database.execute(
+        "SELECT rel_type_id FROM truss.rel_def WHERE document_id='docs' AND rel_id='links'"
+        " AND retired_rev IS NULL ORDER BY rel_type_id LIMIT 1").fetchone()[0]
+    return (('person_query_objects', doc_type_id), ('person_query_edges', rel_type_id))
+
+
+def call_outcome(connection, name, args):
+    """The contractual outcome of one extended surface: either its scrubbed
+    answer or the exact refusal it raises when idle. The shipped fixture's only
+    relationship is an association, which the binding deliberately omits, so
+    ``person_query_edges`` idles on its own selection refusal; what matters is
+    that loading replaces every such outcome with the gate and settlement
+    restores the original one."""
+    try:
+        return ('answer', retained_answer(native_call(connection, name, args)))
+    except psycopg.Error as raised:
+        return ('refusal', raised.sqlstate, str(raised).splitlines()[0])
+
+
+@pytest.mark.parametrize('copy', [True, False], ids=['copy', 'ordinary'])
+def test_fast_extended_surfaces_are_gated(database, copy):
+    """@covers CONTRACT-016-AC19 — the object/edge point reads, page routes,
+    neighborhood traversal and the query family's scope choke point refuse a
+    durable loading generation by name after their ordinary admission, and
+    settlement restores every route with identical answers."""
+    if copy:
+        install_copy_store(database)
+        reader_role, _writer = module_roles(database)
+    else:
+        reader_role, _writer, _selection = ordinary_store_with_history(database)
+    routes = extended_reads(database, release_args(), document_type_id(database))
+    query_routes = query_route_ids(database)
+
+    def read_all(connection):
+        answers = {name: call_outcome(connection, name, args) for name, args in routes}
+        binding = build_query_binding(connection)
+        for name, selected in query_routes:
+            try:
+                answers[name] = ('answer', connection.execute(
+                    sql.SQL('SELECT count(*) FROM truss.{}(%s,%s)').format(sql.Identifier(name)),
+                    (binding, selected)).fetchone()[0])
+            except psycopg.Error as raised:
+                answers[name] = ('refusal', raised.sqlstate, str(raised).splitlines()[0])
+        return answers
+
+    # Before any load every extended surface answers contractually.
+    with login(database, reader_role) as reader:
+        before = read_all(reader)
+
+    generation = database.execute('SELECT truss.runtime_graph_bulk_begin(0)').fetchone()[0] if copy \
+        else record_loading_generation(database)
+
+    # During loading every extended surface refuses at the gate, by name; an
+    # unauthorized caller would never reach it, but the authorized reader does.
+    with login(database, reader_role) as reader:
+        binding = build_query_binding(reader)
+        for name, args in routes:
+            if copy and name == 'person_graph_association_partner':
+                # A history-backed route on a copy store keeps its contractual
+                # no-history refusal ahead of the gate, as for the retention
+                # routes; only an ordinary store reaches BULK_READ_BUSY here.
+                with pytest.raises(psycopg.errors.FeatureNotSupported,
+                                   match='this store keeps no history'):
+                    native_call(reader, name, args)
+                continue
+            with pytest.raises(psycopg.errors.LockNotAvailable, match='BULK_READ_BUSY'):
+                native_call(reader, name, args)
+        for name, selected in query_routes:
+            with pytest.raises(psycopg.errors.LockNotAvailable, match='BULK_READ_BUSY'):
+                reader.execute(sql.SQL('SELECT count(*) FROM truss.{}(%s,%s)').format(sql.Identifier(name)),
+                               (binding, selected)).fetchone()
+
+    if copy:
+        database.execute('SELECT truss.runtime_graph_bulk_abort(%s)', (generation,))
+    else:
+        database.execute("UPDATE truss.graph_bulk_load SET state='failed', finished_at=now() WHERE singleton_id=1")
+    assert bulk_row(database)[:2] == ('failed', generation)
+
+    # Settlement restores every extended surface with the same answers.
+    with login(database, reader_role) as reader:
+        assert read_all(reader) == before
+
+
+def test_fast_feed_reads_are_gated(database):
+    """@covers CONTRACT-016-AC19 — the journal feed read and its reproduction
+    take the gate after consumer admission: an authorized consumer refuses a
+    durable loading generation before any retained journal row is read, while a
+    caller outside the consumer's membership fails closed with P1403 before and
+    during the generation, so it never learns that one exists."""
+    reader_role, writer_role, _selection = ordinary_store_with_history(database)
+    release = release_args()
+    # Register both consumers through the host API exactly as a deployment
+    # does: it seeds each cursor through the store itself, binds the consumer
+    # to one role, and grants that role the feed routines. The admitted reader
+    # therefore reaches admission by membership alone; the outsider role holds
+    # no membership in either consumer.
+    with adopted(database) as (assembly, tx):
+        for consumer, member in (('f3v-feed', reader_role), ('f3v-outsider', writer_role)):
+            registered = assembly.register_feed_consumer_in_transaction(
+                tx, consumer_id=consumer, reader_role=member)
+            assert isinstance(registered, Ok), registered
+
+    def feed_pair(connection):
+        raw = native_call(connection, 'read_feed', ('f3v-feed', 65536, 16777216, *release))
+        envelope = json.loads(raw)
+        reproduced = native_call(connection, 'reread_feed', (
+            'f3v-feed', base64.b64decode(envelope['priorBase64']), base64.b64decode(envelope['nextBase64']),
+            envelope['sha256'], 65536, 16777216, *release))
+        return retained_answer(raw), retained_answer(reproduced)
+
+    with login(database, reader_role) as reader:
+        before = feed_pair(reader)
+        assert json.loads(before[0])['outcome'] == 'transaction'
+        # The outsider role holds no membership in the consumer's reader role.
+        with pytest.raises(psycopg.errors.ProgrammingError,
+                           match='authorized feed consumer required'):
+            native_call(reader, 'read_feed', ('f3v-outsider', 65536, 16777216, *release))
+
+    envelope_before = json.loads(before[0])
+    reread_args = ('f3v-feed', base64.b64decode(envelope_before['priorBase64']),
+                   base64.b64decode(envelope_before['nextBase64']), envelope_before['sha256'],
+                   65536, 16777216, *release)
+    record_loading_generation(database)
+    with login(database, reader_role) as reader:
+        with pytest.raises(psycopg.errors.LockNotAvailable, match='BULK_READ_BUSY'):
+            native_call(reader, 'read_feed', ('f3v-feed', 65536, 16777216, *release))
+        # Consumer admission precedes the gate, and the gate precedes the
+        # reproduction's own bound checks: the refused call still refuses by name.
+        with pytest.raises(psycopg.errors.LockNotAvailable, match='BULK_READ_BUSY'):
+            native_call(reader, 'reread_feed', reread_args)
+        # Consumer admission precedes the gate: the outsider still fails closed.
+        with pytest.raises(psycopg.errors.ProgrammingError,
+                           match='authorized feed consumer required'):
+            native_call(reader, 'read_feed', ('f3v-outsider', 65536, 16777216, *release))
+    database.execute("UPDATE truss.graph_bulk_load SET state='failed', finished_at=now() WHERE singleton_id=1")
+
+    with login(database, reader_role) as reader:
+        assert feed_pair(reader) == before
+
+
+@pytest.mark.parametrize('copy', [True, False], ids=['copy', 'ordinary'])
+def test_fast_read_after_authorizes_before_gate(database, copy):
+    """@covers CONTRACT-016-AC19 — graph_read_after authorizes every declared
+    module of each selected document from its original source before the gate:
+    an EXECUTE-only login and a selection matching no source document both fail
+    closed with P1403 before and during a loading generation, so neither learns
+    that a generation exists. On a copy store the no-history refusal keeps its
+    precedence over both."""
+    if copy:
+        install_copy_store(database)
+        reader_role, _writer = module_roles(database)
+    else:
+        reader_role, _writer, _selection = ordinary_store_with_history(database)
+    release = release_args()
+    from uuid import uuid4
+    from truss.catalog_runtime import _release
+    _, digest, _ = _release()
+    outsider = 'person_' + uuid4().hex[:16]
+    database.execute(sql.SQL('CREATE ROLE {} LOGIN').format(sql.Identifier(outsider)))
+    database.execute(sql.SQL(
+        'GRANT EXECUTE ON FUNCTION truss.graph_read_after(text,int,jsonb,int,text,text) TO {}'
+    ).format(sql.Identifier(outsider)))
+    try:
+        with psycopg.connect(database.info.dsn, user=outsider, autocommit=True,
+                             options=f'-c statement_timeout=10000 -c truss.runtime_digest={digest}') as peer:
+            def call():
+                return peer.execute(
+                    'SELECT truss.graph_read_after(%s,64,%s,1048576,%s,%s)',
+                    (None, Jsonb(['docs']), *release)).fetchone()[0]
+
+            if copy:
+                with pytest.raises(psycopg.errors.FeatureNotSupported, match='this store keeps no history'):
+                    call()
+            else:
+                with pytest.raises(psycopg.errors.ProgrammingError,
+                                   match='current feed module reader required'):
+                    call()
+
+            generation = record_loading_generation(database)
+
+            if copy:
+                # Store-kind admission stays ahead of the gate and the document loop.
+                with pytest.raises(psycopg.errors.FeatureNotSupported, match='this store keeps no history'):
+                    call()
+                database.execute("UPDATE truss.graph_bulk_load SET state='failed', finished_at=now() WHERE singleton_id=1")
+            else:
+                # The EXECUTE-only login never reaches the gate: the same
+                # authorization failure answers before and during the generation.
+                with pytest.raises(psycopg.errors.ProgrammingError,
+                                   match='current feed module reader required'):
+                    call()
+                # A selection matching no source document fails closed too.
+                with login(database, reader_role) as reader:
+                    with pytest.raises(psycopg.errors.ProgrammingError,
+                                       match='authorized feed document required'):
+                        reader.execute(
+                            'SELECT truss.graph_read_after(%s,64,%s,1048576,%s,%s)',
+                            (None, Jsonb(['no-such-document']), *release)).fetchone()
+                database.execute("UPDATE truss.graph_bulk_load SET state='failed', finished_at=now() WHERE singleton_id=1")
+                with pytest.raises(psycopg.errors.ProgrammingError,
+                                   match='current feed module reader required'):
+                    call()
+    finally:
+        database.execute(sql.SQL(
+            'REVOKE EXECUTE ON FUNCTION truss.graph_read_after(text,int,jsonb,int,text,text) FROM {}'
+        ).format(sql.Identifier(outsider)))
+        database.execute(sql.SQL('DROP ROLE {}').format(sql.Identifier(outsider)))
+
+
+def test_fast_provenance_present_ledger_is_gated(database):
+    """@covers CONTRACT-016-AC19 — the provenance lookup takes its gate before
+    the source-ledger branch: with a ledger row present for the entity, the call
+    refuses a loading generation by name where an ungated route would answer
+    through the legacy-import branch, and the output bound is validated ahead of
+    the gate. Settlement restores the same contract answer."""
+    reader_role, writer_role, selection = ordinary_store_with_history(database)
+    release = release_args()
+    object_id = database.execute('SELECT id FROM truss.object ORDER BY id LIMIT 1').fetchone()[0]
+    actor_oid = database.execute('SELECT oid FROM pg_roles WHERE rolname=%s', (writer_role,)).fetchone()[0]
+    # An attempt carrier plus a ledger row referencing it: the honest fabrication
+    # of the present-ledger branch without running the owned import pipeline.
+    with database.transaction():
+        attempt_id = database.execute("""
+            INSERT INTO truss.runtime_object_attempt(writer_xid,actor_oid,input_bytes,documents_bytes,request_bytes,context)
+            VALUES(pg_current_xact_id(),%s,decode('7b7d','hex'),decode('7b7d','hex'),decode('7b7d','hex'),'{}')
+            RETURNING id""", (actor_oid,)).fetchone()[0]
+        database.execute("""
+            INSERT INTO truss.runtime_import_source(entity_kind,entity_id,group_attempt_id,writer_xid,original_record,expected_source)
+            VALUES('o',%s,%s,pg_current_xact_id(),decode('7b7d','hex'),'{}')""", (object_id, attempt_id))
+
+    def call(connection, maximum_bytes=1048576):
+        return native_call(connection, 'person_lookup_import_source', (selection, maximum_bytes, *release))
+
+    with login(database, reader_role) as reader:
+        # Present ledger, fabricated carrier: the legacy-import branch rejects
+        # the unqualified creation deterministically.
+        with pytest.raises(psycopg.Error, match='legacy singleton import creation required'):
+            call(reader)
+
+    record_loading_generation(database)
+    with login(database, reader_role) as reader:
+        # The gate fires before the ledger branch is ever read.
+        with pytest.raises(psycopg.errors.LockNotAvailable, match='BULK_READ_BUSY'):
+            call(reader)
+        # The output bound is admission: it stays ahead of the gate.
+        with pytest.raises(psycopg.errors.InvalidParameterValue, match='bounded provenance output required'):
+            call(reader, 0)
+    database.execute("UPDATE truss.graph_bulk_load SET state='failed', finished_at=now() WHERE singleton_id=1")
+
+    with login(database, reader_role) as reader:
+        with pytest.raises(psycopg.Error, match='legacy singleton import creation required'):
+            call(reader)
+
+
 @pytest.fixture
 def copy_weft():
     weft = pytest.importorskip('weft')
@@ -633,6 +1022,8 @@ def test_fast_gate_tamper_fails_closure(database, copy_weft):
     problems = '\n'.join(tampered.problems)
     assert 'runtime_bulk_reader_admit' in problems
     assert 'definition differs from the release' in problems
+    # The fixed host-side pin fails independently of the regenerable baseline.
+    assert 'reader gate body differs from release pin' in problems
 
 
 def test_fast_gate_preserves_ordinary_reads(database):
