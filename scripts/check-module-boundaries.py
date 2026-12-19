@@ -27,6 +27,9 @@ ALLOWED = {
     # Bulk-load slice D2 process adapter: spawn the loader binary, frame its stdout,
     # parse the report and reserve both allocation sequences past its high-water marks.
     '_bulk_load_process': {'dataclasses','json','os','pathlib','struct','subprocess','psycopg','truss._bulk_load_catalog'},
+    # Bulk-load slice F4 parallel fast-mode orchestrator: bounded worker threads over
+    # caller-dedicated connections under the F2 generation fence; no host custody, no SQL of its own beyond the fenced controls.
+    '_bulk_load_parallel': {'dataclasses','threading','typing','truss._bulk_load_catalog','truss._bulk_load_driver','truss._bulk_load_process','truss._bulk_load_transport'},
     # Bulk-load slice A1 audit runner: page stored records through Weft's records.read
     # into the record-audit bridge and compare against a caller-held load receipt.
     '_bulk_load_audit': {'__future__','base64','dataclasses','json','os','pathlib','typing','psycopg.pq','truss.host_operations','truss._bulk_load_catalog','truss._bulk_load_driver','truss._bulk_load_audit_storage','truss.catalog_runtime','weft'},
