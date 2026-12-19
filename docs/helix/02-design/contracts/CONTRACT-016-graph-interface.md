@@ -642,13 +642,16 @@ access to `truss.graph_bulk_load`. A role granted direct `EXECUTE` can also invo
 the SQL gate directly, which raises the loading refusal or returns the settled
 generation number (NULL when no generation exists). The audit still requires its
 ordinary catalog and storage privileges to produce a report. Dedicated role grants
-remain F3v work.
-The known bypass surface F3v must close: backend callers that claim the graph/audit
-interface but call `host_operations.run_operation(connection, 'records.read', ...)`
+remain follow-on work: F3v qualified the gate through the definer wrappers only and
+left every direct grant decision open.
+The known bypass surface stays open after F3v: backend callers that claim the
+graph/audit interface but call `host_operations.run_operation(connection, 'records.read', ...)`
 directly skip this entry point, because Weft's `records.read` program reads the
 write-surface tables directly as an explicitly privileged audit adapter and carries
 no gate of its own. Trusted raw table access is not a graph API and stays out of
-scope; until F3v moves the gate onto that surface, F4 remains disabled.
+scope; F3v qualified every remaining graph reader route but did not move the gate
+onto that surface, so fast mode stays disabled until a bounded follow-on closes it
+and passes its own qualification.
 
 One gap is reported rather than worked around: the record-audit context identifies a
 relationship by its association record type -- the relationship's id and `module.element`
@@ -674,6 +677,57 @@ before the scan, and changing it to `loaded` allows a clean audit of the unchang
 fixture corpus. Tests also cover the catalog privilege check, a partially installed
 gate, default non-autocommit connections and lock cleanup after success, refusal
 and a read error.
+
+#### Fast-load reader gate coverage (F3v)
+
+Since F3v every supported reader route takes the shared worker barrier gate
+(`truss.runtime_bulk_reader_admit()`, graph-copy.sql) after its ordinary admission
+and before it reads any retained or write-surface row. A durable `loading`
+generation refuses each route with `BULK_READ_BUSY` (SQLSTATE 55P03, psycopg
+`LockNotAvailable`) naming the active generation; settlement -- abort, completion
+or a failed generation -- restores the route with the previously answerable data.
+Ordinary stores fence identically: the gate reads only the durable state table,
+so an ordinary store holding accepted history refuses during a fenced window and
+returns byte-identical retained values afterwards; only the contractual
+safe-watermark frontier moves forward, because the fence commit is itself a
+committed transaction.
+
+| Entrypoint | Gate position | Admission ahead of the gate | Introduced |
+|---|---|---|---|
+| `person_lookup_string_key` / `lookup_string_key` | `key_read_selection`, before key-profile value validation and any bucket scan | person invocation, module readability (quiet `NULL` first), installed release | F3 |
+| `person_graph_edge_by_key` / `graph_edge_by_key` | before the edge row lookup | module readability and installed release | F3 |
+| `person_graph_incident_edges` / `graph_incident_edges` | before the neighbourhood scan | module readability and installed release | F3 |
+| `person_graph_changes` / `graph_changes` | before any streamed part row or final position, resume requests included | module membership, READ COMMITTED, committed-position requirement | F3f |
+| `_bulk_load_audit.audit_bulk_load` | in-transaction after the catalog-head read, under the session barrier hold | session-level shared barrier lock, catalog head privilege | F3/F3a |
+| `person_graph_read_after` / `graph_read_after` | after the admission loop, before the first journal statement | store kind (`this store keeps no history` on copy stores), installed release, bounded request, document membership | F3v |
+| `read_history` | after `runtime_history_entity`, before any journal row | store kind, entity authorization and existence | F3v |
+| `person_graph_entity_events` / `graph_entity_events` | after `runtime_history_entity`, before the first journal group is collected | store kind, entity authorization and existence | F3v |
+| `person_graph_association_partner` / `graph_association_partner` | after `current graph reader required` (P1403), before any journal row is decoded | store kind, person invocation, installed release, bounded partner request, association relationship and reader admission | F3v |
+| `person_lookup_import_source` / `lookup_import_source` | after `runtime_history_entity`, before any source-ledger row is read | store kind, entity authorization and existence | F3v |
+
+On a copy store the history, feed-read, event, partner and provenance routes keep
+their contractual `this store keeps no history` refusal (SQLSTATE 0A000) ahead of
+the gate: store-kind admission precedes the gate everywhere, so the gate neither
+shadows nor changes that mapping. The gate function and the `truss.graph_bulk_load`
+state table stay private to the installation owner: module roles hold no table
+read and no direct `EXECUTE` on the gate, reaching it only through the definer
+wrappers. The installed closure qualifies the whole reader call graph, so a changed
+gate definition fails `graph.closure.inspect` with a named definition difference
+(`definition differs from the release`); the scoped closure check passes on both a
+copy store with its registrar-scoped entries and an ordinary store with its
+ordinary entries.
+
+The remaining supported non-routine path is the `records.read` audit-adapter
+surface described above: it reaches the write-surface tables outside every graph
+entrypoint and carries no gate. Fast mode stays disabled until a bounded
+follow-on moves the gate onto that surface or otherwise qualifies it, and this
+contract will be amended by that follow-on rather than here.
+
+`packages/python/tests/test_bulk_fast_reads_native.py` exercises the full route set
+natively: every comparable read answers before a load, refuses by name during one,
+and resumes with identical retained values after settlement on both store kinds;
+the copy-store no-history refusal keeps its precedence; the gate-tamper closure
+check and the state-table privacy assertions run on the installed copy store.
 
 ## Implementation notes (2026-12-08, updated 2026-12-11)
 

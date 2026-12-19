@@ -76,6 +76,9 @@ BEGIN
   IF NOT truss.runtime_can_read(selected.document_id,selected.module) THEN
    RAISE EXCEPTION 'current feed module reader required' USING ERRCODE='P1403';END IF;
  END LOOP;
+ -- F3v reader gate: the feed read refuses a durable loading generation after
+ -- document admission and before the first journal row is scanned.
+ PERFORM truss.runtime_bulk_reader_admit();
  -- A crash can reuse xids below the snapshot xmin that are above every commit, so resume after the last one.
  next_xid:=greatest(lower_xid,coalesce((SELECT j.xid::text::numeric+1 FROM truss.journal j
  WHERE j.xid<frontier::text::xid8 ORDER BY j.xid DESC LIMIT 1),lower_xid));
@@ -406,6 +409,9 @@ BEGIN
  SELECT * INTO STRICT assoc_owner FROM truss.type_def WHERE type_id=relation.assoc_type_id;
  IF NOT truss.runtime_can_read(relation.document_id,relation.module) OR NOT truss.runtime_can_read(assoc_owner.document_id,assoc_owner.module) THEN
   RAISE EXCEPTION 'current graph reader required' USING ERRCODE='P1403';END IF;
+ -- F3v reader gate: the association-partner scan refuses a durable loading
+ -- generation after admission and before any journal row is decoded.
+ PERFORM truss.runtime_bulk_reader_admit();
  target_type:=CASE WHEN partner_kind='o' THEN relation.assoc_type_id ELSE relation.rel_type_id END;
  IF partner_kind='o' THEN
   SELECT prop_ids[1] INTO STRICT key_prop FROM truss.key_def WHERE type_id=relation.assoc_type_id AND is_primary AND retired_rev IS NULL;
@@ -467,6 +473,9 @@ BEGIN
  IF maximum_events IS NULL OR maximum_events NOT BETWEEN 1 AND 65536 OR maximum_bytes IS NULL OR maximum_bytes NOT BETWEEN 1 AND 16777216 THEN
   RAISE EXCEPTION 'bounded entity events request required' USING ERRCODE='22023';END IF;
  entity:=truss.runtime_history_entity(selection,expected_release,expected_digest);
+ -- F3v reader gate: entity-event reads refuse a durable loading generation
+ -- here, after admission and before the first journal group is collected.
+ PERFORM truss.runtime_bulk_reader_admit();
  captured_revision:=(SELECT rev FROM truss.schema_head WHERE id=1);frontier:=pg_snapshot_xmin(pg_current_snapshot());
  LOOP
   SELECT * INTO first_event FROM truss.journal j WHERE j.entity_kind=(CASE entity->>'kind' WHEN 'object' THEN 'o' ELSE 'e' END)::char(1)

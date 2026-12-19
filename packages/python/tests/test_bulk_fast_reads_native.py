@@ -15,6 +15,14 @@ position, while ``graph_changes_answer`` still runs as one statement so
 authorization, visibility, rows and positions share one snapshot. An aborted
 generation leaves no partial publication observable and keeps previously issued
 positions contractually valid.
+
+F3v closes the remaining reader routes: the journal feed read,
+retained-history pages, entity events, association-partner scans and provenance
+lookups each take the gate after their ordinary admission and before any
+retained row is read. On a copy store those routes keep their contractual
+``this store keeps no history`` refusal ahead of the gate. The installed closure
+check fails when the shared gate definition changes, and the loading state stays
+private to the installation owner.
 """
 from concurrent.futures import ThreadPoolExecutor
 import json
@@ -22,12 +30,16 @@ import json
 import psycopg
 import pytest
 from psycopg import sql
+from psycopg.types.json import Jsonb
 
+from truss import Ok
+from truss.graph_closure import inspect_graph_closure
 from test_bulk_fast_control_native import (
     initial_table_counts, other_connection, wait_until_blocked)
 from test_graph_copy_store_native import (
-    END_REPLACE, START_REPLACE, database, install_copy_store, login, module_roles,
-    native_call, nested_model, postgres, release_args)
+    END_REPLACE, START_REPLACE, accept, copy_model, database, group_probes,
+    install, install_copy_store, login, module_roles, native_call, nested_model,
+    postgres, release_args)
 
 
 def bulk_row(connection):
@@ -424,3 +436,240 @@ def test_fast_changes_abort_returns_no_partial_graph(database):
             {'position': drained_position, 'parts': '0', 'items': '0'}]
         assert feed(reader, drained_position) == [
             {'position': drained_position, 'parts': '0', 'items': '0'}]
+
+
+def ordinary_store_with_history(database):
+    """An ordinary store whose accepted model carries real retained history and
+    one prepared group write; returns (reader_role, writer_role, selection)."""
+    model = copy_model()
+    installed = install(database)
+    with login(database, installed.registrar_role) as registrar:
+        accepted, error = accept(registrar, model)
+        assert isinstance(accepted, Ok), (accepted, error)
+    reader_role, writer_role = module_roles(database)
+    with login(database, writer_role) as writer:
+        probes, _ = group_probes(writer, model)
+        native_call(writer, 'apply_group_prepared', probes['apply_group_prepared'])
+    object_id = database.execute('SELECT id FROM truss.object ORDER BY id LIMIT 1').fetchone()[0]
+    selection = Jsonb({'kind': 'object', 'documentId': 'docs', 'moduleId': 'docs',
+                       'definitionId': 'Document', 'id': str(object_id)})
+    return reader_role, writer_role, selection
+
+
+def retention_routes(selection):
+    """The F3v reader routes: journal feed read, retained-history pages, entity
+    events, association-partner scans and provenance lookups."""
+    release = release_args()
+    return [
+        ('person_graph_read_after', (None, 64, Jsonb(['docs']), 1048576, *release)),
+        ('read_history', (selection, None, None, 64, 1048576, *release)),
+        ('person_graph_entity_events', (selection, 64, 1048576, *release)),
+        ('person_graph_association_partner', ('0', 'docs', 'docs', 'links', 'o', 'unseen', *release)),
+        ('person_lookup_import_source', (selection, 1048576, *release)),
+    ]
+
+
+def retained_answer(raw):
+    """Journal reads carry a live safe-watermark frontier that advances with every
+    committed transaction, so the fence's own writes move it by contract. Keep
+    every retained value byte for byte and drop only those frontier tokens."""
+    if raw is None:
+        return None
+    try:
+        answer = json.loads(raw)
+    except (ValueError, UnicodeDecodeError):
+        return raw
+
+    def scrub(value):
+        if isinstance(value, dict):
+            return {key: scrub(item) for key, item in value.items()
+                    if 'watermark' not in key.lower()}
+        if isinstance(value, list):
+            return [scrub(item) for item in value]
+        return value
+
+    return json.dumps(scrub(answer), sort_keys=True)
+
+
+def record_loading_generation(database):
+    """Record a durable loading generation directly in the state table. The gate
+    reads only this durable state, so a fabricated row exercises the same refusal
+    path a committed begin produces; settling it back to ``failed`` admits readers
+    again exactly as an aborted generation does. Ordinary stores hold their accepted
+    history rows, which a real begin would refuse to truncate, so the fabrication
+    is the honest way to fence those stores."""
+    database.execute("""
+        INSERT INTO truss.graph_bulk_load(singleton_id,state,generation,owner_pid,owner_backend_start,
+          publishing_xid,started_at,finished_at,trigger_surface,constraint_surface,index_surface)
+        VALUES(1,'loading',1,999999,now(),NULL,now(),NULL,'[]'::jsonb,'[]'::jsonb,'[]'::jsonb)""")
+    return 1
+
+
+@pytest.mark.parametrize('copy', [True, False], ids=['copy', 'ordinary'])
+def test_fast_every_supported_read_is_gated(database, copy):
+    """@covers CONTRACT-016-AC19 — F3v closes the remaining reader routes: every
+    supported read refuses a durable loading generation with BULK_READ_BUSY after
+    its ordinary admission, and settlement restores each route. On the copy store
+    the history and provenance routes keep their contractual no-history refusal
+    ahead of the gate, which neither shadows nor changes it."""
+    if copy:
+        install_copy_store(database)
+        reader_role, _writer = module_roles(database)
+        keyed = gated_reads(release_args(), document_type_id(database))
+        # ``person_lookup_string_key`` answers only over complete ordered key
+        # values; its loading refusal is covered by the F3 route set, so the
+        # byte-exact comparison keeps the fully answerable graph reads.
+        comparable = keyed[1:]
+    else:
+        reader_role, _writer, selection = ordinary_store_with_history(database)
+        keyed = gated_reads(release_args(), document_type_id(database))
+        # ``person_lookup_string_key`` answers only over complete ordered key
+        # values; the F3 coverage already proves its refusal during loading, so
+        # the byte-exact comparison keeps the fully answerable routes.
+        comparable = [*keyed[1:], *retention_routes(selection)]
+    # On the copy store the retention routes refuse with their contractual
+    # no-history mapping ahead of the gate, checked below; only ordinary stores
+    # add them to the busy set.
+    busy_routes = [*keyed, *retention_routes(Jsonb({
+        'kind': 'object', 'documentId': 'docs', 'moduleId': 'docs',
+        'definitionId': 'Document', 'id': '1'}))] if not copy else keyed
+
+    def read_all(connection):
+        return {name: retained_answer(native_call(connection, name, args))
+                for name, args in comparable}
+
+    # Before any load every comparable read answers contractually.
+    with login(database, reader_role) as reader:
+        before = read_all(reader)
+        if copy:
+            assert feed(reader)
+
+    generation = record_loading_generation(database) if not copy else \
+        database.execute('SELECT truss.runtime_graph_bulk_begin(0)').fetchone()[0]
+
+    # During loading every supported read refuses at the gate, by name.
+    with login(database, reader_role) as reader:
+        for name, args in busy_routes:
+            with pytest.raises(psycopg.errors.LockNotAvailable, match='BULK_READ_BUSY'):
+                native_call(reader, name, args)
+        if copy:
+            with pytest.raises(psycopg.errors.LockNotAvailable, match='BULK_READ_BUSY'):
+                feed(reader)
+        if copy:
+            # Store-kind admission precedes the gate: the no-history refusal is
+            # unchanged during a loading generation.
+            fenced = Jsonb({'kind': 'object', 'documentId': 'docs', 'moduleId': 'docs',
+                            'definitionId': 'Document', 'id': '1'})
+            for name, args in retention_routes(fenced):
+                with pytest.raises(psycopg.errors.FeatureNotSupported, match='this store keeps no history'):
+                    native_call(reader, name, args)
+
+    if copy:
+        database.execute('SELECT truss.runtime_graph_bulk_abort(%s)', (generation,))
+    else:
+        database.execute("UPDATE truss.graph_bulk_load SET state='failed', finished_at=now() WHERE singleton_id=1")
+    assert bulk_row(database)[:2] == ('failed', generation)
+
+    # Settlement restores every route with the same answers.
+    with login(database, reader_role) as reader:
+        assert read_all(reader) == before
+        if copy:
+            assert feed(reader)
+
+
+@pytest.fixture
+def copy_weft():
+    weft = pytest.importorskip('weft')
+    if getattr(weft, 'TRUSS_HOST_PROTOCOL', None) != 'truss-host/0.3':
+        pytest.skip('closure inspection requires a Weft wheel with truss-host/0.3')
+    return weft
+
+
+def test_fast_gate_tamper_fails_closure(database, copy_weft):
+    """@covers CONTRACT-016-AC11 — the installed closure qualifies the whole
+    reader call graph, so a changed gate definition fails the check. Replace the
+    shared gate body with one that no longer refuses the loading generation and
+    the inspection reports the definition difference. The loading state stays
+    private either way: module roles hold neither table reads nor direct gate
+    execution, reaching the gate only through the definer wrappers."""
+    installed = install_copy_store(database)
+    reader, writer = module_roles(database)
+
+    def inspection():
+        # run_operation drives its statements under a savepoint, so the closure
+        # check observes one transaction; roll back to keep the installation clean.
+        database.execute('BEGIN')
+        try:
+            return inspect_graph_closure(database, reader_roles=(reader,), writer_roles=(writer,),
+                                         registrar_role=installed.registrar_role)
+        finally:
+            database.execute('ROLLBACK')
+
+    report = inspection()
+    assert report.problems == (), report.problems
+    # Routines are reported with their signatures; the shared gate is part of the
+    # qualified reader closure through every gated entry.
+    assert any(name.startswith('runtime_bulk_reader_admit(') for name in report.routines), report.routines
+
+    for role in (reader, writer):
+        assert database.execute(
+            "SELECT has_table_privilege(%s, 'truss.graph_bulk_load', 'SELECT')", (role,)).fetchone()[0] is False
+        assert database.execute(
+            "SELECT has_function_privilege(%s, 'truss.runtime_bulk_reader_admit()', 'EXECUTE')",
+            (role,)).fetchone()[0] is False
+
+    database.execute('BEGIN')
+    try:
+        definition = database.execute(
+            "SELECT pg_get_functiondef('truss.runtime_bulk_reader_admit()'::regprocedure)").fetchone()[0]
+        changed = definition.replace('BULK_READ_BUSY', 'BULK_READ_TAMPERED')
+        assert changed != definition
+        database.execute(changed)
+        tampered = inspect_graph_closure(database, reader_roles=(reader,), writer_roles=(writer,),
+                                         registrar_role=installed.registrar_role)
+    finally:
+        database.execute('ROLLBACK')
+    assert not tampered.passed
+    problems = '\n'.join(tampered.problems)
+    assert 'runtime_bulk_reader_admit' in problems
+    assert 'definition differs from the release' in problems
+
+
+def test_fast_gate_preserves_ordinary_reads(database):
+    """@covers CONTRACT-016-AC19 — F3v keeps ordinary-store reads exact: across a
+    fenced fast-load window every supported read refuses, and once the generation
+    settles each retained value equals the pre-window answer byte for byte while
+    only the contractual safe-watermark frontier moves forward. The scoped closure
+    check still passes on the ordinary store with its ordinary entries."""
+    reader_role, writer_role, selection = ordinary_store_with_history(database)
+    keyed = gated_reads(release_args(), document_type_id(database))
+    # ``person_lookup_string_key`` answers only over complete ordered key values;
+    # its loading refusal is covered by the F3 route set, so the byte-exact
+    # comparison keeps the fully answerable routes.
+    routes = [keyed[1], *retention_routes(selection)]
+
+    def read_all(connection):
+        return {name: retained_answer(native_call(connection, name, args))
+                for name, args in routes}
+
+    with login(database, reader_role) as reader:
+        before = read_all(reader)
+        assert json.loads(before['read_history'])['events']
+        assert json.loads(before['person_graph_entity_events'])['events']
+        assert json.loads(before['person_graph_read_after'])['transactions']
+
+    record_loading_generation(database)
+    with login(database, reader_role) as reader:
+        with pytest.raises(psycopg.errors.LockNotAvailable, match='BULK_READ_BUSY'):
+            native_call(reader, 'person_graph_read_after', dict(routes)['person_graph_read_after'])
+    database.execute("UPDATE truss.graph_bulk_load SET state='failed', finished_at=now() WHERE singleton_id=1")
+
+    with login(database, reader_role) as reader:
+        assert read_all(reader) == before
+
+    database.execute('BEGIN')
+    try:
+        report = inspect_graph_closure(database, reader_roles=(reader_role,), writer_roles=(writer_role,))
+    finally:
+        database.execute('ROLLBACK')
+    assert report.problems == (), report.problems
