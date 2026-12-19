@@ -122,12 +122,11 @@ def test_records_read_loading_refuses_sanitized_before_any_statement(
 
 
 def test_records_read_open_transaction_without_barrier_refuses(database, audit_env, audit_catalog):
-    """An open caller transaction is refused rather than read ungated: only the
-    bulk-load audit reads inside a caller-owned transaction, through its private
-    A session-scope shared hold taken before this pinned REPEATABLE READ
-    snapshot changes nothing: only the audit's own transaction shape proceeds,
-    through the private entry point, and no database-visible state licenses any
-    other shape."""
+    """An open caller transaction with no barrier hold is refused rather than read
+    ungated: the bare shape reaches the gate's catalog-head privilege read and then
+    the named ``BULK_READ_BARRIER_REQUIRED`` refusal; on this shape the exception
+    escapes the caller's transaction block, so the rollback takes nothing from it
+    and leaves no hold behind."""
     release = release_input_from_installed_catalog()
     with other_connection(database) as caller:
         with pytest.raises(BulkLoadRefused) as refused:
@@ -384,6 +383,49 @@ def test_public_surfaces_reject_the_audit_keyword(database, audit_env, audit_cat
                 host_operations.run_operation(conn, 'records.read', forged)
             assert refused.value.reason == 'BULK_READ_BARRIER_REQUIRED'
             assert conn.info.transaction_status == TransactionStatus.INTRANS
+        require_idle_connection(conn)
+
+
+def test_private_entry_admission_refuses_a_visible_loading(database, audit_env, audit_catalog,
+                                                           monkeypatch):
+    """The private entry point's admission is load-bearing: when the snapshot it runs
+    in can see a durable loading generation, ``_audit_records_read`` refuses with the
+    sanitized busy refusal and reaches no program statement -- so removing the
+    admission call from ``admit_open_snapshot`` fails this test. This proves
+    admission runs; it does not claim to detect a snapshot pinned before the load
+    committed, which is outside the gate's guarantee (CONTRACT-016)."""
+    release = release_input_from_installed_catalog()
+    database.execute(_LOADING_ROW)
+
+    def unexpected_execute(*args, **kwargs):
+        pytest.fail('records.read reached a program statement behind a visible loading generation')
+
+    with other_connection(database) as conn:
+        # The audit's shape: session barrier first, then the REPEATABLE READ READ
+        # ONLY snapshot, then the private entry inside it.
+        conn.execute('SELECT pg_catalog.pg_advisory_lock_shared(%s, %s)',
+                     (1953658227, 1735549298))
+        acquired = True
+        try:
+            with conn.transaction():
+                conn.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY', prepare=False)
+                with monkeypatch.context() as patched:
+                    patched.setattr(host_operations, '_execute', unexpected_execute)
+                    with pytest.raises(BulkLoadRefused) as refused:
+                        host_operations._audit_records_read(conn, {'release': release})
+                _assert_sanitized(refused)
+                assert refused.value.reason == 'BULK_READ_BUSY'
+                assert refused.value.sqlstate == '55P03'
+                # The savepoint rolled the admit lock back; the caller's transaction
+                # survives the refusal.
+                assert conn.info.transaction_status == TransactionStatus.INTRANS
+            conn.execute('SELECT pg_catalog.pg_advisory_unlock_shared(%s, %s)',
+                         (1953658227, 1735549298))
+            acquired = False
+        finally:
+            if acquired:
+                conn.execute('SELECT pg_catalog.pg_advisory_unlock_shared(%s, %s)',
+                             (1953658227, 1735549298))
         require_idle_connection(conn)
 
 

@@ -677,7 +677,16 @@ transaction and runs catalog-head authorization and reader admission inside that
 snapshot; its page calls go through the private module-level function
 `host_operations._audit_records_read`, which re-applies both steps inside the
 snapshot itself and refuses any connection not sitting inside a REPEATABLE READ
-READ ONLY transaction. No public signature carries a channel parameter or flag:
+READ ONLY transaction. That function is where the guarantee ends: it is a private
+function, not a supported surface, and nothing identifies the caller as the audit.
+The admission it runs sees only the snapshot it was handed, so a caller that pinned
+its snapshot before a loading generation committed misses that generation; and
+in-process code holding the connection can query the write-surface tables directly
+anyway. Reading a stale snapshot through the private entry is therefore outside
+the gate's guarantee, in the same category as trusted raw table access. What makes
+the audit's own reads safe is the audit's documented order -- the session barrier
+is taken at session scope before its snapshot opens -- not any property the private
+function enforces. No public signature carries a channel parameter or flag:
 passing `_audit_channel` to either public surface is a `TypeError` at call binding
 (`test_public_surfaces_reject_the_audit_keyword`). Continuation pages belong to that audit transaction:
 Weft's program refuses a continuation page whose snapshot moved (`snapshot_changed`),
@@ -813,9 +822,17 @@ caller-opened transaction refuses `BULK_READ_BARRIER_REQUIRED` after authorizati
 on both surfaces, and only the bulk-load audit proceeds in-transaction through the
 private module-level function `host_operations._audit_records_read`, whose gate
 helper re-applies the catalog-head authorization and reader admission inside the
-audit's own snapshot; passing `_audit_channel` to any public signature is a
-`TypeError` (`test_public_surfaces_reject_the_audit_keyword`,
-`test_private_entry_enforces_its_preconditions`; the earlier re-review kept
+audit's own snapshot. The gate's guarantee stops at the two public host surfaces:
+the private entry is not a supported surface, it cannot identify the caller as the
+audit, and it admits against whatever snapshot it is handed -- a snapshot pinned
+before a committed loading generation misses it, and in-process code holding the
+connection can read the tables directly regardless. The audit stays safe through
+its own order -- session barrier before snapshot -- not through anything the
+private function enforces (passing `_audit_channel` to any public signature is a
+`TypeError`; `test_private_entry_admission_refuses_a_visible_loading`
+proves admission runs on the private path against a loading generation its snapshot sees;
+`test_private_entry_enforces_its_preconditions`
+proves the shape and authorization preconditions, and the earlier re-review kept
 `test_records_read_forged_marker_changes_nothing`)
 proves a forged setting -- by SQL or by the startup packet -- changes nothing; the
 audit suite proves its pages still flow). Fast mode
