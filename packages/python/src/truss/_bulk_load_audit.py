@@ -40,7 +40,6 @@ from __future__ import annotations
 import base64
 import json
 import os
-from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -60,50 +59,17 @@ def _missing_reader_gate() -> BulkLoadRefused:
         'on a store with fast-load support')
 
 
-@contextmanager
-def _audit_reader_barrier(connection):
-    """Probe and acquire in autocommit, then hold the barrier across the audit transaction."""
-    autocommit = connection.autocommit
-    try:
-        if not autocommit:
-            connection.autocommit = True
-        gate, state_table = connection.execute(_READER_GATE_PROBE).fetchone()
-        if gate != state_table:
-            raise _missing_reader_gate()
-        if not gate:
-            yield False
-            return
-        acquired = False
-        try:
-            connection.execute(
-                'SELECT pg_catalog.pg_advisory_lock_shared(%s, %s)', _WORKER_BARRIER)
-            acquired = True
-            yield True
-        finally:
-            if not acquired:
-                # A cancellation or transport error can hide a successful acquisition.
-                connection.close()
-            elif not connection.closed:
-                try:
-                    connection.execute(
-                        'SELECT pg_catalog.pg_advisory_unlock_shared(%s, %s)', _WORKER_BARRIER)
-                except BaseException:
-                    connection.close()
-                    raise
-    finally:
-        if not autocommit and not connection.closed:
-            connection.autocommit = False
-
-
 def _admit_reader(cursor) -> None:
     """Check durable state in the snapshot opened under the session barrier."""
-    from psycopg import errors
     try:
         cursor.execute('SELECT truss.runtime_bulk_reader_admit()').fetchone()
-    except errors.LockNotAvailable as exc:
-        raise BulkLoadRefused('BULK_READ_BUSY', str(exc).strip()) from exc
-    except (errors.UndefinedFunction, errors.UndefinedTable) as exc:
-        raise _missing_reader_gate() from exc
+    except Exception as exc:
+        state = getattr(exc, 'sqlstate', None)
+        if state == '55P03':  # lock_not_available
+            raise BulkLoadRefused('BULK_READ_BUSY', str(exc).strip()) from exc
+        if state in ('42883', '42P01'):  # undefined_function, undefined_table
+            raise _missing_reader_gate() from exc
+        raise
 
 
 def require_idle_connection(connection) -> None:
@@ -405,7 +371,42 @@ def audit_bulk_load(connection, *, release_input: dict[str, str],
         raise BulkLoadRefused('BULK_AUDIT_RELEASE_INVALID', 'manifest_base64 is not canonical')
 
     require_idle_connection(connection)
-    with _audit_reader_barrier(connection) as gate, connection.transaction():
+    autocommit = connection.autocommit
+    try:
+        if not autocommit:
+            connection.autocommit = True
+        gate, state_table = connection.execute(_READER_GATE_PROBE).fetchone()
+        if gate != state_table:
+            raise _missing_reader_gate()
+        acquired = False
+        try:
+            if gate:
+                connection.execute(
+                    'SELECT pg_catalog.pg_advisory_lock_shared(%s, %s)', _WORKER_BARRIER)
+                acquired = True
+            return _audit_snapshot(
+                connection, gate=gate, release_input=release_input, limit=limit,
+                expected=expected, prepare_audit=prepare_audit, resources=resources,
+                check_storage_facts=check_storage_facts)
+        finally:
+            if gate and not acquired:
+                # A cancellation or transport error can hide a successful acquisition.
+                connection.close()
+            elif acquired and not connection.closed:
+                try:
+                    connection.execute(
+                        'SELECT pg_catalog.pg_advisory_unlock_shared(%s, %s)', _WORKER_BARRIER)
+                except BaseException:
+                    connection.close()
+                    raise
+    finally:
+        if not autocommit and not connection.closed:
+            connection.autocommit = False
+
+
+def _audit_snapshot(connection, *, gate, release_input, limit, expected, prepare_audit,
+                    resources, check_storage_facts) -> BulkLoadAudit:
+    with connection.transaction():
         # One snapshot for context, every page and every count: the isolation level and
         # read-only mode are set before any query, as Weft's snapshot gate requires.
         connection.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY', prepare=False)
