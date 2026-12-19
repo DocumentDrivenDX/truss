@@ -18,6 +18,7 @@
     "keys.sql": "7dd48722c66c0dd255b098d93b92297539746b1ac4a06fe623564c268d4ad226",
     "groups.sql": "7c711bd44c83835f029d0622a8d73552b62598a9363dc097a37c17aea141674f",
     "group-profiles.json": "9a19eeafd78ae13a8baa884a58e22b1ec0f67c89899d9e66c826e595af7e160a",
+    "graph-closure.json": "5d45eea717abea4039f3329134f360de4311f7569ed653664daaf11550e0cf11",
     "reader.sql": "e3492d60d1aae6d3dd4a58b54d85cc901ba395bbf9fc710f4a25194cbd22fd19",
     "key-read.sql": "18fba2f9295b912dc89a71ed867c1f10255b5456756b072b5f3e1782afee98d5",
     "scalars.sql": "3ee4e9da7972bb801b643cf6c3a4e92f2e649cfb1b9fb38f2813edd22ced8ebf",

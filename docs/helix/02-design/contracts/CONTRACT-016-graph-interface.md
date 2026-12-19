@@ -536,8 +536,10 @@ works in a `READ ONLY` transaction. Besides it, `graph_changes` and its wrapper 
   installation owner, with no inheritance, partitions, row policies or rules.
   `pg_roles` is the one view allowed.
 - These lists, and the SHA-256 of the definitions of `graph_changes` and `graph_changes_answer`, are
-  constants written by hand in `graph_closure.py`, which passes them to Weft. `regenerate-migration-baseline.py` does not
-  change them, so a new baseline cannot hide a change. The definitions are read with `search_path`
+  declared in the runtime declaration `_catalog_runtime/graph-closure.json`: hand-written host data,
+  digest-pinned by the runtime manifest, which the closure host reads and passes to Weft. Nothing
+  generates or regenerates the declaration and `regenerate-migration-baseline.py` does not
+  change it, so a new baseline cannot hide a change. The definitions are read with `search_path`
   set to `pg_catalog, pg_temp`, because PostgreSQL prints a parsed body differently under another.
 - Each digest is passed with its signature: the name and the argument types only, as `format_type`
   prints them, so `graph_changes(text, text, text)` and `graph_changes_answer(text, oid)`. These are
@@ -725,10 +727,12 @@ read and no direct `EXECUTE` on the gate, reaching it only through the definer
 wrappers. The installed closure qualifies the whole reader call graph -- the
 extended object/edge/page/traversal/query/temporal/feed (reads, acknowledgements),
 condition-preview and provenance readers are
-explicit closure entries alongside the F3/F3f routes -- so a changed route or
+explicit closure entries alongside the F3/F3f routes, all declared in
+`_catalog_runtime/graph-closure.json` -- so a changed route or
 gate definition fails `graph.closure.inspect` with a named definition difference
 (`definition differs from the release`). The shared gate body additionally carries
-a fixed host-side digest pin independent of the regenerable migration baseline, so
+a fixed digest pin recorded in that declaration and compared host-side, independent
+of the regenerable migration baseline: nothing regenerates the declaration, so
 regenerating the baseline never re-qualifies a changed gate (`reader gate body
 differs from release pin`). The scoped closure check passes on both a copy store
 with its registrar-scoped entries and an ordinary store with its ordinary entries.
