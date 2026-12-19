@@ -8,9 +8,8 @@ the real ``truss-bulk-loader`` binary via PR 99's ``load_single_transaction``, a
 the committed store through :func:`truss._bulk_load_audit.audit_bulk_load`: clean across
 bounded pages, counted against the caller-held ``LoadReport`` receipt, refused before any
 SQL when the Weft bridge is absent, and never clean when the stored records cannot be
-read. F3a adds the reader-gate coverage: a loading generation refuses with
-``BULK_READ_BUSY`` before the audit's first read, an admitted audit holds the barrier so
-begin cannot interleave with its snapshot, and a settled fast-load state admits cleanly.
+read. F3a covers both orderings of audit and begin, catalog access before disclosure,
+partial installations, and barrier cleanup.
 Prerequisites follow the S1b gates -- cargo-built loader plus a qualified UMF
 checkout (``TRUSS_BULK_DIFF_UMF_REPO`` / ``TRUSS_BULK_LOADER_UMF_ROOT``); missing
 prerequisites fail unless ``TRUSS_ALLOW_SKIP_DIFFERENTIAL=1`` opts out.
@@ -22,14 +21,15 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
+from psycopg import errors, sql
 
 import test_graph_copy_store_native as store
 from test_bulk_differential_gate_native import differential_prerequisites
 from test_bulk_differential_loader_native import wire_record
 from test_bulk_fast_control_native import other_connection, wait_until_blocked
 from test_bulk_load_process_native import catalog_context
-from test_graph_copy_store_native import database, install_copy_store, postgres  # noqa: F401 -- pytest fixtures
-from truss import Ok, _bulk_load_process, host_operations
+from test_graph_copy_store_native import database, postgres  # noqa: F401 -- pytest fixtures
+from truss import Ok, _bulk_load_audit, _bulk_load_process, host_operations
 from truss._bulk_load_audit import (MATCHED, MISMATCHED, NOT_SUPPLIED,
                                     audit_bulk_load, require_idle_connection,
                                     release_input_from_installed_catalog)
@@ -65,14 +65,17 @@ def audit_env():
 
 
 @pytest.fixture
-def loaded(database, audit_env):
-    """A freshly installed store holding the bulk-differential catalog and the
-    loader-accepted invented records, with the PR 99 ``LoadReport`` the caller holds."""
+def loaded(database, audit_env, audit_catalog):
+    """The invented corpus and its caller-held PR 99 ``LoadReport``."""
+    return load_corpus(database, audit_env)
+
+
+@pytest.fixture
+def audit_catalog(database):
     installed = store.install(database, key_reuse='allow')
     with store.login(database, installed.registrar_role) as registrar:
         result, native_error = store.accept(registrar, CATALOG)
         assert isinstance(result, Ok), (result, str(native_error))
-    return load_corpus(database, audit_env)
 
 
 def load_corpus(database, audit_env):
@@ -182,7 +185,7 @@ def test_audit_read_failure_is_not_clean(database, audit_env, loaded):
                         umf_root=audit_env['umf_root'])
     assert refused.value.reason == 'BULK_AUDIT_READ_REFUSED'
     assert '42P01' in refused.value.detail
-    require_idle_connection(database)  # the read-only transaction rolled back
+    _assert_reader_released(database, database)
 
 # --------------------------------------------------------------------------- A1s storage half
 
@@ -508,78 +511,132 @@ def test_clean_bulk_audit_with_receipt(database, audit_env, loaded):
     require_idle_connection(database)
 
 
-# F3a: the entry point takes the F3 reader gate before its first read. The fabricated
-# state rows below stand in for the missing F4 COPY-session driver until it exists --
-# they record exactly what a real generation would leave behind, with invented owner
-# identities no live session claims.
+# The fabricated state row exercises the gate's state check. The concurrency tests
+# below use the installed begin control to exercise the real barrier and DDL.
 
 _LOADING_ROW = ("INSERT INTO truss.graph_bulk_load(singleton_id,state,generation,owner_pid,"
                 "owner_backend_start,trigger_surface,constraint_surface,index_surface) "
                 "VALUES (1,'loading',7,4242,now(),'[]'::jsonb,'[]'::jsonb,'[]'::jsonb)")
 
-_SETTLED_ROW = ("INSERT INTO truss.graph_bulk_load(singleton_id,state,generation,owner_pid,"
-                "owner_backend_start,publishing_xid,started_at,finished_at,"
-                "trigger_surface,constraint_surface,index_surface) "
-                "VALUES (1,'loaded',1,4242,now(),NULL,now(),now(),"
-                "'[]'::jsonb,'[]'::jsonb,'[]'::jsonb)")
+def _assert_reader_released(observer, reader):
+    require_idle_connection(reader)
+    assert not observer.execute("""
+        SELECT EXISTS (
+            SELECT FROM pg_catalog.pg_locks
+            WHERE pid = %s AND locktype = 'advisory'
+              AND classid = 1953658227 AND objid = 1735549298 AND objsubid = 2)
+        """, (reader.info.backend_pid,)).fetchone()[0]
 
 
-def test_audit_loading_refused_before_scan(database, audit_env, loaded):
+def test_audit_loading_refused_before_scan(database, audit_env, loaded, monkeypatch):
     release = release_input_from_installed_catalog()
     umf_root = audit_env['umf_root']
     database.execute(_LOADING_ROW)
-    try:
-        # A generation observed loading refuses at the gate -- the transaction's first
-        # statement -- so no record page, count or structural projection ever runs, and
-        # the refusal names the exact reason instead of surfacing raw SQLSTATE.
+    with monkeypatch.context() as patched:
+        def unexpected_catalog(cursor):
+            pytest.fail('audit reached catalog context before checking the loading state')
+
+        patched.setattr(_bulk_load_audit, '_catalog_context', unexpected_catalog)
         with pytest.raises(BulkLoadRefused) as refused:
             audit_bulk_load(database, release_input=release, receipt=loaded, umf_root=umf_root)
         assert refused.value.reason == 'BULK_READ_BUSY'
         assert 'generation 7' in refused.value.detail
-        require_idle_connection(database)
-    finally:
-        database.execute('DELETE FROM truss.graph_bulk_load')
-    # Once the fabricated window clears, the identical audit runs clean over the old
-    # graph: the refusal gated the read, it did not dirty the store.
+        _assert_reader_released(database, database)
+
+    # A fabricated settled row can coexist with a clean audit of this unchanged corpus.
+    database.execute("UPDATE truss.graph_bulk_load SET state='loaded', finished_at=now()")
     audit = audit_bulk_load(database, release_input=release, receipt=loaded, umf_root=umf_root)
     assert audit.clean
     assert audit.receipt_status == MATCHED
-    require_idle_connection(database)
+    assert audit.report['scanned'] == len(LOADED)
+    _assert_reader_released(database, database)
 
 
-def test_audit_snapshot_stays_coherent(database):
-    # The admission the audit takes is the F3 gate: an admitted reader holds the shared
-    # worker barrier through transaction end, so begin drains the audit first and the
-    # audit's REPEATABLE READ snapshot can never straddle the loading window. Mirror the
-    # audit's exact transaction shape here (RR READ ONLY, gate as first statement).
-    install_copy_store(database)
-    with ThreadPoolExecutor(max_workers=1) as pool, other_connection(database) as owner:
-        with database.transaction():
-            database.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY',
-                             prepare=False)
-            assert database.execute('SELECT truss.runtime_bulk_reader_admit()').fetchone() == (None,)
+def test_audit_snapshot_stays_coherent(database, audit_env, audit_catalog, monkeypatch):
+    """Begin waits for the real audit even before its transaction-level gate runs."""
+    release = release_input_from_installed_catalog()
+    admit_reader = _bulk_load_audit._admit_reader
+    with (other_connection(database) as owner, other_connection(database) as observer,
+          ThreadPoolExecutor(max_workers=1) as pool):
+        begin = None
+
+        def begin_before_admission(cursor):
+            nonlocal begin
             begin = pool.submit(owner.execute, 'SELECT truss.runtime_graph_bulk_begin(0)')
-            # Begin cannot interleave with the admitted reader: it waits on the barrier.
-            wait_until_blocked(database, owner.info.backend_pid, database.info.backend_pid)
-        # Only now does the audit-shaped transaction end; only now does begin load.
+            wait_until_blocked(observer, owner.info.backend_pid, database.info.backend_pid)
+            admit_reader(cursor)
+
+        monkeypatch.setattr(_bulk_load_audit, '_admit_reader', begin_before_admission)
+        audit = audit_bulk_load(database, release_input=release, umf_root=audit_env['umf_root'])
+        assert audit.clean and audit.report['scanned'] == 0
+        assert begin is not None
         assert begin.result().fetchone() == (1,)
         assert owner.execute("SELECT state, generation FROM truss.graph_bulk_load "
                              "WHERE singleton_id=1").fetchone() == ('loading', 1)
         owner.execute('SELECT truss.runtime_graph_bulk_abort(1)')
+        _assert_reader_released(observer, database)
 
 
-def test_audit_completed_fast_load_clean(database, audit_env, loaded):
-    # A completed fast load leaves state='loaded' behind; the gate admits settled stores,
-    # so the audit runs clean over the old graph while the generation row records the
-    # completed load. Stands in for the F4 driver until it exists; F4 stays disabled.
+def test_audit_waiting_for_begin_observes_loading(database, audit_env, audit_catalog):
+    """Commit a real begin while the audit is queued behind its exclusive barrier."""
     release = release_input_from_installed_catalog()
-    database.execute(_SETTLED_ROW)
-    try:
-        audit = audit_bulk_load(database, release_input=release, receipt=loaded,
+    with (other_connection(database) as owner, other_connection(database) as reader,
+          ThreadPoolExecutor(max_workers=1) as pool):
+        with owner.transaction():
+            generation, = owner.execute('SELECT truss.runtime_graph_bulk_begin(0)').fetchone()
+            audit = pool.submit(audit_bulk_load, reader, release_input=release,
                                 umf_root=audit_env['umf_root'])
-    finally:
-        database.execute('DELETE FROM truss.graph_bulk_load')
-    assert audit.clean
-    assert audit.receipt_status == MATCHED
-    assert audit.report['scanned'] == len(LOADED)
-    require_idle_connection(database)
+            wait_until_blocked(database, reader.info.backend_pid, owner.info.backend_pid)
+        try:
+            with pytest.raises(BulkLoadRefused) as refused:
+                audit.result()
+            assert refused.value.reason == 'BULK_READ_BUSY'
+            assert f'generation {generation}' in refused.value.detail
+            _assert_reader_released(database, reader)
+        finally:
+            owner.execute('SELECT truss.runtime_graph_bulk_abort(%s)', (generation,))
+
+
+def test_audit_execute_alone_cannot_observe_loading(database, audit_env, audit_catalog):
+    release = release_input_from_installed_catalog()
+    with store.login(database) as reader:
+        role, = reader.execute('SELECT current_user').fetchone()
+        database.execute(sql.SQL('GRANT EXECUTE ON FUNCTION truss.runtime_bulk_reader_admit() TO {}')
+                         .format(sql.Identifier(role)))
+        try:
+            for loading in (False, True):
+                if loading:
+                    database.execute(_LOADING_ROW)
+                with pytest.raises(errors.InsufficientPrivilege, match='permission denied for table schema_head'):
+                    audit_bulk_load(reader, release_input=release, umf_root=audit_env['umf_root'])
+                _assert_reader_released(database, reader)
+        finally:
+            database.execute(sql.SQL('REVOKE EXECUTE ON FUNCTION truss.runtime_bulk_reader_admit() FROM {}')
+                             .format(sql.Identifier(role)))
+
+
+def test_audit_default_connection_returns_idle(database, audit_env, loaded):
+    release = release_input_from_installed_catalog()
+    with other_connection(database) as reader:
+        reader.autocommit = False
+        audit = audit_bulk_load(reader, release_input=release, receipt=loaded,
+                                umf_root=audit_env['umf_root'])
+        assert audit.clean and audit.receipt_status == MATCHED
+        assert reader.autocommit is False
+        _assert_reader_released(database, reader)
+
+
+def test_audit_incomplete_gate_installation(database, audit_env, audit_catalog):
+    release = release_input_from_installed_catalog()
+    for kind, name in (('TABLE', 'graph_bulk_load'),
+                       ('FUNCTION', 'runtime_bulk_reader_admit()')):
+        database.execute(f'ALTER {kind} truss.{name} RENAME TO missing_gate_part')
+        try:
+            with pytest.raises(BulkLoadRefused) as refused:
+                audit_bulk_load(database, release_input=release, umf_root=audit_env['umf_root'])
+            assert refused.value.reason == 'BULK_AUDIT_READER_GATE_MISSING'
+            _assert_reader_released(database, database)
+        finally:
+            original = name.removesuffix('()')
+            suffix = '()' if kind == 'FUNCTION' else ''
+            database.execute(f'ALTER {kind} truss.missing_gate_part{suffix} RENAME TO {original}')

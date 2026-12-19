@@ -607,32 +607,42 @@ whole-load item count, otherwise `absent` -- a receipt-less audit cannot verify
 whole-record removal and says so, while companion failures remain findings in either
 case. `BulkLoadAudit.clean` additionally requires zero storage-fact findings.
 
-The entry point owns nothing but its own read-only REPEATABLE READ transaction on an
-idle host-owned connection: catalog and document context, every page and every count
-come from that one snapshot, and the connection returns to idle committed or rolled
-back, including under cancellation. Refusals -- bridge missing or unsupported, invalid
+The entry point opens a read-only REPEATABLE READ transaction on an idle host-owned
+connection. Catalog and document context, every page and every count come from that
+one snapshot. The transaction commits or rolls back, and the audit restores the
+connection's original autocommit setting. Refusals -- bridge missing or unsupported, invalid
 options or receipt, unreadable snapshot, malformed page -- raise named reasons; dirty
 records are findings inside the returned report, never exceptions. The receipt
 comparison applies to an unmodified load: a written table the receipt does not carry
 was never COPYed and expects zero rows, and any drift makes the pass mismatched even
 when every stored record audits clean, so drift stays distinct from dirt.
 
-Since F3a the entry point also takes the F3 reader gate before its first read:
-as the transaction's first statement it calls `truss.runtime_bulk_reader_admit()`,
-so the audit's REPEATABLE READ snapshot is pinned after the shared worker barrier is
-acquired. An admitted audit holds the barrier through transaction end, therefore a
-fast-load begin drains it first and the snapshot can never straddle the loading
-window; the structural storage-fact projection joins the same gated snapshot. A
-generation observed `loading` refuses with `BULK_READ_BUSY` (SQLSTATE 55P03) mapped
-to a named reason before any record page, count or structural query runs. Stores
-installed before the gate existed carry neither the gate function nor the fast-load
-state home, so they keep their pre-gate behavior (nothing can be loading); a store
-carrying the state home but no gate refuses loudly as `BULK_AUDIT_READER_GATE_MISSING`
-rather than guess. Access note for a future audit-only role: the gate is
-SECURITY DEFINER and revoked from PUBLIC, so such a role needs only `EXECUTE` on the
-gate function -- no direct privilege on `truss.graph_bulk_load` -- plus whatever
-declared visibility the audit's own catalog reads and five-table counts already
-require; granting that pair to a dedicated role is F3v work, not established here.
+Since F3a the entry point takes a session-level shared advisory lock on the worker
+barrier in autocommit before opening its transaction. If begin already holds the
+exclusive barrier, the audit waits before taking its snapshot, which then sees any
+committed loading state. If the audit acquires the barrier first, begin waits for
+the audit to finish. The audit releases its session lock after commit or rollback.
+If a barrier command fails with an uncertain outcome, the audit closes the session
+to clear any lock.
+
+Within that snapshot the audit reads `truss.schema_head` with the caller's privileges,
+then calls `truss.runtime_bulk_reader_admit()`. The gate takes its transaction-level
+shared hold on the same barrier and checks durable state. A `loading` generation
+refuses with `BULK_READ_BUSY` (SQLSTATE 55P03) before any record page, count or
+structural query. Stores with neither the gate function nor the state table retain
+their pre-gate behavior. An installation with only one of the two refuses with
+`BULK_AUDIT_READER_GATE_MISSING`.
+
+A caller without the catalog head read privilege receives the ordinary catalog
+permission error before the gate runs. A role that can read the catalog head and
+execute the gate learns the active generation number from an audit's busy refusal.
+A successful audit does not expose a settled generation number. The gate runs as
+its owner and is revoked from PUBLIC, so the audit does not require direct read
+access to `truss.graph_bulk_load`. A role granted direct `EXECUTE` can also invoke
+the SQL gate directly, which raises the loading refusal or returns the settled
+generation number (NULL when no generation exists). The audit still requires its
+ordinary catalog and storage privileges to produce a report. Dedicated role grants
+remain F3v work.
 The known bypass surface F3v must close: backend callers that claim the graph/audit
 interface but call `host_operations.run_operation(connection, 'records.read', ...)`
 directly skip this entry point, because Weft's `records.read` program reads the
@@ -657,11 +667,13 @@ companions refuse the read; duplicates, wrong guard hashes, removed rows and rec
 drift surface as named storage findings; identity permutations and payload tampering are
 reported as documented blind spots), receipt-less coverage reporting, structural checks
 that stay whole-store under tiny page limits, and the clean-with-receipt positive control.
-The F3a additions cover the reader gate: a fabricated loading generation refuses with
-`BULK_READ_BUSY` before any scan and the identical audit runs clean once the window
-clears, an admitted audit-shaped REPEATABLE READ transaction holds the barrier so begin
-waits instead of interleaving, and a settled `loaded` state row (standing in for the
-missing F4 driver, whose rows are invented until it exists) admits the audit cleanly.
+The F3a tests call the audit in both orderings with the real begin control. Begin
+waits for an audit that takes the barrier first, and an audit queued behind begin
+refuses with the newly committed generation. A fabricated `loading` row refuses
+before the scan, and changing it to `loaded` allows a clean audit of the unchanged
+fixture corpus. Tests also cover the catalog privilege check, a partially installed
+gate, default non-autocommit connections and lock cleanup after success, refusal
+and a read error.
 
 ## Implementation notes (2026-12-08, updated 2026-12-11)
 
