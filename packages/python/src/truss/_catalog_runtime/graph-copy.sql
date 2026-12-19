@@ -500,8 +500,9 @@ REVOKE ALL ON FUNCTION truss.runtime_bulk_worker_admit(bigint) FROM PUBLIC;
 -- seal before taking this gate, so a malformed or stale-context cursor refuses by
 -- its own contract error), edge-by-key reads, incident-edge scans, traversal, the
 -- query family (query_scope/query_temporal_scope choke points), feed reads and
--- acknowledgements, retained history, and the group-condition preview after its
--- per-condition inventory authorization.
+-- acknowledgements, retained history, the group-condition preview after its
+-- per-condition inventory authorization, and the mutation-group audit page after
+-- its store-kind admission and auditor enrollment.
 -- Callers take this gate after route/module authorization and before accessing any
 -- COPY write-surface table to avoid deadlocking with begin's DDL.
 -- An admitted read holds the shared worker barrier through transaction end.
@@ -529,7 +530,7 @@ BEGIN
 END;
 $$;
 COMMENT ON FUNCTION truss.runtime_bulk_reader_admit() IS
- 'Reader gate for every supported read-mode entrypoint of the COPY write surface: keyed lookups, object/edge pages (cursor seals validate first), traversal, the query family via its scope choke points, feed reads and acknowledgements, retained history and the condition preview after its inventory authorization. Each caller authorizes first; admitted reads hold the shared worker barrier through transaction end so begin waits for them. A loading generation raises 55P03 BULK_READ_BUSY and statement abort releases the barrier acquired by that call. The journal records.read audit adapter remains the one ungated non-routine path; fast mode stays disabled.';
+ 'Reader gate for every supported read-mode entrypoint of the COPY write surface: keyed lookups, object pages (which validate their full cursor seal before taking this gate, so a malformed or stale-context cursor refuses by its own contract error), edge pages (which admit at this gate first and validate their cursor seal only after admission), traversal, the query family via its scope choke points, feed reads and acknowledgements, retained history, the condition preview after its inventory authorization, and the mutation-group audit page after its auditor enrollment. Each caller authorizes first; admitted reads hold the shared worker barrier through transaction end so begin waits for them. A loading generation raises 55P03 BULK_READ_BUSY and statement abort releases the barrier acquired by that call. The journal records.read audit adapter remains the one ungated non-routine path; fast mode stays disabled.';
 REVOKE ALL ON FUNCTION truss.runtime_bulk_reader_admit() FROM PUBLIC;
 
 -- Begin atomically (one transaction; a crash before the caller's commit changes

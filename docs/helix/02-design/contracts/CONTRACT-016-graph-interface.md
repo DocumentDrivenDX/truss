@@ -714,6 +714,7 @@ committed transaction.
 | `read_feed` / `reread_feed` | after `runtime_feed_authorize`, before the retained checkpoint or journal interval is read | consumer membership, exact release/digest, complete source authority | F3v |
 | `acknowledge_feed` | after `runtime_feed_authorize` and the custody mutability assertion, before the delivered interval is reproduced through `runtime_feed_page` and the checkpoint moves | consumer membership, exact release/digest, complete source authority, feed custody fence | F3v |
 | `person_preview_group_conditions` / `preview_group_conditions` (`runtime_evaluate_preconditions_preview`) | one gate after `runtime_condition_inventory_preview`: interface/profile/catalog validation, condition count and bound limits, unique condition IDs and every condition's definition, endpoint and owner-read authorization run first, so an unauthorized caller never reaches it and all five condition kinds answer the same refusal over a loading generation | person invocation, installed preview runtime pin, selected condition-preview profile, per-condition owner read authority (P1403) | F3v |
+| `person_page_mutation_group_audit` / `page_mutation_group_audit` | after store-kind history admission (`this store keeps no history` on copy stores), person invocation and enrolled module auditor membership, before any candidate transition journal is materialized through `runtime_read_mutation_group_audit`, so an enrolled auditor never receives committed mutation metadata over a loading generation | store kind, person invocation, enrolled auditor membership (P1403) | F3v |
 
 On a copy store the history, feed-read, event, partner and provenance routes keep
 their contractual `this store keeps no history` refusal (SQLSTATE 0A000) ahead of
@@ -745,6 +746,15 @@ and the custody assertion like `read_feed` and `reread_feed`. An earlier revisio
 left it ungated on the strength of that reasoning; the re-review found the
 interval reproducible mid-generation, and the contract now gates it.
 
+The mutation-group audit page was left ungated on the same reasoning until the
+third-round re-review found that an enrolled module auditor still received
+committed mutation metadata while the same store's history readers were fenced
+with `55P03`; `page_mutation_group_audit` materializes each candidate's retained
+transition journal, selecting `truss.journal` for entries stored under
+`truss-native-journal-reference/0.1`, so the contract now gates it after
+store-kind history admission, person invocation and auditor enrollment, before
+any journal materialization.
+
 The remaining supported non-routine path is the `records.read` audit-adapter
 surface described above: it reaches the write-surface tables outside every graph
 entrypoint and carries no gate. Fast mode stays disabled until a bounded
@@ -755,7 +765,7 @@ contract will be amended by that follow-on rather than here.
 natively: every comparable read answers before a load, refuses by name during one,
 and resumes with identical retained values after settlement on both store kinds;
 the extended surfaces, traversal, feed reads, acknowledgement, condition preview,
-read-after ordering (including an empty-modules selection), temporal
+mutation-group audit, read-after ordering (including an empty-modules selection), temporal
 profiles and the present-ledger provenance branch each carry a native test that
 fails when its individual gate PERFORM is removed; the object page's cursor-seal
 validation keeps its precedence over the gate, so a malformed or stale-context

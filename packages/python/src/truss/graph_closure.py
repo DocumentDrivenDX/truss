@@ -50,6 +50,10 @@ _ORDINARY_GRAPH_ENTRIES = (
     'person_get_object', 'person_page_objects', 'person_get_edge', 'person_page_edges',
     'person_traverse_objects', 'person_query_objects', 'person_query_edges',
     'read_feed', 'reread_feed', 'acknowledge_feed', 'person_lookup_import_source',
+    # The audit-mode mutation-group page materializes each candidate's retained
+    # transition journal, so it takes the gate after store-kind history admission
+    # and auditor enrollment like every other retained-row route.
+    'person_page_mutation_group_audit',
     # The query choke point behind every person_query_* route, its export/seek/
     # selective/page wrappers and the entity-load/entity-times routes, the temporal
     # value and temporal-query wrappers, and the condition-preview truth snapshot:

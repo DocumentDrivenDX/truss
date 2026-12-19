@@ -29,7 +29,9 @@ admission -- and provenance checks its output bound before the gate. The
 condition preview takes one gate behind its per-condition inventory
 authorization, so all five condition kinds answer the same refusal;
 ``acknowledge_feed`` takes it after consumer admission and the custody
-assertion; and the object page validates its full cursor seal before the gate,
+assertion; and the mutation-group audit page takes it after store-kind history
+admission and auditor enrollment, before any candidate transition journal is
+materialized; and the object page validates its full cursor seal before the gate,
 so a malformed or stale-context cursor still refuses by its own contract error.
 On a copy store those routes keep their
 contractual ``this store keeps no history`` refusal ahead of the gate. The
@@ -1308,6 +1310,85 @@ def test_fast_acknowledge_feed_is_gated(database):
     with login(database, reader_role) as reader:
         settled = json.loads(native_call(reader, 'acknowledge_feed', ('f3v-ack', prior, target, sha, *release)))
         assert settled['outcome'] in ('advanced', 'equal'), settled
+
+
+def test_fast_mutation_group_audit_is_gated(database):
+    """@covers CONTRACT-016-AC19 — the mutation-group audit page takes the gate
+    after store-kind history admission, person invocation and enrolled module
+    auditor membership, before any candidate transition journal is materialized:
+    over a durable loading generation the enrolled auditor refuses with
+    BULK_READ_BUSY instead of receiving committed mutation metadata, while a
+    module member without audit membership and an EXECUTE-only caller keep their
+    P1403 refusal ahead of the gate without learning of the generation, and
+    settlement restores the page."""
+    from truss import ModuleAuditGrant
+
+    reader_role, _writer, _selection = ordinary_store_with_history(database)
+    release = release_args()
+    audit_role = database.info.dbname + '_audit'
+    outsider_role = database.info.dbname + '_exec_only'
+    for role in (audit_role, outsider_role):
+        database.execute(sql.SQL('CREATE ROLE {} NOLOGIN NOINHERIT').format(sql.Identifier(role)))
+    with adopted(database) as (assembly, tx):
+        audit = assembly.grant_module_audit_access_in_transaction(
+            tx, ModuleAuditGrant(document_id='docs', module_id='docs', auditor_role=audit_role))
+        assert isinstance(audit, Ok) and not hasattr(audit.value, 'reason'), audit
+    # EXECUTE only: the wrapper is callable, but the role holds no enrolled
+    # auditor membership.
+    database.execute(sql.SQL('GRANT EXECUTE ON FUNCTION truss.person_page_mutation_group_audit(jsonb,integer,bytea,text,text) TO {}')
+                     .format(sql.Identifier(outsider_role)))
+    # Fabricate the accepted write's stored transition journals as compact native
+    # references so the materialize path behind the gate selects truss.journal.
+    database.execute('ALTER TABLE truss.runtime_object_transition DISABLE TRIGGER runtime_object_transition_immutable')
+    try:
+        updated = database.execute("""
+            UPDATE truss.runtime_object_transition t
+               SET journal=(SELECT coalesce(jsonb_agg(truss.runtime_owned_journal_reference(j)
+                                                ORDER BY j.seq), '[]')
+                              FROM truss.journal j
+                             WHERE EXISTS(SELECT 1 FROM jsonb_array_elements(t.journal) e(value)
+                                          WHERE (e.value->>'seq')::bigint=j.seq
+                                            AND (e.value->>'at')::timestamptz=j.at))
+             WHERE EXISTS(SELECT 1 FROM jsonb_array_elements(t.journal) e(value)
+                           WHERE NOT (e.value ? 'referenceProfile')) RETURNING 1""").fetchall()
+    finally:
+        database.execute('ALTER TABLE truss.runtime_object_transition ENABLE TRIGGER runtime_object_transition_immutable')
+    assert updated, updated
+    assert database.execute("""SELECT count(*) FROM truss.runtime_object_transition t
+        CROSS JOIN LATERAL jsonb_array_elements(t.journal) j(value)
+        WHERE j.value->>'referenceProfile'='truss-native-journal-reference/0.1'""").fetchone()[0] > 0
+
+    statement = 'SELECT truss.person_page_mutation_group_audit(%s,%s,%s,%s,%s)'
+    params = (Jsonb({}), 64, None, *release)
+
+    def page(connection):
+        raw = connection.execute(statement, params, prepare=False).fetchone()[0]
+        return json.loads(raw)
+
+    with login(database, audit_role) as auditor:
+        observed = page(auditor)
+        assert observed['outcome'] == 'page' and observed['entries'], observed
+
+    generation = record_loading_generation(database)
+    try:
+        with login(database, audit_role) as auditor:
+            # The whole audit page refuses by name: no committed mutation
+            # metadata escapes the loading window.
+            with pytest.raises(psycopg.errors.LockNotAvailable, match='BULK_READ_BUSY'):
+                page(auditor)
+        # Auditor enrollment precedes the gate: the module member without audit
+        # membership and the EXECUTE-only caller both fail closed with P1403 and
+        # never learn that a generation exists.
+        for membership in (reader_role, outsider_role):
+            with login(database, membership) as refused:
+                with pytest.raises(psycopg.errors.ProgrammingError,
+                                   match='current person invocation admission required'):
+                    page(refused)
+    finally:
+        database.execute("UPDATE truss.graph_bulk_load SET state='failed', finished_at=now() WHERE singleton_id=1")
+    with login(database, audit_role) as auditor:
+        settled = page(auditor)
+        assert settled['outcome'] == 'page' and settled['entries'], settled
 
 
 def test_feed_selection_without_modules_authorizes_nobody(database):
