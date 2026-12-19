@@ -141,6 +141,11 @@ CREATE FUNCTION truss.query_scope(binding jsonb) RETURNS void
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET row_security=off AS $$
 BEGIN
  PERFORM truss.query_scope_at_abi(binding,truss.query_abi());
+ -- F3v reader gate: the single choke point for every query profile that reads
+ -- retained rows (objects, edges, seek, export, selective, entity-load and
+ -- entity-times families). Authorization runs inside query_scope_at_abi first,
+ -- so an unauthorized caller never learns about a loading generation.
+ PERFORM truss.runtime_bulk_reader_admit();
 END;
 $$;
 REVOKE ALL ON FUNCTION truss.query_scope(jsonb) FROM PUBLIC;

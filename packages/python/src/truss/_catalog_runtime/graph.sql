@@ -45,13 +45,16 @@ REVOKE ALL ON FUNCTION truss.person_graph_original_request(selected_request text
 -- xid at or below the snapshot xmin, so every xid below it had finished when it
 -- was issued: a transaction that commits late is never skipped (CONTRACT-006).
 -- Only journal facts of entities declared by the selected documents are
--- returned, and the caller must read every module those documents declare.
+-- returned, and the caller must read every module those documents declare. A
+-- selected document that declares no modules authorizes nobody: its empty
+-- modules array cannot skip admission and refuses with the same P1403.
 CREATE FUNCTION truss.graph_read_after(after_position text,maximum_transactions int,selected_documents jsonb,maximum_bytes int,
  expected_release text,expected_digest text) RETURNS bytea
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET row_security=off SET TimeZone='UTC' SET bytea_output=hex AS $$
 DECLARE installation truss.catalog_runtime_installation%ROWTYPE;lower_xid numeric:=0;frontier numeric;next_xid numeric;writer xid8;
  documents text[];selected record;transactions jsonb;page_items jsonb[]:='{}';item jsonb;item_bytes int;item_sep int;
  accepted int:=0;accepted_body int:=0;wrapper int;pos text;facts jsonb;found_count int:=0;result bytea;captured_revision int;
+ selected_document text;source_document jsonb;feed_module jsonb;document_authorized boolean;
 BEGIN
  PERFORM truss.runtime_require_history();
  PERFORM truss.runtime_person(false);
@@ -71,11 +74,26 @@ BEGIN
  captured_revision:=(SELECT rev FROM truss.schema_head WHERE id=1);
  frontier:=pg_snapshot_xmin(pg_current_snapshot())::text::numeric;
  IF lower_xid>frontier THEN RAISE EXCEPTION 'issued feed position required' USING ERRCODE='22023';END IF;
- FOR selected IN SELECT document_id,module FROM truss.type_def WHERE document_id=ANY(documents)
-  UNION SELECT document_id,module FROM truss.rel_def WHERE document_id=ANY(documents) LOOP
-  IF NOT truss.runtime_can_read(selected.document_id,selected.module) THEN
-   RAISE EXCEPTION 'current feed module reader required' USING ERRCODE='P1403';END IF;
+ -- Authorize every module each selected document declares from its original
+ -- source before the gate, so a selection matching no definition row cannot
+ -- reach the loading check and an EXECUTE-only login learns nothing.
+ FOR selected_document IN SELECT value#>>'{}' FROM jsonb_array_elements(selected_documents) LOOP
+  SELECT d.document INTO source_document FROM truss.schema_doc d
+   WHERE d.doc_id=selected_document AND d.rev<=captured_revision ORDER BY d.rev DESC LIMIT 1;
+  IF NOT FOUND THEN RAISE EXCEPTION 'authorized feed document required' USING ERRCODE='P1403';END IF;
+  document_authorized:=false;
+  FOR feed_module IN SELECT value FROM jsonb_array_elements(source_document::jsonb->'modules') LOOP
+   IF NOT truss.runtime_can_read(selected_document,feed_module->>'id') THEN
+    RAISE EXCEPTION 'current feed module reader required' USING ERRCODE='P1403';END IF;
+   document_authorized:=true;
+  END LOOP;
+  -- An empty modules array authorizes nobody, so it refuses here with the same
+  -- P1403 instead of falling through to the gate without any authorization.
+  IF NOT document_authorized THEN RAISE EXCEPTION 'current feed module reader required' USING ERRCODE='P1403';END IF;
  END LOOP;
+ -- F3v reader gate: the feed read refuses a durable loading generation after
+ -- document admission and before the first journal row is scanned.
+ PERFORM truss.runtime_bulk_reader_admit();
  -- A crash can reuse xids below the snapshot xmin that are above every commit, so resume after the last one.
  next_xid:=greatest(lower_xid,coalesce((SELECT j.xid::text::numeric+1 FROM truss.journal j
  WHERE j.xid<frontier::text::xid8 ORDER BY j.xid DESC LIMIT 1),lower_xid));
@@ -400,12 +418,19 @@ BEGIN
   RAISE EXCEPTION 'bounded partner request required' USING ERRCODE='22023';END IF;
  target_xid:=writer_xid::xid8;
  frontier:=pg_snapshot_xmin(pg_current_snapshot());
- IF target_xid>=frontier THEN RETURN NULL;END IF;
  SELECT * INTO relation FROM truss.rel_def WHERE document_id=selected_document AND module=selected_module AND rel_id=selected_relationship AND retired_rev IS NULL;
  IF NOT FOUND OR relation.assoc_type_id IS NULL THEN RAISE EXCEPTION 'association relationship required' USING ERRCODE='22023';END IF;
  SELECT * INTO STRICT assoc_owner FROM truss.type_def WHERE type_id=relation.assoc_type_id;
  IF NOT truss.runtime_can_read(relation.document_id,relation.module) OR NOT truss.runtime_can_read(assoc_owner.document_id,assoc_owner.module) THEN
   RAISE EXCEPTION 'current graph reader required' USING ERRCODE='P1403';END IF;
+ -- F3v reader gate: the association-partner scan refuses a durable loading
+ -- generation after admission and before any journal row is decoded.
+ PERFORM truss.runtime_bulk_reader_admit();
+ -- An invisible xid answers NULL exactly as an idle store does, but only once
+ -- admission has passed: during a loading generation the gate above refuses
+ -- before this frontier comparison, so no caller learns the generation from a
+ -- silently skipped scan.
+ IF target_xid>=frontier THEN RETURN NULL;END IF;
  target_type:=CASE WHEN partner_kind='o' THEN relation.assoc_type_id ELSE relation.rel_type_id END;
  IF partner_kind='o' THEN
   SELECT prop_ids[1] INTO STRICT key_prop FROM truss.key_def WHERE type_id=relation.assoc_type_id AND is_primary AND retired_rev IS NULL;
@@ -467,6 +492,9 @@ BEGIN
  IF maximum_events IS NULL OR maximum_events NOT BETWEEN 1 AND 65536 OR maximum_bytes IS NULL OR maximum_bytes NOT BETWEEN 1 AND 16777216 THEN
   RAISE EXCEPTION 'bounded entity events request required' USING ERRCODE='22023';END IF;
  entity:=truss.runtime_history_entity(selection,expected_release,expected_digest);
+ -- F3v reader gate: entity-event reads refuse a durable loading generation
+ -- here, after admission and before the first journal group is collected.
+ PERFORM truss.runtime_bulk_reader_admit();
  captured_revision:=(SELECT rev FROM truss.schema_head WHERE id=1);frontier:=pg_snapshot_xmin(pg_current_snapshot());
  LOOP
   SELECT * INTO first_event FROM truss.journal j WHERE j.entity_kind=(CASE entity->>'kind' WHEN 'object' THEN 'o' ELSE 'e' END)::char(1)

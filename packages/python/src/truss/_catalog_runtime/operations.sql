@@ -2044,6 +2044,9 @@ BEGIN
  IF NOT truss.runtime_can_read(selected_document,selected_module) THEN RETURN NULL;END IF;
  SELECT * INTO relation FROM truss.rel_def WHERE document_id=selected_document AND module=selected_module AND rel_id=selected_relationship AND retired_rev IS NULL;
  IF NOT FOUND THEN RETURN NULL;END IF;
+ -- F3v reader gate: after module/relation admission, before the frozen edge
+ -- read. A durable loading generation refuses every reader with 55P03.
+ PERFORM truss.runtime_bulk_reader_admit();
  -- Freeze the edge, endpoint rows and their aggregate roots in one statement snapshot.
  SELECT e AS edge,s AS source,t AS target,st AS source_definition,tt AS target_definition,
   sr AS source_root,tr AS target_root,srt AS source_root_definition,trt AS target_root_definition
@@ -2120,6 +2123,10 @@ BEGIN
  IF relation.lifecycle NOT IN ('independent','owned') OR NOT relation.directed OR relation.composition OR relation.assoc_type_id IS NOT NULL AND relation.lifecycle<>'independent' THEN RAISE EXCEPTION 'selected directed scalar relationship required' USING ERRCODE='0A000';END IF;
  selected:=truss.runtime_condition_type(anchor);
  IF NOT truss.runtime_can_read(selected.document_id,selected.module) THEN RETURN NULL;END IF;
+ -- F3v reader gate: after relationship/anchor-type admission, before any
+ -- retained anchor or edge row is read. A durable loading generation refuses
+ -- every reader with 55P03 BULK_READ_BUSY.
+ PERFORM truss.runtime_bulk_reader_admit();
  SELECT o AS object,ro AS root,rt AS root_definition INTO frozen FROM truss.object o
  LEFT JOIN truss.object ro ON ro.id=o.root_id AND ro.type_id=o.root_type
  LEFT JOIN truss.type_def rt ON rt.type_id=ro.type_id AND rt.retired_rev IS NULL

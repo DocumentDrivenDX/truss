@@ -69,6 +69,16 @@ def load_recipe():
     return manifest,artifacts,sha256(original).hexdigest()
 
 
+def load_runtime_declaration(name):
+    """Read one digest-pinned _catalog_runtime declaration; hand-written host data, never migration state."""
+    root = files('truss').joinpath('_catalog_runtime')
+    manifest = json.loads(root.joinpath('manifest.json').read_bytes())
+    raw = root.joinpath(name).read_bytes()
+    if sha256(raw).hexdigest() != manifest['files'][name]:
+        raise ValueError('Runtime declaration changed: ' + name)
+    return json.loads(raw)
+
+
 def plan_route(manifest,source):
     """Select a declared forward path; intermediate application runtimes never run."""
     edges=manifest.get('edges',[])

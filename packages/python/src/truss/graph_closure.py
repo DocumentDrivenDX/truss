@@ -24,6 +24,12 @@ full protected-admission profile, other mutation entry points or accepted
 publication. Run it with a connection that can read
 ``truss.catalog_runtime_installation`` (the installation owner or an
 administrator).
+
+The entry routines, the copy-store answer routine's fixed body lists and the
+shared reader gate's fixed digest pin are declared in ``graph-closure.json``,
+a hand-written runtime declaration the manifest digest-pins. Nothing generates
+or regenerates it, so the pin stays independent of the regenerable migration
+baseline; the host reads it and feeds Weft's existing inspection.
 """
 from __future__ import annotations
 
@@ -33,65 +39,53 @@ from dataclasses import dataclass
 from hashlib import sha256
 
 from .host_operations import run_operation
-from ._graph_copy_boundary import copy_write_boundary_problems
+from ._graph_copy_boundary import copy_write_boundary_problems, reader_gate_definition
 
-# Person wrappers the graph interface's operations call (truss.graph and the
-# assembly operations it composes). Every overload of each name is included.
-_ORDINARY_GRAPH_ENTRIES = (
-    'person_apply_group', 'person_apply_group_prepared', 'person_prepare_group', 'person_recover_group_request',
-    'person_group_context', 'person_group_type_reference', 'person_group_relationship_reference', 'person_catalog_revision',
-    'person_reader_catalog', 'person_lookup_string_key', 'read_history',
-    'person_graph_original_request', 'person_graph_read_after', 'person_graph_edge_by_key', 'person_graph_incident_edges',
-    'person_graph_association_partner', 'person_graph_entity_events',
-)
+# CONTRACT-016 / CONTRACT-020 section 13 declarations: the release's entry
+# routines, the fixed body lists of the copy-store answer routine and the fixed
+# digest pin of the shared bulk reader gate, read from the integrity-pinned
+# runtime declaration. Every overload of each entry name is included; see the
+# declaration's notes for why each entry qualifies.
+def _declaration():
+    from ._migration_recipe import load_runtime_declaration
+    declaration = load_runtime_declaration('graph-closure.json')
+    if declaration['interfaceVersion'] != 'truss-graph-closure/0.1':
+        raise ValueError('Selected graph closure profile required')
+    return declaration
+
+
+_DECLARATION = _declaration()
+_ORDINARY_GRAPH_ENTRIES = tuple(_DECLARATION['entries'])
+_FIXED_BODY = _DECLARATION['fixedBody']
+_GATE_PIN = _DECLARATION['gatePin']
 
 _RESET_ENTRY = 'person_graph_reset_positions'
 _CHANGES_ENTRY = 'person_graph_changes'
 _BATCH_ENTRY = 'person_graph_apply_batch'
 GRAPH_ENTRY_ROUTINES = (*_ORDINARY_GRAPH_ENTRIES, 'person_graph_replace', _BATCH_ENTRY, _CHANGES_ENTRY, _RESET_ENTRY)
 
-# CONTRACT-016 admission. These values are independent of the generated
-# baseline. The digests are for pg_get_functiondef under pg_catalog, pg_temp.
-_FIXED_BODY = {
-    'routine': 'graph_changes_answer',
-    'digests': [
-        {'signature': 'graph_changes(text, text, text)',
-         'sha256': '3baa670969f0419f4161270737cd14044a86f5f181d6c9c058ae66ceec9c6e99'},
-        {'signature': 'graph_changes_answer(text, oid)',
-         'sha256': 'ecd212295b162220f01327714b32a524a61c0251f031b22f3a1254c7ce9d961a'},
-    ],
-    'relations': [
-        'pg_catalog.pg_auth_members', 'pg_catalog.pg_roles',
-        'truss.catalog_runtime_installation', 'truss.graph_copy_item',
-        'truss.graph_copy_state', 'truss.module_access',
-    ],
-    'functions': [
-        'pg_catalog.count()', 'pg_catalog.count("any")',
-        'pg_catalog.int4gt(integer, integer)', 'pg_catalog.int4le(integer, integer)',
-        'pg_catalog.int84div(bigint, integer)', 'pg_catalog.int84mi(bigint, integer)',
-        'pg_catalog.json_build_object("any")', 'pg_catalog.jsonb_array_elements(jsonb)',
-        'pg_catalog.jsonb_object_field_text(jsonb, text)', 'pg_catalog.min(bigint)',
-        'pg_catalog.numeric(integer)', 'pg_catalog.numeric_add(numeric, numeric)',
-        'pg_catalog.numeric_gt(numeric, numeric)', 'pg_catalog.octet_length(text)',
-        'pg_catalog.oideq(oid, oid)', 'pg_catalog.pg_current_snapshot()',
-        'pg_catalog.pg_snapshot_xmin(pg_snapshot)', 'pg_catalog.regexp_match(text, text)',
-        'pg_catalog.row_number()', 'pg_catalog.string_agg(text, text)',
-        'pg_catalog.sum(bigint)', 'pg_catalog.sum(integer)', 'pg_catalog.text(name)',
-        'pg_catalog.textcat(text, text)', 'pg_catalog.texteq(text, text)', 'pg_catalog.textne(text, text)',
-        'pg_catalog.xid8ge(xid8, xid8)', 'pg_catalog.xid8gt(xid8, xid8)',
-    ],
-    'operators': [
-        'pg_catalog.+(numeric, numeric)', 'pg_catalog.-(bigint, integer)',
-        'pg_catalog.->>(jsonb, text)', 'pg_catalog./(bigint, integer)',
-        'pg_catalog.<(bigint, bigint)', 'pg_catalog.<(oid, oid)', 'pg_catalog.<(text, text)',
-        'pg_catalog.<=(integer, integer)', 'pg_catalog.<>(text, text)',
-        'pg_catalog.=(bigint, bigint)', 'pg_catalog.=(oid, oid)', 'pg_catalog.=(text, text)',
-        'pg_catalog.>(integer, integer)', 'pg_catalog.>(numeric, numeric)', 'pg_catalog.>(xid8, xid8)',
-        'pg_catalog.>=(xid8, xid8)', 'pg_catalog.||(text, text)',
-    ],
-}
-
 _REFERENCE = re.compile(r'truss\.([A-Za-z_][A-Za-z0-9_]*)\s*\(')
+
+
+def _gate_body_problems(connection):
+    """Compare the installed reader-gate body against the declaration's fixed pin.
+
+    The pin is independent of the regenerable migration baseline: regenerating
+    the baseline never re-qualifies a changed gate body. The helper reads the
+    definition under the canonical search path inside a savepoint, so nothing
+    leaks into the caller's transaction.
+    """
+    try:
+        definition = reader_gate_definition(connection)
+    except Exception as exc:  # missing routine or driver error: the pin cannot run
+        return [f'reader gate body unavailable for pin check: {exc}']
+    if definition is None:
+        return ['reader gate body unavailable for pin check: no function definition']
+    digest = sha256(definition.encode('utf8')).hexdigest()
+    if digest != _GATE_PIN['sha256']:
+        return [f'reader gate body differs from release pin: '
+                f'{_GATE_PIN["signature"]} observed {digest}']
+    return []
 
 
 @dataclass(frozen=True, slots=True)
@@ -169,6 +163,7 @@ def inspect_graph_closure(connection, *, reader_roles: tuple[str, ...], writer_r
         payload['fixed_body'] = _FIXED_BODY
     report = _inspect(connection, payload)
     routines, problems = set(report['routines']), list(report['problems'])
+    problems.extend(_gate_body_problems(connection))
 
     if _BATCH_ENTRY in entries:
         problems.extend(copy_write_boundary_problems(connection, profile['inventory']))

@@ -226,6 +226,9 @@ BEGIN
  IF maximum_events IS NULL OR maximum_events NOT BETWEEN 1 AND 65536 OR maximum_bytes IS NULL OR maximum_bytes NOT BETWEEN 1 AND 16777216
  OR selected_version IS NOT NULL AND selected_version<1 THEN RAISE EXCEPTION 'bounded history request required' USING ERRCODE='22023';END IF;
  entity:=truss.runtime_history_entity(selection,expected_release,expected_digest);
+ -- F3v reader gate: retained-history reads refuse a durable loading generation
+ -- here, after admission and before any journal row is read.
+ PERFORM truss.runtime_bulk_reader_admit();
  captured_revision:=(SELECT rev FROM truss.schema_head WHERE id=1);frontier:=pg_snapshot_xmin(pg_current_snapshot());
  IF cursor_bytes IS NOT NULL THEN
   IF selected_version IS NOT NULL OR octet_length(cursor_bytes) NOT BETWEEN 1 AND 16384 OR (convert_from(cursor_bytes,'UTF8') IS JSON OBJECT WITH UNIQUE KEYS) IS NOT TRUE THEN
@@ -281,6 +284,9 @@ BEGIN
  entity:=truss.runtime_history_entity(selection,expected_release,expected_digest);
  captured_revision:=(SELECT rev FROM truss.schema_head WHERE id=1);frontier:=pg_snapshot_xmin(pg_current_snapshot());
  IF maximum_bytes IS NULL OR maximum_bytes NOT BETWEEN 1 AND 16777216 THEN RAISE EXCEPTION 'bounded provenance output required' USING ERRCODE='22023';END IF;
+ -- F3v reader gate: provenance reads refuse a durable loading generation here,
+ -- after admission and before any source ledger row is read.
+ PERFORM truss.runtime_bulk_reader_admit();
  kind:=CASE entity->>'kind' WHEN 'object' THEN 'o' ELSE 'e' END;
  SELECT * INTO ledger FROM truss.runtime_import_source WHERE entity_kind=kind AND entity_id=(entity->>'id')::bigint;
  IF NOT FOUND THEN

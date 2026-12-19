@@ -502,6 +502,13 @@ BEGIN
  IF NOT EXISTS(SELECT 1 FROM truss.runtime_import_audit_access a
    WHERE truss.runtime_audit_role_member(actor,a.auditor_oid)) THEN
   RAISE EXCEPTION 'current mutation audit enrollment required' USING ERRCODE='P1403';END IF;
+ -- F3v reader gate: after store-kind history admission, person invocation and
+ -- module auditor enrollment, before any candidate transition journal is
+ -- materialized through runtime_read_mutation_group_audit, so an enrolled
+ -- auditor refuses a durable loading generation with 55P03 BULK_READ_BUSY
+ -- instead of receiving committed mutation metadata while the history readers
+ -- of the same store are fenced.
+ PERFORM truss.runtime_bulk_reader_admit();
  IF filters IS NULL OR jsonb_typeof(filters) IS DISTINCT FROM 'object'
   OR filters-ARRAY['attemptId','documentId','moduleId','entityId','entityType','entityKey','nativeActorOid',
     'assertedAction','observedAtFrom','observedAtUntil','includeData']<>'{}'::jsonb

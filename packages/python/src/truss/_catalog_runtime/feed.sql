@@ -271,6 +271,9 @@ LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp SE
 DECLARE prior bytea;frontier numeric;result bytea;captured_revision int;
 BEGIN
  PERFORM truss.runtime_feed_authorize(selected_consumer,expected_release,expected_digest);
+ -- F3v reader gate: after consumer admission, before any retained journal row
+ -- is read. A durable loading generation refuses every feed reader with 55P03.
+ PERFORM truss.runtime_bulk_reader_admit();
  captured_revision:=(SELECT rev FROM truss.schema_head WHERE id=1);
  -- No xid assignment or row locks in read-only polling.
  frontier:=pg_snapshot_xmin(pg_current_snapshot())::text::numeric;
@@ -291,6 +294,11 @@ DECLARE consumer truss.runtime_feed_consumer%ROWTYPE;result jsonb;frontier numer
 BEGIN
  PERFORM truss.runtime_feed_authorize(selected_consumer,expected_release,expected_digest);
  PERFORM truss.runtime_feed_custody_assert_mutable(selected_consumer);
+ -- F3v reader gate: after consumer admission and the custody assertion, before
+ -- the delivered interval is reproduced through runtime_feed_page and the
+ -- checkpoint moves. Consistent with read_feed and reread_feed, a durable
+ -- loading generation refuses the acknowledgement with 55P03 BULK_READ_BUSY.
+ PERFORM truss.runtime_bulk_reader_admit();
  SELECT * INTO STRICT consumer FROM truss.runtime_feed_consumer WHERE consumer_id=selected_consumer FOR UPDATE NOWAIT;
  IF consumer.checkpoint_bytes=target AND consumer.last_prior=expected_prior AND consumer.last_target=target AND consumer.last_payload_sha256=payload_sha256 THEN
   RETURN convert_to(jsonb_build_object('outcome','equal','checkpointBase64',replace(encode(target,'base64'),chr(10),''))::text,'UTF8');END IF;
@@ -320,6 +328,9 @@ LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp SE
 DECLARE target_json jsonb;frontier numeric;result bytea;envelope jsonb;captured_revision int;
 BEGIN
  PERFORM truss.runtime_feed_authorize(selected_consumer,expected_release,expected_digest);
+ -- F3v reader gate: after consumer admission, before the retained interval is
+ -- reproduced. A durable loading generation refuses with 55P03 BULK_READ_BUSY.
+ PERFORM truss.runtime_bulk_reader_admit();
  captured_revision:=(SELECT rev FROM truss.schema_head WHERE id=1);
  IF target IS NULL OR octet_length(target) NOT BETWEEN 1 AND 16384 OR payload_sha256 IS NULL OR payload_sha256 !~ '^[0-9a-f]{64}$'
  OR (convert_from(target,'UTF8') IS JSON OBJECT WITH UNIQUE KEYS) IS NOT TRUE THEN
