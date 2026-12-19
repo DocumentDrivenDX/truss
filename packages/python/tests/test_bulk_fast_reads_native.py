@@ -9,23 +9,25 @@ state after taking the barrier and refuses a loading generation with
 entrypoints require READ COMMITTED before reaching the gate.
 
 F3f extends the same gate to the streaming copy feed: ``person_graph_changes``
-and the directly granted ``graph_changes`` refuse a loading generation before
-any part row or final position, while ``graph_changes_answer`` still runs as
-one statement so authorization, visibility, rows and positions share one
-snapshot. An aborted generation leaves no partial publication observable and
-keeps previously issued positions contractually valid.
+and the directly granted ``graph_changes`` check module membership before the
+gate. Authorized calls refuse a loading generation before any part row or final
+position, while ``graph_changes_answer`` still runs as one statement so
+authorization, visibility, rows and positions share one snapshot. An aborted
+generation leaves no partial publication observable and keeps previously issued
+positions contractually valid.
 """
 from concurrent.futures import ThreadPoolExecutor
 import json
 
 import psycopg
 import pytest
+from psycopg import sql
 
 from test_bulk_fast_control_native import (
     initial_table_counts, other_connection, wait_until_blocked)
 from test_graph_copy_store_native import (
     END_REPLACE, START_REPLACE, database, install_copy_store, login, module_roles,
-    native_call, postgres, release_args)
+    native_call, nested_model, postgres, release_args)
 
 
 def bulk_row(connection):
@@ -225,6 +227,38 @@ def publish_generation(database, generation, item):
     return reserved
 
 
+@pytest.mark.parametrize(('call', 'cross_module'), [
+    pytest.param(feed, True, id='person-cross-module'),
+    pytest.param(direct_feed, True, id='direct-cross-module'),
+    pytest.param(direct_feed, False, id='direct-non-member'),
+])
+def test_fast_changes_refuses_unauthorized_reader(database, call, cross_module):
+    """@covers CONTRACT-006-change-feed — refusal does not disclose load state."""
+    install_copy_store(database, nested_model())
+    module_roles(database)
+    items_reader, _writer = module_roles(database, 'items')
+    with login(database, *((items_reader,) if cross_module else ())) as reader:
+        # Give the login EXECUTE directly, without conferring module membership.
+        grant = sql.SQL('GRANT EXECUTE ON FUNCTION truss.graph_changes(text,text,text) TO {}')
+        revoke = sql.SQL('REVOKE EXECUTE ON FUNCTION truss.graph_changes(text,text,text) FROM {}')
+        role = sql.Identifier(reader.info.user)
+        if not cross_module:
+            database.execute(grant.format(role))
+        try:
+            denied = [{'outcome': 'refused', 'reason': 'authorization_denied'}]
+            assert call(reader) == denied
+            assert call(reader, 'truss-graph-copy/0.1:not-an-epoch') == denied
+
+            generation = database.execute('SELECT truss.runtime_graph_bulk_begin(0)').fetchone()[0]
+            assert bulk_row(database)[:2] == ('loading', generation)
+            assert call(reader) == denied
+            assert call(reader, 'truss-graph-copy/0.1:not-an-epoch') == denied
+            database.execute('SELECT truss.runtime_graph_bulk_abort(%s)', (generation,))
+        finally:
+            if not cross_module:
+                database.execute(revoke.format(role))
+
+
 def test_fast_changes_refuses_before_first_row(database):
     """@covers CONTRACT-006-change-feed — F3f gates the copy feed itself. With a
     committed worker COPY item staged under an open publishing xid, both entry
@@ -252,13 +286,16 @@ def test_fast_changes_refuses_before_first_row(database):
             # generation stays loading and the feed must refuse the whole window.
             state, gen, owner_pid, publishing_xid = bulk_row(database)
             assert (state, gen, publishing_xid) == ('loading', generation, reserved)
-            for call in (feed, direct_feed):
-                with pytest.raises(psycopg.errors.LockNotAvailable, match='BULK_READ_BUSY'):
-                    call(reader)
-                # A resume request is gated identically: refusal precedes any
-                # streamed part, any final position and any position decoding.
-                with pytest.raises(psycopg.errors.LockNotAvailable, match='BULK_READ_BUSY'):
-                    call(reader, 'truss-graph-copy/0.1:not-an-epoch')
+            with reader.transaction():
+                for call in (feed, direct_feed):
+                    for after in (None, 'truss-graph-copy/0.1:not-an-epoch'):
+                        with pytest.raises(psycopg.errors.LockNotAvailable, match='BULK_READ_BUSY'), reader.transaction():
+                            call(reader, after)
+                # A refused statement leaves no barrier in the open transaction.
+                assert database.execute("""
+                    SELECT EXISTS (SELECT FROM pg_locks WHERE pid=%s AND locktype='advisory'
+                        AND classid=1953658227 AND objid=1735549298 AND objsubid=2 AND granted)
+                    """, (reader.info.backend_pid,)).fetchone() == (False,)
 
     database.execute('SELECT truss.runtime_graph_bulk_abort(%s)', (generation,))
     assert bulk_row(database)[0] == 'failed'

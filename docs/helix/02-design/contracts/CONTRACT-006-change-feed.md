@@ -38,15 +38,15 @@ has its own epoch in `graph_copy_state`. Issuing, resuming or resetting it chang
 checkpoint, receipt, retention or `source_epoch`, and a feed position or receipt is not accepted
 in its place.
 
-The streaming copy feed obeys the fast-load reader gate (F3f). While a fast load generation is
-loading, both entry paths — the public `person_graph_changes` wrapper and the directly granted
-`graph_changes` routine — refuse with `BULK_READ_BUSY` (SQLSTATE 55P03) before any part row or
-final position is streamed, including resume requests, so admission precedes position decoding.
-The gate takes the shared worker barrier and holds it until transaction end, which lets `begin`
-drain live feeds before entering loading; `graph_changes_answer` still runs as one statement, so
-authorization, visibility, rows and positions share one snapshot. After settlement the feed
-resumes normally: an aborted generation leaves no partial publication observable and keeps
-previously issued positions contractually valid over the settled store.
+The streaming copy feed obeys the fast-load reader gate (F3f). Both `person_graph_changes` and
+directly granted `graph_changes` check transaction requirements, runtime identity and module
+membership before the gate. A caller that reaches the gate during a loading generation receives
+`BULK_READ_BUSY` (SQLSTATE 55P03) before position decoding or streaming any part or final position.
+An admitted call holds the shared worker barrier through transaction end, so `begin` drains
+live feeds before entering loading. A busy refusal releases the barrier acquired by that call at
+statement abort. `graph_changes_answer` rechecks authorization in the same statement and snapshot
+as visibility, rows and the position. After settlement the feed resumes normally. An aborted
+generation leaves no partial publication observable and keeps previously issued positions valid.
 
 ## Python caller-asserted source checkpoint profile — runtime 0.20
 
