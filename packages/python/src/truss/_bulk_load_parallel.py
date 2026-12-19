@@ -30,6 +30,8 @@ from dataclasses import dataclass
 import threading
 from typing import Callable, Iterable
 
+from psycopg import pq
+
 from truss._bulk_load_catalog import BulkLoadRefused, LoaderBinding
 from truss._bulk_load_driver import preflight_installed_store, require_idle_connection
 from truss._bulk_load_process import reserve_loader_sequences
@@ -93,30 +95,40 @@ class _UnitQueue:
 
         The bound holds the queue while anything is pending; an empty queue accepts a
         unit even past the bound rather than deadlocking on it, so the reported
-        high-water mark may exceed the bound by at most one oversized unit.
+        high-water mark may exceed the bound by at most one oversized unit. Every
+        queued unit charges at least one byte against the bound, so a source yielding
+        empty chunks cannot grow memory without limit.
         """
         _, _, nbytes = unit
+        charge = nbytes if nbytes else 1
         with self._condition:
-            while (self._units and self._pending + nbytes > self._max_bytes
+            while (self._units and self._pending + charge > self._max_bytes
                    and not self._failed and not self._closed):
                 self._condition.wait()
             if self._failed or self._closed:
                 return False
             self._units.append(unit)
-            self._pending += nbytes
+            self._pending += charge
             self._peak = max(self._peak, self._pending)
             self._condition.notify_all()
             return True
 
     def get(self):
-        """Next unit, or None when stopped: drained-and-closed or failed."""
+        """Next unit, or None when stopped: drained-and-closed or failed.
+
+        A recorded failure strands every waiting worker at once: nothing already
+        queued may start a new COPY into a generation that is about to abort.
+        """
         with self._condition:
+            if self._failed:
+                return None
             while not self._units:
                 if self._failed or self._closed:
                     return None
                 self._condition.wait()
             table, payloads, nbytes = self._units.pop(0)
-            self._pending -= nbytes
+            # Free exactly the charge `put` booked, including the one-byte minimum.
+            self._pending -= nbytes if nbytes else 1
             # Every freed slot wakes a producer waiting on the byte bound.
             self._condition.notify_all()
             return table, payloads
@@ -205,6 +217,24 @@ def _validate_bounds(max_workers: int, max_queue_bytes: int, workers: list) -> i
     return min(max_workers, len(workers))
 
 
+def _settle_failed_publication(connection) -> None:
+    """Roll back whatever a failed publication commit left open.
+
+    When COMMIT itself fails psycopg raises out of the transaction block with the
+    session still mid-transaction; the bookkeeping popped when the command was
+    issued, so an explicit ``rollback()`` is allowed and clears the session -- the
+    server keeps an aborted transaction open until told to roll back -- letting the
+    abort run in its own committed transaction from this owning session. An idle or
+    already-rolled-back session makes this a no-op; a connection in a worse state
+    falls through to the abort attempt, which surfaces whatever remains.
+    """
+    try:
+        if connection.info.transaction_status is not pq.TransactionStatus.IDLE:
+            connection.rollback()
+    except Exception:  # noqa: BLE001 -- best effort; the abort attempt reports the rest
+        pass
+
+
 def load_parallel(connection, worker_connections: Iterable,
                   segments_of: Callable[[str], Iterable[tuple[str, Iterable[str | bytes]]]],
                   *, max_workers: int = DEFAULT_MAX_WORKERS,
@@ -238,10 +268,15 @@ def load_parallel(connection, worker_connections: Iterable,
 
     # Preflight outside the fence, like the H1 driver's inside its locked transaction:
     # catalog digests, canary keys, installation marker and the compiled UMF pin, with
-    # the loader's Rust encoder standing in for app-side key derivation.
-    preflight_installed_store(connection, loader)
-
-    guard = connection.execute('SELECT generation FROM truss.runtime_bulk_guard()').fetchone()
+    # the loader's Rust encoder standing in for app-side key derivation. It runs in its
+    # own committed transaction: on a non-autocommit controller a bare execute would
+    # open an implicit transaction that turns every later transaction() block into a
+    # savepoint, so `begin` would never commit, workers would never see the loading
+    # row, and the session would hold its locks until the caller rolled back.
+    with connection.transaction():
+        preflight_installed_store(connection, loader)
+        guard = connection.execute(
+            'SELECT generation FROM truss.runtime_bulk_guard()').fetchone()
     expected_generation = 0 if guard is None else guard[0]
     with connection.transaction():
         generation = connection.execute('SELECT truss.runtime_graph_bulk_begin(%s)',
@@ -297,14 +332,20 @@ def load_parallel(connection, worker_connections: Iterable,
             if closing is not None:
                 reserve_loader_sequences(connection, closing)
             connection.execute('SELECT truss.runtime_graph_bulk_end(%s)', (generation,), prepare=False)
-            published = True
+        # Only a COMMIT that landed publishes the generation: psycopg raises out of
+        # the block when the commit itself fails, leaving `published` false so the
+        # abort below runs. Marking published before the commit would skip the abort
+        # and leave the generation loading with the indexes dropped.
+        published = True
     except BaseException as load_error:  # noqa: BLE001 -- abort, then propagate the first cause
         error = state.error if state.error is not None else load_error
     finally:
         if not published:
-            # The publication transaction above has already rolled back (its block
-            # exited through the failure); abort the generation from this session,
-            # which owns it, after every worker is cancelled and joined.
+            # The publication transaction above has either rolled back through its
+            # failure or died at COMMIT with the session still open; settle it so the
+            # abort runs in its own committed transaction. Abort from this session,
+            # which owns the generation, after every worker is cancelled and joined.
+            _settle_failed_publication(connection)
             with connection.transaction():
                 connection.execute('SELECT truss.runtime_graph_bulk_abort(%s)', (generation,),
                                    prepare=False)

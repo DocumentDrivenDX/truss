@@ -13,6 +13,7 @@ comparisons and the restoration surface are checked rather than timing.
 """
 
 import os
+import threading
 from contextlib import contextmanager
 from datetime import date, datetime, time
 from hashlib import sha256
@@ -24,7 +25,7 @@ from psycopg import sql
 
 from truss._bulk_load_catalog import BulkLoadRefused
 from truss._bulk_load_driver import load_single_transaction
-from truss._bulk_load_parallel import ParallelLoadReport, load_parallel
+from truss._bulk_load_parallel import ParallelLoadReport, _UnitQueue, load_parallel
 
 from test_bulk_load_driver_native import NS_BYTES, KEY_BYTES, SCOPE_PROPS
 from test_bulk_load_driver_native import _bytea, object_line, surface_shape
@@ -267,6 +268,144 @@ def test_fast_refuses_nonempty_or_reserved_store(database, loader_binary):
     finally:
         for worker in workers:
             worker.close()
+
+
+def test_fast_non_autocommit_controller_commits_begin(database, loader_binary):
+    """A psycopg-default controller commits begin itself; workers see the loading row.
+
+    psycopg defaults to explicit transactions, so a bare execute opens an implicit
+    transaction unless the module commits its own probe blocks. Without that,
+    `begin` becomes a savepoint inside the controller's still-open transaction:
+    workers refuse with BULK_NOT_LOADING and the session holds its locks until the
+    caller rolls back.
+    """
+    install_copy_store(database)
+    before = surface_shape(database)
+    controller = psycopg.connect(database.info.dsn, options='-c statement_timeout=30000')
+    try:
+        assert controller.autocommit is False
+        workers = open_workers(controller, 2)
+        try:
+            report = load_parallel(controller, workers,
+                                   lambda xid: fast_corpus(controller, xid, objects=2))
+            assert report.generation == 1
+            assert report.units == 6
+            # The session returned to idle holding no transaction or table locks.
+            assert controller.info.transaction_status is psycopg.pq.TransactionStatus.IDLE
+            observer = psycopg.connect(database.info.dsn, autocommit=True,
+                                       options='-c statement_timeout=5000 -c lock_timeout=2000')
+            try:
+                state = observer.execute(
+                    'SELECT state, generation FROM truss.graph_bulk_load WHERE singleton_id=1'
+                ).fetchone()
+                assert state == ('loaded', 1)
+                assert observer.execute('SELECT count(*) FROM truss.object').fetchone() == (2,)
+                assert observer.execute(
+                    'SELECT writing FROM truss.graph_copy_state').fetchone() == (False,)
+            finally:
+                observer.close()
+            assert surface_shape(database) == before
+        finally:
+            for worker in workers:
+                worker.close()
+    finally:
+        controller.close()
+
+
+def test_fast_failed_publication_commit_aborts(database, loader_binary, monkeypatch):
+    """A publication COMMIT that never lands still aborts, never stays loading.
+
+    The review's scenario injects an OperationalError at the point the publication
+    COMMIT would be sent: the command never reaches the server, so none of the
+    publish transaction's work becomes durable and the server-side transaction stays
+    open until settled. The owning session must still settle the dead transaction and
+    abort the generation -- truncated tables, restored surface, inert store -- rather
+    than mark the generation published before its commit landed and skip the abort,
+    leaving it loading with the indexes dropped. A deferrable constraint trigger
+    cannot model this: its event queues inside runtime_graph_bulk_end and surfaces
+    during that statement, before the driver marks the publication landed.
+    """
+    install_copy_store(database)
+    before = surface_shape(database)
+    flags = {'armed': False, 'failures': 0}
+
+    real_execute = psycopg.Connection.execute
+    real_exec_command = psycopg.Connection._exec_command
+
+    def fake_execute(self, query, params=None, **kwargs):
+        result = real_execute(self, query, params, **kwargs)
+        if 'runtime_graph_bulk_end' in str(query):
+            # bulk_end has landed inside the open publish transaction; the
+            # enclosing COMMIT is the next commit command and must fail.
+            flags['armed'] = True
+        return result
+
+    def fake_exec_command(self, command, *args, **kwargs):
+        if flags['armed'] and command == b'COMMIT':
+            flags['armed'] = False
+            flags['failures'] += 1
+            # Fail before the COMMIT is sent, exactly like the review's injection.
+            raise psycopg.OperationalError('injected publication commit failure')
+        return real_exec_command(self, command, *args, **kwargs)
+
+    monkeypatch.setattr(psycopg.Connection, 'execute', fake_execute)
+    monkeypatch.setattr(psycopg.Connection, '_exec_command', fake_exec_command)
+    workers = open_workers(database, 1)
+    try:
+        with pytest.raises(psycopg.OperationalError,
+                           match='injected publication commit failure'):
+            load_parallel(database, workers,
+                          lambda xid: fast_corpus(database, xid, objects=2))
+        assert flags['failures'] == 1
+        # The owning session settled the dead commit and aborted the generation in
+        # its own committed transaction.
+        state = database.execute(
+            'SELECT state, generation FROM truss.graph_bulk_load WHERE singleton_id=1'
+        ).fetchone()
+        assert state == ('failed', 1)
+        assert catalog_counts_empty(database)
+        assert database.execute('SELECT writing FROM truss.graph_copy_state').fetchone() == (False,)
+        assert surface_shape(database) == before
+        assert database.info.transaction_status is psycopg.pq.TransactionStatus.IDLE
+        # No lingering locks: another session reads the store freely.
+        observer = psycopg.connect(database.info.dsn, autocommit=True,
+                                   options='-c statement_timeout=5000 -c lock_timeout=2000')
+        try:
+            assert observer.execute('SELECT count(*) FROM truss.object').fetchone() == (0,)
+            assert observer.execute(
+                'SELECT state, generation FROM truss.graph_bulk_load WHERE singleton_id=1'
+            ).fetchone() == ('failed', 1)
+        finally:
+            observer.close()
+        for worker in workers:
+            assert worker.closed is False
+    finally:
+        for worker in workers:
+            worker.close()
+
+
+def test_queue_empty_units_charge_against_bound():
+    """Zero-length units still consume bound bytes; empty chunks cannot grow memory."""
+    queue = _UnitQueue(max_bytes=4)
+    for _ in range(4):
+        assert queue.put(('object', [], 0)) is True
+    blocked = threading.Thread(target=lambda: queue.put(('edge', [], 0)), daemon=True)
+    blocked.start()
+    blocked.join(timeout=0.5)
+    assert blocked.is_alive(), 'an empty unit must hold the producer at the byte bound'
+    assert queue.get()[0] == 'object'  # freeing one slot wakes the producer
+    blocked.join(timeout=2.0)
+    assert not blocked.is_alive()
+
+
+def test_queue_strands_workers_after_failure():
+    """A recorded failure strands waiting workers instead of handing them queued work."""
+    queue = _UnitQueue(max_bytes=1024)
+    assert queue.put(('object', [b'a'], 1)) is True
+    assert queue.put(('edge', [b'b'], 1)) is True
+    queue.fail()
+    assert queue.get() is None
+    assert queue.get() is None
 
 
 assert os.environ.get('TRUSS_BULK_LOADER_BIN'), (

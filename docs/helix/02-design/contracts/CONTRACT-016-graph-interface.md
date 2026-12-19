@@ -694,7 +694,12 @@ transaction per queued unit under `runtime_bulk_worker_admit`'s generation fence
 queue is bounded in encoded bytes and the concurrency in worker count; the first failure
 cancels every worker statement, joins the workers, aborts the fenced generation and only then
 propagates, so a failed run leaves the five tables truncated, the exact prior surface restored
-and the store inert. Connections belong to the host: the module rolls back or cancels its own
+and the store inert. The controller's preflight and guard read run in their own committed
+transaction, so a psycopg-default (non-autocommit) controller still commits `begin` itself and
+workers are admitted against the durable loading row; and only a COMMIT that lands marks the
+generation published -- a publication commit that fails server-side is settled with an explicit
+rollback before the abort runs in its own committed transaction, never left loading with the
+indexes dropped. Connections belong to the host: the module rolls back or cancels its own
 statements on them and never closes any of them nor any pool they came from.
 
 Preflight matches the driver's policy -- installed-store digests, canary keys through the
