@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""F3 reader-gate native coverage over a durable fast load.
+"""F3/F3f reader-gate native coverage over a durable fast load.
 
 Keyed lookups, edge-by-key reads and incident-edge scans take the shared worker
 barrier after authorization and hold it until the transaction ends. Begin
@@ -7,6 +7,13 @@ waits for admitted readers before entering loading. The gate checks durable
 state after taking the barrier and refuses a loading generation with
 ``BULK_READ_BUSY`` (SQLSTATE 55P03). Reads resume after settlement. Person
 entrypoints require READ COMMITTED before reaching the gate.
+
+F3f extends the same gate to the streaming copy feed: ``person_graph_changes``
+and the directly granted ``graph_changes`` refuse a loading generation before
+any part row or final position, while ``graph_changes_answer`` still runs as
+one statement so authorization, visibility, rows and positions share one
+snapshot. An aborted generation leaves no partial publication observable and
+keeps previously issued positions contractually valid.
 """
 from concurrent.futures import ThreadPoolExecutor
 import json
@@ -14,9 +21,11 @@ import json
 import psycopg
 import pytest
 
-from test_bulk_fast_control_native import other_connection, wait_until_blocked
+from test_bulk_fast_control_native import (
+    initial_table_counts, other_connection, wait_until_blocked)
 from test_graph_copy_store_native import (
-    database, install_copy_store, login, module_roles, native_call, postgres, release_args)
+    END_REPLACE, START_REPLACE, database, install_copy_store, login, module_roles,
+    native_call, postgres, release_args)
 
 
 def bulk_row(connection):
@@ -179,3 +188,202 @@ def test_fast_reader_after_abort_and_publish(database):
         assert native_call(reader, 'person_graph_edge_by_key', edge_args) is None
         assert json.loads(native_call(reader, 'person_graph_incident_edges', incident_args)) == {
             'more': False, 'edges': []}
+
+
+def feed(connection, after=None):
+    """The streaming copy feed through the public person entrypoint."""
+    rows = connection.execute('SELECT * FROM truss.person_graph_changes(%s,%s,%s)',
+                              (after, *release_args()))
+    return [json.loads(row) for row, in rows]
+
+
+def direct_feed(connection, after=None):
+    """The same feed through the directly granted routine (no person wrapper)."""
+    rows = connection.execute('SELECT * FROM truss.graph_changes(%s,%s,%s)',
+                              (after, *release_args()))
+    return [json.loads(row) for row, in rows]
+
+
+def copy_item(connection, xid_text, key, item):
+    connection.execute("""
+        INSERT INTO truss.graph_copy_item(kind,type_id,key_bytes,live,version,xid,item)
+        VALUES('node',1,%s,true,1,%s::xid8,%s)""", (key.encode(), xid_text, json.dumps(item)))
+
+
+def publish_generation(database, generation, item):
+    """Reserve the publishing xid, commit one worker COPY item under it and end
+    inside the same still-open transaction; the caller's COMMIT is publication."""
+    with database.transaction():
+        reserved = database.execute('SELECT truss.runtime_bulk_reserve_publishing()').fetchone()[0]
+        with other_connection(database) as worker:
+            with worker.transaction():
+                assert worker.execute('SELECT truss.runtime_bulk_worker_admit(%s)',
+                                      (generation,)).fetchone() == (generation,)
+                copy_item(worker, str(reserved), 'f3f-' + str(generation), item)
+        assert database.execute('SELECT truss.runtime_graph_bulk_end(%s)',
+                                (generation,)).fetchone() == (reserved,)
+    return reserved
+
+
+def test_fast_changes_refuses_before_first_row(database):
+    """@covers CONTRACT-006-change-feed — F3f gates the copy feed itself. With a
+    committed worker COPY item staged under an open publishing xid, both entry
+    paths refuse with BULK_READ_BUSY before any part row or final position can
+    be streamed: not even a resume request reaches position validation. An
+    aborted generation leaves the feed not_ready again."""
+    install_copy_store(database)
+    reader_role, _writer = module_roles(database)
+
+    # Baseline on the empty store: the feed answers its ordinary not_ready refusal.
+    with login(database, reader_role) as reader:
+        assert feed(reader) == [{'outcome': 'refused', 'reason': 'not_ready'}]
+
+    generation = database.execute('SELECT truss.runtime_graph_bulk_begin(0)').fetchone()[0]
+    assert bulk_row(database)[:2] == ('loading', generation)
+    with login(database, reader_role) as reader:
+        with database.transaction():
+            reserved = database.execute('SELECT truss.runtime_bulk_reserve_publishing()').fetchone()[0]
+            with other_connection(database) as worker:
+                with worker.transaction():
+                    assert worker.execute('SELECT truss.runtime_bulk_worker_admit(%s)',
+                                          (generation,)).fetchone() == (generation,)
+                    copy_item(worker, str(reserved), 'f3f-first-row', {'node': 'streamed'})
+            # The item is committed while the publishing xid is still open: the
+            # generation stays loading and the feed must refuse the whole window.
+            state, gen, owner_pid, publishing_xid = bulk_row(database)
+            assert (state, gen, publishing_xid) == ('loading', generation, reserved)
+            for call in (feed, direct_feed):
+                with pytest.raises(psycopg.errors.LockNotAvailable, match='BULK_READ_BUSY'):
+                    call(reader)
+                # A resume request is gated identically: refusal precedes any
+                # streamed part, any final position and any position decoding.
+                with pytest.raises(psycopg.errors.LockNotAvailable, match='BULK_READ_BUSY'):
+                    call(reader, 'truss-graph-copy/0.1:not-an-epoch')
+
+    database.execute('SELECT truss.runtime_graph_bulk_abort(%s)', (generation,))
+    assert bulk_row(database)[0] == 'failed'
+    # Nothing was published by the refused load: the feed returns to its
+    # ordinary pre-load contract instead of exposing the aborted items.
+    with login(database, reader_role) as reader:
+        assert feed(reader) == [{'outcome': 'refused', 'reason': 'not_ready'}]
+        assert direct_feed(reader) == [{'outcome': 'refused', 'reason': 'not_ready'}]
+
+
+def test_fast_resume_live_xid_boundary(database):
+    """@covers CONTRACT-006-change-feed — retry across the live-xid boundary.
+    While the publishing xid of a staged fast load is open the feed refuses;
+    once that transaction commits as publication, the retried full feed streams
+    every committed item plus exactly one final position, and resuming from
+    that opaque position yields nothing new until a later write advances it."""
+    install_copy_store(database)
+    reader_role, _writer = module_roles(database)
+
+    generation = database.execute('SELECT truss.runtime_graph_bulk_begin(0)').fetchone()[0]
+    with login(database, reader_role) as reader:
+        with database.transaction():
+            reserved = database.execute('SELECT truss.runtime_bulk_reserve_publishing()').fetchone()[0]
+            with other_connection(database) as worker:
+                with worker.transaction():
+                    assert worker.execute('SELECT truss.runtime_bulk_worker_admit(%s)',
+                                          (generation,)).fetchone() == (generation,)
+                    copy_item(worker, str(reserved), 'f3f-boundary', {'node': 'live-item'})
+            # The gate holds through the open publishing xid: the live feed refuses.
+            with pytest.raises(psycopg.errors.LockNotAvailable, match='BULK_READ_BUSY'):
+                feed(reader)
+            assert database.execute('SELECT truss.runtime_graph_bulk_end(%s)',
+                                    (generation,)).fetchone() == (reserved,)
+    assert bulk_row(database)[:2] == ('loaded', generation)
+
+    # Retry after publication: one complete part carrying the committed item,
+    # then exactly one final position closing the feed.
+    with login(database, reader_role) as reader:
+        answer = feed(reader)
+        assert len(answer) == 2 and answer[0]['part'] == '1'
+        assert answer[0]['items'] == [{'node': 'live-item'}]
+        position = answer[1]['position']
+        assert answer[1]['parts'] == '1' and answer[1]['items'] == '1'
+        prefix = 'truss-graph-copy/0.1:'
+        assert position.startswith(prefix)
+        installation, epoch = database.execute(
+            'SELECT i.installation_id::text, s.epoch::text FROM truss.graph_copy_state s'
+            ' CROSS JOIN truss.catalog_runtime_installation i').fetchone()
+        assert position == f'{prefix}{installation}:{epoch}:{int(reserved) + 1}'
+        # The opaque position resumes cleanly: nothing newer was committed.
+        assert feed(reader, position) == [{'position': position, 'parts': '0', 'items': '0'}]
+        assert direct_feed(reader, position) == [{'position': position, 'parts': '0', 'items': '0'}]
+
+        # A later guarded write advances the boundary past the resumed position.
+        with database.transaction():
+            database.execute(START_REPLACE)
+            copy_item(database, database.execute('SELECT pg_current_xact_id()::text').fetchone()[0],
+                      'f3f-after', {'node': 'next-write'})
+            database.execute(END_REPLACE)
+        newer = feed(reader, position)
+        assert newer[0]['items'] == [{'node': 'next-write'}]
+        assert newer[-1]['parts'] == '1'
+
+
+def test_fast_changes_abort_returns_no_partial_graph(database):
+    """@covers CONTRACT-006-change-feed — an aborted fast load exposes no partial
+    publication. After a first generation published through the feed, a second
+    generation with a committed worker item aborts mid-flight: the truncated
+    surface leaves no partial publication observable, the frontier stays at the
+    position issued just before the aborted load, and the old position keeps its
+    contractual behavior (same prefix and epoch, valid resume token, no replay
+    of aborted items)."""
+    install_copy_store(database)
+    reader_role, _writer = module_roles(database)
+
+    first = database.execute('SELECT truss.runtime_graph_bulk_begin(0)').fetchone()[0]
+    reserved_first = publish_generation(database, first, {'node': 'first-generation'})
+    with login(database, reader_role) as reader:
+        answer = feed(reader)
+        assert answer[0]['items'] == [{'node': 'first-generation'}]
+        position = answer[1]['position']
+        assert position.endswith(':' + str(int(reserved_first) + 1))
+        assert feed(reader, position) == [{'position': position, 'parts': '0', 'items': '0'}]
+
+    # Production consumes the copy surface between generations (the measure
+    # scripts swap it away); drain the items under a guarded writer so the
+    # next generation may begin. That write legitimately advances the feed
+    # frontier; the previously issued position stays a valid resume token.
+    with database.transaction():
+        database.execute(START_REPLACE)
+        database.execute('DELETE FROM truss.graph_copy_item')
+        database.execute(END_REPLACE)
+    with login(database, reader_role) as reader:
+        drained = feed(reader)
+        assert drained[0]['parts'] == '0' and drained[0]['items'] == '0'
+        drained_position = drained[0]['position']
+        assert drained_position.startswith(position.rsplit(':', 1)[0])
+    second = database.execute('SELECT truss.runtime_graph_bulk_begin(%s)', (first,)).fetchone()[0]
+    assert second == first + 1
+    with login(database, reader_role) as reader:
+        with database.transaction():
+            reserved = database.execute('SELECT truss.runtime_bulk_reserve_publishing()').fetchone()[0]
+            with other_connection(database) as worker:
+                with worker.transaction():
+                    assert worker.execute('SELECT truss.runtime_bulk_worker_admit(%s)',
+                                          (second,)).fetchone() == (second,)
+                    copy_item(worker, str(reserved), 'f3f-partial', {'node': 'partial-generation'})
+            # Still loading with the publishing xid open: the feed refuses.
+            with pytest.raises(psycopg.errors.LockNotAvailable, match='BULK_READ_BUSY'):
+                feed(reader)
+    database.execute('SELECT truss.runtime_graph_bulk_abort(%s)', (second,))
+    assert bulk_row(database)[:2] == ('failed', second)
+
+    # No partial publication is observable: the committed staged item of the
+    # aborted generation is gone and no object data survived the truncation.
+    assert initial_table_counts(database) == (0, 0, 0, 0, 0)
+    with login(database, reader_role) as reader:
+        answer = feed(reader)
+        # Abort leaves the feed state untouched: the frontier keeps the position
+        # issued just before the aborted load over an empty graph.
+        assert answer[0]['position'] == drained_position
+        assert answer[0]['parts'] == '0' and answer[0]['items'] == '0'
+        # The old position keeps its contractual behavior: still a valid token
+        # of the same epoch/prefix, resuming without replay or start_over.
+        assert feed(reader, position) == [
+            {'position': drained_position, 'parts': '0', 'items': '0'}]
+        assert feed(reader, drained_position) == [
+            {'position': drained_position, 'parts': '0', 'items': '0'}]

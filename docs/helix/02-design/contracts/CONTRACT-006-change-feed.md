@@ -38,6 +38,16 @@ has its own epoch in `graph_copy_state`. Issuing, resuming or resetting it chang
 checkpoint, receipt, retention or `source_epoch`, and a feed position or receipt is not accepted
 in its place.
 
+The streaming copy feed obeys the fast-load reader gate (F3f). While a fast load generation is
+loading, both entry paths — the public `person_graph_changes` wrapper and the directly granted
+`graph_changes` routine — refuse with `BULK_READ_BUSY` (SQLSTATE 55P03) before any part row or
+final position is streamed, including resume requests, so admission precedes position decoding.
+The gate takes the shared worker barrier and holds it until transaction end, which lets `begin`
+drain live feeds before entering loading; `graph_changes_answer` still runs as one statement, so
+authorization, visibility, rows and positions share one snapshot. After settlement the feed
+resumes normally: an aborted generation leaves no partial publication observable and keeps
+previously issued positions contractually valid over the settled store.
+
 ## Python caller-asserted source checkpoint profile — runtime 0.20
 
 The public Python `read_feed_in_transaction` and

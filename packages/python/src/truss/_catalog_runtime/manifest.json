@@ -88,7 +88,7 @@
     "graph-copy.sql": "2cb60852e7b10f176bc55aa61e4a0134a030dc1de6d48cf77c17480f6639867b",
     "graph-replace.sql": "ad37c7cae3b85f532e0304f61824e459dd1c0830e1275c163cb2597734c6fc30",
     "graph-apply-batch.sql": "67109f8dd7ec66e383fe601dfb34306a195be989004afcad6778ff99ecf726c7",
-    "graph-changes.sql": "f1844277913f3be8a1180944eb5f5733672f9b5be32c8aa72ef435aa8ce78575",
+    "graph-changes.sql": "8de50d803b53d4595141fbfc94ef9621153fcca27b9d3f3b9a6f41333cc73bc2",
     "installation.json": "60284650f47d5719847a27ccc0195f6c138784d3a7d9d3a1164812b7720fece9"
   },
   "version": "0.76"

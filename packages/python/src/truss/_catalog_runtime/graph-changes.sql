@@ -69,6 +69,12 @@ BEGIN
  IF pg_current_xact_id_if_assigned() IS NOT NULL THEN
   RAISE EXCEPTION 'changes requires a transaction without writes' USING ERRCODE='25001';
  END IF;
+ -- F3f reader gate: admission precedes the first streamed part or final position,
+ -- on every entry path (person wrapper and the directly granted routine alike).
+ -- The shared barrier is held until transaction end so begin drains live feeds;
+ -- graph_changes_answer still runs as one statement, keeping authorization,
+ -- visibility, rows and positions on one snapshot.
+ PERFORM truss.runtime_bulk_reader_admit();
  RETURN QUERY SELECT * FROM truss.graph_changes_answer(after_position,person);
 END;
 $$;
