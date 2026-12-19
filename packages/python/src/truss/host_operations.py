@@ -506,8 +506,7 @@ def _protocol(operation: str, input=None) -> str:
     return PROTOCOL if operation == 'installation.inspect' else PROTOCOL_GRAPH
 
 
-def run_operation(connection, operation: str, input: dict | None = None, *, pair=None, on_item=None,
-                  _audit_channel: bool = False) -> dict:
+def run_operation(connection, operation: str, input: dict | None = None, *, pair=None, on_item=None) -> dict:
     """Run one operation on ``connection``'s open transaction.
 
     ``connection`` is a psycopg 3 connection inside a transaction the caller
@@ -523,13 +522,9 @@ def run_operation(connection, operation: str, input: dict | None = None, *, pair
     ``BULK_READ_BARRIER_REQUIRED`` after authorization -- no database-visible state
     can prove barrier ordering against a pinned snapshot. A durable loading
     generation refuses with ``BULK_READ_BUSY`` (55P03) without disclosing the
-    active generation.
-
-    ``_audit_channel`` is private to truss: only :mod:`truss._bulk_load_audit`
-    passes it, from page calls made inside its own transaction, whose session
-    barrier was taken at session scope before the transaction opened. It travels
-    with the Python call, so no SQL statement, GUC or startup-packet option can
-    forge it; public callers never pass it.
+    active generation. No keyword of this signature exempts any caller: the only
+    sanctioned in-transaction reader uses the private
+    :func:`_audit_records_read` entry point.
     """
     pair = _weft_pair(operation) if pair is None else pair
     if pair is None:
@@ -547,7 +542,41 @@ def run_operation(connection, operation: str, input: dict | None = None, *, pair
         # CONTRACT-016 post-F3v follow-on: this module stays thin -- the gate
         # module owns barrier ordering, admission and the sanitized refusal.
         from truss._bulk_read_gate import guard_records_read
-        return guard_records_read(connection, run=drive, audit_channel=_audit_channel)
+        return guard_records_read(connection, run=drive)
+    return drive()
+
+
+def _audit_records_read(connection, operation_input, *, pair=None, on_item=None) -> dict:
+    """Private: run one ``records.read`` page inside the bulk-load audit's snapshot.
+
+    Only :mod:`truss._bulk_load_audit` calls this, from the single REPEATABLE
+    READ READ ONLY transaction the audit opens under its session-scope barrier
+    hold. The gate helper re-applies the catalog-head authorization and the
+    reader admission inside that snapshot (:func:`truss._bulk_read_gate.admit_open_snapshot`),
+    so neither step can be skipped, and it refuses any connection not sitting
+    inside such a transaction. No keyword of the public surfaces reaches this
+    function: passing ``_audit_channel`` to either raises ``TypeError``, and
+    every public caller-opened transaction refuses ``BULK_READ_BARRIER_REQUIRED``
+    (CONTRACT-016).
+    """
+    pair = _weft_pair(RECORDS_OPERATION) if pair is None else pair
+    if pair is None:
+        return _error('execution_obligation',
+                      f'Weft binding with {PROTOCOL_V3} {RECORDS_OPERATION} required')
+    compile_, check, row_check = _pair_parts(pair)
+
+    def drive():
+        try:
+            return _drive(RECORDS_OPERATION, operation_input, (compile_, check),
+                          lambda program: _execute(connection, program, check=check, row_check=row_check, on_item=on_item))
+        except _CallerStop as stop:
+            raise stop.error
+
+    from truss._bulk_read_gate import admit_open_snapshot
+    # Preconditions are enforced here rather than assumed by a flag: the
+    # connection must sit inside the audit's repeatable-read read-only snapshot,
+    # and authorization plus admission run inside it before the program does.
+    admit_open_snapshot(connection)
     return drive()
 
 

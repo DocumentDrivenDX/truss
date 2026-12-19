@@ -341,11 +341,13 @@ def audit_bulk_load(connection, *, release_input: dict[str, str],
     into the closed ``weft-storage-facts/0.1`` document W3s checks, and closes the
     transaction -- committed or rolled back, including under cancellation.
 
-    Its ``records.read`` page calls carry the reader gate's private in-process
-    ``audit_channel`` argument: this entry point takes the session barrier itself at
-    session scope before opening its transaction and runs catalog-head authorization
-    and reader admission inside that snapshot, so no SQL-settable state is consulted
-    and no other caller can forge the way through (CONTRACT-016).
+    Its ``records.read`` page calls go through the private module-level entry
+    point ``host_operations._audit_records_read``: this entry point takes the session
+    barrier itself at session scope before opening its transaction, and that entry
+    point re-applies catalog-head authorization and reader admission inside the
+    snapshot and refuses any connection not sitting inside such a transaction, so no
+    SQL-settable state is consulted and no public signature carries a channel flag
+    (CONTRACT-016).
 
     ``release_input`` is the installed runtime's exact release manifest bytes (see
     :func:`release_input_from_installed_catalog`). ``receipt`` is the caller-held PR 99
@@ -440,12 +442,11 @@ def _audit_snapshot(connection, *, gate, release_input, limit, expected, prepare
             operation_input = {'release': release_input, 'limit': limit}
             if continuation is not None:
                 operation_input['continuation'] = continuation
-            outcome = host_operations.run_operation(
-                connection, operation=RECORDS_OPERATION, input=operation_input,
-                # Private in-process channel: this call runs inside the audit's own
-                # snapshot, taken under the session barrier hold above. The gate trusts
-                # the Python argument, never any database-visible state (CONTRACT-016).
-                _audit_channel=True)
+            # Private module-level entry point: only this audit reaches it. The
+            # call runs inside the audit's own snapshot under the session barrier
+            # hold above, and the entry point re-applies catalog-head authorization
+            # and reader admission inside that snapshot (CONTRACT-016).
+            outcome = host_operations._audit_records_read(connection, operation_input)
             page, raw = _page_or_refuse(outcome)
             try:
                 scan.feed_page(raw)

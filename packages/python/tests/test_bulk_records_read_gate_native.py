@@ -20,8 +20,10 @@ owner -- a GUC set by SQL or even by the startup packet, a hold visible only in
 now refuses ``records.read`` with ``BULK_READ_BARRIER_REQUIRED`` after the
 catalog-head privilege read, on both host surfaces; the sole in-transaction
 caller is the bulk-load audit, which takes the session barrier itself before
-opening its transaction and proceeds through the private in-process
-``_audit_channel`` argument that no SQL statement can set. The tests below prove
+opening its transaction and proceeds through the private module-level function
+``host_operations._audit_records_read``, whose gate helper re-applies catalog-head
+authorization and reader admission inside that snapshot and refuses every other
+connection shape. The tests below prove
 a forged marker changes nothing, caller transactions refuse even under a
 provably ordered hold, authorization precedes the refusal, and no path leaves a
 hold behind. Every test here fails when the gate is removed from either
@@ -122,7 +124,10 @@ def test_records_read_loading_refuses_sanitized_before_any_statement(
 def test_records_read_open_transaction_without_barrier_refuses(database, audit_env, audit_catalog):
     """An open caller transaction is refused rather than read ungated: only the
     bulk-load audit reads inside a caller-owned transaction, through its private
-    in-process channel -- no database-visible state licenses any other shape."""
+    A session-scope shared hold taken before this pinned REPEATABLE READ
+    snapshot changes nothing: only the audit's own transaction shape proceeds,
+    through the private entry point, and no database-visible state licenses any
+    other shape."""
     release = release_input_from_installed_catalog()
     with other_connection(database) as caller:
         with pytest.raises(BulkLoadRefused) as refused:
@@ -139,7 +144,7 @@ def test_records_read_caller_transaction_refused_despite_ordered_hold(
         database, audit_env, audit_catalog, monkeypatch):
     """A caller-opened transaction refuses even when its ordering is provable: the
     session hold was taken *before* this REPEATABLE READ snapshot pinned, yet the
-    gate still refuses, because only the audit's in-process channel may read inside
+    gate still refuses, because only the audit's transaction shape may read inside
     a caller-owned transaction. The refusal reaches no program statement, runs
     inside a savepoint that keeps the caller's transaction intact, and leaves no
     hold behind."""
@@ -356,3 +361,92 @@ def test_records_read_nested_privilege_precedes_disclosure(database, audit_env, 
                              .format(sql.Identifier(role)))
             database.execute(sql.SQL('REVOKE EXECUTE ON FUNCTION truss.runtime_bulk_reader_admit() FROM {}')
                              .format(sql.Identifier(role)))
+
+def test_public_surfaces_reject_the_audit_keyword(database, audit_env, audit_catalog,
+                                                 monkeypatch):
+    """The public signatures carry no channel keyword: passing ``_audit_channel`` to
+    either surface is a TypeError at call binding, and the same name inside the
+    operation input stays data -- a payload key cannot buy its way past the gate."""
+    release = release_input_from_installed_catalog()
+    database.execute(_LOADING_ROW)
+    with pytest.raises(TypeError):
+        host_operations.run_operation(None, 'records.read', {'release': release},
+                                      _audit_channel=True)
+    with pytest.raises(TypeError):
+        host_operations.run_operation_in_transaction(None, None, 'records.read',
+                                                     {'release': release}, _audit_channel=True)
+    # A same-named key in the Weft input is ordinary payload: it reaches the gate's
+    # authorization step and refuses like any other caller-opened transaction.
+    forged = {'release': release, '_audit_channel': True}
+    with other_connection(database) as conn:
+        with conn.transaction():
+            with pytest.raises(BulkLoadRefused) as refused:
+                host_operations.run_operation(conn, 'records.read', forged)
+            assert refused.value.reason == 'BULK_READ_BARRIER_REQUIRED'
+            assert conn.info.transaction_status == TransactionStatus.INTRANS
+        require_idle_connection(conn)
+
+
+def test_private_entry_enforces_its_preconditions(database, audit_env, audit_catalog, loaded,
+                                                  monkeypatch):
+    """The private audit entry point enforces the shape instead of trusting a flag:
+    an idle connection or a transaction that is not REPEATABLE READ READ ONLY fails
+    before anything runs; inside the audit's own snapshot shape a privilege-limited
+    role meets the ordinary catalog-head permission error, and a fully privileged
+    caller reads exactly one clean page under the session barrier."""
+    release = release_input_from_installed_catalog()
+
+    def unexpected_execute(*args, **kwargs):
+        raise AssertionError('the program ran outside the admitted snapshot')
+
+    # An idle connection is the gated public surface's job, never this entry point's.
+    with other_connection(database) as conn:
+        with pytest.raises(ValueError, match='only inside an open snapshot'):
+            with monkeypatch.context() as patched:
+                patched.setattr(host_operations, '_execute', unexpected_execute)
+                host_operations._audit_records_read(conn, {'release': release})
+        # Open, but not read-only: still refused before any statement runs.
+        with conn.transaction():
+            conn.execute('SELECT pg_catalog.pg_advisory_lock_shared(%s, %s)',
+                         (1953658227, 1735549298))
+            try:
+                with pytest.raises(ValueError, match='repeatable read and read only'):
+                    host_operations._audit_records_read(conn, {'release': release})
+            finally:
+                conn.execute('SELECT pg_catalog.pg_advisory_unlock_shared(%s, %s)',
+                             (1953658227, 1735549298))
+        require_idle_connection(conn)
+
+    # Authorization still applies on the private path: a login role without the
+    # catalog-head read meets an ordinary permission error inside the savepoint.
+    with store.login(database) as reader:
+        role, = reader.execute('SELECT current_user').fetchone()
+        with reader.transaction():
+            reader.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY', prepare=False)
+            with pytest.raises(errors.InsufficientPrivilege,
+                               match='permission denied for table schema_head'):
+                host_operations._audit_records_read(reader, {'release': release})
+            assert reader.info.transaction_status == TransactionStatus.INTRANS
+
+    # The audit's own shape proceeds: session barrier taken first, then the
+    # REPEATABLE READ READ ONLY snapshot, and one clean page from the loaded store.
+    with other_connection(database) as conn:
+        conn.autocommit = True
+        conn.execute('SELECT pg_catalog.pg_advisory_lock_shared(%s, %s)',
+                     (1953658227, 1735549298))
+        acquired = True
+        try:
+            with conn.transaction():
+                conn.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY', prepare=False)
+                outcome = host_operations._audit_records_read(
+                    conn, {'release': release, 'limit': '8'})
+                page, raw = _page_or_refuse(outcome)
+                assert raw, outcome
+            conn.execute('SELECT pg_catalog.pg_advisory_unlock_shared(%s, %s)',
+                         (1953658227, 1735549298))
+            acquired = False
+        finally:
+            if acquired:
+                conn.execute('SELECT pg_catalog.pg_advisory_unlock_shared(%s, %s)',
+                             (1953658227, 1735549298))
+        _assert_reader_released(database, conn)

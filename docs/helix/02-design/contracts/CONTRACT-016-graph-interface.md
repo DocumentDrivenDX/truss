@@ -674,16 +674,19 @@ admitting could miss a durable loading generation and read write-surface rows on
 stale snapshot. The sole sanctioned in-transaction caller is the bulk-load audit,
 which takes the session barrier itself at session scope before opening its
 transaction and runs catalog-head authorization and reader admission inside that
-snapshot; its page calls proceed through the private in-process `_audit_channel`
-argument of `host_operations.run_operation`, which travels with the Python call and
-cannot be forged over SQL. Continuation pages belong to that audit transaction:
+snapshot; its page calls go through the private module-level function
+`host_operations._audit_records_read`, which re-applies both steps inside the
+snapshot itself and refuses any connection not sitting inside a REPEATABLE READ
+READ ONLY transaction. No public signature carries a channel parameter or flag:
+passing `_audit_channel` to either public surface is a `TypeError` at call binding
+(`test_public_surfaces_reject_the_audit_keyword`). Continuation pages belong to that audit transaction:
 Weft's program refuses a continuation page whose snapshot moved (`snapshot_changed`),
 so multi-page pagination is audit-only while the direct surface completes whatever
 fits in one page from an idle connection. Stores with
 neither gate half retain their pre-gate behavior; an installation with only one
 refuses with `BULK_READ_GATE_MISSING`. The bulk-load audit is unaffected outside a
-load: it holds the session barrier across its own transaction, and its in-transaction
-`run_operation` calls carry the private channel argument. Trusted raw table access is
+load: it holds the session barrier across its own transaction, and its
+in-transaction page calls reach only the private `_audit_records_read` entry point. Trusted raw table access is
 still not a graph API and stays out of scope; fast mode stays disabled, and enabling
 it remains a separate decision with its own qualification.
 
@@ -733,7 +736,8 @@ committed transaction.
 | `person_graph_incident_edges` / `graph_incident_edges` | before the neighbourhood scan | module readability and installed release | F3 |
 | `person_graph_changes` / `graph_changes` | before any streamed part row or final position, resume requests included | module membership, READ COMMITTED, committed-position requirement | F3f |
 | `_bulk_load_audit.audit_bulk_load` | in-transaction after the catalog-head read, under the session barrier hold | session-level shared barrier lock, catalog head privilege | F3/F3a |
-| `host_operations.run_operation(connection, 'records.read', ...)` and `host_operations.run_operation_in_transaction(host, tx, 'records.read', ...)` (the direct adapter surfaces) | before any program statement runs: an idle connection takes the session barrier and pins its REPEATABLE READ snapshot under it; a caller-opened transaction always refuses with `BULK_READ_BARRIER_REQUIRED` after the catalog-head privilege read, inside one savepoint -- no database-visible state (GUC, startup-packet option or `pg_locks` hold) licenses it, because all of it is forgeable by the session owner; only the audit's private in-process `_audit_channel` argument proceeds | session-level shared barrier hold, catalog head privilege read ahead of the refusal | records-read gate follow-on |
+| `host_operations.run_operation(connection, 'records.read', ...)` and `host_operations.run_operation_in_transaction(host, tx, 'records.read', ...)` (the direct adapter surfaces) | before any program statement runs: an idle connection takes the session barrier and pins its REPEATABLE READ snapshot under it; a caller-opened transaction always refuses with `BULK_READ_BARRIER_REQUIRED` after the catalog-head privilege read, inside one savepoint -- no database-visible state (GUC, startup-packet option or `pg_locks` hold) licenses it, because all of it is forgeable by the session owner; only the private module-level
+`host_operations._audit_records_read` entry point proceeds, re-applying the catalog-head privilege read and reader admission inside the snapshot -- no public signature carries a channel keyword | session-level shared barrier hold, catalog head privilege read ahead of the refusal | records-read gate follow-on |
 | `person_graph_read_after` / `graph_read_after` | after the admission loop, before the first journal statement | store kind (`this store keeps no history` on copy stores), installed release, bounded request, and document/module membership resolved from `truss.schema_doc` for every selected document: an undeclared document or module refuses with P1403 (`authorized feed document required`, `current feed module reader required`) before the gate, so a refused caller never learns about a loading generation; a selected document that declares no modules authorizes nobody and takes the same refusal, so an empty-modules selection can never skip admission | F3v |
 | `read_history` | after `runtime_history_entity`, before any journal row | store kind, entity authorization and existence | F3v |
 | `person_graph_entity_events` / `graph_entity_events` | after `runtime_history_entity`, before the first journal group is collected | store kind, entity authorization and existence | F3v |
@@ -807,7 +811,12 @@ startup packet -- is under the session owner's control, and a second hold leaks 
 shared lock. The gate now consults no database-visible state at all: every
 caller-opened transaction refuses `BULK_READ_BARRIER_REQUIRED` after authorization
 on both surfaces, and only the bulk-load audit proceeds in-transaction through the
-private `_audit_channel` argument (`test_records_read_forged_marker_changes_nothing`
+private module-level function `host_operations._audit_records_read`, whose gate
+helper re-applies the catalog-head authorization and reader admission inside the
+audit's own snapshot; passing `_audit_channel` to any public signature is a
+`TypeError` (`test_public_surfaces_reject_the_audit_keyword`,
+`test_private_entry_enforces_its_preconditions`; the earlier re-review kept
+`test_records_read_forged_marker_changes_nothing`)
 proves a forged setting -- by SQL or by the startup packet -- changes nothing; the
 audit suite proves its pages still flow). Fast mode
 stays disabled; enabling it remains a separate decision with its own qualification.

@@ -34,10 +34,13 @@ Two connection shapes are supported:
   REPEATABLE READ snapshot, so admitting could miss a durable loading
   generation and read write-surface rows on a stale snapshot. The only
   sanctioned in-transaction caller is the bulk-load audit, which takes the
-  session barrier itself at session scope before opening its transaction and
-  runs catalog-head authorization and reader admission inside that snapshot;
-  its page calls proceed through the private in-process ``audit_channel``
-  argument, which travels with the Python call and cannot be forged over SQL.
+  session barrier itself at session scope before opening its REPEATABLE READ
+  READ ONLY transaction; its page calls go through the private module-level
+  function ``host_operations._audit_records_read``, whose gate helper
+  (:func:`admit_open_snapshot`) re-applies the catalog-head authorization and
+  the reader admission inside that snapshot and refuses any connection that is
+  not inside such a transaction. No public signature carries a channel
+  parameter or flag: every keyword of ``run_operation`` reaches the refusal.
 
 Refusals raise :class:`~truss._bulk_load_catalog.BulkLoadRefused`; the busy
 refusal carries ``sqlstate = '55P03'``. The program itself refuses a continuation
@@ -106,7 +109,39 @@ def _admit(reader) -> None:
         raise
 
 
-def guard_records_read(connection, *, run, audit_channel=False):
+def admit_open_snapshot(connection) -> None:
+    """Authorize and admit inside an already-open audit snapshot.
+
+    Backs the private module-level entry point
+    :func:`truss.host_operations._audit_records_read`: it re-applies the
+    catalog-head privilege read and the reader admission inside the snapshot the
+    bulk-load audit opened under its session-scope barrier hold, so neither step
+    can be skipped whatever the surrounding flow did. A permission error stays
+    an ordinary catalog error; a durable loading generation refuses with the
+    sanitized busy refusal; a half-installed gate refuses
+    ``BULK_READ_GATE_MISSING``. The savepoint keeps both outcomes from aborting
+    the audit's transaction on failure paths that roll back to it. Raises
+    :class:`ValueError` for any connection that is not inside a REPEATABLE READ
+    READ ONLY transaction -- the shape only the audit establishes -- because the
+    public surfaces serve every other caller.
+    """
+    if connection.info.transaction_status == TransactionStatus.IDLE:
+        raise ValueError('records.read admits only inside an open snapshot')
+    isolation, read_only = connection.execute(
+        "SELECT coalesce(current_setting('transaction_isolation'), ''), "
+        "coalesce(current_setting('transaction_read_only'), '')").fetchone()
+    if isolation != 'repeatable read' or read_only != 'on':
+        raise ValueError('the records.read audit snapshot must be repeatable read and read only')
+    with connection.transaction():
+        with connection.cursor() as cursor:
+            # Authorization precedes admission: the catalog-head read runs under
+            # the caller's own privileges, so permission errors stay ordinary and
+            # disclose nothing about the gate state.
+            cursor.execute('SELECT rev FROM truss.schema_head WHERE id=1')
+            _admit(cursor)
+
+
+def guard_records_read(connection, *, run):
     """Run one ``records.read`` operation behind the bulk-load reader gate.
 
     ``run`` is the zero-argument callable that compiles, executes and checks the
@@ -116,29 +151,22 @@ def guard_records_read(connection, *, run, audit_channel=False):
     leaving the connection idle (takeover) or inside its original transaction
     (refused caller shape) with no barrier hold left behind by this module.
 
-    ``audit_channel`` is the private in-process trust argument: only
-    :mod:`truss._bulk_load_audit` passes it, from page calls made inside the
-    audit's own transaction, whose session barrier was taken at session scope
-    before the transaction opened and whose catalog-head authorization and reader
-    admission ran inside that snapshot. It travels with the Python call, so no
-    SQL statement, GUC or startup-packet option can set it; public shapes never
-    see it and are refused on caller-opened transactions regardless of any
-    database-visible hold state.
+    Every public keyword of ``host_operations.run_operation`` reaches this gate;
+    no channel parameter or flag exempts any caller. The only sanctioned
+    in-transaction reader goes through the private
+    :func:`truss.host_operations._audit_records_read`, which requires the
+    connection to sit inside a REPEATABLE READ READ ONLY transaction and runs
+    :func:`admit_open_snapshot` before the program.
     """
     if connection.info.transaction_status != TransactionStatus.IDLE:
         # Caller-owned open transaction (bare connection or host custody).
-        if audit_channel:
-            # The bulk-load audit's own transaction: barrier, authorization and
-            # admission already happened in-process, in that order, under the
-            # session hold that predates this snapshot. Proceed unchanged.
-            return run()
-        # Every other caller-opened transaction refuses after authorization.
-        # Nothing the session can express -- a GUC set by SQL or by the startup
-        # packet, an advisory hold visible in pg_locks -- proves the hold
-        # predates the pinned REPEATABLE READ snapshot, so admitting here could
-        # read write-surface rows on a stale snapshot. The savepoint keeps the
-        # catalog privilege error and the refusal from aborting the caller's
-        # transaction: the gate settles neither a transaction nor any lock.
+        # Every such call refuses after authorization. Nothing the session can
+        # express -- a GUC set by SQL or by the startup packet, an advisory hold
+        # visible in pg_locks -- proves the hold predates the pinned REPEATABLE
+        # READ snapshot, so admitting here could read write-surface rows on a
+        # stale snapshot. The savepoint keeps the catalog privilege error and the
+        # refusal from aborting the caller's transaction: the gate settles
+        # neither a transaction nor any lock.
         with connection.transaction():
             with connection.cursor() as cursor:
                 # Authorization precedes the refusal: the caller's own
