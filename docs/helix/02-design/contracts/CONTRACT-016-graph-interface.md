@@ -617,6 +617,29 @@ comparison applies to an unmodified load: a written table the receipt does not c
 was never COPYed and expects zero rows, and any drift makes the pass mismatched even
 when every stored record audits clean, so drift stays distinct from dirt.
 
+Since F3a the entry point also takes the F3 reader gate before its first read:
+as the transaction's first statement it calls `truss.runtime_bulk_reader_admit()`,
+so the audit's REPEATABLE READ snapshot is pinned after the shared worker barrier is
+acquired. An admitted audit holds the barrier through transaction end, therefore a
+fast-load begin drains it first and the snapshot can never straddle the loading
+window; the structural storage-fact projection joins the same gated snapshot. A
+generation observed `loading` refuses with `BULK_READ_BUSY` (SQLSTATE 55P03) mapped
+to a named reason before any record page, count or structural query runs. Stores
+installed before the gate existed carry neither the gate function nor the fast-load
+state home, so they keep their pre-gate behavior (nothing can be loading); a store
+carrying the state home but no gate refuses loudly as `BULK_AUDIT_READER_GATE_MISSING`
+rather than guess. Access note for a future audit-only role: the gate is
+SECURITY DEFINER and revoked from PUBLIC, so such a role needs only `EXECUTE` on the
+gate function -- no direct privilege on `truss.graph_bulk_load` -- plus whatever
+declared visibility the audit's own catalog reads and five-table counts already
+require; granting that pair to a dedicated role is F3v work, not established here.
+The known bypass surface F3v must close: backend callers that claim the graph/audit
+interface but call `host_operations.run_operation(connection, 'records.read', ...)`
+directly skip this entry point, because Weft's `records.read` program reads the
+write-surface tables directly as an explicitly privileged audit adapter and carries
+no gate of its own. Trusted raw table access is not a graph API and stays out of
+scope; until F3v moves the gate onto that surface, F4 remains disabled.
+
 One gap is reported rather than worked around: the record-audit context identifies a
 relationship by its association record type -- the relationship's id and `module.element`
 estate the association type's -- while PR 99's catalog keeps `rel_def` in its own id
@@ -634,6 +657,11 @@ companions refuse the read; duplicates, wrong guard hashes, removed rows and rec
 drift surface as named storage findings; identity permutations and payload tampering are
 reported as documented blind spots), receipt-less coverage reporting, structural checks
 that stay whole-store under tiny page limits, and the clean-with-receipt positive control.
+The F3a additions cover the reader gate: a fabricated loading generation refuses with
+`BULK_READ_BUSY` before any scan and the identical audit runs clean once the window
+clears, an admitted audit-shaped REPEATABLE READ transaction holds the barrier so begin
+waits instead of interleaving, and a settled `loaded` state row (standing in for the
+missing F4 driver, whose rows are invented until it exists) admits the audit cleanly.
 
 ## Implementation notes (2026-12-08, updated 2026-12-11)
 

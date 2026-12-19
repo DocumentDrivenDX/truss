@@ -21,12 +21,22 @@ under cancellation. Refusals (bridge missing, unsupported protocol, unreadable s
 invalid options) raise :class:`~truss._bulk_load_catalog.BulkLoadRefused`; dirty records
 are findings inside the returned report, never exceptions.
 
+Before its first read the entry point takes the F3 reader gate
+(``truss.runtime_bulk_reader_admit()``) as the first statement of that transaction (F3a):
+the admitted audit holds the shared worker barrier through transaction end, so a fast-load
+begin drains it first and its snapshot can never straddle the loading window; a generation
+observed ``loading`` refuses with ``BULK_READ_BUSY`` (SQLSTATE 55P03). The structural
+storage-fact projection joins the same gated snapshot. Stores installed before the gate
+existed carry no fast-load machinery at all and keep their pre-gate behavior; a store that
+carries the state home but no gate refuses loudly instead of guessing.
+
 The receipt comparison applies to an unmodified load: it detects rows that appeared,
 disappeared or moved since the loader committed, so a store mutated after its load
 reports ``mismatched`` by design; items written under a later xid additionally surface
 as ``extra_items_since_load`` and force :attr:`~BulkLoadAudit.clean` False even while
-the five table totals still match. There is no state table and no write-time check; the
-receipt is held by the caller (PR 99's ``LoadReport``) and passed in.
+the five table totals still match. The comparison carries no state-table dependency and
+no write-time check; the receipt is held by the caller (PR 99's ``LoadReport``) and
+passed in.
 """
 from __future__ import annotations
 
@@ -43,6 +53,45 @@ from truss._bulk_load_catalog import (BulkLoadRefused, read_bulk_catalog,
                                      read_stored_document)
 from truss._bulk_load_driver import LoadReport, WRITTEN_TABLES
 from truss.host_operations import PROTOCOL_V3
+
+
+def _reader_gate_availability(connection) -> str:
+    """F3a: decide how this entry point admits readers before its first read.
+
+    Returns ``'gate'`` when the installed runtime carries the F3 reader gate, which the
+    audit then takes as the first statement of its REPEATABLE READ transaction, and
+    ``'legacy'`` for a pre-gate release whose store carries no fast-load machinery at
+    all (no state table, no controls): there nothing can be loading, so the pre-gate
+    behavior is preserved. A store carrying the state home but no gate could record a
+    loading generation its audit could not observe safely, so it refuses loudly rather
+    than guess.
+    """
+    gate, state_home = connection.execute(_READER_GATE_PROBE).fetchone()
+    if gate:
+        return 'gate'
+    if state_home:
+        raise BulkLoadRefused(
+            'BULK_AUDIT_READER_GATE_MISSING',
+            'the store carries truss.graph_bulk_load but no truss.runtime_bulk_reader_admit '
+            'gate; a fast load could be mid-flight and the audit cannot prove safety -- '
+            'install the F3 runtime before auditing')
+    return 'legacy'
+
+
+def _admit_reader(cursor) -> None:
+    """Take the F3 reader gate as the first statement of the audit's transaction.
+
+    The gate acquires the shared worker barrier before reading durable state, so under
+    REPEATABLE READ this statement pins the audit's snapshot after the barrier: a begin
+    queued behind the audit sees the settled state, one queued ahead has already entered
+    loading and this snapshot observes it and refuses. An admitted audit holds the
+    barrier until its transaction ends, so no scan ever straddles a loading window.
+    """
+    from psycopg import errors
+    try:
+        cursor.execute('SELECT truss.runtime_bulk_reader_admit()').fetchone()
+    except errors.LockNotAvailable as exc:
+        raise BulkLoadRefused('BULK_READ_BUSY', str(exc).strip()) from exc
 
 
 def require_idle_connection(connection) -> None:
@@ -74,6 +123,13 @@ ENGINE_RESOURCES = (
 )
 
 _RECEIPT_TABLES = frozenset(WRITTEN_TABLES)
+
+#: F3a availability probe: which admission this installed runtime offers. Run before the
+#: audit's transaction opens so the probe's own implicit statements cannot pin an older
+#: snapshot than the gate reads under.
+_READER_GATE_PROBE = """
+SELECT to_regprocedure('truss.runtime_bulk_reader_admit()') IS NOT NULL,
+       to_regclass('truss.graph_bulk_load') IS NOT NULL"""
 
 NOT_SUPPLIED = 'not_supplied'
 MATCHED = 'matched'
@@ -312,8 +368,9 @@ def audit_bulk_load(connection, *, release_input: dict[str, str],
     default 128). ``umf_root`` locates the pinned UMF checkout's engine resources.
 
     Raises :class:`~truss._bulk_load_catalog.BulkLoadRefused` for any refusal, including
-    an unsupported Weft bridge (checked before any SQL) and an unreadable snapshot;
-    dirty records surface as findings inside the returned report.
+    an unsupported Weft bridge (checked before any SQL), a fast load observed ``loading``
+    at the F3 reader gate (``BULK_READ_BUSY``, refused before the audit's first read) and
+    an unreadable snapshot; dirty records surface as findings inside the returned report.
     """
     _check_limit(limit)
     expected = _validate_receipt(receipt)
@@ -333,11 +390,19 @@ def audit_bulk_load(connection, *, release_input: dict[str, str],
         raise BulkLoadRefused('BULK_AUDIT_RELEASE_INVALID', 'manifest_base64 is not canonical')
 
     require_idle_connection(connection)
+    # F3a: decide the admission before opening the transaction, so the probe cannot pin
+    # an older snapshot than the gate itself reads under.
+    gate = _reader_gate_availability(connection)
     with connection.transaction():
         # One snapshot for context, every page and every count: the isolation level and
         # read-only mode are set before any query, as Weft's snapshot gate requires.
         connection.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY', prepare=False)
         with connection.cursor() as cursor:
+            if gate == 'gate':
+                # The gate is the transaction's first statement: the barrier lands before
+                # the snapshot, and a loading generation refuses before any other read --
+                # records, counts or the structural storage-fact projection included.
+                _admit_reader(cursor)
             context = _catalog_context(cursor)
         context_text = json.dumps(context, separators=(',', ':'), sort_keys=True)
         try:
