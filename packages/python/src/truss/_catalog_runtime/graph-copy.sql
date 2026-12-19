@@ -495,8 +495,8 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_bulk_worker_admit(bigint) FROM PUBLIC;
 
--- F3 reader gate for keyed lookups, edge-by-key reads and incident-edge scans.
--- Callers must take this gate before touching any COPY table in the transaction to avoid deadlocking with begin's DDL.
+-- Reader gate for keyed lookups, edge-by-key reads, incident-edge scans and the copy feed.
+-- Callers take this gate before accessing any COPY write-surface table to avoid deadlocking with begin's DDL.
 -- An admitted read holds the shared worker barrier through transaction end.
 -- Begin drains those readers with the exclusive barrier before entering
 -- loading. A READ COMMITTED reader checks the state in a fresh snapshot after
@@ -519,7 +519,7 @@ BEGIN
 END;
 $$;
 COMMENT ON FUNCTION truss.runtime_bulk_reader_admit() IS
- 'F3 reader gate for keyed lookups, edge-by-key reads and incident-edge scans: holds the shared worker barrier through transaction end so begin waits for admitted reads, and refuses loading with 55P03 BULK_READ_BUSY after acquiring the barrier.';
+ 'Reader gate for keyed lookups, edge-by-key reads, incident-edge scans and the copy feed. Admitted reads hold the shared worker barrier through transaction end so begin waits for them. A loading generation raises 55P03 BULK_READ_BUSY and statement abort releases the barrier acquired by that call.';
 REVOKE ALL ON FUNCTION truss.runtime_bulk_reader_admit() FROM PUBLIC;
 
 -- Begin atomically (one transaction; a crash before the caller's commit changes

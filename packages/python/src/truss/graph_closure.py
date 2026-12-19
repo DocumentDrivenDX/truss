@@ -56,7 +56,7 @@ _FIXED_BODY = {
     'routine': 'graph_changes_answer',
     'digests': [
         {'signature': 'graph_changes(text, text, text)',
-         'sha256': 'b5c8667fab13d2ba439adfe9ef1358e4fdfd7951c93af210de74cd8c022b1450'},
+         'sha256': '3baa670969f0419f4161270737cd14044a86f5f181d6c9c058ae66ceec9c6e99'},
         {'signature': 'graph_changes_answer(text, oid)',
          'sha256': 'ecd212295b162220f01327714b32a524a61c0251f031b22f3a1254c7ce9d961a'},
     ],

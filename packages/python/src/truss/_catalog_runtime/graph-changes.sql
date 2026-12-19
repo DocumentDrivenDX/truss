@@ -69,6 +69,25 @@ BEGIN
  IF pg_current_xact_id_if_assigned() IS NOT NULL THEN
   RAISE EXCEPTION 'changes requires a transaction without writes' USING ERRCODE='25001';
  END IF;
+ -- Check the same module membership as graph_changes_answer using only metadata.
+ -- A refused caller must never reach the gate or learn the loading generation.
+ IF EXISTS(
+  WITH RECURSIVE memberships(role_oid) AS (
+   SELECT person UNION SELECT m.roleid FROM pg_auth_members m JOIN memberships p ON m.member=p.role_oid
+  )
+  SELECT FROM truss.graph_copy_state s CROSS JOIN LATERAL jsonb_array_elements(s.modules) m
+  WHERE NOT EXISTS(SELECT FROM truss.module_access a JOIN pg_roles r ON r.rolname::text IN(a.reader_role,a.writer_role)
+   JOIN memberships p ON p.role_oid=r.oid
+   WHERE a.document_id=m->>'documentId' AND a.module=m->>'moduleId')
+ ) THEN
+  RETURN QUERY SELECT json_build_object('outcome','refused','reason','authorization_denied')::text;
+  RETURN;
+ END IF;
+ -- Authorized feeds take the shared barrier before scanning any COPY items.
+ -- Begin drains admitted readers, which hold the barrier through transaction end.
+ -- A busy refusal releases the barrier at statement abort. The answer rechecks
+ -- authorization on the same snapshot as visibility, rows and the position.
+ PERFORM truss.runtime_bulk_reader_admit();
  RETURN QUERY SELECT * FROM truss.graph_changes_answer(after_position,person);
 END;
 $$;
