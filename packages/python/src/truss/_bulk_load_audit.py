@@ -14,19 +14,26 @@ Everything here is experimental until the published ``umf-weft`` distribution ca
 the ``records.read`` SQL program and the record-audit bridge; the entry point refuses
 with a named reason when the installed bridge does not, before issuing any SQL.
 
-The audit owns nothing but its own read-only REPEATABLE READ transaction: catalog and
-document context are read from that same snapshot, every page is fetched inside it, and
-the connection returns to the host idle afterwards -- committed or rolled back, including
-under cancellation. Refusals (bridge missing, unsupported protocol, unreadable snapshot,
-invalid options) raise :class:`~truss._bulk_load_catalog.BulkLoadRefused`; dirty records
-are findings inside the returned report, never exceptions.
+Catalog and document context, record pages and storage facts all come from the audit's
+read-only REPEATABLE READ transaction. Refusals (bridge missing, unsupported protocol,
+unreadable snapshot, invalid options) raise :class:`~truss._bulk_load_catalog.BulkLoadRefused`;
+dirty records are findings inside the returned report, never exceptions.
+
+On F3 runtimes the audit takes the shared worker barrier at session scope before
+opening its transaction and releases it afterwards. This orders the snapshot after
+any begin already holding the exclusive barrier and blocks a new begin until the
+audit finishes. After checking catalog access, the audit calls the F3 reader gate
+in that snapshot. A ``loading`` generation refuses with ``BULK_READ_BUSY`` (SQLSTATE
+55P03) before record or storage reads. Stores with neither the gate nor its state
+table keep their pre-gate behavior. An installation missing either half refuses.
 
 The receipt comparison applies to an unmodified load: it detects rows that appeared,
 disappeared or moved since the loader committed, so a store mutated after its load
 reports ``mismatched`` by design; items written under a later xid additionally surface
 as ``extra_items_since_load`` and force :attr:`~BulkLoadAudit.clean` False even while
-the five table totals still match. There is no state table and no write-time check; the
-receipt is held by the caller (PR 99's ``LoadReport``) and passed in.
+the five table totals still match. The comparison carries no state-table dependency and
+no write-time check; the receipt is held by the caller (PR 99's ``LoadReport``) and
+passed in.
 """
 from __future__ import annotations
 
@@ -43,6 +50,26 @@ from truss._bulk_load_catalog import (BulkLoadRefused, read_bulk_catalog,
                                      read_stored_document)
 from truss._bulk_load_driver import LoadReport, WRITTEN_TABLES
 from truss.host_operations import PROTOCOL_V3
+
+
+def _missing_reader_gate() -> BulkLoadRefused:
+    return BulkLoadRefused(
+        'BULK_AUDIT_READER_GATE_MISSING',
+        'the audit requires both truss.runtime_bulk_reader_admit() and truss.graph_bulk_load '
+        'on a store with fast-load support')
+
+
+def _admit_reader(cursor) -> None:
+    """Check durable state in the snapshot opened under the session barrier."""
+    try:
+        cursor.execute('SELECT truss.runtime_bulk_reader_admit()').fetchone()
+    except Exception as exc:
+        state = getattr(exc, 'sqlstate', None)
+        if state == '55P03':  # lock_not_available
+            raise BulkLoadRefused('BULK_READ_BUSY', str(exc).strip()) from exc
+        if state in ('42883', '42P01'):  # undefined_function, undefined_table
+            raise _missing_reader_gate() from exc
+        raise
 
 
 def require_idle_connection(connection) -> None:
@@ -74,6 +101,13 @@ ENGINE_RESOURCES = (
 )
 
 _RECEIPT_TABLES = frozenset(WRITTEN_TABLES)
+
+#: The shared side of the worker barrier used by begin in graph-copy.sql.
+_WORKER_BARRIER = (1953658227, 1735549298)
+
+_READER_GATE_PROBE = """
+SELECT to_regprocedure('truss.runtime_bulk_reader_admit()') IS NOT NULL,
+       to_regclass('truss.graph_bulk_load') IS NOT NULL"""
 
 NOT_SUPPLIED = 'not_supplied'
 MATCHED = 'matched'
@@ -296,10 +330,13 @@ def audit_bulk_load(connection, *, release_input: dict[str, str],
                     umf_root: str | None = None) -> BulkLoadAudit:
     """Audit one bulk-loaded store on an idle host-owned ``connection``.
 
-    The connection must be idle (no open transaction); this function opens exactly one
-    REPEATABLE READ READ ONLY transaction, reads the catalog and document context from
-    it, pages ``records.read`` one bounded page at a time following opaque continuations
-    until null, feeds every page into the W3 record-audit bridge under the full policy,
+    The connection must be idle (no open transaction) and may use either autocommit
+    setting. The audit temporarily uses autocommit for its probe and session lock,
+    restores the original setting and returns the connection idle. If barrier acquisition
+    or release fails and its outcome is uncertain, the audit closes the session.
+    This function opens one REPEATABLE READ READ ONLY transaction, reads the catalog
+    and document context from it, follows opaque continuations through bounded
+    ``records.read`` pages, feeds each page into the W3 record-audit bridge under the full policy,
     counts the five written tables in the same snapshot, projects the raw physical rows
     into the closed ``weft-storage-facts/0.1`` document W3s checks, and closes the
     transaction -- committed or rolled back, including under cancellation.
@@ -312,8 +349,9 @@ def audit_bulk_load(connection, *, release_input: dict[str, str],
     default 128). ``umf_root`` locates the pinned UMF checkout's engine resources.
 
     Raises :class:`~truss._bulk_load_catalog.BulkLoadRefused` for any refusal, including
-    an unsupported Weft bridge (checked before any SQL) and an unreadable snapshot;
-    dirty records surface as findings inside the returned report.
+    an unsupported Weft bridge (checked before any SQL), a fast load observed ``loading``
+    at the F3 reader gate (``BULK_READ_BUSY``, before record or storage reads) and
+    an unreadable snapshot; dirty records surface as findings inside the returned report.
     """
     _check_limit(limit)
     expected = _validate_receipt(receipt)
@@ -333,11 +371,51 @@ def audit_bulk_load(connection, *, release_input: dict[str, str],
         raise BulkLoadRefused('BULK_AUDIT_RELEASE_INVALID', 'manifest_base64 is not canonical')
 
     require_idle_connection(connection)
+    autocommit = connection.autocommit
+    try:
+        if not autocommit:
+            connection.autocommit = True
+        gate, state_table = connection.execute(_READER_GATE_PROBE).fetchone()
+        if gate != state_table:
+            raise _missing_reader_gate()
+        acquired = False
+        try:
+            if gate:
+                connection.execute(
+                    'SELECT pg_catalog.pg_advisory_lock_shared(%s, %s)', _WORKER_BARRIER)
+                acquired = True
+            return _audit_snapshot(
+                connection, gate=gate, release_input=release_input, limit=limit,
+                expected=expected, prepare_audit=prepare_audit, resources=resources,
+                check_storage_facts=check_storage_facts)
+        finally:
+            if gate and not acquired:
+                # A cancellation or transport error can hide a successful acquisition.
+                connection.close()
+            elif acquired and not connection.closed:
+                try:
+                    connection.execute(
+                        'SELECT pg_catalog.pg_advisory_unlock_shared(%s, %s)', _WORKER_BARRIER)
+                except BaseException:
+                    connection.close()
+                    raise
+    finally:
+        if not autocommit and not connection.closed:
+            connection.autocommit = False
+
+
+def _audit_snapshot(connection, *, gate, release_input, limit, expected, prepare_audit,
+                    resources, check_storage_facts) -> BulkLoadAudit:
     with connection.transaction():
         # One snapshot for context, every page and every count: the isolation level and
         # read-only mode are set before any query, as Weft's snapshot gate requires.
         connection.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY', prepare=False)
         with connection.cursor() as cursor:
+            if gate:
+                # Match the catalog's first privilege check before the definer gate
+                # can disclose a loading generation. This read also pins the snapshot.
+                cursor.execute('SELECT rev FROM truss.schema_head WHERE id=1')
+                _admit_reader(cursor)
             context = _catalog_context(cursor)
         context_text = json.dumps(context, separators=(',', ':'), sort_keys=True)
         try:
