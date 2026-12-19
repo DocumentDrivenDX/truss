@@ -9,17 +9,25 @@ as `truss-toolkit`, which is retired.
 
 ## 0.2.0
 
-- **Bounded batched writes for graph copy stores (`graph.apply_batch`, CONTRACT-016).**
+- **Bounded batched writes for graph copy stores (CONTRACT-016).**
   Copy-store graphs accept a bounded atomic batch of `putNodes`, `putLinks`,
   `deleteNodes` and `deleteLinks` arrays in one transaction, validated against the
-  stored catalog before any write lands; `Replace` still requires every scope, and a
-  complete request is capped at 16,777,216 bytes. Installed as the
+  stored catalog before any write lands; `Replace` still requires every scope. A
+  batch request is refused (`too_large`) past 2,097,152 bytes (2 MiB) or beyond
+  2048 operations — those are the bounds callers must size against, not Replace's
+  separate 16,777,216-byte cap. Installed as the
   `truss.graph_apply_batch(original_batch bytea, expected_release text,
-  expected_digest text)` routine and reachable through the action transport as
-  `graph.apply_batch`; qualification covers validation, recovery, writer admission,
-  guard and closure mutations, and every ordering of two copy writes in a
-  transaction. Interface version `truss-graph-apply-batch/0.1.0`. The embedded Go
-  host exposes the same boundary as `Graph.ApplyBatch` (ADR-013).
+  expected_digest text)` routine, revoked from `PUBLIC`. The caller-facing operation
+  is the Weft compile/check pair `compile_truss_graph_apply_batch_json` /
+  `check_truss_graph_apply_batch_json` under protocol `truss-host/0.3`; that pair
+  exists only in `github.com/DocumentDrivenDX/weft/bindings/go` v0.4.62, so the path
+  that works on this release is the embedded Go host's `Graph.ApplyBatch` (added in
+  the same tree that moved the module to weft v0.4.62, ADR-013). The Python `query`
+  extra stays pinned at `umf-weft==0.4.60`, whose wasm lacks the pair and whose
+  query runtime rejects other versions, so a plain `umf-truss[query]==0.2.0` install
+  cannot drive the batch. Qualification covers validation, recovery, writer
+  admission, guard and closure mutations, and every ordering of two copy writes in a
+  transaction. Interface version `truss-graph-apply-batch/0.1.0`.
 - **Experimental bulk load (ADR-014 Part A), shipped gated and measured, not
   enabled.** The wheel now carries the Rust `truss-bulk-loader` guest payload
   (`truss/_bulk_loader/`) built against the pinned UMF revision, with
