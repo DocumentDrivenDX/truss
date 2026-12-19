@@ -437,8 +437,9 @@ REVOKE ALL ON FUNCTION truss.runtime_bulk_restore_surface(jsonb,jsonb,jsonb) FRO
 -- scoped exclusive; admitted workers take only the barrier transaction-scoped
 -- shared until their transaction ends and read the state row without locking,
 -- so cleanup waiting on drain can never deadlock against an admitted worker.
--- Barrier wait failures keep the acquired session locks exactly like a failed
--- restore: the same backend retries and a later authorized start can too.
+-- Settlement barrier wait failures keep the acquired session locks exactly
+-- like a failed restore: the same backend retries and a later authorized start
+-- can too. A refused begin releases both session locks.
 CREATE FUNCTION truss.runtime_bulk_writer_fence()
 RETURNS void LANGUAGE plpgsql STABLE
 SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET row_security=off AS $$
@@ -494,6 +495,33 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_bulk_worker_admit(bigint) FROM PUBLIC;
 
+-- F3 reader gate for keyed lookups, edge-by-key reads and incident-edge scans.
+-- Callers must take this gate before touching any COPY table in the transaction to avoid deadlocking with begin's DDL.
+-- An admitted read holds the shared worker barrier through transaction end.
+-- Begin drains those readers with the exclusive barrier before entering
+-- loading. A READ COMMITTED reader checks the state in a fresh snapshot after
+-- acquiring the barrier, so a reader queued behind begin refuses once loading
+-- commits, and one queued behind end or abort sees the settled state.
+-- Returns the observed generation, or NULL when no fast load has run (an inert
+-- store).
+CREATE FUNCTION truss.runtime_bulk_reader_admit()
+RETURNS bigint LANGUAGE plpgsql VOLATILE
+SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET row_security=off AS $$
+DECLARE rec record;
+BEGIN
+ PERFORM pg_catalog.pg_advisory_xact_lock_shared(1953658227, 1735549298);
+ SELECT state, generation INTO rec FROM truss.graph_bulk_load WHERE singleton_id=1;
+ IF rec.state='loading' THEN
+  RAISE EXCEPTION 'BULK_READ_BUSY: fast load generation % is loading; graph reads refuse until the generation settles', rec.generation
+   USING ERRCODE='55P03';
+ END IF;
+ RETURN rec.generation;
+END;
+$$;
+COMMENT ON FUNCTION truss.runtime_bulk_reader_admit() IS
+ 'F3 reader gate for keyed lookups, edge-by-key reads and incident-edge scans: holds the shared worker barrier through transaction end so begin waits for admitted reads, and refuses loading with 55P03 BULK_READ_BUSY after acquiring the barrier.';
+REVOKE ALL ON FUNCTION truss.runtime_bulk_reader_admit() FROM PUBLIC;
+
 -- Begin atomically (one transaction; a crash before the caller's commit changes
 -- nothing): refuse a live or stale load, require the graph empty including the
 -- reservation bucket, capture the exact prior write surface server-side under
@@ -543,6 +571,9 @@ BEGIN
     USING ERRCODE='55000';
   END IF;
   owning := true;
+  -- Drain admitted readers before touching the COPY tables. Hold the barrier
+  -- until commit so queued readers check the newly committed loading state.
+  PERFORM pg_catalog.pg_advisory_xact_lock(1953658227, 1735549298);
   IF EXISTS(SELECT FROM truss.object) OR EXISTS(SELECT FROM truss.edge)
    OR EXISTS(SELECT FROM truss.key_bucket_guard) OR EXISTS(SELECT FROM truss.object_key_bucket)
    OR EXISTS(SELECT FROM truss.graph_copy_item) OR EXISTS(SELECT FROM truss.object_key_reservation_bucket) THEN

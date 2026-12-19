@@ -281,6 +281,9 @@ BEGIN
  SELECT * INTO relation FROM truss.rel_def WHERE document_id=selected_document AND module=selected_module AND rel_id=selected_relationship AND retired_rev IS NULL;
  IF NOT FOUND OR relation.assoc_type_id IS NULL THEN RAISE EXCEPTION 'association relationship required' USING ERRCODE='22023';END IF;
  IF NOT truss.runtime_can_read(relation.document_id,relation.module) THEN RAISE EXCEPTION 'current graph reader required' USING ERRCODE='P1403';END IF;
+ -- F3 reader gate: admission precedes the first write-surface table read; the
+ -- named busy refusal keeps the host observation mapping across entrypoints.
+ PERFORM truss.runtime_bulk_reader_admit();
  SELECT * INTO selected FROM truss.edge WHERE rel_type_id=relation.rel_type_id AND order_key=key_text;
  IF NOT FOUND THEN PERFORM truss.runtime_require_catalog_revision(captured_revision); RETURN NULL;END IF;
  row:=truss.runtime_graph_edge_row(selected);
@@ -320,6 +323,9 @@ BEGIN
  END IF;
  SELECT * INTO node_owner FROM truss.type_def WHERE type_id=node_type AND retired_rev IS NULL;
  IF NOT FOUND OR NOT truss.runtime_can_read(node_owner.document_id,node_owner.module) THEN RAISE EXCEPTION 'current graph reader required' USING ERRCODE='P1403';END IF;
+ -- F3 reader gate: take the barrier before scanning any edges. Catalog
+ -- admission above requires READ COMMITTED.
+ PERFORM truss.runtime_bulk_reader_admit();
  -- The size check always uses more=true, matching the previous candidate encoding. Append is linear; serialize once.
  wrapper:=octet_length(convert_to(jsonb_build_object('edges','[]'::jsonb,'more',true)::text,'UTF8'));
  FOR selected IN

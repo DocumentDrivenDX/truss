@@ -439,21 +439,21 @@ def test_fast_queued_worker_rechecks_generation_after_next_begin(database):
     install_copy_store(database)
     with ThreadPoolExecutor() as pool, other_connection(database) as owner, other_connection(database) as worker:
         generation = owner.execute('SELECT truss.runtime_graph_bulk_begin(0)').fetchone()[0]
-        # Hold the barrier across the abort commit so begin can commit the
-        # next generation before the queued worker takes its second snapshot.
+        # Hold the barrier across the abort commit. The same session can begin
+        # the next generation before the queued worker takes its second snapshot.
         owner.execute('SELECT pg_advisory_lock' + BARRIER_LOCK_KEY)
         with owner.transaction():
             owner.execute('SELECT truss.runtime_graph_bulk_abort(%s)', (generation,))
             admission = pool.submit(worker.execute, 'SELECT truss.runtime_bulk_worker_admit(%s)', (generation,))
             wait_until_blocked(owner, worker.info.backend_pid, owner.info.backend_pid)
         assert bulk_row(database)[:2] == ('failed', generation)
-        current = database.execute('SELECT truss.runtime_graph_bulk_begin(%s)', (generation,)).fetchone()[0]
+        current = owner.execute('SELECT truss.runtime_graph_bulk_begin(%s)', (generation,)).fetchone()[0]
         assert current == generation + 1
         assert bulk_row(database)[:2] == ('loading', current)
         assert owner.execute('SELECT pg_advisory_unlock' + BARRIER_LOCK_KEY).fetchone() == (True,)
         with pytest.raises(psycopg.Error, match=f'BULK_STALE_GENERATION: generation {current} settled to loading'):
             admission.result()
-    database.execute('SELECT truss.runtime_graph_bulk_abort(%s)', (current,))
+        owner.execute('SELECT truss.runtime_graph_bulk_abort(%s)', (current,))
 
 
 def test_fast_stale_worker_refuses_before_waiting_on_barrier(database):
