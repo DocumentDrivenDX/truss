@@ -20,6 +20,14 @@ as `truss-toolkit`, which is retired.
   mandatory again: a bridge refusal fails the test instead of skipping it. The audit
   remains a back-check; the entry point still refuses named reasons before any SQL
   for bridges that lack `records.read` or the record-audit bridge.
+- **The loader's UMF engine resources repin to the `umf-v0.10.22` tag**
+  (`554679eb508367c4449ff989718ee335322b27f4`), replacing the pre-tag merge commit
+  `4577ea6d…`. Weft v0.4.63 ships UMF 0.10.22 and its record-audit bridge refuses
+  engine resources built from any other revision (`RECORD_AUDIT_UMF_RESOURCE_MISMATCH`);
+  the tag is the revision the pinned Weft's record-audit bridge qualifies against.
+  The lockfile, the embedded guest digest expectations, and the bulk-diff evaluator
+  move together; the loader's golden load, envelope and refusal behaviour is
+  unchanged under 0.10.22.
 
 ## 0.2.0
 

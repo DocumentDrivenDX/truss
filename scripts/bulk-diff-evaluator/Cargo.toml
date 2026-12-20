@@ -9,7 +9,7 @@ publish = false
 # sibling checkout. The UMF_REPO argument still supplies the runtime spec
 # resources the engine reads; CI points it at cargo's own checkout of this rev.
 [dependencies]
-umf-core = { git = "https://github.com/DocumentDrivenDX/umf.git", rev = "4577ea6ddf84be9c8649d428ed38216925009342", default-features = false, features = ["full-core"] }
+umf-core = { git = "https://github.com/DocumentDrivenDX/umf.git", rev = "554679eb508367c4449ff989718ee335322b27f4", default-features = false, features = ["full-core"] }
 serde_json = "1"
 
 [workspace]

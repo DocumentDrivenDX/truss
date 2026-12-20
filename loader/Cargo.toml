@@ -9,13 +9,16 @@ publish = false
 # dependency of slices L2-L3b (<projects>/umf). See
 # docs/helix/02-design/graph-bulk-load.md (Slices, P1).
 #
-# The pin is the merge commit of UMF PR #238 (the prepared record-values
-# evaluator the loader consumes), which postdates the umf-v0.10.21 tag; a tag
-# pin would not carry PreparedCoreRecordValues. Bump the rev deliberately and
-# re-run the loader tests; RecordLoader::open refuses a marker whose commit is
-# not the one this build qualifies against (LOADER_UMF_SKEW).
+# The pin is the umf-v0.10.22 tag (commit
+# 554679eb508367c4449ff989718ee335322b27f4): umf-weft 0.4.63 -- the query pin --
+# embeds UMF 0.10.22, and its record-audit bridge refuses engine resources compiled
+# against any other revision (RECORD_AUDIT_UMF_RESOURCE_MISMATCH). The tag is the
+# revision the pinned Weft's record-audit bridge qualifies against, and the loader's
+# golden load, envelope and refusal tests pass unchanged on it. Bump the
+# rev deliberately and re-run the loader tests; RecordLoader::open refuses a marker
+# whose commit is not the one this build qualifies against (LOADER_UMF_SKEW).
 [dependencies]
-umf-core = { git = "https://github.com/DocumentDrivenDX/umf.git", rev = "4577ea6ddf84be9c8649d428ed38216925009342", default-features = false, features = ["full-core"] }
+umf-core = { git = "https://github.com/DocumentDrivenDX/umf.git", rev = "554679eb508367c4449ff989718ee335322b27f4", default-features = false, features = ["full-core"] }
 serde_json = "1"
 sha2 = "0.10"
 
