@@ -7,6 +7,50 @@ source. Detailed per-release notes before 0.0.56 are in git history
 (`docs/helix/05-deploy/releases/`, tag `v0.0.55` and earlier). Releases up to 0.0.50 were also published
 as `truss-toolkit`, which is retired.
 
+## 0.2.0
+
+- **Bounded batched writes for graph copy stores (CONTRACT-016).**
+  Copy-store graphs accept a bounded atomic batch of `putNodes`, `putLinks`,
+  `deleteNodes` and `deleteLinks` arrays in one transaction, validated against the
+  stored catalog before any write lands; `Replace` still requires every scope. A
+  batch request is refused (`too_large`) past 2,097,152 bytes (2 MiB) or beyond
+  2048 operations — those are the bounds callers must size against, not Replace's
+  separate 16,777,216-byte cap. Installed as the
+  `truss.graph_apply_batch(original_batch bytea, expected_release text,
+  expected_digest text)` routine, revoked from `PUBLIC`. The caller-facing operation
+  is the Weft compile/check pair `compile_truss_graph_apply_batch_json` /
+  `check_truss_graph_apply_batch_json` under protocol `truss-host/0.3`; that pair
+  exists only in `github.com/DocumentDrivenDX/weft/bindings/go` v0.4.62, so the path
+  that works on this release is the embedded Go host's `Graph.ApplyBatch` (added in
+  the same tree that moved the module to weft v0.4.62, ADR-013). The Python `query`
+  extra stays pinned at `umf-weft==0.4.60`, whose wasm lacks the pair and whose
+  query runtime rejects other versions, so a plain `umf-truss[query]==0.2.0` install
+  cannot drive the batch. Qualification covers validation, recovery, writer
+  admission, guard and closure mutations, and every ordering of two copy writes in a
+  transaction. Interface version `truss-graph-apply-batch/0.1.0`.
+- **Experimental bulk load (ADR-014 Part A), shipped gated and measured, not
+  enabled.** The wheel now carries the Rust `truss-bulk-loader` guest payload
+  (`truss/_bulk_loader/`) built against the pinned UMF revision, with
+  COPY-over-STDIN transport, a guarded single-transaction load driver, bulk-load
+  audit runner and storage, and S1b differential gates that CI runs against cargo's
+  own checkout of the pinned revision. The optional fast mode (guards off between
+  begin and end: `runtime_graph_bulk_begin`/`_end`/`_abort`, F2 state transitions,
+  F3/F3a/F3f/F3v reader gates) is implemented and covered by native tests but stays
+  **disabled**: no shipped caller reaches it, it carries no admitted public surface,
+  and enabling it requires separate acceptance (ADR-014 Part A2). This release makes
+  no throughput claim. The Go host adds an experimental development-path
+  `BulkLoad` driver that carries no release surface, plus measurement tooling
+  (`scripts/measure-bulk-load/`).
+- **Go module dependency refresh.** `github.com/DocumentDrivenDX/weft/bindings/go`
+  moves from `v0.4.60` to `v0.4.62`.
+- **No upgrade path from 0.1.1 (or any pre-1.0 release).** A store installed by an
+  earlier release lacks the fast-state relation and the bounded batch routines added
+  since, and nothing can be upgraded into carrying them before 1.0: the latest tool
+  refuses such a store unchanged, and no additive migration is shipped or admissible
+  (ADR-008 owner decision 2026-12-12; CONTRACT-001 F1m delivery). Moving to 0.2.0
+  means re-provisioning: a fresh database, a fresh installation of this release,
+  catalog registration, and a reload of the data from its source.
+
 ## 0.1.1
 
 - **PostgreSQL 18.7 security patch release and PyPI-only install.** `pgserver-pg18` 18.7.0 is now
