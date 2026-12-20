@@ -33,6 +33,7 @@ Prerequisites follow the S1b gates -- cargo-built loader plus a qualified UMF
 checkout (``TRUSS_BULK_DIFF_UMF_REPO`` / ``TRUSS_BULK_LOADER_UMF_ROOT``); missing
 prerequisites fail unless ``TRUSS_ALLOW_SKIP_DIFFERENTIAL=1`` opts out.
 """
+import json
 import re
 from concurrent.futures import ThreadPoolExecutor
 
@@ -238,6 +239,44 @@ def test_records_read_catalog_privilege_precedes_disclosure(database, audit_env,
         finally:
             database.execute(sql.SQL('REVOKE EXECUTE ON FUNCTION truss.runtime_bulk_reader_admit() FROM {}')
                              .format(sql.Identifier(role)))
+
+
+def test_pre_gate_records_read_keeps_implicit_transaction(database):
+    # A database without either gate half still runs the program's own savepoint
+    # on the implicit transaction a non-autocommit caller used before the gate.
+    program = {'obligations': ['text_results', 'operation_savepoint'],
+               'statements': [{'sql': "SELECT 'legacy'::text", 'params': [], 'columns': 1}]}
+
+    def compile_(_):
+        return json.dumps({'program': program})
+
+    def check(_, results):
+        assert json.loads(results) == {'statements': [{'rows': [['legacy']]}]}
+        return json.dumps({'outcome': 'ok'})
+
+    with psycopg.connect(database.info.dsn) as caller:
+        assert host_operations.run_operation(caller, 'records.read', pair=(compile_, check)) == {
+            'outcome': 'ok'}
+        assert caller.autocommit is False
+        assert caller.info.transaction_status == TransactionStatus.INTRANS
+
+
+def test_records_read_refuses_aborted_caller_transaction(database):
+    def unexpected(*args):
+        pytest.fail('records.read ran inside an aborted caller transaction')
+
+    pair = (unexpected, unexpected)
+    with other_connection(database) as caller:
+        with store.adopted(caller) as (assembly, tx):
+            with pytest.raises(errors.DivisionByZero):
+                caller.execute('SELECT 1 / 0')
+            with pytest.raises(BulkLoadRefused, match='BULK_READ_BARRIER_REQUIRED'):
+                host_operations.run_operation(caller, 'records.read', pair=pair)
+            with pytest.raises(BulkLoadRefused, match='BULK_READ_BARRIER_REQUIRED'):
+                host_operations.run_operation_in_transaction(
+                    assembly._host, tx, 'records.read', pair=pair)
+            assert caller.info.transaction_status == TransactionStatus.INERROR
+        assert caller.info.transaction_status == TransactionStatus.IDLE
 
 
 def test_records_read_in_transaction_surface_is_gated(database, audit_env, audit_catalog):

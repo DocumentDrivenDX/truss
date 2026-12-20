@@ -76,8 +76,8 @@ def _terminate(source, app):
     terminate must never let a released park resume on a still-live backend and abort
     or close the load out from under the fault."""
     pid = _backend_pid(source, app)
-    assert source.execute('SELECT pg_catalog.pg_terminate_backend(%s)',
-                          (pid,)).fetchone() == (True,)
+    # The target can already be gone when the signal is sent.
+    source.execute('SELECT pg_catalog.pg_terminate_backend(%s)', (pid,))
     deadline = monotonic() + 30
     while monotonic() < deadline:
         alive = source.execute(
@@ -86,7 +86,24 @@ def _terminate(source, app):
         if alive == 0:
             return pid
         sleep(0.01)
-    pytest.fail(f'backend {pid} ({app}) was terminated but did not die within 30s')
+    pytest.fail(f'backend {pid} ({app}) was still present 30s after the termination request')
+
+
+def test_terminate_accepts_backend_exit_after_pid_lookup(database, monkeypatch):
+    with psycopg.connect(database.info.dsn, application_name=CONTROLLER_APP) as target:
+        pid = target.info.backend_pid
+        execute = database.execute
+
+        def exit_before_signal(query, params=None):
+            if 'pg_terminate_backend' in query:
+                target.close()
+                _wait_until(lambda: execute(
+                    'SELECT 1 FROM pg_catalog.pg_stat_activity WHERE pid=%s', (pid,)
+                ).fetchone() is None, timeout=5, what='the target backend exit')
+            return execute(query, params)
+
+        monkeypatch.setattr(database, 'execute', exit_before_signal)
+        assert _terminate(database, CONTROLLER_APP) == pid
 
 
 def _open_worker(source):

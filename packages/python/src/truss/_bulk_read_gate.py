@@ -26,9 +26,9 @@ Two connection shapes are supported:
 - a connection already inside a caller-owned transaction (the bare-connection
   shape *and* the ``host_operations.run_operation_in_transaction`` custody
   path): the gate refuses every such call with ``BULK_READ_BARRIER_REQUIRED``
-  after running the caller's own catalog-head privilege read, inside a savepoint
-  so neither the privilege error nor the refusal aborts the caller's
-  transaction. No database-visible state can license this shape: a GUC -- set
+  after running the caller's own catalog-head privilege read in a savepoint.
+  An already-aborted transaction receives the same refusal without running SQL.
+  No database-visible state can license this shape: a GUC -- set
   by SQL or even by the startup packet -- is forgeable by the session owner,
   and an advisory hold taken inside the transaction may postdate the pinned
   REPEATABLE READ snapshot, so admitting could miss a durable loading
@@ -158,7 +158,12 @@ def guard_records_read(connection, *, run):
     connection to sit inside a REPEATABLE READ READ ONLY transaction and runs
     :func:`admit_open_snapshot` before the program.
     """
-    if connection.info.transaction_status != TransactionStatus.IDLE:
+    status = connection.info.transaction_status
+    if status == TransactionStatus.INERROR:
+        # PostgreSQL rejects SAVEPOINT and authorization SQL in this state.
+        # The refusal carries no catalog or generation information.
+        raise _barrier_required()
+    if status != TransactionStatus.IDLE:
         # Caller-owned open transaction (bare connection or host custody).
         # Every such call refuses after authorization. Nothing the session can
         # express -- a GUC set by SQL or by the startup packet, an advisory hold
@@ -181,39 +186,39 @@ def guard_records_read(connection, *, run):
         gate, state_table = connection.execute(READER_GATE_PROBE).fetchone()
         if gate != state_table:
             raise _gate_missing()
-        if not gate:
-            # Pre-gate store: keep the legacy bare-connection behavior.
-            return run()
-        acquired = False
-        try:
-            connection.execute(
-                'SELECT pg_catalog.pg_advisory_lock_shared(%s, %s)', WORKER_BARRIER)
-            acquired = True
-            with connection.transaction():
-                # The isolation level and read-only mode are set before any query,
-                # as Weft's snapshot gate requires, and the snapshot pins after the
-                # barrier hold: no statement of this transaction can observe rows
-                # ahead of the gate.
-                connection.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY',
-                                   prepare=False)
-                with connection.cursor() as cursor:
-                    # Match the catalog's first privilege check before the definer
-                    # gate can disclose a loading generation. This read also pins
-                    # the snapshot.
-                    cursor.execute('SELECT rev FROM truss.schema_head WHERE id=1')
-                    _admit(cursor)
-                return run()
-        finally:
-            if not acquired:
-                # A cancellation or transport error can hide a successful acquisition.
-                connection.close()
-            elif not connection.closed:
-                try:
-                    connection.execute(
-                        'SELECT pg_catalog.pg_advisory_unlock_shared(%s, %s)', WORKER_BARRIER)
-                except BaseException:
+        if gate:
+            acquired = False
+            try:
+                connection.execute(
+                    'SELECT pg_catalog.pg_advisory_lock_shared(%s, %s)', WORKER_BARRIER)
+                acquired = True
+                with connection.transaction():
+                    # The isolation level and read-only mode are set before any query,
+                    # as Weft's snapshot gate requires, and the snapshot pins after the
+                    # barrier hold: no statement of this transaction can observe rows
+                    # ahead of the gate.
+                    connection.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY',
+                                       prepare=False)
+                    with connection.cursor() as cursor:
+                        # Match the catalog's first privilege check before the definer
+                        # gate can disclose a loading generation. This read also pins
+                        # the snapshot.
+                        cursor.execute('SELECT rev FROM truss.schema_head WHERE id=1')
+                        _admit(cursor)
+                    return run()
+            finally:
+                if not acquired:
+                    # A cancellation or transport error can hide a successful acquisition.
                     connection.close()
-                    raise
+                elif not connection.closed:
+                    try:
+                        connection.execute(
+                            'SELECT pg_catalog.pg_advisory_unlock_shared(%s, %s)', WORKER_BARRIER)
+                    except BaseException:
+                        connection.close()
+                        raise
     finally:
         if not autocommit and not connection.closed:
             connection.autocommit = False
+    # Pre-gate programs run with the caller's original transaction behavior.
+    return run()

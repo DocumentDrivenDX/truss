@@ -519,9 +519,10 @@ def run_operation(connection, operation: str, input: dict | None = None, *, pair
     (``truss._bulk_read_gate``, CONTRACT-016): an idle connection has its read
     transaction opened under the session worker barrier after authorization and
     before any row is read, while any caller-opened transaction refuses with
-    ``BULK_READ_BARRIER_REQUIRED`` after authorization -- no database-visible state
-    can prove barrier ordering against a pinned snapshot. A durable loading
-    generation refuses with ``BULK_READ_BUSY`` (55P03) without disclosing the
+    ``BULK_READ_BARRIER_REQUIRED`` after authorization when the transaction can
+    run SQL. No database-visible state can prove barrier ordering against a
+    pinned snapshot. A durable loading generation refuses with
+    ``BULK_READ_BUSY`` (55P03) without disclosing the
     active generation. No keyword of this signature exempts any caller: the only
     sanctioned in-transaction reader uses the private
     :func:`_audit_records_read` entry point.
@@ -612,9 +613,9 @@ def run_operation_in_transaction(host, transaction, operation: str, input: dict 
     caller's transaction nor any lock -- and adoption requires a caller-opened
     transaction, so this surface always refuses ``records.read`` with
     ``BULK_READ_BARRIER_REQUIRED`` after the caller's catalog-head privilege read
-    (the bulk-load audit reaches the gated program through its own idle-transaction
-    path instead). The program itself never runs underneath custody for this
-    operation.
+    when the transaction can run SQL. The bulk-load audit reaches the gated
+    program through its own transaction. The program itself never runs underneath
+    custody for this operation.
     """
     from .execution import Error, Ok
     pair = _weft_pair(operation) if pair is None else pair
