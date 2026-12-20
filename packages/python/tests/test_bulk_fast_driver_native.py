@@ -23,6 +23,7 @@ import psycopg
 import pytest
 from psycopg import sql
 
+from truss import _bulk_load_parallel
 from truss._bulk_load_catalog import BulkLoadRefused
 from truss._bulk_load_driver import load_single_transaction
 from truss._bulk_load_parallel import ParallelLoadReport, _UnitQueue, load_parallel
@@ -227,6 +228,47 @@ def test_fast_failure_aborts(database, loader_binary):
         # The coordinator session returned to idle without holding any transaction.
         assert database.info.transaction_status is not psycopg.pq.TransactionStatus.INTRANS
     finally:
+        for worker in workers:
+            worker.close()
+
+
+def test_fast_second_worker_start_failure_joins_first(database, monkeypatch):
+    install_copy_store(database)
+    before = surface_shape(database)
+    # The failure occurs before rendering any segments. Skip the loader preflight,
+    # but run the generation begin, reservation and abort on PostgreSQL.
+    monkeypatch.setattr(_bulk_load_parallel, 'preflight_installed_store', lambda *_: None)
+    queue = _UnitQueue(1024)
+    monkeypatch.setattr(_bulk_load_parallel, '_UnitQueue', lambda _: queue)
+    started = []
+    start = threading.Thread.start
+
+    def fail_second_start(thread):
+        if thread.name == 'truss-bulk-copy-worker-1':
+            raise RuntimeError('injected worker start failure')
+        start(thread)
+        if thread.name == 'truss-bulk-copy-worker-0':
+            started.append(thread)
+
+    def no_segments(xid):
+        pytest.fail('segments were requested after worker startup failed')
+
+    monkeypatch.setattr(threading.Thread, 'start', fail_second_start)
+    workers = open_workers(database, 2)
+    try:
+        with pytest.raises(RuntimeError, match='injected worker start failure'):
+            load_parallel(database, workers, no_segments, max_workers=2, max_queue_bytes=1024)
+        assert len(started) == 1
+        assert not started[0].is_alive()
+        assert database.execute(
+            'SELECT state, generation FROM truss.graph_bulk_load').fetchone() == ('failed', 1)
+        assert surface_shape(database) == before
+        assert all(worker.info.transaction_status == psycopg.pq.TransactionStatus.IDLE
+                   for worker in workers)
+    finally:
+        queue.fail()
+        for thread in started:
+            thread.join(timeout=5)
         for worker in workers:
             worker.close()
 

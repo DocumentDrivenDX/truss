@@ -665,7 +665,9 @@ already inside a caller-owned transaction -- bare or adopted -- always refuses
 `records.read` with `BULK_READ_BARRIER_REQUIRED`, after running the caller's own
 catalog-head privilege read inside one savepoint so neither a permission error nor
 the refusal aborts the caller's transaction: an EXECUTE-only caller still meets the
-ordinary permission error first and never learns a load is running. No
+ordinary permission error first and never learns a load is running. If the caller's
+transaction is already aborted, the gate returns `BULK_READ_BARRIER_REQUIRED`
+without running authorization SQL or changing the transaction state. No
 database-visible state licenses this shape, because every such state is forgeable by
 the session owner: a GUC (set by SQL or even by a startup-packet option), an
 advisory hold visible only in `pg_locks`, and a hold taken inside the transaction
@@ -692,8 +694,10 @@ passing `_audit_channel` to either public surface is a `TypeError` at call bindi
 Weft's program refuses a continuation page whose snapshot moved (`snapshot_changed`),
 so multi-page pagination is audit-only while the direct surface completes whatever
 fits in one page from an idle connection. Stores with
-neither gate half retain their pre-gate behavior; an installation with only one
-refuses with `BULK_READ_GATE_MISSING`. The bulk-load audit is unaffected outside a
+neither gate half retain their pre-gate behavior: the program runs with the caller's
+original autocommit setting, including the implicit transaction on a non-autocommit
+connection. An installation with only one gate half refuses with
+`BULK_READ_GATE_MISSING`. The bulk-load audit is unaffected outside a
 load: it holds the session barrier across its own transaction, and its
 in-transaction page calls reach only the private `_audit_records_read` entry point. Trusted raw table access is
 still not a graph API and stays out of scope; fast mode stays disabled, and enabling
@@ -852,9 +856,10 @@ load before authorizing the caller. A re-review then showed the marker-based
 ordering proof was forgeable: any SQL-settable state -- including a GUC set by the
 startup packet -- is under the session owner's control, and a second hold leaks a
 shared lock. The gate now consults no database-visible state at all: every
-caller-opened transaction refuses `BULK_READ_BARRIER_REQUIRED` after authorization
-on both surfaces, and only the bulk-load audit proceeds in-transaction through the
-private module-level function `host_operations._audit_records_read`, whose gate
+caller-opened transaction refuses `BULK_READ_BARRIER_REQUIRED` on both surfaces
+after authorization when the transaction can run SQL, and only the bulk-load audit
+proceeds in-transaction through the private module-level function
+`host_operations._audit_records_read`, whose gate
 helper re-applies the catalog-head authorization and reader admission inside the
 audit's own snapshot. The gate's guarantee stops at the two public host surfaces:
 the private entry is not a supported surface, it cannot identify the caller as the

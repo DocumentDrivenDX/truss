@@ -294,27 +294,27 @@ def load_parallel(connection, worker_connections: Iterable,
         with connection.transaction():
             reserved = connection.execute('SELECT truss.runtime_bulk_reserve_publishing()',
                                           prepare=False).fetchone()[0]
-            for index in range(concurrency):
-                thread = threading.Thread(
-                    target=_worker_thread,
-                    args=(workers[index], queue, generation, state),
-                    name=f'truss-bulk-copy-worker-{index}', daemon=True)
-                threads.append(thread)
-                thread.start()
             try:
+                for index in range(concurrency):
+                    thread = threading.Thread(
+                        target=_worker_thread,
+                        args=(workers[index], queue, generation, state),
+                        name=f'truss-bulk-copy-worker-{index}', daemon=True)
+                    thread.start()
+                    threads.append(thread)
                 segments = segments_of(reserved)
                 for table, chunks in segments:
                     payloads = _encode(chunks)
                     if not queue.put((table, payloads, sum(map(len, payloads)))):
                         break  # a worker already failed; stop feeding, join and abort
                 queue.close()
-            except BaseException as produced_error:  # noqa: BLE001 -- first failure travels
-                state.fail(produced_error)
+            except BaseException as startup_or_producer_error:  # noqa: BLE001 -- first failure travels
+                state.fail(startup_or_producer_error)
                 queue.fail()
             if state.error is not None:
                 # Cancel and join before the abort: a worker still mid-COPY learns its
                 # statement was cancelled, rolls its transaction back and leaves.
-                for worker in workers[:concurrency]:
+                for worker in workers[:len(threads)]:
                     try:
                         worker.cancel()
                     except Exception:  # noqa: BLE001 -- cancellation is best-effort evidence
