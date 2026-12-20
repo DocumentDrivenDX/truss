@@ -724,6 +724,40 @@ fixture corpus. Tests also cover the catalog privilege check, a partially instal
 gate, default non-autocommit connections and lock cleanup after success, refusal
 and a read error.
 
+#### Bounded parallel bulk COPY (experimental, F4)
+
+`truss._bulk_load_parallel.load_parallel(connection, worker_connections, segments_of, *,
+max_workers=4, max_queue_bytes=4 MiB)` is the fast-mode companion of the H1 single-transaction
+driver: explicit host orchestration, still no server-side scheduler and no enablement switch.
+The controlling session runs the F2r controls -- `runtime_graph_bulk_begin(expected_generation)`
+fences the generation, `runtime_bulk_reserve_publishing()` holds the single publishing xid open
+in a transaction that stays open until `runtime_graph_bulk_end` commits the one publication --
+while at most `min(max_workers, len(worker_connections))` caller-provided dedicated connections
+stream loader-rendered segments through the allowlisted COPY FROM STDIN sink, one COPY
+transaction per queued unit under `runtime_bulk_worker_admit`'s generation fence. The pending
+queue is bounded in encoded bytes and the concurrency in worker count; the first failure
+cancels every worker statement, joins the workers, aborts the fenced generation and only then
+propagates, so a failed run leaves the five tables truncated, the exact prior surface restored
+and the store inert. The controller's preflight and guard read run in their own committed
+transaction, so a psycopg-default (non-autocommit) controller still commits `begin` itself and
+workers are admitted against the durable loading row; and only a COMMIT that lands marks the
+generation published -- a publication commit that fails server-side is settled with an explicit
+rollback before the abort runs in its own committed transaction, never left loading with the
+indexes dropped. Connections belong to the host: the module rolls back or cancels its own
+statements on them and never closes any of them nor any pool they came from.
+
+Preflight matches the driver's policy -- installed-store digests, canary keys through the
+loader's Rust encoder, the installation marker and the compiled UMF pin -- and runs outside
+the fence, keeping the SQL-parity canary leg out of the measured load window. Publication
+validates the closing summary against the delivered receipts, reserves both allocation
+sequences past the report's high-water marks and lets `runtime_graph_bulk_end` restore the
+captured indexes, constraints and triggers plus prove item parity server-side; no
+critical-path database scan for UMF, keys, item parity or audit happens app-side. Refusals
+named in Python (`BULK_PARALLEL_BOUNDS`, `BULK_RECEIPT_MISMATCH`, shared or busy connections)
+are distinct from the fenced controls' tokens, which propagate unchanged. Guards stay on:
+the module opens no grant and changes no default. It stays experimental -- accepted
+publication waits for the F4c/F4m evidence review.
+
 #### Fast-load reader gate coverage (F3v)
 
 Since F3v every supported reader route takes the shared worker barrier gate
