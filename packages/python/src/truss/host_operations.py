@@ -29,6 +29,9 @@ PROTOCOL_V3 = 'truss-host/0.3'
 # records.read, whose Weft program admits 0.3 only (it refuses 0.2 as unsupported).
 _V3_OPERATIONS = frozenset({'graph.replace', 'graph.apply_batch', 'graph.changes',
                             'graph.reset_positions', 'records.read'})
+#: The record-reading operation whose direct surface passes the bulk-load reader
+#: gate (CONTRACT-016 post-F3v follow-on) before any program statement runs.
+RECORDS_OPERATION = 'records.read'
 _KNOWN_OBLIGATIONS = frozenset({
     'text_results', 'operation_savepoint', 'transaction_setup', 'checked_savepoint', 'stream_rows',
 })
@@ -511,16 +514,70 @@ def run_operation(connection, operation: str, input: dict | None = None, *, pair
     ``(compile, check)`` functions for tests. ``on_item`` receives each
     provisional streamed item; the items stay provisional until the outcome is
     ``ok``.
+
+    The ``records.read`` operation additionally passes the bulk-load reader gate
+    (``truss._bulk_read_gate``, CONTRACT-016): an idle connection has its read
+    transaction opened under the session worker barrier after authorization and
+    before any row is read, while any caller-opened transaction refuses with
+    ``BULK_READ_BARRIER_REQUIRED`` after authorization -- no database-visible state
+    can prove barrier ordering against a pinned snapshot. A durable loading
+    generation refuses with ``BULK_READ_BUSY`` (55P03) without disclosing the
+    active generation. No keyword of this signature exempts any caller: the only
+    sanctioned in-transaction reader uses the private
+    :func:`_audit_records_read` entry point.
     """
     pair = _weft_pair(operation) if pair is None else pair
     if pair is None:
         return _error('execution_obligation', f'Weft binding with {_protocol(operation, input)} {operation} required')
     compile_, check, row_check = _pair_parts(pair)
-    try:
-        return _drive(operation, input, (compile_, check),
-                      lambda program: _execute(connection, program, check=check, row_check=row_check, on_item=on_item))
-    except _CallerStop as stop:
-        raise stop.error
+
+    def drive():
+        try:
+            return _drive(operation, input, (compile_, check),
+                          lambda program: _execute(connection, program, check=check, row_check=row_check, on_item=on_item))
+        except _CallerStop as stop:
+            raise stop.error
+
+    if operation == RECORDS_OPERATION:
+        # CONTRACT-016 post-F3v follow-on: this module stays thin -- the gate
+        # module owns barrier ordering, admission and the sanitized refusal.
+        from truss._bulk_read_gate import guard_records_read
+        return guard_records_read(connection, run=drive)
+    return drive()
+
+
+def _audit_records_read(connection, operation_input, *, pair=None, on_item=None) -> dict:
+    """Private: run one ``records.read`` page inside the bulk-load audit's snapshot.
+
+    Only :mod:`truss._bulk_load_audit` calls this, from the single REPEATABLE
+    READ READ ONLY transaction the audit opens under its session-scope barrier
+    hold. The gate helper re-applies the catalog-head authorization and the
+    reader admission inside that snapshot (:func:`truss._bulk_read_gate.admit_open_snapshot`),
+    so neither step can be skipped, and it refuses any connection not sitting
+    inside such a transaction. No keyword of the public surfaces reaches this
+    function: passing ``_audit_channel`` to either raises ``TypeError``, and
+    every public caller-opened transaction refuses ``BULK_READ_BARRIER_REQUIRED``
+    (CONTRACT-016).
+    """
+    pair = _weft_pair(RECORDS_OPERATION) if pair is None else pair
+    if pair is None:
+        return _error('execution_obligation',
+                      f'Weft binding with {PROTOCOL_V3} {RECORDS_OPERATION} required')
+    compile_, check, row_check = _pair_parts(pair)
+
+    def drive():
+        try:
+            return _drive(RECORDS_OPERATION, operation_input, (compile_, check),
+                          lambda program: _execute(connection, program, check=check, row_check=row_check, on_item=on_item))
+        except _CallerStop as stop:
+            raise stop.error
+
+    from truss._bulk_read_gate import admit_open_snapshot
+    # Preconditions are enforced here rather than assumed by a flag: the
+    # connection must sit inside the audit's repeatable-read read-only snapshot,
+    # and authorization plus admission run inside it before the program does.
+    admit_open_snapshot(connection)
+    return drive()
 
 
 # SQLSTATEs the host classifies (cancellation, whole-transaction retry) rather than
@@ -548,6 +605,16 @@ def run_operation_in_transaction(host, transaction, operation: str, input: dict 
     The fixed registered-function guard (``_FunctionCursor``) does not apply:
     it admits only one registered function call per statement, which is not the
     shape of Weft's statements. ``on_item`` receives each provisional streamed item.
+
+    The ``records.read`` operation passes the bulk-load reader gate
+    (``truss._bulk_read_gate``, CONTRACT-016): the gate runs on the host's
+    borrowed connection before custody is entered -- it settles neither the
+    caller's transaction nor any lock -- and adoption requires a caller-opened
+    transaction, so this surface always refuses ``records.read`` with
+    ``BULK_READ_BARRIER_REQUIRED`` after the caller's catalog-head privilege read
+    (the bulk-load audit reaches the gated program through its own idle-transaction
+    path instead). The program itself never runs underneath custody for this
+    operation.
     """
     from .execution import Error, Ok
     pair = _weft_pair(operation) if pair is None else pair
@@ -581,10 +648,21 @@ def run_operation_in_transaction(host, transaction, operation: str, input: dict 
         if isinstance(outcome, Error):
             raise _CustodyFailure(outcome)
         return outcome.value
-    try:
-        return Ok(_drive(operation, input, (compile_, check), execute))
-    except _CustodyFailure as failure:
-        return failure.outcome
+
+    def dispatch():
+        try:
+            return Ok(_drive(operation, input, (compile_, check), execute))
+        except _CustodyFailure as failure:
+            return failure.outcome
+
+    if operation == RECORDS_OPERATION:
+        # CONTRACT-016 post-F3v follow-on (review fix): the custody surface is
+        # the same direct adapter path as run_operation and passes the same
+        # gate; this module stays thin -- the gate module owns barrier ordering,
+        # authorization, admission and the sanitized refusal.
+        from truss._bulk_read_gate import guard_records_read
+        return guard_records_read(host.connection, run=dispatch)
+    return dispatch()
 
 
 class _CustodyFailure(Exception):

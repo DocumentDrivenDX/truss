@@ -646,14 +646,58 @@ generation number (NULL when no generation exists). The audit still requires its
 ordinary catalog and storage privileges to produce a report. Dedicated role grants
 remain follow-on work: F3v qualified the gate through the definer wrappers only and
 left every direct grant decision open.
-The known bypass surface stays open after F3v: backend callers that claim the
-graph/audit interface but call `host_operations.run_operation(connection, 'records.read', ...)`
-directly skip this entry point, because Weft's `records.read` program reads the
-write-surface tables directly as an explicitly privileged audit adapter and carries
-no gate of its own. Trusted raw table access is not a graph API and stays out of
-scope; F3v qualified every remaining graph reader route but did not move the gate
-onto that surface, so fast mode stays disabled until a bounded follow-on closes it
-and passes its own qualification.
+The former bypass surface is closed by the post-F3v follow-on (branch
+`easel/bulk-records-read-gate`): `host_operations.run_operation(connection,
+'records.read', ...)` and the custody entry point
+`host_operations.run_operation_in_transaction(host, tx, 'records.read', ...)` now
+pass through `truss._bulk_read_gate` before any program statement runs, so backend
+callers -- bare connections and host custody alike -- reach the same gate the audit
+reaches. An idle
+connection has the gate module own the whole sequence -- probe the installed gate
+halves, take the session-level shared worker barrier, then open one REPEATABLE READ
+READ ONLY transaction whose first statements pin the snapshot after the barrier hold,
+re-check the catalog-head privilege read and admit through
+`truss.runtime_bulk_reader_admit()` inside that snapshot. A durable `loading`
+generation refuses with `BULK_READ_BUSY` (SQLSTATE 55P03) and no generation detail:
+unlike an audit's busy refusal, the refused direct caller never learns which
+generation is active, and the server error is not chained either. A connection
+already inside a caller-owned transaction -- bare or adopted -- always refuses
+`records.read` with `BULK_READ_BARRIER_REQUIRED`, after running the caller's own
+catalog-head privilege read inside one savepoint so neither a permission error nor
+the refusal aborts the caller's transaction: an EXECUTE-only caller still meets the
+ordinary permission error first and never learns a load is running. No
+database-visible state licenses this shape, because every such state is forgeable by
+the session owner: a GUC (set by SQL or even by a startup-packet option), an
+advisory hold visible only in `pg_locks`, and a hold taken inside the transaction
+may postdate the snapshot that pinned at the transaction's first statement, so
+admitting could miss a durable loading generation and read write-surface rows on a
+stale snapshot. The sole sanctioned in-transaction caller is the bulk-load audit,
+which takes the session barrier itself at session scope before opening its
+transaction and runs catalog-head authorization and reader admission inside that
+snapshot; its page calls go through the private module-level function
+`host_operations._audit_records_read`, which re-applies both steps inside the
+snapshot itself and refuses any connection not sitting inside a REPEATABLE READ
+READ ONLY transaction. That function is where the guarantee ends: it is a private
+function, not a supported surface, and nothing identifies the caller as the audit.
+The admission it runs sees only the snapshot it was handed, so a caller that pinned
+its snapshot before a loading generation committed misses that generation; and
+in-process code holding the connection can query the write-surface tables directly
+anyway. Reading a stale snapshot through the private entry is therefore outside
+the gate's guarantee, in the same category as trusted raw table access. What makes
+the audit's own reads safe is the audit's documented order -- the session barrier
+is taken at session scope before its snapshot opens -- not any property the private
+function enforces. No public signature carries a channel parameter or flag:
+passing `_audit_channel` to either public surface is a `TypeError` at call binding
+(`test_public_surfaces_reject_the_audit_keyword`). Continuation pages belong to that audit transaction:
+Weft's program refuses a continuation page whose snapshot moved (`snapshot_changed`),
+so multi-page pagination is audit-only while the direct surface completes whatever
+fits in one page from an idle connection. Stores with
+neither gate half retain their pre-gate behavior; an installation with only one
+refuses with `BULK_READ_GATE_MISSING`. The bulk-load audit is unaffected outside a
+load: it holds the session barrier across its own transaction, and its
+in-transaction page calls reach only the private `_audit_records_read` entry point. Trusted raw table access is
+still not a graph API and stays out of scope; fast mode stays disabled, and enabling
+it remains a separate decision with its own qualification.
 
 One gap is reported rather than worked around: the record-audit context identifies a
 relationship by its association record type -- the relationship's id and `module.element`
@@ -701,6 +745,8 @@ committed transaction.
 | `person_graph_incident_edges` / `graph_incident_edges` | before the neighbourhood scan | module readability and installed release | F3 |
 | `person_graph_changes` / `graph_changes` | before any streamed part row or final position, resume requests included | module membership, READ COMMITTED, committed-position requirement | F3f |
 | `_bulk_load_audit.audit_bulk_load` | in-transaction after the catalog-head read, under the session barrier hold | session-level shared barrier lock, catalog head privilege | F3/F3a |
+| `host_operations.run_operation(connection, 'records.read', ...)` and `host_operations.run_operation_in_transaction(host, tx, 'records.read', ...)` (the direct adapter surfaces) | before any program statement runs: an idle connection takes the session barrier and pins its REPEATABLE READ snapshot under it; a caller-opened transaction always refuses with `BULK_READ_BARRIER_REQUIRED` after the catalog-head privilege read, inside one savepoint -- no database-visible state (GUC, startup-packet option or `pg_locks` hold) licenses it, because all of it is forgeable by the session owner; only the private module-level
+`host_operations._audit_records_read` entry point proceeds, re-applying the catalog-head privilege read and reader admission inside the snapshot -- no public signature carries a channel keyword | session-level shared barrier hold, catalog head privilege read ahead of the refusal | records-read gate follow-on |
 | `person_graph_read_after` / `graph_read_after` | after the admission loop, before the first journal statement | store kind (`this store keeps no history` on copy stores), installed release, bounded request, and document/module membership resolved from `truss.schema_doc` for every selected document: an undeclared document or module refuses with P1403 (`authorized feed document required`, `current feed module reader required`) before the gate, so a refused caller never learns about a loading generation; a selected document that declares no modules authorizes nobody and takes the same refusal, so an empty-modules selection can never skip admission | F3v |
 | `read_history` | after `runtime_history_entity`, before any journal row | store kind, entity authorization and existence | F3v |
 | `person_graph_entity_events` / `graph_entity_events` | after `runtime_history_entity`, before the first journal group is collected | store kind, entity authorization and existence | F3v |
@@ -759,11 +805,38 @@ transition journal, selecting `truss.journal` for entries stored under
 store-kind history admission, person invocation and auditor enrollment, before
 any journal materialization.
 
-The remaining supported non-routine path is the `records.read` audit-adapter
-surface described above: it reaches the write-surface tables outside every graph
-entrypoint and carries no gate. Fast mode stays disabled until a bounded
-follow-on moves the gate onto that surface or otherwise qualifies it, and this
-contract will be amended by that follow-on rather than here.
+The last supported non-routine path was the `records.read` audit-adapter surface
+described above: it reached the write-surface tables outside every graph entrypoint
+without a gate. The post-F3v follow-on moved the gate onto that surface -- see
+`truss._bulk_read_gate` and the amendment to the bulk-load audit section -- and
+`packages/python/tests/test_bulk_records_read_gate_native.py` qualifies it natively,
+failing whenever the gate is removed from either `host_operations` surface. The
+independent review follow-on on the same branch closed the three shapes that review
+found open -- the custody entry point unguarded, a REPEATABLE READ snapshot pinned
+before the barrier grant admitted while loading, and the nested shape disclosing a
+load before authorizing the caller. A re-review then showed the marker-based
+ordering proof was forgeable: any SQL-settable state -- including a GUC set by the
+startup packet -- is under the session owner's control, and a second hold leaks a
+shared lock. The gate now consults no database-visible state at all: every
+caller-opened transaction refuses `BULK_READ_BARRIER_REQUIRED` after authorization
+on both surfaces, and only the bulk-load audit proceeds in-transaction through the
+private module-level function `host_operations._audit_records_read`, whose gate
+helper re-applies the catalog-head authorization and reader admission inside the
+audit's own snapshot. The gate's guarantee stops at the two public host surfaces:
+the private entry is not a supported surface, it cannot identify the caller as the
+audit, and it admits against whatever snapshot it is handed -- a snapshot pinned
+before a committed loading generation misses it, and in-process code holding the
+connection can read the tables directly regardless. The audit stays safe through
+its own order -- session barrier before snapshot -- not through anything the
+private function enforces (passing `_audit_channel` to any public signature is a
+`TypeError`; `test_private_entry_admission_refuses_a_visible_loading`
+proves admission runs on the private path against a loading generation its snapshot sees;
+`test_private_entry_enforces_its_preconditions`
+proves the shape and authorization preconditions, and the earlier re-review kept
+`test_records_read_forged_marker_changes_nothing`)
+proves a forged setting -- by SQL or by the startup packet -- changes nothing; the
+audit suite proves its pages still flow). Fast mode
+stays disabled; enabling it remains a separate decision with its own qualification.
 
 `packages/python/tests/test_bulk_fast_reads_native.py` exercises the full route set
 natively: every comparable read answers before a load, refuses by name during one,
