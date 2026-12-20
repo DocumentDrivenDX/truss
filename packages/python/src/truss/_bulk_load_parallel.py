@@ -117,13 +117,16 @@ class _UnitQueue:
         """Next unit, or None when stopped: drained-and-closed or failed.
 
         A recorded failure strands every waiting worker at once: nothing already
-        queued may start a new COPY into a generation that is about to abort.
+        queued may start a new COPY into a generation that is about to abort, so
+        the failure is re-checked after every wake instead of only on entry.
         """
         with self._condition:
-            if self._failed:
-                return None
-            while not self._units:
-                if self._failed or self._closed:
+            while True:
+                if self._failed:
+                    return None
+                if self._units:
+                    break
+                if self._closed:
                     return None
                 self._condition.wait()
             table, payloads, nbytes = self._units.pop(0)

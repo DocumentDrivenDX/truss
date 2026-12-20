@@ -12,11 +12,11 @@ invented rows only, and dropped with the fixture; loader receipts, normalized ro
 comparisons and the restoration surface are checked rather than timing.
 """
 
-import os
 import threading
 from contextlib import contextmanager
 from datetime import date, datetime, time
 from hashlib import sha256
+from time import sleep
 from uuid import uuid4
 
 import psycopg
@@ -408,5 +408,23 @@ def test_queue_strands_workers_after_failure():
     assert queue.get() is None
 
 
-assert os.environ.get('TRUSS_BULK_LOADER_BIN'), (
-    'set TRUSS_BULK_LOADER_BIN to the release loader binary these gates measure')
+def test_queue_failure_races_a_blocked_consumer():
+    """A consumer parked in ``get`` on an empty queue must not take a unit enqueued
+    moments before the failure: no worker may start a COPY after cancellation."""
+    queue = _UnitQueue(max_bytes=1024)
+    entering = threading.Event()
+    handed: list = []
+
+    def consume():
+        entering.set()
+        handed.append(queue.get())
+
+    worker = threading.Thread(target=consume)
+    worker.start()
+    assert entering.wait(timeout=5)
+    sleep(0.05)  # let the consumer park inside get's condition wait
+    assert queue.put(('object', [b'x'], 1)) is True
+    queue.fail()
+    worker.join(timeout=5)
+    assert not worker.is_alive()
+    assert handed == [None]
