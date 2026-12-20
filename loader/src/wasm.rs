@@ -866,18 +866,18 @@ mod tests {
         let envelope: J = serde_json::from_slice(&buf[..end]).unwrap();
         assert_eq!(
             envelope["result"]["umfRev"].as_str(),
-            Some("4577ea6ddf84be9c8649d428ed38216925009342")
+            Some("554679eb508367c4449ff989718ee335322b27f4")
         );
         assert_eq!(envelope["result"]["abiProfile"].as_str(), Some(PROFILE));
         assert_eq!(envelope["result"]["convention"].as_str(), Some(CONVENTION));
         let digests = envelope["result"]["resourceDigests"].as_array().unwrap();
         assert_eq!(digests.len(), ENGINE_RESOURCES.len());
         let expected = [
-            "14b307ac0cc47c42d5c17c7721df7b351ffeba8e04b88c16612af110f4273854",
-            "4f19b1b8625ef9c6b88db910fd16017dc9413131d859c4af7d60213326331ea3",
-            "2a07575e3ac3213cc9835944b2e63cdbe91f80a76354e20db9e6062f171c1014",
-            "3277ff6417c4a029895422d8982ec46140eba4a726f90ef27944f077e2559945",
-            "5a8dcb1c55301641d2f95baf04349fcc4e843e5a1944f7a645230e9e18a9f04a",
+            "1bf29368c989485a1f36e723755c4c4114d8212344ca398f6d4acfb69df3d0b2",
+            "6ca58a1eedef6d178cd7927d386821ace5db14b297373f9a9af02173cae14d1f",
+            "27d354f712afe51238e99b004b25bef53d34b310a7dc9e05271031c82528a3c7",
+            "e8d4b4e9a4c053d36cfaec365c3daceff70a7539fb04c13014dd643a5e297d64",
+            "21cb8724b6e051a0ba0277486332a4bf03b7af7a07db08845b5dd066b26cda99",
         ];
         for (digest, expected) in digests.iter().zip(expected) {
             assert_eq!(digest.as_str(), Some(expected));

@@ -229,7 +229,8 @@ a record deleted from all five tables when there is no receipt count.
 **Weft.** W1–W3 have since landed: Weft ships `records.read` (a read operation for whole stored
 records), a check step that runs UMF's evaluator and key encoder, the prepared evaluator and sampling,
 and the record-audit bridge (`weft-record-audit/0.1`) under protocol `truss-host/0.3`. They ride a verified
-local build (umf-weft 0.4.62); the published pin stays at 0.4.60 until that distribution is released.
+local build (umf-weft 0.4.62) and are published as `umf-weft==0.4.63` on PyPI (Weft tag v0.4.63 pins
+UMF 0.10.22), which is the pin Truss ships.
 
 **A1 runner (experimental).** `truss._bulk_load_audit.audit_bulk_load` composes them on Truss's side:
 one read-only REPEATABLE READ transaction on an idle host-owned connection pages `records.read`
@@ -238,8 +239,11 @@ the full policy, and compares the five written tables against the caller-held PR
 (a table the receipt omits was never COPYed and expects zero rows; drift makes the pass mismatched even
 when everything audits clean, so drift stays distinct from dirt). Refusals raise named reasons before
 any SQL when the bridge cannot serve `records.read`; dirty records are findings, never exceptions.
-The relation-identity gap between Truss's `rel_def` id space and the bridge's association-type identity
-refuses relationship-bearing catalogs at context preparation, reported upstream rather than worked around.
+Weft 0.4.63 refuses relationship-bearing Truss catalogs at context preparation because
+Truss keeps relationship and association record identities separate. Supporting those
+identities in the edge audit remains a follow-up. The F4c lost-commit-reply test runs the
+full audit over a complete node-only load, and a separate F4c case verifies recovery of
+published relationship data.
 `packages/python/tests/test_bulk_load_audit_native.py` gates it; see CONTRACT-016's bulk-load audit section.
 The SQL-check half of this section stays where it is (`scripts/measure-bulk-load/`); the entry point adds
 the record-path back-check the Rust check could not provide outside Weft.

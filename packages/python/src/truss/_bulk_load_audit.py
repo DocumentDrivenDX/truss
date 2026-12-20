@@ -10,9 +10,10 @@ the five written tables' raw columns -- into one closed ``weft-storage-facts/0.1
 document and hands it to Weft's storage-fact checker, whose findings join the pass
 (see :mod:`truss._bulk_load_audit_storage`).
 
-Everything here is experimental until the published ``umf-weft`` distribution carries
-the ``records.read`` SQL program and the record-audit bridge; the entry point refuses
-with a named reason when the installed bridge does not, before issuing any SQL.
+Everything here stays experimental with the gated bulk-load slice. The pinned
+``umf-weft`` distribution (0.4.63) carries the ``records.read`` SQL program and the
+record-audit bridge; the entry point still refuses with a named reason when an
+installed bridge does not, before issuing any SQL.
 
 Catalog and document context, record pages and storage facts all come from the audit's
 read-only REPEATABLE READ transaction. Refusals (bridge missing, unsupported protocol,

@@ -7,6 +7,27 @@ source. Detailed per-release notes before 0.0.56 are in git history
 (`docs/helix/05-deploy/releases/`, tag `v0.0.55` and earlier). Releases up to 0.0.50 were also published
 as `truss-toolkit`, which is retired.
 
+## Unreleased
+
+- **Weft query pin moves to `umf-weft==0.4.63`.** The `query` extra and the query
+  runtime's exact-version gate move from `umf-weft==0.4.60` to `umf-weft==0.4.63`
+  (published on PyPI; Weft tag v0.4.63 pins UMF 0.10.22). Validation stays in the
+  app as ADR-014 decides; no behavior beyond the version gate changes.
+- **F4c verifies every node after a lost publication commit reply.** The crash
+  test loads a complete node-only corpus and requires a clean, fully verified
+  audit with zero findings. A separate crash test verifies that published
+  relationship data survives the same failure. Edge audit support remains a
+  follow-up because Truss stores relationship and association record identities
+  separately and Weft 0.4.63 requires them to match.
+- **The loader's UMF engine resources repin to the `umf-v0.10.22` tag**
+  (`554679eb508367c4449ff989718ee335322b27f4`), replacing the pre-tag merge commit
+  `4577ea6d…`. Weft v0.4.63 ships UMF 0.10.22 and its record-audit bridge refuses
+  engine resources built from any other revision (`RECORD_AUDIT_UMF_RESOURCE_MISMATCH`);
+  the tag is the revision the pinned Weft's record-audit bridge qualifies against.
+  The lockfile, the embedded guest digest expectations, and the bulk-diff evaluator
+  move together; the loader's golden load, envelope and refusal behaviour is
+  unchanged under 0.10.22.
+
 ## 0.2.0
 
 - **Bounded batched writes for graph copy stores (CONTRACT-016).**

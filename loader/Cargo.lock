@@ -301,7 +301,7 @@ checksum = "1f232fd0249f55adbe7f15bee58bbbd3d40708000b84e6482066d2ba599e08a9"
 [[package]]
 name = "saphyr-parser"
 version = "0.1.0"
-source = "git+https://github.com/DocumentDrivenDX/umf.git?rev=4577ea6ddf84be9c8649d428ed38216925009342#4577ea6ddf84be9c8649d428ed38216925009342"
+source = "git+https://github.com/DocumentDrivenDX/umf.git?rev=554679eb508367c4449ff989718ee335322b27f4#554679eb508367c4449ff989718ee335322b27f4"
 dependencies = [
  "arraydeque",
  "thiserror",
@@ -447,8 +447,8 @@ checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
 
 [[package]]
 name = "umf-core"
-version = "0.10.21"
-source = "git+https://github.com/DocumentDrivenDX/umf.git?rev=4577ea6ddf84be9c8649d428ed38216925009342#4577ea6ddf84be9c8649d428ed38216925009342"
+version = "0.10.22"
+source = "git+https://github.com/DocumentDrivenDX/umf.git?rev=554679eb508367c4449ff989718ee335322b27f4#554679eb508367c4449ff989718ee335322b27f4"
 dependencies = [
  "base64",
  "num-bigint",

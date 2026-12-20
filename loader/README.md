@@ -72,7 +72,7 @@ The first body byte is the frame tag:
 
 ```json
 {"rows": 13, "id_high_water": 900, "key_storage_high_water": 502,
- "umf_rev": "4577ea6ddf84be9c8649d428ed38216925009342",
+ "umf_rev": "554679eb508367c4449ff989718ee335322b27f4",
  "resource_digests": "<the five per-resource SHA-256 digests concatenated, in ENGINE_RESOURCES order>",
  "tables": {"object": {"rows": 3, "bytes": 412},
             "key_bucket_guard": {"rows": 3, "bytes": 96},
