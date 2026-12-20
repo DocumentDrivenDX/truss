@@ -321,7 +321,8 @@ jobs:
             test_bulk_differential_corpus.py \
             test_bulk_differential_gate_native.py \
             test_bulk_differential_loader_native.py \
-            test_bulk_fast_driver_native.py
+            test_bulk_fast_driver_native.py \
+            test_bulk_fast_crash_native.py
 
   python:
     needs: build-lint

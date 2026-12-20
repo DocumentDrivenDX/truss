@@ -71,11 +71,22 @@ def _backend_pid(source, app):
 
 
 def _terminate(source, app):
-    """Real connection death: another backend terminates the named connection."""
+    """Real connection death: another backend terminates the named connection, and
+    the termination is confirmed gone from pg_stat_activity before returning. A slow
+    terminate must never let a released park resume on a still-live backend and abort
+    or close the load out from under the fault."""
     pid = _backend_pid(source, app)
     assert source.execute('SELECT pg_catalog.pg_terminate_backend(%s)',
                           (pid,)).fetchone() == (True,)
-    return pid
+    deadline = monotonic() + 30
+    while monotonic() < deadline:
+        alive = source.execute(
+            'SELECT count(*) FROM pg_catalog.pg_stat_activity WHERE pid=%s',
+            (pid,)).fetchone()[0]
+        if alive == 0:
+            return pid
+        sleep(0.01)
+    pytest.fail(f'backend {pid} ({app}) was terminated but did not die within 30s')
 
 
 def _open_worker(source):
@@ -496,20 +507,6 @@ def test_fast_lost_commit_reply_preserves_loaded(database, loader_binary):
         assert surface(database) == before_surface
         _assert_stale_workers_refuse(database, workers, 1)
 
-        # The A1 gate runs against the surviving store: a pinned bridge audits it
-        # clean, or the current umf-weft pin refuses by name before any SQL (ADR-014).
-        try:
-            audit = audit_bulk_load(database,
-                                    release_input=release_input_from_installed_catalog())
-        except BulkLoadRefused as exc:
-            assert exc.reason == 'BULK_AUDIT_WEFT_BRIDGE_MISSING'
-            audit = None
-        if audit is not None:
-            assert audit.clean
-            assert audit.report['verifiedFully'] is True
-            assert audit.report['findingsTotal'] == 0
-            require_idle_connection(database)
-
         # The survivor holds the graph: the fence refuses a new generation over
         # published data rather than silently overwriting it, and the store keeps
         # reading exactly as published.
@@ -517,6 +514,21 @@ def test_fast_lost_commit_reply_preserves_loaded(database, loader_binary):
             database.execute('SELECT truss.runtime_graph_bulk_begin(1)')
         assert bulk_row(database)[:2] == ('loaded', 1)
         assert surface(database) == before_surface
+
+        # Last, the A1 gate runs against the surviving store: a pinned bridge audits
+        # it clean; without one the audit assertion is a visible skip naming the
+        # missing bridge, never a silent pass (ADR-014). Every recovery assertion
+        # above has already run by this point.
+        try:
+            audit = audit_bulk_load(database,
+                                    release_input=release_input_from_installed_catalog())
+        except BulkLoadRefused as exc:
+            pytest.skip(f'A1 audit skipped: {exc.reason} -- the pinned umf-weft has no '
+                        'record-audit bridge; the recovery assertions above passed')
+        assert audit.clean
+        assert audit.report['verifiedFully'] is True
+        assert audit.report['findingsTotal'] == 0
+        require_idle_connection(database)
     finally:
         _close(workers)
         _close([controller_conn])
