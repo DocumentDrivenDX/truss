@@ -523,6 +523,8 @@ def test_fast_lost_commit_reply_preserves_loaded(database, loader_binary):
             audit = audit_bulk_load(database,
                                     release_input=release_input_from_installed_catalog())
         except BulkLoadRefused as exc:
+            if exc.reason != 'BULK_AUDIT_WEFT_BRIDGE_MISSING':
+                raise
             pytest.skip(f'A1 audit skipped: {exc.reason} -- the pinned umf-weft has no '
                         'record-audit bridge; the recovery assertions above passed')
         assert audit.clean
