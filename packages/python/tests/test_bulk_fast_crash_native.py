@@ -36,6 +36,7 @@ from test_bulk_fast_control_native import (assert_locks_available, bulk_row,
                                            wait_until_blocked)
 from test_bulk_fast_driver_native import (catalog_counts_empty, counts_by_table,
                                           fast_corpus)
+from test_bulk_load_audit_native import CATALOG, LOADED, prepare_node_corpus
 from test_bulk_load_process_native import loader_binary  # noqa: F401 -- builds the crate; skips without it
 from truss import LocalPostgres
 from truss._bulk_load_audit import (audit_bulk_load, release_input_from_installed_catalog,
@@ -221,11 +222,11 @@ class _PublishGuard:
         return result
 
 
-def _run_controller(results, proxy, workers, segments_of):
+def _run_controller(results, proxy, workers, segments_of, loader=None):
     try:
         results['report'] = load_parallel(proxy, workers, segments_of,
                                           max_workers=len(workers),
-                                          max_queue_bytes=1 << 20)
+                                          max_queue_bytes=1 << 20, loader=loader)
     except BaseException as exc:  # noqa: BLE001 -- the death travels out like any failure
         results['error'] = exc
 
@@ -478,8 +479,8 @@ def test_fast_kill_at_phase(database, loader_binary, phase):
             thread.join(timeout=10)
 
 
-def test_fast_lost_commit_reply_preserves_loaded(database, loader_binary):
-    install_copy_store(database)
+def _assert_lost_commit_reply_preserves_loaded(database, segments_of, expected_counts,
+                                               *, loader=None):
     before_surface = surface(database)
     journal_before = database.execute('SELECT count(*) FROM truss.journal').fetchone()[0]
 
@@ -489,22 +490,19 @@ def test_fast_lost_commit_reply_preserves_loaded(database, loader_binary):
     workers = [_open_worker(database) for _ in range(2)]
     results = {}
     thread = threading.Thread(target=_run_controller,
-                              args=(results, proxy, workers, _corpus(database)), daemon=True)
+                              args=(results, proxy, workers, segments_of, loader), daemon=True)
     thread.start()
     try:
         _wait_until(lambda: (_loading_row(database) or ('',))[0] == 'loading',
                     what='the loading state')
         _wait_until(proxy.landed.is_set, what='the publication COMMIT landing')
-        controller_pid = _backend_pid(database, CONTROLLER_APP)
         # The generation published even though the caller never received its receipt.
         row = bulk_row(database)
         assert row[0] == 'loaded' and row[1] == 1
         # end records the published xid in the state row; only a later begin clears it.
         assert row[3] is not None
         assert surface(database) == before_surface
-        assert counts_by_table(database) == {'object': 6, 'edge': 1,
-                                             'key_bucket_guard': 1, 'object_key_bucket': 1,
-                                             'graph_copy_item': 1}
+        assert counts_by_table(database) == expected_counts
         assert database.execute('SELECT count(*) FROM truss.journal').fetchone()[0] == journal_before
         boundary = database.execute(
             'SELECT s.last_replace_xid, s.writing, '
@@ -531,22 +529,40 @@ def test_fast_lost_commit_reply_preserves_loaded(database, loader_binary):
         assert bulk_row(database)[:2] == ('loaded', 1)
         assert surface(database) == before_surface
 
-        # Last, the A1 gate runs against the surviving store: the pinned umf-weft
-        # (0.4.63) carries the record-audit bridge, so the stored-record audit runs
-        # and must come back clean -- a bridge refusal here is a real failure, never
-        # a visible skip or a silent pass (ADR-014). Every recovery assertion above
-        # has already run by this point.
-        audit = audit_bulk_load(database,
-                                release_input=release_input_from_installed_catalog())
-        assert audit.clean
-        assert audit.report['verifiedFully'] is True
-        assert audit.report['findingsTotal'] == 0
-        require_idle_connection(database)
+        assert counts_by_table(database) == expected_counts
     finally:
         _close(workers)
         _close([controller_conn])
         if thread.is_alive():
             thread.join(timeout=10)
+
+
+def test_fast_lost_commit_reply_preserves_loaded(database, loader_binary):
+    install_copy_store(database, CATALOG)
+    binary, umf_root, commit = loader_binary
+    segments_of, binding = prepare_node_corpus(database, binary=binary, umf_root=umf_root,
+                                               commit=commit)
+    count = len(LOADED)
+    _assert_lost_commit_reply_preserves_loaded(
+        database, segments_of, {'object': count, 'edge': 0, 'key_bucket_guard': count,
+                                'object_key_bucket': count, 'graph_copy_item': count},
+        loader=binding)
+
+    # Audit the entire surviving node load on the pinned bridge (ADR-014).
+    audit = audit_bulk_load(database, release_input=release_input_from_installed_catalog(),
+                            umf_root=umf_root)
+    assert audit.clean
+    assert audit.report['verifiedFully'] is True
+    assert audit.report['findingsTotal'] == 0
+    assert audit.report['scanned'] == count
+    require_idle_connection(database)
+
+
+def test_fast_lost_commit_reply_preserves_relationships(database, loader_binary):
+    install_copy_store(database)
+    _assert_lost_commit_reply_preserves_loaded(
+        database, _corpus(database), {'object': 6, 'edge': 1, 'key_bucket_guard': 1,
+                                      'object_key_bucket': 1, 'graph_copy_item': 1})
 
 
 def test_fast_restart_recovers_loading(tmp_path_factory, loader_binary):

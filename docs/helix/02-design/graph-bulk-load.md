@@ -239,8 +239,11 @@ the full policy, and compares the five written tables against the caller-held PR
 (a table the receipt omits was never COPYed and expects zero rows; drift makes the pass mismatched even
 when everything audits clean, so drift stays distinct from dirt). Refusals raise named reasons before
 any SQL when the bridge cannot serve `records.read`; dirty records are findings, never exceptions.
-The relation-identity gap between Truss's `rel_def` id space and the bridge's association-type identity
-refuses relationship-bearing catalogs at context preparation, reported upstream rather than worked around.
+Weft 0.4.63 refuses relationship-bearing Truss catalogs at context preparation because
+Truss keeps relationship and association record identities separate. Supporting those
+identities in the edge audit remains a follow-up. The F4c lost-commit-reply test runs the
+full audit over a complete node-only load, and a separate F4c case verifies recovery of
+published relationship data.
 `packages/python/tests/test_bulk_load_audit_native.py` gates it; see CONTRACT-016's bulk-load audit section.
 The SQL-check half of this section stays where it is (`scripts/measure-bulk-load/`); the entry point adds
 the record-path back-check the Rust check could not provide outside Weft.

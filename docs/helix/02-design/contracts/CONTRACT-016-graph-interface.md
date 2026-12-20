@@ -711,6 +711,11 @@ relationship-bearing catalog therefore refuses at context preparation
 identities is upstream work in Truss's UMF extension vocabulary or Weft's contract,
 not something this entry point papers over.
 
+The F4c lost-publication-reply audit exercises a complete loader-produced node-only
+store and requires full verification with zero findings. A separate F4c case
+exercises relationship recovery at the same commit boundary. Auditing edges with
+separate relationship and association record identities remains a follow-up.
+
 `packages/python/tests/test_bulk_load_audit_native.py` exercises the entry point on a
 private native cluster: clean across bounded pages, matched and mismatched receipts,
 refusal before SQL when the bridge is absent, and a read failure that never reports

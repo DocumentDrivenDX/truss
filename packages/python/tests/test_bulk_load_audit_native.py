@@ -81,11 +81,17 @@ def audit_catalog(database):
 def load_corpus(database, audit_env):
     """Load the invented corpus through the real loader binary and return the PR 99
     ``LoadReport`` -- the receipt the caller holds from the initial load."""
+    segments_of, binding = prepare_node_corpus(database, **audit_env)
+    return load_single_transaction(database, segments_of, loader=binding)
+
+
+def prepare_node_corpus(database, *, binary, umf_root, commit):
+    """Prepare the same complete node corpus for either bulk load driver."""
     records = [record for record in ALL_RECORDS if record['id'] in LOADED]
     assert len(records) == len(LOADED)
     id_base = database.execute("SELECT nextval('truss.id_seq')").fetchone()[0]
     bucket_base = database.execute("SELECT nextval('truss.key_storage_row_seq')").fetchone()[0]
-    context = catalog_context(database, audit_env['commit'])
+    context = catalog_context(database, commit)
     context['bucket_id_base'] = bucket_base + 1
     context['edge_id_base'] = id_base + 1
     records = [wire_record(record, id_base + offset)
@@ -94,17 +100,15 @@ def load_corpus(database, audit_env):
         'SELECT DISTINCT ON (doc_id) doc_id, document FROM truss.schema_doc ORDER BY doc_id, rev DESC')}
 
     def segments_of(xid):
-        return LoaderRun(loader_request(audit_env['umf_root'], context, sources, xid, records),
-                         binary=audit_env['binary'])
+        return LoaderRun(loader_request(umf_root, context, sources, xid, records), binary=binary)
 
     # An explicit binding keeps the preflight's canary and pin legs on this checkout's
     # resources regardless of which environment variable named them.
     with database.cursor() as cursor:
-        binding = LoaderBinding(umf_root=audit_env['umf_root'],
-                                context=loader_context(cursor, read_bulk_catalog(cursor),
-                                                       audit_env['commit']),
-                                binary=audit_env['binary'])
-    return load_single_transaction(database, segments_of, loader=binding)
+        binding = LoaderBinding(umf_root=umf_root,
+                                context=loader_context(cursor, read_bulk_catalog(cursor), commit),
+                                binary=binary)
+    return segments_of, binding
 
 
 def test_audit_clean_across_pages(database, audit_env, loaded):

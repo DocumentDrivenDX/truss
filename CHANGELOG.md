@@ -13,13 +13,12 @@ as `truss-toolkit`, which is retired.
   runtime's exact-version gate move from `umf-weft==0.4.60` to `umf-weft==0.4.63`
   (published on PyPI; Weft tag v0.4.63 pins UMF 0.10.22). Validation stays in the
   app as ADR-014 decides; no behavior beyond the version gate changes.
-- **The F4c stored-record audit check runs again.** PR #120 turned the A1 audit step
-  of `test_fast_lost_commit_reply_preserves_loaded` into a visible skip when the
-  installed Weft had no record read-back bridge (`BULK_AUDIT_WEFT_BRIDGE_MISSING`).
-  The pinned distribution now carries the bridge, so the audit assertion is
-  mandatory again: a bridge refusal fails the test instead of skipping it. The audit
-  remains a back-check; the entry point still refuses named reasons before any SQL
-  for bridges that lack `records.read` or the record-audit bridge.
+- **F4c verifies every node after a lost publication commit reply.** The crash
+  test loads a complete node-only corpus and requires a clean, fully verified
+  audit with zero findings. A separate crash test verifies that published
+  relationship data survives the same failure. Edge audit support remains a
+  follow-up because Truss stores relationship and association record identities
+  separately and Weft 0.4.63 requires them to match.
 - **The loader's UMF engine resources repin to the `umf-v0.10.22` tag**
   (`554679eb508367c4449ff989718ee335322b27f4`), replacing the pre-tag merge commit
   `4577ea6d…`. Weft v0.4.63 ships UMF 0.10.22 and its record-audit bridge refuses
