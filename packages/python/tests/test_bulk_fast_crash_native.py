@@ -40,7 +40,6 @@ from test_bulk_load_process_native import loader_binary  # noqa: F401 -- builds 
 from truss import LocalPostgres
 from truss._bulk_load_audit import (audit_bulk_load, release_input_from_installed_catalog,
                                     require_idle_connection)
-from truss._bulk_load_catalog import BulkLoadRefused
 from truss._bulk_load_parallel import load_parallel
 
 CONTROLLER_APP = 'f4c-controller'
@@ -532,18 +531,13 @@ def test_fast_lost_commit_reply_preserves_loaded(database, loader_binary):
         assert bulk_row(database)[:2] == ('loaded', 1)
         assert surface(database) == before_surface
 
-        # Last, the A1 gate runs against the surviving store: a pinned bridge audits
-        # it clean; without one the audit assertion is a visible skip naming the
-        # missing bridge, never a silent pass (ADR-014). Every recovery assertion
-        # above has already run by this point.
-        try:
-            audit = audit_bulk_load(database,
-                                    release_input=release_input_from_installed_catalog())
-        except BulkLoadRefused as exc:
-            if exc.reason != 'BULK_AUDIT_WEFT_BRIDGE_MISSING':
-                raise
-            pytest.skip(f'A1 audit skipped: {exc.reason} -- the pinned umf-weft has no '
-                        'record-audit bridge; the recovery assertions above passed')
+        # Last, the A1 gate runs against the surviving store: the pinned umf-weft
+        # (0.4.63) carries the record-audit bridge, so the stored-record audit runs
+        # and must come back clean -- a bridge refusal here is a real failure, never
+        # a visible skip or a silent pass (ADR-014). Every recovery assertion above
+        # has already run by this point.
+        audit = audit_bulk_load(database,
+                                release_input=release_input_from_installed_catalog())
         assert audit.clean
         assert audit.report['verifiedFully'] is True
         assert audit.report['findingsTotal'] == 0

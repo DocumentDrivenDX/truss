@@ -7,6 +7,20 @@ source. Detailed per-release notes before 0.0.56 are in git history
 (`docs/helix/05-deploy/releases/`, tag `v0.0.55` and earlier). Releases up to 0.0.50 were also published
 as `truss-toolkit`, which is retired.
 
+## Unreleased
+
+- **Weft query pin moves to `umf-weft==0.4.63`.** The `query` extra and the query
+  runtime's exact-version gate move from `umf-weft==0.4.60` to `umf-weft==0.4.63`
+  (published on PyPI; Weft tag v0.4.63 pins UMF 0.10.22). Validation stays in the
+  app as ADR-014 decides; no behavior beyond the version gate changes.
+- **The F4c stored-record audit check runs again.** PR #120 turned the A1 audit step
+  of `test_fast_lost_commit_reply_preserves_loaded` into a visible skip when the
+  installed Weft had no record read-back bridge (`BULK_AUDIT_WEFT_BRIDGE_MISSING`).
+  The pinned distribution now carries the bridge, so the audit assertion is
+  mandatory again: a bridge refusal fails the test instead of skipping it. The audit
+  remains a back-check; the entry point still refuses named reasons before any SQL
+  for bridges that lack `records.read` or the record-audit bridge.
+
 ## 0.2.0
 
 - **Bounded batched writes for graph copy stores (CONTRACT-016).**

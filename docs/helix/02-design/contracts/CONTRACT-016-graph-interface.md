@@ -591,9 +591,8 @@ limit='128', umf_root=None)` pages the records a bulk load stored out through We
 the caller-held initial-load receipt the PR 99 driver produced at commit time, and --
 since A1s -- projects the whole physical store into bounded normalized facts and checks
 them through the storage-fact bridge (`weft-storage-facts/0.1`, CONTRACT-020 section
-14.9). It is experimental until a published `umf-weft` distribution carries
-`records.read`, the record-audit bridge and `check_storage_facts`; the dependency pin
-stays at 0.4.60 (the 0.4.62 candidate wheel carries the pair) and an unsupported
+14.9). The dependency pin is `umf-weft==0.4.63`, the first published distribution carrying
+`records.read`, the record-audit bridge and `check_storage_facts`; an unsupported
 bridge refuses with a named reason before any SQL is issued.
 
 The structural projection lives in `truss._bulk_load_audit_storage`: per-relation counts,

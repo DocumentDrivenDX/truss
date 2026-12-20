@@ -23,7 +23,7 @@ BACKEND = {'backendId': 'truss.postgresql.runtime', 'backendVersion': '0.4.43',
 def compiler(*, engine_catalog=False, engine_pages=False, entity_projection=False):
     try:
         import weft
-        if weft.__version__ != '0.4.60' or importlib.metadata.version('umf-weft') != '0.4.60':
+        if weft.__version__ != '0.4.63' or importlib.metadata.version('umf-weft') != '0.4.63':
             return None
         try:
             importlib.metadata.distribution('weft-sql')

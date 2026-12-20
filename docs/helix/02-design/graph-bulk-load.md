@@ -229,7 +229,8 @@ a record deleted from all five tables when there is no receipt count.
 **Weft.** W1–W3 have since landed: Weft ships `records.read` (a read operation for whole stored
 records), a check step that runs UMF's evaluator and key encoder, the prepared evaluator and sampling,
 and the record-audit bridge (`weft-record-audit/0.1`) under protocol `truss-host/0.3`. They ride a verified
-local build (umf-weft 0.4.62); the published pin stays at 0.4.60 until that distribution is released.
+local build (umf-weft 0.4.62) and are published as `umf-weft==0.4.63` on PyPI (Weft tag v0.4.63 pins
+UMF 0.10.22), which is the pin Truss ships.
 
 **A1 runner (experimental).** `truss._bulk_load_audit.audit_bulk_load` composes them on Truss's side:
 one read-only REPEATABLE READ transaction on an idle host-owned connection pages `records.read`

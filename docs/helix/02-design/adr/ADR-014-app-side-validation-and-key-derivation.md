@@ -168,12 +168,12 @@ and by different ones. The same eleven run natively in
 recipe -- disabling the `ENABLE ALWAYS` copy-guard triggers around each statement, because
 `session_replication_role = replica` alone does not bypass them. Verification status
 against the Weft pin: CI installs the wheel's `query` extra, which pins
-`umf-weft==0.4.60` -- a distribution carrying neither the `prepare_record_audit_json` nor
-the `check_storage_facts` bridge -- so a configured run of this audit against that pin
-refuses with `BULK_AUDIT_WEFT_BRIDGE_MISSING`, and the fast-subset job skips these native
-gates through `TRUSS_ALLOW_SKIP_DIFFERENTIAL=1` (that job has neither cargo nor a UMF
-checkout). Until the pin moves to a distribution carrying W3s, the audit is verified only
-locally against the candidate 0.4.62 wheel. What the structural half
+`umf-weft==0.4.63` -- the first published distribution carrying both the
+`prepare_record_audit_json` and the `check_storage_facts` bridge -- so a configured run
+of this audit against that pin passes its bridge gate, and the fast-subset job skips
+these native gates through `TRUSS_ALLOW_SKIP_DIFFERENTIAL=1` (that job has neither
+cargo nor a UMF checkout). The audit was verified locally against the candidate
+0.4.62 wheel before the pin moved. What the structural half
 cannot see is reported, not hidden: missing companions refuse the record-side read before any
 report renders; a consistent permutation of generated ids preserves every structural invariant
 (whole-store dump comparison is the separate A2 gate); tampered payload text stays outside the

@@ -34,7 +34,7 @@ Use Weft v0.4.62 for the checked host operations. CI checks out the revision nam
 by `WEFT_REF` in `.github/workflows/hosts.yml`.
 
 Note the split: host tests run against Weft 0.4.62, while the packaged Python wheel
-compiles and ships its queries pinned to `umf-weft==0.4.60`
+compiles and ships its queries pinned to `umf-weft==0.4.63`
 (`packages/python/pyproject.toml`). Each side is tested at its own pin.
 
 - Go downloads the published `github.com/DocumentDrivenDX/weft/bindings/go`
