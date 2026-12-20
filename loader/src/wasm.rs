@@ -566,6 +566,7 @@ mod tests {
 
     #[test]
     fn loader_guest_matches_native_frames() {
+        let _serial = serial();
         // Native side: the library API driven exactly as `main.rs` drives it —
         // segment bodies then the report body per batch, over one open run.
         let mut sources_map = HashMap::new();
@@ -652,8 +653,34 @@ mod tests {
         );
     }
 
+    /// The handle table above is process-wide and cargo test runs this module's
+    /// tests as parallel threads by default, so every test here holds this lock
+    /// for its duration: one test's live runs must not disturb another test's
+    /// checks of table state (the original flake at 820668ac compared the table's
+    /// size across a window in which a sibling test held a handle).
+    static SERIAL: Mutex<()> = Mutex::new(());
+
+    fn serial() -> std::sync::MutexGuard<'static, ()> {
+        SERIAL.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Asserts no run was retained under any handle allocated in `[from, to)`.
+    /// While `serial()` is held, those handles were necessarily drawn by this
+    /// thread's own open calls, so checking exactly them names each undelivered
+    /// run instead of comparing a total that concurrent tests could move.
+    fn assert_not_retained(from: u64, to: u64) {
+        let table = lock_table();
+        for handle in from..to {
+            assert!(
+                !table.contains_key(&handle),
+                "undelivered open must not retain a run (handle {handle} present)"
+            );
+        }
+    }
+
     #[test]
     fn loader_guest_resources_required() {
+        let _serial = serial();
         let ctx = context();
         let src = sources();
 
@@ -722,10 +749,13 @@ mod tests {
         assert_eq!(status, STATUS_BAD_ARGUMENT);
 
         // An output span too small for the receipt refuses OUT_OF_SPACE; a null
-        // destination with capacity refuses BAD_ARGUMENT.
+        // destination with capacity refuses BAD_ARGUMENT. Neither call may retain a
+        // run: each check names the handles these very calls drew rather than the
+        // table's size, because sibling tests run against the same process-wide
+        // table in parallel threads and hold live handles of their own.
+        let marks_before = NEXT_HANDLE.load(Ordering::SeqCst);
         let (status, _) = call_open(&ctx, &resources_object(), &src, 8);
         assert_eq!(status, STATUS_OUT_OF_SPACE);
-        let handles_before = lock_table().len();
         let (ctx_bytes, res_bytes, src_bytes) = (
             serde_json::to_vec(&ctx).unwrap(),
             serde_json::to_vec(&resources_object()).unwrap(),
@@ -744,11 +774,7 @@ mod tests {
             ),
             STATUS_BAD_ARGUMENT
         );
-        assert_eq!(
-            lock_table().len(),
-            handles_before,
-            "undelivered open must not retain a run"
-        );
+        assert_not_retained(marks_before, NEXT_HANDLE.load(Ordering::SeqCst));
         let status = loader_guest_open(
             core::ptr::null(),
             1,
@@ -779,6 +805,7 @@ mod tests {
 
     #[test]
     fn loader_guest_native_path_unchanged() {
+        let _serial = serial();
         // The file-rooted open keeps working exactly as before: same context, same
         // sources, same rendered rows as the guest path over identical inputs.
         let mut sources_map = HashMap::new();
@@ -859,6 +886,7 @@ mod tests {
 
     #[test]
     fn loader_guest_batch_out_of_space_is_retryable() {
+        let _serial = serial();
         let (xid, records) = batches().into_iter().next().unwrap();
         let (_, opened) = call_open(&context(), &resources_object(), &sources(), 1 << 20);
         let handle = opened["result"]["handle"].as_u64().unwrap();
