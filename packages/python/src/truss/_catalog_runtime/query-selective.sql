@@ -7,7 +7,7 @@ CREATE INDEX object_query_cells_gin ON truss.object USING gin (props jsonb_path_
 -- A derived ordering projection of the existing single-string UMF key tuple.
 -- NULL means outside this index's bounded subset, never an absent business key.
 CREATE FUNCTION truss.runtime_query_single_string_key(transport bytea) RETURNS text
-LANGUAGE plpgsql IMMUTABLE STRICT SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
+LANGUAGE plpgsql IMMUTABLE STRICT PARALLEL SAFE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE token text;tuple bytea;payload_size int;second int;offset_bytes int;
 BEGIN
  IF octet_length(transport) NOT BETWEEN 37 AND 2100 THEN RETURN NULL;END IF;

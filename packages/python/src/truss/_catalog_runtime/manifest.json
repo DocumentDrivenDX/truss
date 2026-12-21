@@ -61,7 +61,7 @@
     "person-entrypoints.sql": "2c99d9894bf5ae278feb227419851107567e5ee0f2a1583e95113f68e29b5164",
     "person-entrypoints.json": "e778806823ecbd3fb985a353517fcff28aa8fd20452dd0d2cadd47638ad44157",
     "group-recovery.sql": "c9d821913c44243e555215f62fd04f77d61575d98088d07afb8a34ec4a53a2f3",
-    "query-selective.sql": "81dab5e4cbbfaf21db7638ca8f389465f8a472e771167836b211a4b572ddfd5e",
+    "query-selective.sql": "65beb922e930426925a0d37355e20a651a88d5b90c30a80e1f05d895d7b835ff",
     "managed-grants.sql": "0c14b6a10c896ca207604e0391fc5f3be8ba202705f77e42f69ab531626ca2ed",
     "audit-reader-accumulation.sql": "c9ecb9e51abc2d034ab443fa00e21934ae8d48831f6dff3765665d4cbcfe6522",
     "feed-custody.sql": "d7b353bbaa2dcbd5c01300ca3b5c9bd4e3afe368c5d84b8e4759fe1fe5b0e3e3",

@@ -72,7 +72,9 @@ continues under ADR-003. Update the affected contracts when landing each part.
    The loader validates, derives keys and renders rows with the pinned UMF native library.
    The host sends them over `COPY FROM STDIN` on that connection (no server-side file, so no superuser or shared filesystem is
    needed). Inside that transaction: `copy_begin`, drop the indexes and constraints of the five tables,
-   COPY, `SET CONSTRAINTS ALL IMMEDIATE`, rebuild, `copy_end`, commit. The guard triggers stay enabled
+   COPY, `SET CONSTRAINTS ALL IMMEDIATE`, rebuild, `copy_end`, commit. For the rebuild, both drivers
+   set `maintenance_work_mem` to 128 MB in the load transaction. The string-key index decoder can run
+   in PostgreSQL parallel maintenance workers. The guard triggers stay enabled
    (they accept the writer's own transaction). DDL is transactional, so any failure or crash rolls back
    to the empty graph: **no load-state table, no new database routines, no recovery code.** Readers of
    the five tables block on the `ACCESS EXCLUSIVE` locks to commit and see the full graph after it (measured); the

@@ -1153,6 +1153,10 @@ func bulkBuildWriteSurface(ctx context.Context, tx pgx.Tx, plan *bulkWriteSurfac
 	if _, err := tx.Exec(ctx, "SET CONSTRAINTS ALL IMMEDIATE"); err != nil {
 		return err
 	}
+	// Let eligible index builds use both default parallel maintenance workers.
+	if _, err := tx.Exec(ctx, "SET LOCAL maintenance_work_mem = '128MB'"); err != nil {
+		return err
+	}
 	for _, item := range plan.Indexes {
 		if _, err := tx.Exec(ctx, item.IndexDef); err != nil {
 			return err

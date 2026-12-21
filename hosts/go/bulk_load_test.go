@@ -324,6 +324,9 @@ func TestGoBulkLoadParity(t *testing.T) {
 	ctx := t.Context()
 	loader, prepared, rev, resources := bulkLoadGuests(t)
 	c, db := bulkLoadFixture(t, "go_bulk_parity")
+	if _, err := db.Exec(ctx, "SET maintenance_work_mem = '64MB'"); err != nil {
+		t.Fatal(err)
+	}
 	before := bulkSurfaceShape(t, db)
 	if _, err := db.Exec(ctx, "SELECT setval('truss.id_seq', 1), setval('truss.key_storage_row_seq', 100)"); err != nil {
 		t.Fatal(err)
@@ -337,6 +340,13 @@ func TestGoBulkLoadParity(t *testing.T) {
 	}
 	if report.XID == "" || report.Rows <= 0 {
 		t.Fatalf("report carries no publishing frame: %+v", report)
+	}
+	var maintenanceWorkMem string
+	if err := db.QueryRow(ctx, "SHOW maintenance_work_mem").Scan(&maintenanceWorkMem); err != nil {
+		t.Fatal(err)
+	}
+	if maintenanceWorkMem != "64MB" {
+		t.Fatalf("load changed the session maintenance_work_mem to %q", maintenanceWorkMem)
 	}
 
 	counts := bulkTableCounts(t, db)

@@ -91,8 +91,10 @@ host connection:
    batches in order, scanning each batch for NUL before evaluating its records. For
    Python's logical batch, the CLI scans all records before rendering any chunk
    (`LOADER_NUL_REFUSED`) and emits each guard key once across those chunks.
-3. **Build.** `SET CONSTRAINTS ALL IMMEDIATE` (fires the deferred commit checks; `CREATE INDEX` refuses
-   while trigger events are pending), rebuild indexes and foreign keys, ANALYZE.
+3. **Build.** `SET CONSTRAINTS ALL IMMEDIATE` fires the deferred commit checks before any index build.
+   The Python and Go drivers set `maintenance_work_mem` to 128 MB for the rest of the load transaction,
+   then rebuild indexes, restore and validate foreign keys, and run `ANALYZE`. PostgreSQL may use its
+   parallel maintenance workers for the string-key expression indexes, whose decoder reads only its input.
 4. **End.** Call `copy_end` and commit. The transaction lock releases at commit or rollback.
 
 **Why it is safe and small.** The guard triggers stay enabled: they accept writes only from the writer's

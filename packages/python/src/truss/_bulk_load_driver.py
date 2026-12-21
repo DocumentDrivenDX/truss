@@ -178,6 +178,8 @@ def build_write_surface(connection, plan) -> None:
     constraints, indexes = plan
     # CREATE INDEX refuses while trigger events are pending, so fire them now.
     connection.execute('SET CONSTRAINTS ALL IMMEDIATE')
+    # Let eligible index builds use both default parallel maintenance workers.
+    connection.execute("SET LOCAL maintenance_work_mem = '128MB'")
     for _, index_def in indexes:
         connection.execute(index_def)
     # Capture lists foreign keys first (for drop); add them back last so their

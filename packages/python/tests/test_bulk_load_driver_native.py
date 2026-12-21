@@ -90,9 +90,11 @@ def surface_shape(connection):
 
 def test_single_transaction_load_commits_the_graph_with_its_surface_restored(database, loader_binary):
     install_copy_store(database)
+    database.execute("SET maintenance_work_mem = '64MB'")
     before = surface_shape(database)
     report = load_single_transaction(database, lambda xid: segments_for(database, xid))
     assert isinstance(report, LoadReport) and report.receipts['object'].rows == 2
+    assert database.execute('SHOW maintenance_work_mem').fetchone() == ('64MB',)
     assert database.execute('SELECT props->\'title\' FROM truss.object ORDER BY id').fetchall() \
         == [('first',), ('second',)]
     counts = {table: database.execute(f'SELECT count(*) FROM truss.{table}').fetchone()[0]
