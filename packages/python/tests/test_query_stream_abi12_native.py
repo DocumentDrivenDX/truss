@@ -5,7 +5,7 @@ from unittest.mock import patch
 import weft
 from truss import Ok,QueryPage
 from truss.groups import GroupSuccess
-from truss.query_stream import QueryStreamRefused
+from truss.query_stream import QueryStreamRefused,QueryStreamBatch
 import test_compiled_query_native as fixtures
 
 class QueryStreamABI12Tests(fixtures.CompiledQueryTests):
@@ -33,6 +33,19 @@ class QueryStreamABI12Tests(fixtures.CompiledQueryTests):
         self.assertEqual(first.items+second.items,(('0',),('1',),('2',)));self.assertFalse(first.exhausted);self.assertTrue(second.exhausted)
         self.assertTrue(all(len(columns)==1 and columns[0].output_name=='A-label' for columns in seen))
         a.query_stream_close_in_transaction(t,handle)
+
+    def test_stream_calls_restore_caller_search_path(self):
+        c,h,a,t,original=self.original()
+        c.execute('SET search_path TO "$user", public')
+        caller=c.execute('SHOW search_path').fetchone()[0]
+        handle=a.query_stream_open_in_transaction(t,engine_program=original,parameters={'wanted':'same'})
+        self.assertEqual(c.execute('SHOW search_path').fetchone()[0],caller)
+        for _ in range(2):
+            batch=a.query_stream_fetch_in_transaction(t,handle,count=2,validate=lambda rows:rows.rows)
+            self.assertIsInstance(batch,QueryStreamBatch,repr(batch))
+            self.assertEqual(c.execute('SHOW search_path').fetchone()[0],caller)
+        a.query_stream_close_in_transaction(t,handle)
+        self.assertEqual(c.execute('SHOW search_path').fetchone()[0],caller)
 
     def test_cursor_current_person_revocation_preserves_caller_work(self):
         c,h,a,t,original=self.original();c.execute('CREATE TEMP TABLE prior(value int)');c.execute('INSERT INTO prior VALUES(9)')
