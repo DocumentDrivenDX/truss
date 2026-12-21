@@ -44,6 +44,12 @@ PostgreSQL 18.7 is the tested server (ADR-012 admits any PostgreSQL 18.x at or a
 - Never silently lose meaning: keep UMF documents verbatim, retain data that binds to no known field,
   and report for each UMF assertion whether the database, the engine or nothing enforces it.
 
+## Comment and suppression contract
+Comments are only for URL-backed external quirks, Rust `// SAFETY:` justifications, `@covers`/ADR/CONTRACT/TD references where non-obvious, public API docs for externally consumed libraries, license headers, and build directives or shebangs.
+Every suppression carries a reason in the tool's own syntax (`reason = "..."` for Rust attributes).
+No history, bead IDs, review findings, dividers, commented-out code or unlinked TODOs.
+`bun run lint:comments` enforces this on lines added since the merge base.
+
 ## Rules
 - Do not commit run outputs, logs, wheels, zips or captures. `scripts/size-guard.sh` fails on tracked
   files over 1 MB.
