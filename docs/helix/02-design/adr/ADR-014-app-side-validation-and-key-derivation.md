@@ -91,6 +91,11 @@ continues under ADR-003. Update the affected contracts when landing each part.
    The shipped loader renders scalar cells only while Part A stays experimental: collections refuse
    every present cell with LOADER_CELL_FAMILY_UNSUPPORTED, temporal values fail UMF record evaluation
    before any cell renders, and ApplyBatch still accepts both families.
+6. **Multiplicity.** After the write surface is rebuilt and before `copy_end`, the driver runs one
+   grouped count of edge rows per endpoint node against every installed relationship's bounds --
+   outgoing edges bounded by the target multiplicity, incoming edges by the source one, the same
+   orientation Replace and ApplyBatch use -- and refuses a violating load with the named error
+   `BULK_MULTIPLICITY`, rolling the whole load back to the empty graph.
 
 **Acceptance gate for Part A (slice S1):** a differential corpus covering all value families, facets,
 collections, integer, decimal, timestamp, date, binary, array and map values and non-string key components,

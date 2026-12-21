@@ -692,6 +692,24 @@ func TestGoBulkLoadRefusals(t *testing.T) {
 		empty(t, db)
 	})
 
+	t.Run("multiplicity_fan_out", func(t *testing.T) {
+		// The fixture caps targets at one and leaves sources unbounded, so only the
+		// correct orientation refuses two links leaving one node.
+		db, in := clean(t, "go_bulk_multiplicity")
+		in.Records = []json.RawMessage{
+			bulkNodeRecord(1, "p", "doc-001", ""),
+			bulkNodeRecord(2, "p", "doc-002", ""),
+			bulkNodeRecord(3, "p", "doc-003", ""),
+			bulkLinkRecord(4, "link-001", "doc-001", "doc-002"),
+			bulkLinkRecord(5, "link-002", "doc-001", "doc-003"),
+		}
+		_, err := BulkLoad(ctx, db, in)
+		if reason := bulkRefusalReason(t, err); reason != "BULK_MULTIPLICITY" {
+			t.Fatalf("want BULK_MULTIPLICITY, got %q (%v)", reason, err)
+		}
+		empty(t, db)
+	})
+
 	t.Run("unknown_table_never_streams", func(t *testing.T) {
 		// The transport raises BULK_TABLE_UNKNOWN before any write when a segment
 		// names a table outside the written surface.

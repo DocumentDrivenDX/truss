@@ -33,7 +33,8 @@ from typing import Callable, Iterable
 from psycopg import pq
 
 from truss._bulk_load_catalog import BulkLoadRefused, LoaderBinding
-from truss._bulk_load_driver import preflight_installed_store, require_idle_connection
+from truss._bulk_load_driver import (preflight_installed_store, require_idle_connection,
+                                     verify_multiplicity)
 from truss._bulk_load_process import reserve_loader_sequences
 from truss._bulk_load_transport import CopyReceipt, stream_segment
 
@@ -334,6 +335,9 @@ def load_parallel(connection, worker_connections: Iterable,
                     f'the loader report summarizes {closing.rows} rows; the transport delivered {total_rows}')
             if closing is not None:
                 reserve_loader_sequences(connection, closing)
+            # The same catalog multiplicity gate H1 runs before copy_end; the fast
+            # mode's surface is still down here, so the count query scans.
+            verify_multiplicity(connection)
             connection.execute('SELECT truss.runtime_graph_bulk_end(%s)', (generation,), prepare=False)
         # Only a COMMIT that landed publishes the generation: psycopg raises out of
         # the block when the commit itself fails, leaving `published` false so the
