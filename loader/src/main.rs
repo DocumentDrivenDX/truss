@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! `truss-bulk-loader`: the loader's command-line entry point (slice T1/H1). Reads a
 //! JSON load request on stdin and writes framed output on stdout: a length-prefixed
-//! sequence of `(table, byte chunk)` COPY segments plus one final JSON report frame.
+//! sequence of table-grouped `(table, byte chunk)` COPY segments plus one final JSON report frame.
 //! The frame format is defined in `loader/README.md`; the Python driver parses it with
 //! the same layout (`_bulk_load_transport` consumes the segment chunks verbatim).
 //!
@@ -54,12 +54,11 @@ fn common(request: &J) -> Result<(&str, &J, HashMap<String, String>), (&'static 
 /// sequence high-water marks, and the dependency this binary compiled (the UMF pin and
 /// the resource digests embedded at build time, for hosts that bind their installation
 /// record to what actually ran).
-fn run(request: &J) -> Result<Vec<u8>, (&'static str, String)> {
+fn run(request: &J, out: &mut impl Write) -> Result<(), (&'static str, String)> {
     let bad = |d: &str| ("LOADER_REQUEST_INVALID", d.to_string());
     let (umf_root, context, sources) = common(request)?;
     let batches = request.get("batches").and_then(J::as_array).ok_or_else(|| bad("batches must be an array"))?;
     let mut loader = RecordLoader::open(umf_root, context, &sources).map_err(|e| (e.reason, e.detail.clone()))?;
-    let mut out: Vec<u8> = Vec::new();
     let mut total_rows = 0usize;
     let mut table_rows: HashMap<&'static str, usize> = HashMap::new();
     let mut table_bytes: HashMap<&'static str, usize> = HashMap::new();
@@ -78,9 +77,11 @@ fn run(request: &J) -> Result<Vec<u8>, (&'static str, String)> {
         key_storage_high_water = key_storage_high_water.max(report.key_storage_high_water);
         for (table, chunk) in report.segments() {
             let body = encode_segment_body(table, &chunk);
-            out.extend_from_slice(&(body.len() as u32).to_be_bytes());
-            out.extend_from_slice(&body);
+            out.write_all(&(body.len() as u32).to_be_bytes())
+                .and_then(|_| out.write_all(&body))
+                .map_err(|e| ("LOADER_OUTPUT_REFUSED", format!("write stdout: {e}")))?;
         }
+        out.flush().map_err(|e| ("LOADER_OUTPUT_REFUSED", format!("flush stdout: {e}")))?;
     }
     // Per-table breakdown as the README's report frame requires: rows and COPY bytes
     // (LF-terminated lines) per bare table name.
@@ -91,9 +92,11 @@ fn run(request: &J) -> Result<Vec<u8>, (&'static str, String)> {
     let body = encode_report_body(&json!({"rows": total_rows, "id_high_water": id_high_water,
         "key_storage_high_water": key_storage_high_water, "tables": tables,
         "umf_rev": PINNED_UMF_REV, "resource_digests": PINNED_RESOURCE_DIGESTS}));
-    out.extend_from_slice(&(body.len() as u32).to_be_bytes());
-    out.extend_from_slice(&body);
-    Ok(out)
+    out.write_all(&(body.len() as u32).to_be_bytes())
+        .and_then(|_| out.write_all(&body))
+        .map_err(|e| ("LOADER_OUTPUT_REFUSED", format!("write stdout: {e}")))?;
+    out.flush().map_err(|e| ("LOADER_OUTPUT_REFUSED", format!("flush stdout: {e}")))?;
+    Ok(())
 }
 
 /// The canary request: derive one type's key tuple bytes through the loader's own
@@ -115,19 +118,17 @@ fn main() {
     let mut request_text = String::new();
     std::io::stdin().read_to_string(&mut request_text).unwrap_or_else(|e| fail("LOADER_REQUEST_REFUSED", format!("read stdin: {e}")));
     let request: J = serde_json::from_str(&request_text).unwrap_or_else(|e| fail("LOADER_REQUEST_REFUSED", format!("stdin is not one JSON object: {e}")));
-    let out = match request.get("kind").and_then(J::as_str) {
-        None | Some("load") => match run(&request) {
-            Ok(out) => out,
-            Err((reason, detail)) => fail(reason, detail),
-        },
+    let stdout = std::io::stdout();
+    let mut out = stdout.lock();
+    match request.get("kind").and_then(J::as_str) {
+        None | Some("load") => if let Err((reason, detail)) = run(&request, &mut out) { fail(reason, detail) },
         Some("canary") => match run_canary(&request) {
             Ok(mut line) => {
                 line.push('\n');
-                line.into_bytes()
+                out.write_all(line.as_bytes()).unwrap_or_else(|e| fail("LOADER_OUTPUT_REFUSED", format!("write stdout: {e}")));
             }
             Err((reason, detail)) => fail(reason, detail),
         },
         Some(other) => fail("LOADER_REQUEST_INVALID", format!("unknown request kind {other:?}")),
-    };
-    std::io::stdout().write_all(&out).unwrap_or_else(|e| fail("LOADER_OUTPUT_REFUSED", format!("write stdout: {e}")));
+    }
 }

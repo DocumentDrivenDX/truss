@@ -119,6 +119,15 @@ def assert_empty_graph(database):
     assert database.execute('SELECT writing FROM truss.graph_copy_state').fetchone()[0] is False
 
 
+def test_loader_request_splits_large_runs_into_ordered_render_batches():
+    records = [{'id': index} for index in range(10_001)]
+    request = loader_request('umf', {}, {}, 'tx-1', records)
+    batches = request['batches']
+    assert [len(batch['records']) for batch in batches] == [5_000, 5_000, 1]
+    assert [record['id'] for batch in batches for record in batch['records']] == list(range(10_001))
+    assert all(batch['xid'] == 'tx-1' for batch in batches)
+
+
 def test_bulk_load_round_trips_a_corpus_and_reserves_sequences(database, loader_binary):
     binary, umf_root, commit = loader_binary
     store.install_copy_store(database)

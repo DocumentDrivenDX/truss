@@ -83,8 +83,8 @@ def stream_segment(connection, table: str, chunks: Iterable[str | bytes]) -> Cop
 def stream_load(connection, segments: Iterable[tuple[str, Iterable[str | bytes]]]) -> dict[str, CopyReceipt]:
     """Stream ``(table, chunks)`` segments in order; receipts accumulate per table.
 
-    Segments are the driver's units: one per contiguous run of loader chunks for one table.
-    Receipts report what reached STDIN, not what committed; the commit is the driver's.
+    Segments are table-grouped loader batches. Receipts accumulate across batches and
+    report what reached STDIN, not what committed; the commit is the driver's.
     """
     receipts: dict[str, CopyReceipt] = {}
     for table, chunks in segments:

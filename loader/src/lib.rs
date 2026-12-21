@@ -275,21 +275,24 @@ pub struct LoadReport {
 }
 
 impl LoadReport {
-    /// Group the rendered rows into the transport's segments: one `(table, chunks)`
-    /// pair per contiguous run of rows for one table, each chunk every line of the
-    /// run LF-terminated (slice T1/H1). Segments keep render order; the driver hands
-    /// them to `stream_load` in order and receipts accumulate per table.
+    /// Group rendered rows into one COPY chunk per table in the fixed transport
+    /// order. Rows stay in record order within each table; table groups let hosts
+    /// start COPY before later batches have finished rendering.
     pub fn segments(&self) -> Vec<(&'static str, Vec<u8>)> {
-        let mut segs: Vec<(&'static str, Vec<u8>)> = Vec::new();
+        const TABLES: [&str; 5] = ["object", "edge", "key_bucket_guard", "object_key_bucket", "graph_copy_item"];
+        let mut chunks: [Vec<u8>; 5] = std::array::from_fn(|_| Vec::new());
         for row in &self.rows {
-            match segs.last_mut() {
-                Some((table, buf)) if *table == row.table() => {
-                    buf.extend_from_slice(row.copy_line().as_bytes());
-                }
-                _ => segs.push((row.table(), row.copy_line().into_bytes())),
-            }
+            let index = match row.table() {
+                "object" => 0,
+                "edge" => 1,
+                "key_bucket_guard" => 2,
+                "object_key_bucket" => 3,
+                "graph_copy_item" => 4,
+                _ => unreachable!("loader rows use only the five COPY tables"),
+            };
+            chunks[index].extend_from_slice(row.copy_line().as_bytes());
         }
-        segs
+        TABLES.into_iter().zip(chunks).filter(|(_, chunk)| !chunk.is_empty()).collect()
     }
 
     /// The JSON report body the framing closes its stream with: per-table row counts

@@ -511,29 +511,27 @@ fn golden_load_output_is_transport_shaped_and_frames_round_trip() {
     let report = loader
         .batch_report("71300", &[doc(101, "scope-a", "000001", Some("First")), doc(102, "scope-a", "000002", None), link(701, "l-1", ["scope-a", "000001"], ["scope-a", "000002"])])
         .unwrap();
-    // One segment per rendered row here (no two adjacent rows share a table); the
-    // transport's receipts accumulate per table across segments regardless.
+    // One segment per non-empty table in the transport order, with each table's
+    // rows in record order.
     let segs = report.segments();
-    let mut expected_tables: Vec<&str> = vec![];
-    for _ in 0..2 {
-        expected_tables.extend(["object", "key_bucket_guard", "object_key_bucket", "graph_copy_item"]);
-    }
-    expected_tables.extend(["object", "key_bucket_guard", "object_key_bucket", "graph_copy_item", "edge"]);
+    let expected_tables = ["object", "edge", "key_bucket_guard", "object_key_bucket", "graph_copy_item"];
     assert_eq!(segs.iter().map(|(t, _)| *t).collect::<Vec<_>>(), expected_tables);
     // Every chunk is whole LF-terminated COPY lines and never carries NUL.
-    for (i, (_, chunk)) in segs.iter().enumerate() {
+    for (i, (table, chunk)) in segs.iter().enumerate() {
         assert!(chunk.ends_with(b"\n"), "segment {i} is not LF-terminated");
         assert!(!chunk.contains(&0), "segment {i} carries NUL");
-        assert_eq!(chunk, report.rows[i].copy_line().as_bytes(), "segment {i} does not carry its row");
+        let expected = report.rows.iter().filter(|row| row.table() == *table)
+            .map(|row| row.copy_line()).collect::<String>();
+        assert_eq!(chunk, expected.as_bytes(), "segment {i} does not carry its table rows");
     }
     // Golden object row: prop-id-keyed jsonb::text, NULL roots, rev and timestamps.
     let object_golden = "101\t1\t{\"11\": {\"kind\": \"string\", \"text\": \"scope-a\"}, \"12\": {\"kind\": \"string\", \"text\": \"000001\"}, \"13\": {\"kind\": \"string\", \"text\": \"First\"}}\t\\N\t\\N\t\\N\t3\t1\t2026-02-14 09:00:00.000000+00\t2026-02-14 09:00:00.000000+00\n";
-    assert_eq!(segs[0].1, object_golden.as_bytes());
+    assert!(segs[0].1.starts_with(object_golden.as_bytes()));
     // Golden edge row in Replace insert order.
     let edge_seg = segs.iter().find(|(t, _)| *t == "edge").unwrap();
     assert_eq!(edge_seg.1, b"900\t3\t101\t1\t102\t1\tl-1\t3\n");
     // Bytea columns carry the doubled-backslash hex form the transport test pins.
-    let item = String::from_utf8(segs[3].1.clone()).unwrap();
+    let item = String::from_utf8(segs[4].1.clone()).unwrap();
     assert!(item.split('\t').nth(2).unwrap().starts_with("\\\\x"), "{}", item);
     // Frame round trip: encode the stream, decode it, and everything comes back.
     let mut stream: Vec<u8> = Vec::new();

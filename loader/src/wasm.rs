@@ -838,8 +838,8 @@ mod tests {
                 )
             })
             .collect();
-        // Re-split the segment chunks into lines: every rendered row must appear
-        // exactly where the native path put it.
+        // Re-split the table-grouped segments into lines: every rendered row must
+        // retain its within-table order and byte content.
         let guest_lines: Vec<(String, String)> = chunks
             .iter()
             .flat_map(|(table, chunk)| {
@@ -849,8 +849,10 @@ mod tests {
                     .map(move |line| (table.clone(), line.to_string()))
             })
             .collect();
-        let expected_lines: Vec<(String, String)> = expected
+        let table_order = ["object", "edge", "key_bucket_guard", "object_key_bucket", "graph_copy_item"];
+        let expected_lines: Vec<(String, String)> = table_order
             .iter()
+            .flat_map(|table| expected.iter().filter(move |(row_table, _)| row_table == table))
             .map(|(table, line)| (table.clone(), line.trim_end_matches('\n').to_string()))
             .collect();
         assert_eq!(expected_lines, guest_lines);

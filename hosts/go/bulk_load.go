@@ -58,8 +58,8 @@ const (
 	// bulkDocUMFVersion is the only stored document revision the load admits.
 	bulkDocUMFVersion = "0.10.0"
 
-	bulkDefaultBatchSize = 256
-	bulkMaxBatchSize     = 1024
+	bulkDefaultBatchSize = 5000
+	bulkMaxBatchSize     = 5000
 )
 
 // bulkWrittenTables names the five tables the loader writes; the emptiness

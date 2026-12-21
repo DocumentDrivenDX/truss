@@ -203,9 +203,16 @@ def iter_frames(stdout):
 
 
 def loader_request(umf_root: str, context: dict, sources: dict, xid: str, records: list) -> dict:
-    """One batch's request object for the binary's stdin (``loader/README.md``)."""
-    return {'umf_root': umf_root, 'context': context, 'sources': sources,
-            'batches': [{'xid': xid, 'records': records}]}
+    """Request object for the binary's stdin, split into bounded render batches.
+
+    Each completed batch emits its table-grouped segments immediately. A 5,000-record
+    batch keeps COPY commands coarse while allowing the driver to drain COPY as later
+    batches render; the entire load still shares the caller's transaction.
+    """
+    batch_size = 5_000
+    batches = [{'xid': xid, 'records': records[start:start + batch_size]}
+               for start in range(0, len(records), batch_size)]
+    return {'umf_root': umf_root, 'context': context, 'sources': sources, 'batches': batches}
 
 
 class LoaderRun:
