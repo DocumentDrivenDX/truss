@@ -146,7 +146,8 @@ def wire_refusal(line):
 @pytest.fixture(scope='module')
 def umf_verdicts():
     umf_repo, script = differential_prerequisites('the S1b value gate')
-    target = Path(tempfile.gettempdir()) / 'truss-bulk-diff-target'
+    default_target = Path(tempfile.gettempdir()) / 'truss-bulk-diff-target'
+    target = script / Path(os.environ.get('CARGO_TARGET_DIR', default_target))
     built = subprocess.run(['cargo', 'build', '--release'], cwd=script,
                            env={**os.environ, 'CARGO_TARGET_DIR': str(target)},
                            capture_output=True, text=True)

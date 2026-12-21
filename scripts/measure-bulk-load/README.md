@@ -89,10 +89,9 @@ PostgreSQL started on a Unix socket (never TCP), with build and data directories
   (pgserver-pg18, private Unix socket, never TCP); the runner verifies the server version band,
   fsync/synchronous_commit durability and reports the actual shared_buffers rather than assuming
   them. Corpus generation, catalog install, corpus conversion to authored records, sequence
-  probing and the post-load count check are all outside the clock; only encoding each request's
-  JSON payload happens inside it. The clock covers exactly one `load_single_transaction`: writer
-  lock, preflight canary/pin probes, copy_begin, surface capture+drop, the whole loader render
-  (the binary renders everything before writing its first frame), draining the COPY stream,
+  probing and the post-load count check are all outside the clock; request JSON encoding and
+  loader rendering happen inside it. The first phase ends at the first COPY segment; the second
+  includes COPY draining overlapped with later batch rendering; the final phase covers
   constraint/index rebuild, ANALYZE, staging cleanup and commit.
 - Output is one line set per trial plus a JSON results file under `--work` (written even when a
   count check fails, with an `all_counts_match` flag); every trial checks all five counts

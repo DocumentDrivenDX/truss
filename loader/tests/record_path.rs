@@ -7,6 +7,8 @@
 //! rows, and every defect is a named refusal.
 use serde_json::{json, Value as J};
 use std::collections::HashMap;
+use std::io::Write;
+use std::process::{Command, Output, Stdio};
 use truss_bulk_loader::{RecordLoader, Row};
 
 fn umf_root() -> String {
@@ -226,6 +228,55 @@ fn guards_dedup_within_a_batch_and_renders_are_exact() {
     let next = loader.batch_rows("71001", &[doc(3, "p", "3", None)]).unwrap();
     let bucket = rows_of(&next, "object_key_bucket");
     assert_eq!(bucket[0].split('\t').next(), Some("502"));
+}
+
+fn cli(payload: J) -> Output {
+    let mut request = json!({
+        "umf_root": umf_root(), "context": context(), "sources": {"docs": source_text()}
+    });
+    request.as_object_mut().unwrap().extend(payload.as_object().unwrap().clone());
+    let mut child = Command::new(env!("CARGO_BIN_EXE_truss-bulk-loader"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(request.to_string().as_bytes()).unwrap();
+    child.wait_with_output().unwrap()
+}
+
+#[test]
+fn cli_preserves_refusal_precedence_for_explicit_and_logical_batches() {
+    let unknown = json!({"module": "unknown", "element": "Bad"});
+    let nul = json!({"values": ["later\u{0}nul"]});
+    for later in [json!({"xid": "tx"}), json!({"xid": "tx", "records": [nul]})] {
+        let output = cli(json!({"batches": [{"xid": "tx", "records": [unknown]}, later]}));
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+        let refusal: J = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(refusal["error"], "LOADER_UNKNOWN_TYPE");
+    }
+    let mut records = vec![unknown; 5_000];
+    records.push(nul);
+    let output = cli(json!({"batches": [{"xid": "tx", "records": records, "render_chunks": true}]}));
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    let refusal: J = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(refusal["error"], "LOADER_NUL_REFUSED");
+    assert_eq!(refusal["detail"], "record 5000.values[0]: string contains U+0000");
+}
+
+#[test]
+fn cli_deduplicates_guards_across_chunks_of_one_logical_batch() {
+    let records: Vec<_> = (1..=5_001).map(|id| doc(id, "p", "1", None)).collect();
+    let output = cli(json!({"batches": [{"xid": "71001", "records": records, "render_chunks": true}]}));
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let frames = truss_bulk_loader::decode_frames(&output.stdout).unwrap();
+    let Some(truss_bulk_loader::Frame::Report(report)) = frames.last() else {
+        panic!("expected a final report");
+    };
+    assert_eq!(report["tables"]["key_bucket_guard"]["rows"], 1);
+    assert_eq!(report["tables"]["object_key_bucket"]["rows"], 5_001);
 }
 
 #[test]
@@ -511,29 +562,27 @@ fn golden_load_output_is_transport_shaped_and_frames_round_trip() {
     let report = loader
         .batch_report("71300", &[doc(101, "scope-a", "000001", Some("First")), doc(102, "scope-a", "000002", None), link(701, "l-1", ["scope-a", "000001"], ["scope-a", "000002"])])
         .unwrap();
-    // One segment per rendered row here (no two adjacent rows share a table); the
-    // transport's receipts accumulate per table across segments regardless.
+    // One segment per non-empty table in the transport order, with each table's
+    // rows in record order.
     let segs = report.segments();
-    let mut expected_tables: Vec<&str> = vec![];
-    for _ in 0..2 {
-        expected_tables.extend(["object", "key_bucket_guard", "object_key_bucket", "graph_copy_item"]);
-    }
-    expected_tables.extend(["object", "key_bucket_guard", "object_key_bucket", "graph_copy_item", "edge"]);
+    let expected_tables = ["object", "edge", "key_bucket_guard", "object_key_bucket", "graph_copy_item"];
     assert_eq!(segs.iter().map(|(t, _)| *t).collect::<Vec<_>>(), expected_tables);
     // Every chunk is whole LF-terminated COPY lines and never carries NUL.
-    for (i, (_, chunk)) in segs.iter().enumerate() {
+    for (i, (table, chunk)) in segs.iter().enumerate() {
         assert!(chunk.ends_with(b"\n"), "segment {i} is not LF-terminated");
         assert!(!chunk.contains(&0), "segment {i} carries NUL");
-        assert_eq!(chunk, report.rows[i].copy_line().as_bytes(), "segment {i} does not carry its row");
+        let expected = report.rows.iter().filter(|row| row.table() == *table)
+            .map(|row| row.copy_line()).collect::<String>();
+        assert_eq!(chunk, expected.as_bytes(), "segment {i} does not carry its table rows");
     }
     // Golden object row: prop-id-keyed jsonb::text, NULL roots, rev and timestamps.
     let object_golden = "101\t1\t{\"11\": {\"kind\": \"string\", \"text\": \"scope-a\"}, \"12\": {\"kind\": \"string\", \"text\": \"000001\"}, \"13\": {\"kind\": \"string\", \"text\": \"First\"}}\t\\N\t\\N\t\\N\t3\t1\t2026-02-14 09:00:00.000000+00\t2026-02-14 09:00:00.000000+00\n";
-    assert_eq!(segs[0].1, object_golden.as_bytes());
+    assert!(segs[0].1.starts_with(object_golden.as_bytes()));
     // Golden edge row in Replace insert order.
     let edge_seg = segs.iter().find(|(t, _)| *t == "edge").unwrap();
     assert_eq!(edge_seg.1, b"900\t3\t101\t1\t102\t1\tl-1\t3\n");
     // Bytea columns carry the doubled-backslash hex form the transport test pins.
-    let item = String::from_utf8(segs[3].1.clone()).unwrap();
+    let item = String::from_utf8(segs[4].1.clone()).unwrap();
     assert!(item.split('\t').nth(2).unwrap().starts_with("\\\\x"), "{}", item);
     // Frame round trip: encode the stream, decode it, and everything comes back.
     let mut stream: Vec<u8> = Vec::new();

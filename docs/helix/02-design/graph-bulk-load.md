@@ -84,10 +84,13 @@ host connection:
    and with the in-database function and compare, and refuse on any difference. Call
    `copy_begin`. Drop the indexes and constraints of the five tables (and the two foreign keys from other tables).
 2. **Load.** The loader validates each record with UMF's evaluator, derives the key tuple with UMF's key
-   encoder, checks link ends against an in-memory key map, renders the five tables' rows (item xid = this
-   transaction's xid) and writes COPY text in chunks. The host sends each chunk with `COPY FROM STDIN`
-   on the same connection while the loader produces the next (pipelined). The loader refuses a string
-   containing NUL before it does anything else (`LOADER_NUL_REFUSED`).
+   encoder, checks link ends against an in-memory key map, renders bounded batches of the five tables'
+   rows (item xid = this transaction's xid) and writes one table-grouped COPY segment per non-empty
+   table in each batch. The host sends each chunk with `COPY FROM STDIN` on the same connection while
+   the loader renders later batches (pipelined). The CLI validates and renders explicit
+   batches in order, scanning each batch for NUL before evaluating its records. For
+   Python's logical batch, the CLI scans all records before rendering any chunk
+   (`LOADER_NUL_REFUSED`) and emits each guard key once across those chunks.
 3. **Build.** `SET CONSTRAINTS ALL IMMEDIATE` (fires the deferred commit checks; `CREATE INDEX` refuses
    while trigger events are pending), rebuild indexes and foreign keys, ANALYZE.
 4. **End.** Call `copy_end` and commit. The transaction lock releases at commit or rollback.

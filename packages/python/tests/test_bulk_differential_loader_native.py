@@ -22,6 +22,7 @@ path can silently measure unqualified resources. Missing prerequisites fail unle
 """
 import base64
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -94,7 +95,8 @@ def loader_env():
     build = subprocess.run(['cargo', 'build', '--release'], cwd=repo_root / 'loader',
                            capture_output=True, text=True)
     assert build.returncode == 0, f'cargo build failed:\n{build.stderr[-2000:]}'
-    return {'binary': str(repo_root / 'loader' / 'target' / 'release' / 'truss-bulk-loader'),
+    target = Path(os.environ.get('CARGO_TARGET_DIR', 'target'))
+    return {'binary': str(repo_root / 'loader' / target / 'release' / 'truss-bulk-loader'),
             'umf_root': str(umf_repo), 'commit': match.group(1)}
 
 

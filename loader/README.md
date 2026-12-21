@@ -16,12 +16,19 @@ Reads one JSON load request on stdin and writes a framed stream on stdout:
  "batches": [{"xid": "<writer xid>", "records": [ ... ]}]}
 ```
 
-An optional `"kind"` member selects the request kind: absent or `"load"` is the load
-above; `"canary"` is the key-derivation probe below. Any other value refuses.
+An optional `"kind"` member selects the request kind. Absent or `"load"` uses the
+format above, validating and rendering each explicit batch before inspecting the next.
+`"canary"` is the key-derivation probe below.
 
-On refusal nothing reaches stdout; one JSON line `{"error": reason, "detail": detail}`
-goes to stderr and the exit code is non-zero. A refused batch leaves no loader state, so
-the whole run is retryable.
+Python sets `"render_chunks": true` on its logical batch. The CLI scans the batch
+for NUL before evaluating any records, then renders in chunks of up to 5,000 records.
+It emits one guard row per distinct guard key across that batch, including keys that
+recur in later chunks.
+
+On refusal, one JSON line `{"error": reason, "detail": detail}` goes to stderr and
+the exit code is non-zero. Frames from earlier completed batches may already be on
+stdout; the host must roll back the surrounding transaction. A refused batch leaves no
+loader state, so the whole run is retryable.
 
 Every engine resource read from `umf_root` (`spec/core/schema.json` and the four others
 the engine consumes) is digest-checked against the SHA-256 digests of the pinned revision
@@ -50,7 +57,10 @@ the same stderr-and-nonzero-exit rule as the load path, and the same gates apply
 
 ### Frame format
 
-Stdout is a sequence of frames until EOF. Each frame is:
+Stdout is a sequence of frames until EOF. The loader writes each completed batch's
+table-grouped COPY frames immediately, so the host can begin COPY while later batches
+are still rendering. A later refusal exits non-zero; the host rolls back the surrounding
+transaction, keeping the load all-or-nothing. Each frame is:
 
 ```
 [u32 big-endian body length][body bytes]
@@ -59,7 +69,10 @@ Stdout is a sequence of frames until EOF. Each frame is:
 The first body byte is the frame tag:
 
 - `S` — one COPY segment. Body: `S`, then a 1-byte table-name length `N`, the `N`-byte
-  UTF-8 table name, then the chunk bytes. The chunk is COPY text: tab-separated cells,
+  UTF-8 table name, then the chunk bytes. Each completed batch emits at most one
+  segment for each non-empty table, in the fixed order `object`, `edge`,
+  `key_bucket_guard`, `object_key_bucket`, `graph_copy_item`; rows within each table
+  preserve record order. The chunk is COPY text: tab-separated cells,
   every line LF-terminated, PostgreSQL COPY escaping applied (`\\` for backslash, `\t`,
   `\n`, octal for other control bytes), bytea columns in the doubled-backslash hex form
   (`\\x<hex>`). Table names are the bare keys the transport's `LOAD_COLUMNS` expects:
@@ -93,8 +106,10 @@ manifest, so the load records the dependency the binary actually runs.
 The library's own `LoadReport::report()` emits the same totals and marks with `tables`
 as bare per-table row counts; the pin and digests ride on the CLI frame alone.
 
-The library mirrors this format: `LoadReport::segments()` groups rows into
-`(table, chunk)` runs, `encode_segment_body`/`encode_report_body` build bodies, and
+The library mirrors this format: `LoadReport::segments()` groups a batch's rows into
+`(table, chunk)` segments in fixed table order; the CLI writes frames as each batch
+finishes instead of retaining the whole run's output in memory. The
+`encode_segment_body`/`encode_report_body` helpers build bodies, and
 `decode_frames` parses a stream back; a truncated frame, bad tag, NUL chunk or missing
 report is a named refusal (`LOADER_FRAME_INVALID`).
 

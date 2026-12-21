@@ -18,6 +18,7 @@ import re
 import shutil
 import struct
 import subprocess
+import sys
 
 import pytest
 
@@ -28,6 +29,7 @@ from truss import _bulk_load_process
 from truss._bulk_load_catalog import BulkLoadRefused
 from truss._bulk_load_driver import load_single_transaction
 from truss._bulk_load_process import LoaderRun, loader_request
+from truss._bulk_load_transport import stream_load
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 UMF_CHECKOUT = Path(os.environ.get('TRUSS_UMF_ROOT', str(REPO_ROOT.parent.parent / 'umf')))
@@ -47,7 +49,8 @@ def loader_binary():
     build = subprocess.run(['cargo', 'build', '--release'], cwd=REPO_ROOT / 'loader',
                            capture_output=True, text=True)
     assert build.returncode == 0, f'cargo build failed:\n{build.stderr[-2000:]}'
-    return str(REPO_ROOT / 'loader' / 'target' / 'release' / 'truss-bulk-loader'), str(UMF_CHECKOUT), match.group(1)
+    target = Path(os.environ.get('CARGO_TARGET_DIR', 'target'))
+    return str(REPO_ROOT / 'loader' / target / 'release' / 'truss-bulk-loader'), str(UMF_CHECKOUT), match.group(1)
 
 
 def catalog_context(database, commit):
@@ -119,6 +122,53 @@ def assert_empty_graph(database):
     assert database.execute('SELECT writing FROM truss.graph_copy_state').fetchone()[0] is False
 
 
+def test_loader_run_drains_large_stderr_and_reaps_abandoned_child(monkeypatch):
+    segment = b'S\x06object1\t1\n'
+    frame = struct.pack('>I', len(segment)) + segment
+    children = []
+
+    def spawn(argv, **kwargs):
+        if not children:
+            code = ("import json,sys; sys.stdin.buffer.read(); "
+                    f"sys.stdout.buffer.write({frame!r}); sys.stdout.buffer.flush(); "
+                    "sys.stderr.write(json.dumps({'error':'LOADER_RECORD_INVALID',"
+                    "'detail':'x'*1000053})+'\\n'); sys.stderr.flush(); sys.exit(1)")
+        else:
+            code = ("import sys,time; sys.stdin.buffer.read(); "
+                    f"sys.stdout.buffer.write({frame!r}); sys.stdout.buffer.flush(); time.sleep(30)")
+        child = subprocess.Popen([sys.executable, '-c', code], **kwargs)
+        children.append(child)
+        return child
+
+    monkeypatch.setattr(_bulk_load_process, 'Popen', spawn)
+    run = LoaderRun({}, binary=sys.executable)
+    iterator = iter(run)
+    assert next(iterator) == ('object', [b'1\t1\n'])
+    with pytest.raises(BulkLoadRefused) as refused:
+        next(iterator)
+    assert refused.value.reason == 'LOADER_RECORD_INVALID'
+    assert len(refused.value.detail) == 1_000_053
+
+    abandoned = LoaderRun({}, binary=sys.executable).segments()
+    assert next(abandoned) == ('object', [b'1\t1\n'])
+    abandoned.close()
+    assert children[-1].returncode is not None
+
+
+def test_stream_load_drains_loader_after_copy_error_to_preserve_refusal(monkeypatch):
+    def fail_copy(connection, table, chunks):
+        raise RuntimeError('synthetic COPY constraint failure')
+
+    def segments():
+        yield 'object', [b'first\n']
+        raise BulkLoadRefused('LOADER_UNKNOWN_TYPE', 'later record')
+
+    monkeypatch.setattr('truss._bulk_load_transport.stream_segment', fail_copy)
+    with pytest.raises(BulkLoadRefused) as refused:
+        stream_load(None, segments())
+    assert refused.value.reason == 'LOADER_UNKNOWN_TYPE'
+
+
 def test_bulk_load_round_trips_a_corpus_and_reserves_sequences(database, loader_binary):
     binary, umf_root, commit = loader_binary
     store.install_copy_store(database)
@@ -164,19 +214,6 @@ def test_bulk_load_round_trips_a_corpus_and_reserves_sequences(database, loader_
     assert drawn[0][1] > report.key_storage_high_water
 
 
-class _CapturedStdin(io.BytesIO):
-    """A scripted stdin that keeps its bytes: the loader may close before reading."""
-
-    def __init__(self):
-        super().__init__()
-        self.captured = b''
-
-    def close(self):
-        if not self.closed:
-            self.captured = self.getvalue()
-        super().close()
-
-
 class _ScriptedLoader:
     """Stands in for the spawned binary: canned stdout/stderr, fixed exit code.
 
@@ -186,25 +223,25 @@ class _ScriptedLoader:
     """
 
     def __init__(self, argv, *, stdout, stderr, code, canary_binary):
-        self.stdin, self.stderr = _CapturedStdin(), io.BytesIO(stderr)
-        self.code, self._canned, self._canary_binary = code, stdout, canary_binary
-        self._stdout = None
+        self.stdin, self.stdout, self.stderr = io.BytesIO(), io.BytesIO(stdout), io.BytesIO(stderr)
+        self.code, self._canary_binary = code, canary_binary
 
-    @property
-    def stdout(self):
-        # Resolved on first read: the caller has written and closed its request by then.
-        if self._stdout is None:
-            request = self.stdin.captured
-            if b'"kind": "canary"' in request:
-                answer = subprocess.run([self._canary_binary], input=request, capture_output=True)
-                # The real binary owns this spawn's outcome: its exit code and stderr.
-                self.code, self.stderr = answer.returncode, io.BytesIO(answer.stderr)
-                self._stdout = io.BytesIO(answer.stdout)
-            else:
-                self._stdout = io.BytesIO(self._canned)
-        return self._stdout
+    def communicate(self, request):
+        assert json.loads(request)['kind'] == 'canary'
+        answer = subprocess.run([self._canary_binary], input=request, capture_output=True)
+        self.returncode = answer.returncode
+        return answer.stdout, answer.stderr
 
-    def wait(self):
+    def poll(self):
+        return self.code
+
+    def terminate(self):
+        self.code = -15
+
+    def kill(self):
+        self.code = -9
+
+    def wait(self, timeout=None):
         return self.code
 
 

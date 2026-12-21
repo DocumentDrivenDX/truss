@@ -28,10 +28,10 @@ prepare and accept flow the native tests use; ``bun`` must be on PATH (or set
 ``TRUSS_BUN_EXECUTABLE``). Catalog installation, corpus generation, the corpus-to-authored-
 ABI conversion, sequence probing and the post-load count check are all outside the clock;
 the clock covers exactly one ``load_single_transaction`` call -- writer lock, preflight
-canary and pin probes, copy_begin, surface capture and drop, then the whole loader render
-(the binary renders everything before writing its first frame), draining the COPY stream,
-constraint/index rebuild, ANALYZE, staging cleanup and commit. Only encoding each request's
-JSON payload happens inside that call.
+canary and pin probes, copy_begin, surface capture and drop, loader rendering overlapped
+with draining table-grouped COPY batches, constraint/index rebuild, ANALYZE, staging cleanup
+and commit. The first phase ends at the first COPY segment; the next phase includes later
+batch rendering. Only encoding each request's JSON payload happens inside that call.
 
 The timed trial is reusable (F4m entry point): :func:`prepare_plan` builds everything outside
 the clock and :func:`timed_trial(connection, plan)` runs exactly the timed region, returning a
@@ -576,10 +576,10 @@ def timed_trial(connection, plan: _PreparedPlan, postmaster_pid: int | None = No
     instant the call returns, before joining the sampler). Returns the phase seconds,
     the driver's per-table receipts, the loader report and the root observations.
 
-    Phase names follow where work actually lands: the loader binary renders the entire
-    corpus into memory before writing its first frame (``loader/src/main.rs``), so the
-    first phase carries lock, preflight, surface drop and the whole loader render; the
-    second drains the COPY stream the loader then wrote; the third is the rebuild tail.
+    Phase names follow where work actually lands: the first phase carries lock,
+    preflight, surface drop and rendering through the first batch's first segment;
+    the second overlaps COPY draining with rendering later batches; the third is the
+    rebuild tail.
     This is the callable F4m reuses; keep everything expensive outside it."""
     from truss._bulk_load_catalog import LoaderBinding
     from truss._bulk_load_driver import load_single_transaction
@@ -623,8 +623,8 @@ def timed_trial(connection, plan: _PreparedPlan, postmaster_pid: int | None = No
 
     first = marks.get('first_segment', started)
     last = marks.get('last_segment', finished)
-    phases = {'lock_preflight_drop_loader_render': first - started,
-              'copy_stream_drain': last - first,
+    phases = {'lock_preflight_drop_first_batch_render': first - started,
+              'copy_stream_and_later_render': last - first,
               'rebuild_analyze_cleanup_commit': finished - last}
     loader_report = runs[0].report if runs else None
     return {'seconds': finished - started, 'phases': phases,

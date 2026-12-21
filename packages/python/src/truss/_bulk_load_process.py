@@ -17,7 +17,8 @@ from pathlib import Path
 import json
 import os
 import struct
-from subprocess import PIPE, Popen
+from subprocess import PIPE, Popen, TimeoutExpired
+from threading import Thread
 
 from psycopg import sql
 
@@ -106,23 +107,10 @@ def run_loader_canary(binding: LoaderBinding, sources: dict, module: str, elemen
                'sources': sources, 'type': {'module': module, 'element': element},
                'key_values': key_values}
     process = Popen([resolve_loader_binary(binding.binary)], stdin=PIPE, stdout=PIPE, stderr=PIPE)
+    stdout, stderr = process.communicate(json.dumps(request).encode('utf-8'))
+    _check_loader_exit(process.returncode, stderr)
     try:
-        process.stdin.write(json.dumps(request).encode('utf-8'))
-    except BrokenPipeError:
-        pass  # the loader may refuse before reading; its exit codes below name it
-    finally:
-        process.stdin.close()
-    line = process.stdout.readline()
-    code = process.wait()
-    if code != 0:
-        detail = process.stderr.read().decode('utf-8', 'replace').strip()
-        try:
-            refusal = json.loads(detail.splitlines()[-1])
-            _refuse(refusal['error'], refusal.get('detail', ''))
-        except (ValueError, KeyError, TypeError):
-            _refuse('LOADER_BINARY_FAILED', f'exit {code}: {detail}')
-    try:
-        return bytes.fromhex(json.loads(line)['key_hex'])
+        return bytes.fromhex(json.loads(stdout.partition(b'\n')[0])['key_hex'])
     except (ValueError, KeyError, TypeError) as error:
         raise BulkLoadRefused('LOADER_CANARY_INVALID', f'canary answer is not one key_hex line: {error}') from error
 
@@ -169,6 +157,16 @@ def _refuse(reason: str, detail: str):
     raise BulkLoadRefused(reason, detail)
 
 
+def _check_loader_exit(code: int, stderr: bytes) -> None:
+    if code != 0:
+        detail = stderr.decode('utf-8', 'replace').strip()
+        try:
+            refusal = json.loads(detail.splitlines()[-1])
+            _refuse(refusal['error'], refusal.get('detail', ''))
+        except (ValueError, KeyError, TypeError, IndexError):
+            _refuse('LOADER_BINARY_FAILED', f'exit {code}: {detail}')
+
+
 def iter_frames(stdout):
     """Yield ``('segment', table, chunk)`` then finally ``('report', LoaderReport)``.
 
@@ -203,9 +201,9 @@ def iter_frames(stdout):
 
 
 def loader_request(umf_root: str, context: dict, sources: dict, xid: str, records: list) -> dict:
-    """One batch's request object for the binary's stdin (``loader/README.md``)."""
+    """Send one logical batch for the CLI to render in bounded chunks."""
     return {'umf_root': umf_root, 'context': context, 'sources': sources,
-            'batches': [{'xid': xid, 'records': records}]}
+            'batches': [{'xid': xid, 'records': records, 'render_chunks': True}]}
 
 
 class LoaderRun:
@@ -228,27 +226,45 @@ class LoaderRun:
 
     def segments(self):
         process = Popen([self.binary], stdin=PIPE, stdout=PIPE, stderr=PIPE)
+        stderr = []
+        stderr_reader = Thread(target=lambda: stderr.append(process.stderr.read()), daemon=True)
+        stderr_reader.start()
         try:
-            process.stdin.write(json.dumps(self.request).encode('utf-8'))
-        except BrokenPipeError:
-            pass  # the loader may refuse before reading; its exit codes below name it
-        finally:
-            process.stdin.close()
-        for kind, *payload in iter_frames(process.stdout):
-            if kind == 'segment':
-                yield payload[0], [payload[1]]
-            else:
-                self.report = payload[0]
-        code = process.wait()
-        if code != 0:
-            detail = process.stderr.read().decode('utf-8', 'replace').strip()
             try:
-                refusal = json.loads(detail.splitlines()[-1])
-                _refuse(refusal['error'], refusal.get('detail', ''))
-            except (ValueError, KeyError, TypeError):
-                _refuse('LOADER_BINARY_FAILED', f'exit {code}: {detail}')
-        if self.report is None:
-            _refuse('LOADER_FRAME_INVALID', 'the loader exited cleanly without a report frame')
+                process.stdin.write(json.dumps(self.request).encode('utf-8'))
+            except BrokenPipeError:
+                pass  # the loader may refuse before reading; its exit codes below name it
+            try:
+                process.stdin.close()
+            except BrokenPipeError:
+                pass
+            for kind, *payload in iter_frames(process.stdout):
+                if kind == 'segment':
+                    yield payload[0], [payload[1]]
+                else:
+                    self.report = payload[0]
+            code = process.wait()
+            stderr_reader.join()
+            _check_loader_exit(code, stderr[0] if stderr else b'')
+            if self.report is None:
+                _refuse('LOADER_FRAME_INVALID', 'the loader exited cleanly without a report frame')
+        finally:
+            if process.poll() is None:
+                try:
+                    process.terminate()
+                except ProcessLookupError:
+                    pass
+                try:
+                    process.wait(timeout=5)
+                except TimeoutExpired:
+                    try:
+                        process.kill()
+                    except ProcessLookupError:
+                        pass
+                    process.wait()
+            process.stdout.close()
+            process.stderr.close()
+            stderr_reader.join(timeout=5)
 
 
 def probe_loader_pin(binding: LoaderBinding, sources: dict) -> LoaderReport:

@@ -275,21 +275,24 @@ pub struct LoadReport {
 }
 
 impl LoadReport {
-    /// Group the rendered rows into the transport's segments: one `(table, chunks)`
-    /// pair per contiguous run of rows for one table, each chunk every line of the
-    /// run LF-terminated (slice T1/H1). Segments keep render order; the driver hands
-    /// them to `stream_load` in order and receipts accumulate per table.
+    /// Group rendered rows into one COPY chunk per table in the fixed transport
+    /// order. Rows stay in record order within each table; table groups let hosts
+    /// start COPY before later batches have finished rendering.
     pub fn segments(&self) -> Vec<(&'static str, Vec<u8>)> {
-        let mut segs: Vec<(&'static str, Vec<u8>)> = Vec::new();
+        const TABLES: [&str; 5] = ["object", "edge", "key_bucket_guard", "object_key_bucket", "graph_copy_item"];
+        let mut chunks: [Vec<u8>; 5] = std::array::from_fn(|_| Vec::new());
         for row in &self.rows {
-            match segs.last_mut() {
-                Some((table, buf)) if *table == row.table() => {
-                    buf.extend_from_slice(row.copy_line().as_bytes());
-                }
-                _ => segs.push((row.table(), row.copy_line().into_bytes())),
-            }
+            let index = match row.table() {
+                "object" => 0,
+                "edge" => 1,
+                "key_bucket_guard" => 2,
+                "object_key_bucket" => 3,
+                "graph_copy_item" => 4,
+                _ => unreachable!("loader rows use only the five COPY tables"),
+            };
+            chunks[index].extend_from_slice(row.copy_line().as_bytes());
         }
-        segs
+        TABLES.into_iter().zip(chunks).filter(|(_, chunk)| !chunk.is_empty()).collect()
     }
 
     /// The JSON report body the framing closes its stream with: per-table row counts
@@ -405,6 +408,21 @@ fn ensure_no_nul(value: &J, at: &str) -> Result<(), LoaderError> {
             }
         }
         _ => {}
+    }
+    Ok(())
+}
+
+/// Validate the transaction id and scan a logical batch before rendering any of it.
+pub fn validate_batch_input(xid: &str, records: &[J]) -> Result<(), LoaderError> {
+    if xid.is_empty() {
+        return Err(refuse("LOADER_CONTEXT_INVALID", "xid must be non-empty text"));
+    }
+    // UMF accepts NUL in strings, but PostgreSQL cannot store it in jsonb or COPY text.
+    if xid.contains('\u{0}') {
+        return Err(refuse("LOADER_NUL_REFUSED", "xid contains U+0000"));
+    }
+    for (index, record) in records.iter().enumerate() {
+        ensure_no_nul(record, &format!("record {index}"))?;
     }
     Ok(())
 }
@@ -1071,22 +1089,7 @@ impl RecordLoader {
     /// the first refusal aborts the whole batch: no rows escape, no node entry is
     /// kept and no id allocation advances, so a refused batch can simply be retried.
     pub fn batch_report(&mut self, xid: &str, records: &[J]) -> Result<LoadReport, LoaderError> {
-        if xid.is_empty() {
-            return Err(refuse(
-                "LOADER_CONTEXT_INVALID",
-                "xid must be non-empty text",
-            ));
-        }
-        // Slice L3b gate two (ADR-014 Part A item 5): refuse every input carrying
-        // U+0000 before evaluating or rendering anything. UMF accepts NUL in strings,
-        // PostgreSQL cannot store it in jsonb or COPY text, so leaving it would trade
-        // a named refusal for a failed write somewhere downstream.
-        if xid.contains('\u{0}') {
-            return Err(refuse("LOADER_NUL_REFUSED", "xid contains U+0000"));
-        }
-        for (index, record) in records.iter().enumerate() {
-            ensure_no_nul(record, &format!("record {index}"))?;
-        }
+        validate_batch_input(xid, records)?;
         let mut caps = NoCaps;
         let mut seen: HashSet<(String, String)> = HashSet::new();
         let mut out: Vec<Row> = Vec::with_capacity(records.len() * 5);
