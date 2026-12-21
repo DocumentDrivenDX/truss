@@ -7,6 +7,8 @@
 //! rows, and every defect is a named refusal.
 use serde_json::{json, Value as J};
 use std::collections::HashMap;
+use std::io::Write;
+use std::process::{Command, Output, Stdio};
 use truss_bulk_loader::{RecordLoader, Row};
 
 fn umf_root() -> String {
@@ -228,14 +230,53 @@ fn guards_dedup_within_a_batch_and_renders_are_exact() {
     assert_eq!(bucket[0].split('\t').next(), Some("502"));
 }
 
+fn cli(payload: J) -> Output {
+    let mut request = json!({
+        "umf_root": umf_root(), "context": context(), "sources": {"docs": source_text()}
+    });
+    request.as_object_mut().unwrap().extend(payload.as_object().unwrap().clone());
+    let mut child = Command::new(env!("CARGO_BIN_EXE_truss-bulk-loader"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(request.to_string().as_bytes()).unwrap();
+    child.wait_with_output().unwrap()
+}
+
 #[test]
-fn guards_remain_deduplicated_across_render_batch_boundaries() {
-    let mut loader = new_loader();
-    let first = loader.batch_rows("71001", &[doc(1, "p", "1", None)]).unwrap();
-    let second = loader.batch_rows("71001", &[doc(2, "p", "1", None)]).unwrap();
-    assert_eq!(rows_of(&first, "key_bucket_guard").len(), 1);
-    assert_eq!(rows_of(&second, "key_bucket_guard").len(), 0);
-    assert_eq!(rows_of(&second, "object_key_bucket").len(), 1);
+fn cli_preserves_refusal_precedence_for_explicit_and_logical_batches() {
+    let unknown = json!({"module": "unknown", "element": "Bad"});
+    let nul = json!({"values": ["later\u{0}nul"]});
+    for later in [json!({"xid": "tx"}), json!({"xid": "tx", "records": [nul]})] {
+        let output = cli(json!({"batches": [{"xid": "tx", "records": [unknown]}, later]}));
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+        let refusal: J = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(refusal["error"], "LOADER_UNKNOWN_TYPE");
+    }
+    let mut records = vec![unknown; 5_000];
+    records.push(nul);
+    let output = cli(json!({"batches": [{"xid": "tx", "records": records, "render_chunks": true}]}));
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    let refusal: J = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(refusal["error"], "LOADER_NUL_REFUSED");
+    assert_eq!(refusal["detail"], "record 5000.values[0]: string contains U+0000");
+}
+
+#[test]
+fn cli_deduplicates_guards_across_chunks_of_one_logical_batch() {
+    let records: Vec<_> = (1..=5_001).map(|id| doc(id, "p", "1", None)).collect();
+    let output = cli(json!({"batches": [{"xid": "71001", "records": records, "render_chunks": true}]}));
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let frames = truss_bulk_loader::decode_frames(&output.stdout).unwrap();
+    let Some(truss_bulk_loader::Frame::Report(report)) = frames.last() else {
+        panic!("expected a final report");
+    };
+    assert_eq!(report["tables"]["key_bucket_guard"]["rows"], 1);
+    assert_eq!(report["tables"]["object_key_bucket"]["rows"], 5_001);
 }
 
 #[test]

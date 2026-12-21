@@ -25,8 +25,8 @@ ALLOWED = {
     # Bulk-load slice H1 driver: single-transaction lock/emptiness/drop/stream/build/commit.
     '_bulk_load_driver': {'dataclasses','typing','psycopg','truss._bulk_load_catalog','truss._bulk_load_transport','truss._bulk_load_process'},
     # Bulk-load slice D2 process adapter: spawn the loader binary, frame its stdout,
-    # parse the report and reserve both allocation sequences past its high-water marks.
-    '_bulk_load_process': {'dataclasses','json','os','pathlib','struct','subprocess','psycopg','truss._bulk_load_catalog'},
+    # drain child stderr alongside streaming stdout, parse the report and reserve both sequences.
+    '_bulk_load_process': {'dataclasses','json','os','pathlib','struct','subprocess','threading','psycopg','truss._bulk_load_catalog'},
     # Bulk-load slice F4 parallel fast-mode orchestrator: bounded worker threads over
     # caller-dedicated connections under the F2 generation fence; no host custody, no SQL of its own beyond the fenced controls.
     '_bulk_load_parallel': {'dataclasses','threading','typing','psycopg','truss._bulk_load_catalog','truss._bulk_load_driver','truss._bulk_load_process','truss._bulk_load_transport'},

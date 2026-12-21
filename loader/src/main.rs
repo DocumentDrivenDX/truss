@@ -11,6 +11,7 @@
 //!    "context": {...},           // the RecordLoader context schema (lib.rs docs)
 //!    "sources": {doc_id: text},  // stored UMF documents, digest-checked upstream
 //!    "batches": [{"xid": str, "records": [...]}, ...]}   // load requests
+//! Python sets `"render_chunks": true` on its logical batch to render it incrementally.
 //!
 //! A `canary` request derives one type's native key tuple instead of loading:
 //!   {"kind": "canary", "umf_root": str, "context": {...}, "sources": {...},
@@ -23,10 +24,10 @@
 //! stdout; the host rolls back the load transaction. A refused batch leaves no
 //! loader state (lib.rs), so the whole run is retryable.
 use serde_json::{json, Map, Value as J};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
-use truss_bulk_loader::{encode_report_body, encode_segment_body, ensure_no_nul, RecordLoader,
-                        PINNED_RESOURCE_DIGESTS, PINNED_UMF_REV};
+use truss_bulk_loader::{encode_report_body, encode_segment_body, validate_batch_input, RecordLoader,
+                        Row, PINNED_RESOURCE_DIGESTS, PINNED_UMF_REV};
 
 fn fail(reason: &str, detail: impl Into<String>) -> ! {
     eprintln!("{}", json!({"error": reason, "detail": detail.into()}));
@@ -57,23 +58,6 @@ fn write_frame(out: &mut impl Write, body: &[u8]) -> Result<(), (&'static str, S
         .map_err(|e| ("LOADER_OUTPUT_REFUSED", format!("write stdout: {e}")))
 }
 
-fn preflight_nuls(batches: &[J]) -> Result<(), (&'static str, String)> {
-    let bad = |d: &str| ("LOADER_REQUEST_INVALID", d.to_string());
-    let mut record_index = 0usize;
-    for (batch_index, batch) in batches.iter().enumerate() {
-        let records = batch
-            .get("records")
-            .and_then(J::as_array)
-            .ok_or_else(|| bad(&format!("batch {batch_index} records must be an array")))?;
-        for record in records {
-            ensure_no_nul(record, &format!("record {record_index}"))
-                .map_err(|e| (e.reason, e.detail.clone()))?;
-            record_index += 1;
-        }
-    }
-    Ok(())
-}
-
 /// Render every batch through one loader run and emit the framed stream: one segment
 /// frame per non-empty table of each batch, then a single report frame carrying
 /// the whole-run row counts, per-table row counts and COPY byte counts, the two
@@ -85,27 +69,20 @@ fn run(request: &J, out: &mut impl Write) -> Result<(), (&'static str, String)> 
     let (umf_root, context, sources) = common(request)?;
     let batches = request.get("batches").and_then(J::as_array).ok_or_else(|| bad("batches must be an array"))?;
     let mut loader = RecordLoader::open(umf_root, context, &sources).map_err(|e| (e.reason, e.detail.clone()))?;
-    if let Some(batch) = batches.first() {
-        let xid = batch.get("xid").and_then(J::as_str).ok_or_else(|| bad("batch 0 xid must be a string"))?;
-        if xid.is_empty() {
-            return Err(("LOADER_CONTEXT_INVALID", "xid must be non-empty text".to_string()));
-        }
-        if xid.contains('\0') {
-            return Err(("LOADER_NUL_REFUSED", "xid contains U+0000".to_string()));
-        }
-    }
-    // Keep the original whole-request NUL precedence despite bounded render batches:
-    // a later NUL refuses before any earlier record can produce another refusal.
-    preflight_nuls(batches)?;
     let mut total_rows = 0usize;
     let mut table_rows: HashMap<&'static str, usize> = HashMap::new();
     let mut table_bytes: HashMap<&'static str, usize> = HashMap::new();
     let mut id_high_water = 0i64;
     let mut key_storage_high_water = 0i64;
-    for (index, batch) in batches.iter().enumerate() {
-        let xid = batch.get("xid").and_then(J::as_str).ok_or_else(|| bad(&format!("batch {index} xid must be a string")))?;
-        let records = batch.get("records").and_then(J::as_array).ok_or_else(|| bad(&format!("batch {index} records must be an array")))?;
-        let report = loader.batch_report(xid, records).map_err(|e| (e.reason, e.detail.clone()))?;
+    let mut render = |xid: &str, records: &[J], seen_guards: Option<&mut HashSet<String>>| -> Result<(), (&'static str, String)> {
+        let mut report = loader.batch_report(xid, records).map_err(|e| (e.reason, e.detail.clone()))?;
+        if let Some(seen_guards) = seen_guards {
+            // Internal chunks share the guard set of one logical batch.
+            report.rows.retain(|row| match row {
+                Row::Guard(line) => seen_guards.insert(line.clone()),
+                _ => true,
+            });
+        }
         total_rows += report.rows.len();
         for row in &report.rows {
             *table_rows.entry(row.table()).or_default() += 1;
@@ -118,6 +95,21 @@ fn run(request: &J, out: &mut impl Write) -> Result<(), (&'static str, String)> 
             write_frame(out, &body)?;
         }
         out.flush().map_err(|e| ("LOADER_OUTPUT_REFUSED", format!("flush stdout: {e}")))?;
+        Ok(())
+    };
+    for (index, batch) in batches.iter().enumerate() {
+        let xid = batch.get("xid").and_then(J::as_str).ok_or_else(|| bad(&format!("batch {index} xid must be a string")))?;
+        let records = batch.get("records").and_then(J::as_array).ok_or_else(|| bad(&format!("batch {index} records must be an array")))?;
+        if batch.get("render_chunks").and_then(J::as_bool) == Some(true) {
+            // Preserve NUL refusal precedence over evaluation anywhere in the logical batch.
+            validate_batch_input(xid, records).map_err(|e| (e.reason, e.detail.clone()))?;
+            let mut seen_guards = HashSet::new();
+            for chunk in records.chunks(5_000) {
+                render(xid, chunk, Some(&mut seen_guards))?;
+            }
+        } else {
+            render(xid, records, None)?;
+        }
     }
     // Per-table breakdown as the README's report frame requires: rows and COPY bytes
     // (LF-terminated lines) per bare table name.
@@ -164,21 +156,5 @@ fn main() {
             Err((reason, detail)) => fail(reason, detail),
         },
         Some(other) => fail("LOADER_REQUEST_INVALID", format!("unknown request kind {other:?}")),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn nul_in_later_render_batch_keeps_whole_request_refusal_precedence() {
-        let batches = vec![
-            json!({"xid": "tx", "records": [{"module": "unknown", "element": "Bad"}]}),
-            json!({"xid": "tx", "records": [{"values": ["later\u{0}nul"]}]}),
-        ];
-        let (reason, detail) = preflight_nuls(&batches).unwrap_err();
-        assert_eq!(reason, "LOADER_NUL_REFUSED");
-        assert_eq!(detail, "record 1.values[0]: string contains U+0000");
     }
 }

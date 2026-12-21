@@ -16,8 +16,14 @@ Reads one JSON load request on stdin and writes a framed stream on stdout:
  "batches": [{"xid": "<writer xid>", "records": [ ... ]}]}
 ```
 
-An optional `"kind"` member selects the request kind: absent or `"load"` is the load
-above; `"canary"` is the key-derivation probe below. Any other value refuses.
+An optional `"kind"` member selects the request kind. Absent or `"load"` uses the
+format above, validating and rendering each explicit batch before inspecting the next.
+`"canary"` is the key-derivation probe below.
+
+Python sets `"render_chunks": true` on its logical batch. The CLI scans the batch
+for NUL before evaluating any records, then renders in chunks of up to 5,000 records.
+It emits one guard row per distinct guard key across that batch, including keys that
+recur in later chunks.
 
 On refusal, one JSON line `{"error": reason, "detail": detail}` goes to stderr and
 the exit code is non-zero. Frames from earlier completed batches may already be on

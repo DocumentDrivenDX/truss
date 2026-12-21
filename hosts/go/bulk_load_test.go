@@ -647,6 +647,36 @@ func TestGoBulkLoadRefusals(t *testing.T) {
 		empty(t, db)
 	})
 
+	t.Run("copy_error_precedes_later_renderer_refusal", func(t *testing.T) {
+		db, in := clean(t, "go_bulk_copy_first")
+		if _, err := db.Exec(ctx, "ALTER TABLE truss.object ADD CONSTRAINT test_copy_refusal CHECK (false)"); err != nil {
+			t.Fatal(err)
+		}
+		in.BatchSize = 1
+		in.Records[1] = bulkNodeRecord(2, "p", "doc-002", "bad\u0000title")
+		_, err := BulkLoad(ctx, db, in)
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) || pgErr.ConstraintName != "test_copy_refusal" {
+			t.Fatalf("want the first batch's COPY error, got %v", err)
+		}
+		empty(t, db)
+	})
+
+	t.Run("duplicate_guard_across_guest_batches", func(t *testing.T) {
+		db, in := clean(t, "go_bulk_guard_duplicate")
+		in.BatchSize = 1
+		in.Records = []json.RawMessage{
+			bulkNodeRecord(1, "p", "doc-001", ""),
+			bulkNodeRecord(2, "p", "doc-001", ""),
+		}
+		_, err := BulkLoad(ctx, db, in)
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) || pgErr.ConstraintName != "key_bucket_guard_pkey" {
+			t.Fatalf("want duplicate key_bucket_guard_pkey, got %v", err)
+		}
+		empty(t, db)
+	})
+
 	t.Run("unsupported_cell_family", func(t *testing.T) {
 		_, db := bulkLoadFixture(t, "go_bulk_family")
 		record := json.RawMessage(`{"id":1,"module":"docs","element":"Document","values":[

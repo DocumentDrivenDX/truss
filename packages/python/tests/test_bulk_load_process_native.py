@@ -49,7 +49,8 @@ def loader_binary():
     build = subprocess.run(['cargo', 'build', '--release'], cwd=REPO_ROOT / 'loader',
                            capture_output=True, text=True)
     assert build.returncode == 0, f'cargo build failed:\n{build.stderr[-2000:]}'
-    return str(REPO_ROOT / 'loader' / 'target' / 'release' / 'truss-bulk-loader'), str(UMF_CHECKOUT), match.group(1)
+    target = Path(os.environ.get('CARGO_TARGET_DIR', 'target'))
+    return str(REPO_ROOT / 'loader' / target / 'release' / 'truss-bulk-loader'), str(UMF_CHECKOUT), match.group(1)
 
 
 def catalog_context(database, commit):
@@ -121,15 +122,6 @@ def assert_empty_graph(database):
     assert database.execute('SELECT writing FROM truss.graph_copy_state').fetchone()[0] is False
 
 
-def test_loader_request_splits_large_runs_into_ordered_render_batches():
-    records = [{'id': index} for index in range(10_001)]
-    request = loader_request('umf', {}, {}, 'tx-1', records)
-    batches = request['batches']
-    assert [len(batch['records']) for batch in batches] == [5_000, 5_000, 1]
-    assert [record['id'] for batch in batches for record in batch['records']] == list(range(10_001))
-    assert all(batch['xid'] == 'tx-1' for batch in batches)
-
-
 def test_loader_run_drains_large_stderr_and_reaps_abandoned_child(monkeypatch):
     segment = b'S\x06object1\t1\n'
     frame = struct.pack('>I', len(segment)) + segment
@@ -149,7 +141,7 @@ def test_loader_run_drains_large_stderr_and_reaps_abandoned_child(monkeypatch):
         return child
 
     monkeypatch.setattr(_bulk_load_process, 'Popen', spawn)
-    run = LoaderRun({}, binary='synthetic-loader')
+    run = LoaderRun({}, binary=sys.executable)
     iterator = iter(run)
     assert next(iterator) == ('object', [b'1\t1\n'])
     with pytest.raises(BulkLoadRefused) as refused:
@@ -157,7 +149,7 @@ def test_loader_run_drains_large_stderr_and_reaps_abandoned_child(monkeypatch):
     assert refused.value.reason == 'LOADER_RECORD_INVALID'
     assert len(refused.value.detail) == 1_000_053
 
-    abandoned = LoaderRun({}, binary='synthetic-loader').segments()
+    abandoned = LoaderRun({}, binary=sys.executable).segments()
     assert next(abandoned) == ('object', [b'1\t1\n'])
     abandoned.close()
     assert children[-1].returncode is not None
@@ -222,19 +214,6 @@ def test_bulk_load_round_trips_a_corpus_and_reserves_sequences(database, loader_
     assert drawn[0][1] > report.key_storage_high_water
 
 
-class _CapturedStdin(io.BytesIO):
-    """A scripted stdin that keeps its bytes: the loader may close before reading."""
-
-    def __init__(self):
-        super().__init__()
-        self.captured = b''
-
-    def close(self):
-        if not self.closed:
-            self.captured = self.getvalue()
-        super().close()
-
-
 class _ScriptedLoader:
     """Stands in for the spawned binary: canned stdout/stderr, fixed exit code.
 
@@ -244,23 +223,14 @@ class _ScriptedLoader:
     """
 
     def __init__(self, argv, *, stdout, stderr, code, canary_binary):
-        self.stdin, self.stderr = _CapturedStdin(), io.BytesIO(stderr)
-        self.code, self._canned, self._canary_binary = code, stdout, canary_binary
-        self._stdout = None
+        self.stdin, self.stdout, self.stderr = io.BytesIO(), io.BytesIO(stdout), io.BytesIO(stderr)
+        self.code, self._canary_binary = code, canary_binary
 
-    @property
-    def stdout(self):
-        # Resolved on first read: the caller has written and closed its request by then.
-        if self._stdout is None:
-            request = self.stdin.captured
-            if b'"kind": "canary"' in request:
-                answer = subprocess.run([self._canary_binary], input=request, capture_output=True)
-                # The real binary owns this spawn's outcome: its exit code and stderr.
-                self.code, self.stderr = answer.returncode, io.BytesIO(answer.stderr)
-                self._stdout = io.BytesIO(answer.stdout)
-            else:
-                self._stdout = io.BytesIO(self._canned)
-        return self._stdout
+    def communicate(self, request):
+        assert json.loads(request)['kind'] == 'canary'
+        answer = subprocess.run([self._canary_binary], input=request, capture_output=True)
+        self.returncode = answer.returncode
+        return answer.stdout, answer.stderr
 
     def poll(self):
         return self.code
