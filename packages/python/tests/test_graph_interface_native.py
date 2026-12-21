@@ -705,6 +705,23 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
         owner_host.detach(); self.admin.commit()
         self.admin.execute('GRANT m2_writer TO consumer WITH SET FALSE')
 
+    def grant_module(self, module):
+        """Give one more module its own reader and writer roles; consumer writes it."""
+        import psycopg
+        from truss import CatalogRuntimeConfiguration, ModuleAccessGrant, adopt_psycopg_host, create_reference_assembly
+        reader, writer = f'{module}_reader', f'{module}_writer'
+        for role in (reader, writer):
+            self.admin.execute(psycopg.sql.SQL('CREATE ROLE {} NOLOGIN').format(psycopg.sql.Identifier(role)))
+            self.addCleanup(self.admin.execute, psycopg.sql.SQL('DROP ROLE {}').format(psycopg.sql.Identifier(role)))
+        self.admin.execute('BEGIN')
+        owner_host = adopt_psycopg_host(self.admin)
+        owner_assembly = create_reference_assembly(CatalogRuntimeConfiguration(), owner_host).value
+        configured = owner_assembly.configure_module_access_in_transaction(owner_host.adopt_transaction().value, (
+            ModuleAccessGrant(document_id='adoc', module_id=module, reader_role=reader, writer_role=writer),))
+        self.assertIsInstance(configured, Ok, repr(configured))
+        owner_host.detach(); self.admin.commit()
+        self.admin.execute(psycopg.sql.SQL('GRANT {} TO consumer WITH SET FALSE').format(psycopg.sql.Identifier(writer)))
+
     def test_cross_module_reads_refuse_membership_revoked_before_they_publish(self):
         """@covers CONTRACT-016-AC19 — nodes live in module m, the relationship and its
         association record in m2. Each case revokes one of the two reader memberships
@@ -712,20 +729,31 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
         that route can notice: the point read's found edge, the neighborhood page's
         collected edges (m2, under a readable node in m) and the entity events'
         collected groups (endpoints in m, under a readable relationship in m2),
-        including a revocation that lands while the events answer is being built."""
+        including a revocation that lands while the events answer is being built. A
+        non-key property of the association record is declared in a third module m3:
+        revoking it after an edge row is built must withhold the value too."""
         import threading
         import uuid
         import psycopg
         from truss.catalog_runtime import _release
         from test_bulk_fast_control_native import wait_until_blocked
 
-        connection, host, assembly, tx = self.ready(add_two_modules, document_ids=('adoc',))
+        def add_third_module(source):
+            add_two_modules(source)
+            source['modules'][-1]['elements'][0]['members'].append({'module': 'm3', 'element': 'note'})
+            source['modules'].append({'id': 'm3', 'namespace': 'm3', 'extensions': {}, 'relationships': [], 'elements': [
+                {'id': 'note', 'name': 'note', 'kind': 'field', 'scalarType': 'string', 'nullability': 'absent-allowed',
+                 'cardinality': 'one', 'extensions': {}}]})
+
+        connection, host, assembly, tx = self.ready(add_third_module, document_ids=('adoc',))
         host.detach(); connection.rollback()
         self.grant_two_modules()
+        self.grant_module('m3')
         connection, host, assembly, tx = self.consumer()
         graph = self.graph(assembly)
         applied = self.apply(graph, tx, self.put('a'), self.put('b'),
-                             PutEdge(type=LINK_M2, key=('k1',), source=NodeRef(NODE, ('a',)), target=NodeRef(NODE, ('b',))))
+                             PutEdge(type=LINK_M2, key=('k1',), source=NodeRef(NODE, ('a',)), target=NodeRef(NODE, ('b',)),
+                                     values=(('note', TextValue(kind='string', text='third-module')),)))
         self.assertIsInstance(applied, GraphApplied, repr(applied))
         host.detach(); connection.commit()
 
@@ -739,7 +767,7 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
         name = psycopg.sql.Identifier(role)
         self.admin.execute(psycopg.sql.SQL('CREATE ROLE {} LOGIN').format(name))
         self.addCleanup(self.admin.execute, psycopg.sql.SQL('DROP ROLE {}').format(name))
-        for membership in ('group_reader', 'm2_reader'):
+        for membership in ('group_reader', 'm2_reader', 'm3_reader'):
             self.admin.execute(psycopg.sql.SQL('GRANT {} TO {} WITH SET FALSE').format(psycopg.sql.Identifier(membership), name))
         params = psycopg.conninfo.conninfo_to_dict(self.info.connection_uri)
         reader = psycopg.connect(**{**params, 'user': role}, autocommit=True,
@@ -786,9 +814,9 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
             refused_after_revoking('m2_reader', function, args, 'LOCK TABLE truss.object IN ACCESS EXCLUSIVE MODE',
                                    'current graph reader required')
 
-        # The events route touches no new table after it collects its groups, so
-        # hold it with a test-only wrapper that waits after one chosen call.
-        def gated(function, signature, arguments, call):
+        # These reads touch no new table after they collect their answer, so
+        # hold them with a test-only wrapper that waits after one chosen call.
+        def gated(function, signature, arguments, call, membership='group_reader', read=events):
             self.admin.execute('DROP SEQUENCE IF EXISTS public.read_gate_calls')
             self.admin.execute('CREATE SEQUENCE public.read_gate_calls')
             self.admin.execute('GRANT USAGE ON SEQUENCE public.read_gate_calls TO PUBLIC')
@@ -805,7 +833,7 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
             self.admin.execute(psycopg.sql.SQL('ALTER FUNCTION truss.{}({}) OWNER TO {}').format(
                 psycopg.sql.Identifier(function), psycopg.sql.SQL(signature), psycopg.sql.Identifier(owner)))
             try:
-                refused_after_revoking('group_reader', *events, 'SELECT pg_advisory_xact_lock(1601)', 'reader required')
+                refused_after_revoking(membership, *read, 'SELECT pg_advisory_xact_lock(1601)', 'reader required')
             finally:
                 self.admin.execute(f'DROP FUNCTION truss.{function}({signature})')
                 self.admin.execute(f'ALTER FUNCTION truss.read_gate_original({signature}) RENAME TO {function}')
@@ -815,6 +843,10 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
         gated('runtime_history_group_qualified', 'jsonb,xid8,bigint,int,int,oid', 6, 1)
         # Revoked after the answer was built, at the closing entity re-admission.
         gated('runtime_history_entity', 'jsonb,text,text', 3, 2)
+        # Revoked after an edge row already carries the third module's value.
+        for read in (by_key, incident):
+            self.assertIn(b'third-module', answers(*read))
+            gated('runtime_graph_edge_row', 'truss.edge', 1, 1, 'm3_reader', read)
 
     def test_incident_edges_multi_module_isolation_and_unauthorized_omission(self):
         """@covers CONTRACT-016-AC6"""

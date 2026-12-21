@@ -254,6 +254,19 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_can_read_graph_edge(truss.edge) FROM PUBLIC;
 
+-- Return true only when the caller may still read every association-record value
+-- carried in an edge row. Key values are covered by the edge check above.
+CREATE FUNCTION truss.runtime_can_read_graph_values(answer jsonb,qualified_actor oid) RETURNS boolean
+LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
+BEGIN
+ RETURN NOT EXISTS(SELECT 1 FROM jsonb_object_keys(answer->'object'->'props') value_key
+  JOIN truss.prop_def p ON p.prop_id=value_key::int JOIN truss.type_def t ON t.type_id=p.type_id
+  WHERE NOT truss.runtime_can_read_qualified(t.document_id,p.declaration_module,qualified_actor)
+   OR p.cardinality IN ('array','map') AND NOT truss.runtime_item_chain_readable_qualified(p.item,qualified_actor));
+END;
+$$;
+REVOKE ALL ON FUNCTION truss.runtime_can_read_graph_values(jsonb,oid) FROM PUBLIC;
+
 -- Project only primary-key properties of an endpoint object, after checking
 -- read authority on each key property's declaration module.
 CREATE FUNCTION truss.runtime_graph_key_props(selected_object truss.object) RETURNS jsonb
@@ -331,7 +344,8 @@ BEGIN
  row:=truss.runtime_graph_edge_row(selected);
  PERFORM truss.runtime_require_catalog_revision(captured_revision);
  -- Building the row reads further tables: re-check the whole edge before returning it.
- IF NOT truss.runtime_can_read_graph_edge_qualified(selected,person) THEN
+ IF NOT truss.runtime_can_read_graph_edge_qualified(selected,person)
+  OR NOT truss.runtime_can_read_graph_values(row,person) THEN
   RAISE EXCEPTION 'current graph reader required' USING ERRCODE='P1403';END IF;
  RETURN convert_to(row::text,'UTF8');
 END;
@@ -412,6 +426,8 @@ BEGIN
   IF NOT truss.runtime_can_read_graph_edge_qualified(admitted_edge,person) THEN
    RAISE EXCEPTION 'current graph reader required' USING ERRCODE='P1403';END IF;
  END LOOP;
+ IF EXISTS(SELECT 1 FROM unnest(page_items) answer WHERE NOT truss.runtime_can_read_graph_values(answer,person)) THEN
+  RAISE EXCEPTION 'current graph reader required' USING ERRCODE='P1403';END IF;
  RETURN result;
 END;
 $$;

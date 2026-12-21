@@ -16,7 +16,9 @@ as `truss-toolkit`, which is retired.
   neighborhood scan (`graph_incident_edges`) and the entity-events route
   (`graph_entity_events`) check the readership they admitted again before they
   return, after the answer is built. The partner scan checks the relationship
-  module and the association record module, for an absent partner too; the graph routes resolve the actor once and re-run their own
+  module and the association record module, for an absent partner too; the point
+  and neighborhood reads also re-check the declaring modules of every value they
+  return; the graph routes resolve the actor once and re-run their own
   admission checks against live membership. A membership revoked while such a read
   runs now refuses with P1403 instead of returning rows, an id or an empty answer
   admitted by the earlier membership. The fresh-install baseline moves with the
