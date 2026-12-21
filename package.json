@@ -7,6 +7,7 @@
   ],
   "scripts": {
     "test": "bun test",
+    "lint:comments": "python3 skills/helix/scripts/check-comments.py --base \"${COMMENT_BASE:-origin/main}\"",
     "typecheck": "bun scripts/typecheck-weft.ts",
     "build": "bun scripts/build.ts",
     "build:weft": "bun scripts/build-weft.ts",
