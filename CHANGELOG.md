@@ -11,13 +11,18 @@ as `truss-toolkit`, which is retired.
 
 - **Retained reads re-check module readership before they publish.** The journal
   feed read (`graph_read_after`) checks each admitted document/module pair again
-  after its catalog-revision check, and the association-partner scan
-  (`graph_association_partner`) checks both endpoint modules again before it
-  returns a matched partner id. A membership revoked while such a read runs now
-  refuses with P1403 instead of returning rows or an id admitted by the earlier
-  membership. The fresh-install baseline moves with the runtime change, so the
-  qualified target digest changes; existing databases upgrade through the recorded
-  migration recipe as usual.
+  after its catalog-revision check; the association-partner scan
+  (`graph_association_partner`), the edge point read (`graph_edge_by_key`), the
+  neighborhood scan (`graph_incident_edges`) and the entity-events route
+  (`graph_entity_events`) check the readership they admitted again before they
+  return. The partner scan checks the relationship module and the association
+  record module; the graph routes resolve the actor once and re-run their own
+  admission checks against live membership. A membership revoked while such a read
+  runs now refuses with P1403 instead of returning rows, an id or an empty answer
+  admitted by the earlier membership. The fresh-install baseline moves with the
+  runtime change, so the qualified target digest changes; a store installed by an
+  earlier release is refused rather than upgraded in place and must be reinstalled
+  from its source, as ADR-008 allows before 1.0.
 - **Weft query pin moves to `umf-weft==0.4.63`.** The `query` extra and the query
   runtime's exact-version gate move from `umf-weft==0.4.60` to `umf-weft==0.4.63`
   (published on PyPI; Weft tag v0.4.63 pins UMF 0.10.22). Validation stays in the

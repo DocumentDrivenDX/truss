@@ -1460,7 +1460,8 @@ def withheld_journal_row(database):
         return database.execute('SELECT pg_current_xact_id()::text').fetchone()[0]
 
 
-def revoked_midflight_read(database, reader_role, name, args, message):
+def revoked_midflight_read(database, reader_role, name, args, message, table='truss.journal',
+                           answer_expected=True):
     """Read as a module member whose membership is revoked while the read runs:
     the route must refuse rather than publish an answer admitted earlier."""
     import threading
@@ -1476,7 +1477,7 @@ def revoked_midflight_read(database, reader_role, name, args, message):
     try:
         with psycopg.connect(database.info.dsn, user=role, autocommit=True,
                              options='-c statement_timeout=60000 -c truss.runtime_digest=' + digest) as reader:
-            assert native_call(reader, name, args) is not None
+            assert (native_call(reader, name, args) is not None) is answer_expected
             finished = threading.Event()
 
             def read():
@@ -1491,7 +1492,8 @@ def revoked_midflight_read(database, reader_role, name, args, message):
                 with blocker.transaction():
                     # Hold the scan open past admission, so the revocation lands
                     # between the read's authorization and its publication.
-                    blocker.execute('LOCK TABLE truss.journal IN ACCESS EXCLUSIVE MODE')
+                    blocker.execute(sql.SQL('LOCK TABLE {} IN ACCESS EXCLUSIVE MODE').format(
+                        sql.Identifier(*table.split('.'))))
                     worker = threading.Thread(target=read)
                     worker.start()
                     wait_until_blocked(database, reader.info.backend_pid, blocker.info.backend_pid)
@@ -1523,3 +1525,26 @@ def test_retained_reads_refuse_membership_revoked_during_the_read(database):
     revoked_midflight_read(database, reader_role, 'person_graph_association_partner',
                            (writer_xid, 'docs', 'docs', 'links', 'e', 'probe-key', *release),
                            'current graph reader required')
+
+
+def test_graph_reads_refuse_membership_revoked_before_they_publish(database):
+    """@covers CONTRACT-016-AC19 — the edge point read, the neighborhood scan and
+    the entity-events route re-check module readership against live membership
+    before they publish. All three answer while the caller is a module reader;
+    once the membership is revoked while the read runs, the point read refuses
+    ``P1403`` 'current graph reader required' instead of reporting an absent key,
+    the neighborhood scan refuses the same refusal instead of returning its page,
+    and the events route refuses ``P1403`` 'current historical property/item reader
+    required' instead of publishing a group admitted earlier."""
+    reader_role, _writer, selection = ordinary_store_with_history(database)
+    release = release_args()
+    doc_type_id = document_type_id(database)
+    revoked_midflight_read(database, reader_role, 'person_graph_edge_by_key',
+                           ('docs', 'docs', 'links', 'absent-order-key', *release),
+                           'current graph reader required', table='truss.edge', answer_expected=False)
+    revoked_midflight_read(database, reader_role, 'person_graph_incident_edges',
+                           (doc_type_id, doc_type_id, 'both', None, None, 100, 1048576, *release),
+                           'current graph reader required', table='truss.edge')
+    revoked_midflight_read(database, reader_role, 'person_graph_entity_events',
+                           (selection, 64, 1048576, *release),
+                           'current historical property/item reader required')
