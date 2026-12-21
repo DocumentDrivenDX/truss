@@ -65,31 +65,46 @@ def _docs_model_with_target_multiplicity(multiplicity):
     return model
 
 
-@pytest.mark.parametrize('violation', ('upper', 'lower'))
-def test_a_multiplicity_violation_refuses_publication_and_rolls_the_load_back(
-        database, loader_binary, violation):
-    """Catalog multiplicity governs bulk loads too: an upper bound two edges
-    leaving one node break, or a lower bound a bare node leaves short, each refuse
-    BULK_MULTIPLICITY after the stream lands, rolling the whole load back to five
-    empty tables.
+@pytest.mark.parametrize('case', ('refuse', 'accept'))
+def test_bulk_multiplicity_gate_is_orientation_asymmetric(
+        database, loader_binary, case):
+    """The gate must bound outgoing edges by the TARGET multiplicity and
+    incoming edges by the SOURCE one, exactly as Replace and ApplyBatch do:
+    under target max 1, two links from one node to distinct targets refuse
+    BULK_MULTIPLICITY and roll back, while two links into one node from distinct
+    sources commit. A swap of the two bounds passes exactly one of these cases,
+    so neither alone proves the orientation.
     """
-    install_copy_store(database, _docs_model_with_target_multiplicity(
-        {'min': 0, 'max': 1} if violation == 'upper' else {'min': 1, 'max': '*'}))
+    install_copy_store(database, _docs_model_with_target_multiplicity({'min': 0, 'max': 1}))
     type_id = database.execute("SELECT type_id FROM truss.type_def WHERE element='Document'").fetchone()[0]
     rel_type_id = database.execute("SELECT rel_type_id FROM truss.rel_def WHERE rel_id='links'").fetchone()[0]
     rev = database.execute('SELECT min(rev) FROM truss.schema_rev').fetchone()[0]
 
-    def violating_loader(xid):
+    def loader(xid):
         segments = list(segments_for(database, xid))
-        second_edge = [f'910002\t{rel_type_id}\t900001\t{type_id}\t900002\t{type_id}\to-2\t{rev}\n']
-        return [(table, chunks + second_edge if table == 'edge' and violation == 'upper' else chunks)
+        extra_object = object_line(900003, type_id, rev, 'third')
+        if case == 'refuse':
+            # Two links from one source to distinct targets break target max 1.
+            extra_edge = f'910002\t{rel_type_id}\t900001\t{type_id}\t900003\t{type_id}\to-2\t{rev}\n'
+        else:
+            # Two links into one target from distinct sources stay inside every bound.
+            extra_edge = f'910002\t{rel_type_id}\t900003\t{type_id}\t900002\t{type_id}\to-2\t{rev}\n'
+        return [(table,
+                 chunks + [extra_object] if table == 'object'
+                 else chunks + [extra_edge] if table == 'edge'
+                 else chunks)
                 for table, chunks in segments]
 
-    with pytest.raises(BulkLoadRefused) as caught:
-        load_single_transaction(database, violating_loader)
-    assert caught.value.reason == 'BULK_MULTIPLICITY'
-    assert all(database.execute(f'SELECT count(*) FROM truss.{t}').fetchone() == (0,)
-               for t in ('object', 'edge', 'key_bucket_guard', 'object_key_bucket', 'graph_copy_item'))
+    if case == 'refuse':
+        with pytest.raises(BulkLoadRefused) as caught:
+            load_single_transaction(database, loader)
+        assert caught.value.reason == 'BULK_MULTIPLICITY'
+        assert all(database.execute(f'SELECT count(*) FROM truss.{t}').fetchone() == (0,)
+                   for t in ('object', 'edge', 'key_bucket_guard', 'object_key_bucket', 'graph_copy_item'))
+    else:
+        load_single_transaction(database, loader)
+        assert database.execute('SELECT count(*) FROM truss.object').fetchone() == (3,)
+        assert database.execute('SELECT count(*) FROM truss.edge').fetchone() == (2,)
     assert database.execute('SELECT writing FROM truss.graph_copy_state').fetchone() == (False,)
 
 

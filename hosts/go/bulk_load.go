@@ -337,13 +337,15 @@ func bulkVerifyMultiplicity(ctx context.Context, tx pgx.Tx) error {
   SELECT e.rel_type_id, e.target_type, e.target_id, false, count(*)
   FROM truss.edge e GROUP BY 1, 2, 3, 4
 ), limits AS (
+  -- Graph Replace and ApplyBatch agree: outgoing edges are bounded by
+  -- the target multiplicity, incoming edges by the source one.
   SELECT DISTINCT ep.rel_type_id, ep.source_type AS node_type, true AS outgoing,
-         r.source_min AS lower, r.source_max AS upper
+         r.target_min AS lower, r.target_max AS upper
   FROM truss.rel_endpoint ep JOIN truss.rel_def r USING (rel_type_id)
   WHERE r.retired_rev IS NULL
   UNION ALL
   SELECT DISTINCT ep.rel_type_id, ep.target_type, false,
-         r.target_min, r.target_max
+         r.source_min, r.source_max
   FROM truss.rel_endpoint ep JOIN truss.rel_def r USING (rel_type_id)
   WHERE r.retired_rev IS NULL
 )
