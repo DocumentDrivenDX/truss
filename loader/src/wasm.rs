@@ -565,6 +565,27 @@ mod tests {
     }
 
     #[test]
+    fn end_key_cache_holds_end_nodes_only_and_rolls_back_with_them() {
+        let sources = HashMap::from([("docs".to_string(), source_text())]);
+        let mut loader = RecordLoader::open(&umf_root(), &context(), &sources).unwrap();
+        let checkpoint = loader.batch_checkpoint();
+        let records = [
+            doc(1, "p", "1", None),
+            doc(2, "p", "2", None),
+            link(3, "l1", ["p", "1"], ["p", "2"]),
+        ];
+        loader.batch_rows("71700", &records).unwrap();
+        // Two documents can be link ends; the link itself cannot.
+        assert_eq!(loader.end_keys.len(), 2);
+        loader
+            .batch_rows("71701", &[doc(4, "p", "4", None), json!({})])
+            .unwrap_err();
+        assert_eq!(loader.end_keys.len(), 2);
+        loader.rollback_batch(checkpoint);
+        assert!(loader.end_keys.is_empty());
+    }
+
+    #[test]
     fn loader_guest_matches_native_frames() {
         let _serial = serial();
         // Native side: the library API driven exactly as `main.rs` drives it —
