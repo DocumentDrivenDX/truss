@@ -16,7 +16,7 @@ from truss._bulk_load_catalog import (BulkLoadRefused, LoaderBinding, read_bulk_
                                       read_stored_document)
 from truss._bulk_load_driver import (WRITER_LOCK_KEY, LoadReport, load_single_transaction)
 from truss._bulk_load_process import default_loader_binding, probe_loader_pin
-from test_graph_copy_store_native import database, install_copy_store, postgres  # noqa: F401  (pytest fixtures)
+from test_graph_copy_store_native import copy_model, database, install_copy_store, postgres  # noqa: F401  (pytest fixtures)
 from test_bulk_load_process_native import loader_binary  # noqa: F401 -- builds the crate; skips without it
 
 NS_BYTES = bytes.fromhex('aa' * 32)
@@ -52,6 +52,45 @@ def segments_for(database, xid):
                              '{"node": {"type": ["docs", "docs", "Document"], "key": ["d-1"]}}\n']),
         ('edge', [f'910001\t{rel_type_id}\t900001\t{type_id}\t900002\t{type_id}\to-1\t{rev}\n']),
     ]
+
+
+def _docs_model_with_target_multiplicity(multiplicity):
+    """The invented docs fixture whose links relationship carries one target
+    multiplicity, installed through the ordinary catalog path."""
+    model = copy_model()
+    for module in model['modules']:
+        for rel in module.get('relationships', []):
+            if rel['id'] == 'links':
+                rel['targetMultiplicity'] = multiplicity
+    return model
+
+
+@pytest.mark.parametrize('violation', ('upper', 'lower'))
+def test_a_multiplicity_violation_refuses_publication_and_rolls_the_load_back(
+        database, loader_binary, violation):
+    """Catalog multiplicity governs bulk loads too: an upper bound two edges
+    leaving one node break, or a lower bound a bare node leaves short, each refuse
+    BULK_MULTIPLICITY after the stream lands, rolling the whole load back to five
+    empty tables.
+    """
+    install_copy_store(database, _docs_model_with_target_multiplicity(
+        {'min': 0, 'max': 1} if violation == 'upper' else {'min': 1, 'max': '*'}))
+    type_id = database.execute("SELECT type_id FROM truss.type_def WHERE element='Document'").fetchone()[0]
+    rel_type_id = database.execute("SELECT rel_type_id FROM truss.rel_def WHERE rel_id='links'").fetchone()[0]
+    rev = database.execute('SELECT min(rev) FROM truss.schema_rev').fetchone()[0]
+
+    def violating_loader(xid):
+        segments = list(segments_for(database, xid))
+        second_edge = [f'910002\t{rel_type_id}\t900001\t{type_id}\t900002\t{type_id}\to-2\t{rev}\n']
+        return [(table, chunks + second_edge if table == 'edge' and violation == 'upper' else chunks)
+                for table, chunks in segments]
+
+    with pytest.raises(BulkLoadRefused) as caught:
+        load_single_transaction(database, violating_loader)
+    assert caught.value.reason == 'BULK_MULTIPLICITY'
+    assert all(database.execute(f'SELECT count(*) FROM truss.{t}').fetchone() == (0,)
+               for t in ('object', 'edge', 'key_bucket_guard', 'object_key_bucket', 'graph_copy_item'))
+    assert database.execute('SELECT writing FROM truss.graph_copy_state').fetchone() == (False,)
 
 
 def surface_shape(connection):

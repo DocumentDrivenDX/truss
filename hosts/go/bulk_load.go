@@ -310,6 +310,9 @@ func BulkLoad(ctx context.Context, conn *pgx.Conn, in BulkLoadInput) (*BulkLoadR
 	if err := bulkBuildWriteSurface(ctx, tx, plan); err != nil {
 		return nil, err
 	}
+	if err := bulkVerifyMultiplicity(ctx, tx); err != nil {
+		return nil, err
+	}
 	if _, err := tx.Exec(ctx, "SELECT truss.runtime_graph_copy_end()"); err != nil {
 		return nil, err
 	}
@@ -318,6 +321,49 @@ func BulkLoad(ctx context.Context, conn *pgx.Conn, in BulkLoadInput) (*BulkLoadR
 	}
 	return &BulkLoadReport{XID: xid, Receipts: receipts, Rows: report.Rows,
 		IDHighWater: report.IDHighWater, KeyStorageHighWater: report.KeyStorageHighWater}, nil
+}
+
+// bulkVerifyMultiplicity requires the loaded rows to satisfy every installed
+// relationship's multiplicity. It counts edge rows per endpoint node -- not distinct
+// neighbours -- against the same limits graph-replace.sql applies over each
+// non-retired relationship's source and target bounds, then refuses BULK_MULTIPLICITY
+// before copy_end so a violating load rolls the whole transaction back.
+func bulkVerifyMultiplicity(ctx context.Context, tx pgx.Tx) error {
+	const query = `WITH side_counts AS (
+  SELECT e.rel_type_id, e.source_type AS node_type, e.source_id AS node_key,
+         true AS outgoing, count(*) AS size
+  FROM truss.edge e GROUP BY 1, 2, 3, 4
+  UNION ALL
+  SELECT e.rel_type_id, e.target_type, e.target_id, false, count(*)
+  FROM truss.edge e GROUP BY 1, 2, 3, 4
+), limits AS (
+  SELECT DISTINCT ep.rel_type_id, ep.source_type AS node_type, true AS outgoing,
+         r.source_min AS lower, r.source_max AS upper
+  FROM truss.rel_endpoint ep JOIN truss.rel_def r USING (rel_type_id)
+  WHERE r.retired_rev IS NULL
+  UNION ALL
+  SELECT DISTINCT ep.rel_type_id, ep.target_type, false,
+         r.target_min, r.target_max
+  FROM truss.rel_endpoint ep JOIN truss.rel_def r USING (rel_type_id)
+  WHERE r.retired_rev IS NULL
+)
+SELECT EXISTS (
+  SELECT 1 FROM truss.object o
+  JOIN limits l ON l.node_type = o.type_id
+  LEFT JOIN side_counts c
+    ON (c.rel_type_id, c.node_type, c.node_key, c.outgoing)
+     = (l.rel_type_id, o.type_id, o.id, l.outgoing)
+  WHERE coalesce(c.size, 0) < l.lower
+     OR (l.upper IS NOT NULL AND coalesce(c.size, 0) > l.upper))`
+	var violated bool
+	if err := tx.QueryRow(ctx, query).Scan(&violated); err != nil {
+		return err
+	}
+	if violated {
+		return &BulkLoadRefusal{Reason: "BULK_MULTIPLICITY",
+			Detail: "the loaded rows leave an endpoint outside its relationship's catalog multiplicity"}
+	}
+	return nil
 }
 
 // bulkTakeWriterLock takes the transaction-scoped writer gate and refuses when

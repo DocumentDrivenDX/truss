@@ -191,6 +191,50 @@ def build_write_surface(connection, plan) -> None:
         connection.execute(sql.SQL('ANALYZE truss.{}').format(sql.Identifier(table)))
 
 
+def verify_multiplicity(connection) -> None:
+    """The loaded rows must satisfy every installed relationship's multiplicity.
+
+    Counts edge rows per endpoint node -- not distinct neighbours, matching
+    CONTRACT-016's known gap -- against the same limits graph-replace.sql applies
+    (``limits``/``multiplicity`` CTEs): each non-retired relationship's source and
+    target bounds over every live endpoint pair. The check runs after the write
+    surface is rebuilt and before copy_end/bulk_end, so a violating load rolls the
+    whole transaction back to the empty graph instead of publishing.
+    """
+    violated = connection.execute("""
+        WITH side_counts AS (
+            SELECT e.rel_type_id, e.source_type AS node_type, e.source_id AS node_key,
+                   true AS outgoing, count(*) AS size
+            FROM truss.edge e GROUP BY 1, 2, 3, 4
+            UNION ALL
+            SELECT e.rel_type_id, e.target_type, e.target_id, false, count(*)
+            FROM truss.edge e GROUP BY 1, 2, 3, 4
+        ), limits AS (
+            SELECT DISTINCT ep.rel_type_id, ep.source_type AS node_type, true AS outgoing,
+                   r.source_min AS lower, r.source_max AS upper
+            FROM truss.rel_endpoint ep JOIN truss.rel_def r USING (rel_type_id)
+            WHERE r.retired_rev IS NULL
+            UNION ALL
+            SELECT DISTINCT ep.rel_type_id, ep.target_type, false,
+                   r.target_min, r.target_max
+            FROM truss.rel_endpoint ep JOIN truss.rel_def r USING (rel_type_id)
+            WHERE r.retired_rev IS NULL
+        )
+        SELECT EXISTS (
+            SELECT 1 FROM truss.object o
+            JOIN limits l ON l.node_type = o.type_id
+            LEFT JOIN side_counts c
+              ON (c.rel_type_id, c.node_type, c.node_key, c.outgoing)
+               = (l.rel_type_id, o.type_id, o.id, l.outgoing)
+            WHERE coalesce(c.size, 0) < l.lower
+               OR (l.upper IS NOT NULL AND coalesce(c.size, 0) > l.upper))
+    """, prepare=False).fetchone()[0]
+    if violated:
+        raise BulkLoadRefused(
+            'BULK_MULTIPLICITY',
+            'the loaded rows leave an endpoint outside its relationship\'s catalog multiplicity')
+
+
 def load_single_transaction(connection, segments_of: Callable[[str], Iterable[tuple[str, Iterable]]],
                             loader: LoaderBinding | None = None) -> LoadReport:
     """Run the whole load procedure in one transaction on ``connection``.
@@ -204,8 +248,8 @@ def load_single_transaction(connection, segments_of: Callable[[str], Iterable[tu
     installed catalog and the loader crate's pin. Commits when the
     procedure completes; raises :class:`BulkLoadRefused` on a named refusal -- an
     open transaction, a busy writer, an unverified installed store, a loader pin
-    skew, a non-empty graph -- and any exception rolls the transaction back to the
-    empty graph.
+    skew, a non-empty graph, a multiplicity violation -- and any exception rolls the
+    transaction back to the empty graph.
     """
     require_idle_connection(connection)
     with connection.transaction():
@@ -222,5 +266,6 @@ def load_single_transaction(connection, segments_of: Callable[[str], Iterable[tu
         if report is not None:
             reserve_loader_sequences(connection, report)
         build_write_surface(connection, plan)
+        verify_multiplicity(connection)
         connection.execute('SELECT truss.runtime_graph_copy_end()', prepare=False)
     return LoadReport(xid=xid, receipts=receipts)
