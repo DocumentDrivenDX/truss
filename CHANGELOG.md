@@ -25,6 +25,13 @@ as `truss-toolkit`, which is retired.
   runtime change, so the qualified target digest changes; a store installed by an
   earlier release is refused rather than upgraded in place and must be reinstalled
   from its source, as ADR-008 allows before 1.0.
+- **Query streams restore the caller `search_path` after each successful call.**
+  `query_stream_open_in_transaction` and `query_stream_fetch_in_transaction` pin
+  `search_path` to `pg_catalog,pg_temp` inside their guarded operation and now
+  restore the caller's setting before returning, as CONTRACT-007 requires for
+  successful operations; error paths still roll back to the operation savepoint.
+  A regression test asserts `SHOW search_path` is unchanged after open, fetch and
+  close.
 - **Weft query pin moves to `umf-weft==0.4.63`.** The `query` extra and the query
   runtime's exact-version gate move from `umf-weft==0.4.60` to `umf-weft==0.4.63`
   (published on PyPI; Weft tag v0.4.63 pins UMF 0.10.22). Validation stays in the

@@ -64,6 +64,19 @@ def _admit(cursor, state, pin_cursor):
     if cursor.fetchone() != (state.actor,):
         raise ValueError('Original stream actor changed')
 
+def _capture_path(cursor, pin_cursor):
+    pin_cursor(cursor)
+    cursor.execute("SELECT pg_catalog.current_setting('search_path')", prepare=False)
+    return cursor.fetchone()[0]
+
+def _restore_path(cursor, pin_cursor, original_path):
+    # Successful operations leave the caller's setting in place (CONTRACT-007);
+    # a raised error rolls back to the operation savepoint instead.
+    pin_cursor(cursor)
+    cursor.execute("SELECT pg_catalog.set_config('search_path',%s,true)", (original_path,), prepare=False)
+    if cursor.fetchone() != (original_path,):
+        raise ValueError('Caller path restoration required')
+
 def open_stream(assembly, transaction, *, engine_program, parameters, operation_deadline, pin_cursor):
     import weft
     if not callable(getattr(weft,'compile_engine_export_json',None)):
@@ -100,6 +113,7 @@ def open_stream(assembly, transaction, *, engine_program, parameters, operation_
     state=_State(assembly,transaction,'truss_export_'+uuid4().hex,engine_program,request,export,'')
     def execute(cursor, observed):
         pin_cursor(cursor)
+        original_path=_capture_path(cursor,pin_cursor)
         if _current(cursor,state,pin_cursor) != export:raise QueryStreamRefused(QueryRefused('stale_context'))
         _admit(cursor,state,pin_cursor)
         slots=artifact['parameters']
@@ -120,6 +134,7 @@ def open_stream(assembly, transaction, *, engine_program, parameters, operation_
             raw.execute(sql.SQL('DECLARE {} NO SCROLL INSENSITIVE CURSOR WITHOUT HOLD FOR ').format(sql.Identifier(state.name))+sql.SQL(artifact['sql']),tuple(s['value'] for s in artifact['parameters']),prepare=False)
         _admit(cursor,state,pin_cursor)
         if _current(cursor,state,pin_cursor) != export:raise QueryStreamRefused(QueryRefused('stale_context'))
+        _restore_path(cursor,pin_cursor,original_path)
         return True
     _value(assembly._host._run_operation(transaction,execute,operation_deadline=operation_deadline),operation_deadline)
     handle=QueryStreamHandle();_streams[handle]=state
@@ -137,6 +152,7 @@ def fetch_stream(assembly,transaction,handle,*,count,validate,operation_deadline
         raise ValueError('Original bounded fetch and typed validator required')
     try:
         def execute(cursor,observed):
+            original_path=_capture_path(cursor,pin_cursor)
             if _current(cursor,state,pin_cursor) != state.export:raise QueryStreamRefused(QueryRefused('stale_context'))
             _admit(cursor,state,pin_cursor)
             from psycopg import sql
@@ -172,6 +188,7 @@ def fetch_stream(assembly,transaction,handle,*,count,validate,operation_deadline
             if len(validated)!=len(retained):raise ValueError('DTO validation must preserve native row count')
             _admit(cursor,state,pin_cursor)
             if _current(cursor,state,pin_cursor) != state.export:raise QueryStreamRefused(QueryRefused('stale_context'))
+            _restore_path(cursor,pin_cursor,original_path)
             state.pending=pending
             return QueryStreamBatch(validated,exhausted)
         result=_value(assembly._host._run_operation(transaction,execute,operation_deadline=operation_deadline),operation_deadline)
