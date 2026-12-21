@@ -144,12 +144,14 @@ def test_bench_corpus_named_counts(bench, tmp_path):
     assert expected['edge'] == expected_links
 
 
-@pytest.mark.parametrize(('scan_seconds', 'expected_pause'), [(0.001, 0.02), (0.05, 0.45)])
-def test_root_tracker_backs_off_after_a_slow_scan(bench, monkeypatch, scan_seconds, expected_pause):
+@pytest.mark.parametrize(
+    ('scan_seconds', 'expected_pause'), [(0.001, 0.02), (0.01, 0.09), (0.1, 0.25)])
+def test_root_tracker_backs_off_and_reports_a_missed_loader(
+        bench, monkeypatch, scan_seconds, expected_pause):
     tracker = bench._RootTracker()
     process = SimpleNamespace(children=lambda: [])
     monkeypatch.setattr(tracker, '_psutil', SimpleNamespace(Process=lambda: process))
-    monkeypatch.setattr(tracker, '_observe', lambda *_: None)
+    monkeypatch.setattr(tracker, '_measure', lambda _: 4096)
     clock = iter([0.0, scan_seconds])
     monkeypatch.setattr(bench, 'time', SimpleNamespace(perf_counter=lambda: next(clock)))
 
@@ -160,6 +162,9 @@ def test_root_tracker_backs_off_after_a_slow_scan(bench, monkeypatch, scan_secon
     monkeypatch.setattr(tracker._stop, 'wait', stop_after_sample)
     tracker._sample()
     assert tracker.samples == 1
+    assert tracker.peaks()['peak_driver_bytes'] == 4096
+    assert tracker.peaks()['peak_loader_bytes'] == 'unavailable'
+    assert tracker.loader_pids == set()
 
 
 @pytest.mark.slow  # builds the release loader binary and runs one full trial; nightly job
@@ -199,17 +204,20 @@ def test_bench_shipped_smoke(bench, loader_binary, tmp_path):
                                       'rebuild_analyze_cleanup_commit'}
     assert sum(outcome['phases'].values()) == pytest.approx(outcome['seconds'], rel=1e-6, abs=1e-9)
     assert all(seconds >= 0 for seconds in outcome['phases'].values())
-    # Root memory observations: a labelled metric, pids recorded, and non-zero peaks rather
-    # than silent zeros when a root never got sampled.
+    # The persistent roots can be sampled throughout the trial. The loader can
+    # exit between samples, in which case its peak is unavailable.
     roots = outcome['roots']
     assert roots['driver_pid'] == os.getpid()
     assert roots['postmaster_pid'] == postmaster_pid
-    assert isinstance(roots['loader_pids'], list) and roots['loader_pids']
+    assert isinstance(roots['loader_pids'], list)
     assert roots['memory_metric'] in ('pss', 'rss')
     assert roots['samples'] > 0
-    for key in ('peak_driver_bytes', 'peak_loader_bytes',
-                'peak_postmaster_process_bytes', 'peak_postmaster_tree_bytes'):
+    for key in ('peak_driver_bytes', 'peak_postmaster_process_bytes', 'peak_postmaster_tree_bytes'):
         assert isinstance(roots[key], int) and roots[key] > 0, (key, roots[key])
+    loader_peak = roots['peak_loader_bytes']
+    if loader_peak != 'unavailable':
+        assert isinstance(loader_peak, int) and loader_peak > 0
+        assert roots['loader_pids']
     # The tree peak is a per-sample sum across the whole postmaster tree, so it must be at
     # least as large as the largest single process sampled from that tree.
     assert roots['peak_postmaster_tree_bytes'] >= roots['peak_postmaster_process_bytes']

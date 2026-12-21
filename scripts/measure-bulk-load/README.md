@@ -97,12 +97,12 @@ PostgreSQL started on a Unix socket (never TCP), with build and data directories
   count check fails, with an `all_counts_match` flag); every trial checks all five counts
   (`object`, `edge`, `key_bucket_guard`, `object_key_bucket`, `graph_copy_item`) against
   the corpus formula and captures the roots: driver, postmaster tree and loader spawns. The
-  postmaster-tree peak is a per-sample sum across the whole tree (which is what attributes shared
-  pages proportionally); the largest single process in the tree is reported alongside it. Peak
-  memory is PSS where the kernel exposes it and RSS otherwise — the metric used
-  is reported, and a root that was never cleanly sampled says `unavailable` instead of a fake
-  zero. The sampler pauses longer after expensive scans to spend at most about 10% of its
-  elapsed time sampling. F4m reuses the timed region through
+  reported peaks are sampled maxima. The postmaster-tree peak takes the maximum of per-sample
+  sums across the whole tree and is reported alongside the largest sampled single process in
+  the tree. The metric is PSS where the kernel exposes it and RSS otherwise. A root with no
+  clean sample is reported as `unavailable`, including a loader that exits between samples.
+  The sampler targets a 10% duty cycle with a pause floor of 20 ms and a cap of 250 ms
+  between scans. F4m reuses the timed region through
   `prepare_plan(connection, umf_root, binary, records)` and
   `timed_trial(connection, plan, postmaster_pid=...)`; keep everything expensive in `prepare_plan`.
 - Smoke coverage: `packages/python/tests/test_bench_shipped_native.py`
