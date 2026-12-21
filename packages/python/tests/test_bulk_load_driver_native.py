@@ -65,7 +65,20 @@ def _docs_model_with_target_multiplicity(multiplicity):
     return model
 
 
-@pytest.mark.parametrize('case', ('refuse', 'accept'))
+def multiplicity_segments(database, xid, case):
+    """The base graph plus a third document and a second link: ``fan_out`` leaves
+    one source with two targets, ``fan_in`` gives one target two sources."""
+    type_id = database.execute("SELECT type_id FROM truss.type_def WHERE element='Document'").fetchone()[0]
+    rel_type_id = database.execute("SELECT rel_type_id FROM truss.rel_def WHERE rel_id='links'").fetchone()[0]
+    rev = database.execute('SELECT min(rev) FROM truss.schema_rev').fetchone()[0]
+    source, target = {'fan_out': (900001, 900003), 'fan_in': (900003, 900002)}[case]
+    extra = {'object': object_line(900003, type_id, rev, 'third'),
+             'edge': f'910002\t{rel_type_id}\t{source}\t{type_id}\t{target}\t{type_id}\to-2\t{rev}\n'}
+    return [(table, chunks + [extra[table]] if table in extra else chunks)
+            for table, chunks in segments_for(database, xid)]
+
+
+@pytest.mark.parametrize('case', ('fan_out', 'fan_in', 'zero_edge_minimum'))
 def test_bulk_multiplicity_gate_is_orientation_asymmetric(
         database, loader_binary, case):
     """The gate must bound outgoing edges by the TARGET multiplicity and
@@ -73,38 +86,27 @@ def test_bulk_multiplicity_gate_is_orientation_asymmetric(
     under target max 1, two links from one node to distinct targets refuse
     BULK_MULTIPLICITY and roll back, while two links into one node from distinct
     sources commit. A swap of the two bounds passes exactly one of these cases,
-    so neither alone proves the orientation.
+    so neither alone proves the orientation. Under target min 1, a node with no
+    outgoing edge refuses too.
     """
-    install_copy_store(database, _docs_model_with_target_multiplicity({'min': 0, 'max': 1}))
-    type_id = database.execute("SELECT type_id FROM truss.type_def WHERE element='Document'").fetchone()[0]
-    rel_type_id = database.execute("SELECT rel_type_id FROM truss.rel_def WHERE rel_id='links'").fetchone()[0]
-    rev = database.execute('SELECT min(rev) FROM truss.schema_rev').fetchone()[0]
+    multiplicity = {'min': 1, 'max': '*'} if case == 'zero_edge_minimum' else {'min': 0, 'max': 1}
+    install_copy_store(database, _docs_model_with_target_multiplicity(multiplicity))
 
     def loader(xid):
-        segments = list(segments_for(database, xid))
-        extra_object = object_line(900003, type_id, rev, 'third')
-        if case == 'refuse':
-            # Two links from one source to distinct targets break target max 1.
-            extra_edge = f'910002\t{rel_type_id}\t900001\t{type_id}\t900003\t{type_id}\to-2\t{rev}\n'
-        else:
-            # Two links into one target from distinct sources stay inside every bound.
-            extra_edge = f'910002\t{rel_type_id}\t900003\t{type_id}\t900002\t{type_id}\to-2\t{rev}\n'
-        return [(table,
-                 chunks + [extra_object] if table == 'object'
-                 else chunks + [extra_edge] if table == 'edge'
-                 else chunks)
-                for table, chunks in segments]
+        if case == 'zero_edge_minimum':
+            return segments_for(database, xid)
+        return multiplicity_segments(database, xid, case)
 
-    if case == 'refuse':
+    if case == 'fan_in':
+        load_single_transaction(database, loader)
+        assert database.execute('SELECT count(*) FROM truss.object').fetchone() == (3,)
+        assert database.execute('SELECT count(*) FROM truss.edge').fetchone() == (2,)
+    else:
         with pytest.raises(BulkLoadRefused) as caught:
             load_single_transaction(database, loader)
         assert caught.value.reason == 'BULK_MULTIPLICITY'
         assert all(database.execute(f'SELECT count(*) FROM truss.{t}').fetchone() == (0,)
                    for t in ('object', 'edge', 'key_bucket_guard', 'object_key_bucket', 'graph_copy_item'))
-    else:
-        load_single_transaction(database, loader)
-        assert database.execute('SELECT count(*) FROM truss.object').fetchone() == (3,)
-        assert database.execute('SELECT count(*) FROM truss.edge').fetchone() == (2,)
     assert database.execute('SELECT writing FROM truss.graph_copy_state').fetchone() == (False,)
 
 

@@ -299,11 +299,11 @@ jobs:
           test -n "$root" || { echo "cargo left no checkout of $rev (prefix $short) under ~/.cargo/git/checkouts" >&2; exit 1; }
           echo "runtime spec resources come from cargo's own checkout: $root"
           echo "root=$root" >> "$GITHUB_OUTPUT"
-      - name: Run the bulk differential and F4 parallel gates serially
+      - name: Run the bulk differential, H1 driver and F4 parallel gates serially
         env:
           TRUSS_BULK_DIFF_UMF_REPO: ${{ steps.umf-root.outputs.root }}
           # The shared loader_binary fixture (test_bulk_load_process_native) resolves the
-          # pinned UMF checkout from TRUSS_UMF_ROOT; without it the F4 parallel gates
+          # pinned UMF checkout from TRUSS_UMF_ROOT; without it the H1 and F4 gates
           # skip here instead of measuring the built binary.
           TRUSS_UMF_ROOT: ${{ steps.umf-root.outputs.root }}
           # The wheel-imported truss resolves neither the payload nor the repository
@@ -321,6 +321,7 @@ jobs:
             test_bulk_differential_corpus.py \
             test_bulk_differential_gate_native.py \
             test_bulk_differential_loader_native.py \
+            test_bulk_load_driver_native.py \
             test_bulk_fast_driver_native.py \
             test_bulk_fast_crash_native.py
 

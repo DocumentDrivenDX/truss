@@ -30,6 +30,7 @@ from truss._bulk_load_parallel import ParallelLoadReport, _UnitQueue, load_paral
 
 from test_bulk_load_driver_native import NS_BYTES, KEY_BYTES, SCOPE_PROPS
 from test_bulk_load_driver_native import _bytea, object_line, surface_shape
+from test_bulk_load_driver_native import _docs_model_with_target_multiplicity, multiplicity_segments
 from test_bulk_load_process_native import loader_binary  # noqa: F401  pytest fixture
 from test_graph_copy_store_native import database, install_copy_store  # noqa: F401
 from test_graph_copy_store_native import postgres  # noqa: F401  pytest fixture
@@ -227,6 +228,23 @@ def test_fast_failure_aborts(database, loader_binary):
             assert worker.execute('SELECT 1').fetchone() == (1,)
         # The coordinator session returned to idle without holding any transaction.
         assert database.info.transaction_status is not psycopg.pq.TransactionStatus.INTRANS
+    finally:
+        for worker in workers:
+            worker.close()
+
+
+def test_fast_multiplicity_refusal_is_orientation_asymmetric(database, loader_binary):
+    """The parallel path refuses fan-out under target max 1, as H1 does."""
+    install_copy_store(database, _docs_model_with_target_multiplicity({'min': 0, 'max': 1}))
+    workers = open_workers(database, 2)
+    try:
+        with pytest.raises(BulkLoadRefused) as caught:
+            load_parallel(database, workers,
+                          lambda xid: multiplicity_segments(database, xid, 'fan_out'),
+                          max_workers=2)
+        assert caught.value.reason == 'BULK_MULTIPLICITY'
+        assert catalog_counts_empty(database)
+        assert database.execute('SELECT writing FROM truss.graph_copy_state').fetchone() == (False,)
     finally:
         for worker in workers:
             worker.close()
