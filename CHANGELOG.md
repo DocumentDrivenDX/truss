@@ -9,6 +9,15 @@ as `truss-toolkit`, which is retired.
 
 ## Unreleased
 
+- **Retained reads re-check module readership before they publish.** The journal
+  feed read (`graph_read_after`) checks each admitted document/module pair again
+  after its catalog-revision check, and the association-partner scan
+  (`graph_association_partner`) checks both endpoint modules again before it
+  returns a matched partner id. A membership revoked while such a read runs now
+  refuses with P1403 instead of returning rows or an id admitted by the earlier
+  membership. The fresh-install baseline moves with the runtime change, so the
+  qualified target digest changes; existing databases upgrade through the recorded
+  migration recipe as usual.
 - **Weft query pin moves to `umf-weft==0.4.63`.** The `query` extra and the query
   runtime's exact-version gate move from `umf-weft==0.4.60` to `umf-weft==0.4.63`
   (published on PyPI; Weft tag v0.4.63 pins UMF 0.10.22). Validation stays in the

@@ -55,6 +55,7 @@ DECLARE installation truss.catalog_runtime_installation%ROWTYPE;lower_xid numeri
  documents text[];selected record;transactions jsonb;page_items jsonb[]:='{}';item jsonb;item_bytes int;item_sep int;
  accepted int:=0;accepted_body int:=0;wrapper int;pos text;facts jsonb;found_count int:=0;result bytea;captured_revision int;
  selected_document text;source_document jsonb;feed_module jsonb;document_authorized boolean;
+ required_modules jsonb[]:='{}';required_pair jsonb;
 BEGIN
  PERFORM truss.runtime_require_history();
  PERFORM truss.runtime_person(false);
@@ -85,6 +86,8 @@ BEGIN
   FOR feed_module IN SELECT value FROM jsonb_array_elements(source_document::jsonb->'modules') LOOP
    IF NOT truss.runtime_can_read(selected_document,feed_module->>'id') THEN
     RAISE EXCEPTION 'current feed module reader required' USING ERRCODE='P1403';END IF;
+   -- Remember each admitted module so publication re-checks it against live membership.
+   required_modules:=array_append(required_modules,jsonb_build_array(selected_document,feed_module->>'id'));
    document_authorized:=true;
   END LOOP;
   -- An empty modules array authorizes nobody, so it refuses here with the same
@@ -130,6 +133,11 @@ BEGIN
  result:=convert_to(jsonb_build_object('transactions',transactions,'next','truss-graph-feed/0.1:'||next_xid::text)::text,'UTF8');
  IF octet_length(result)>maximum_bytes THEN RAISE EXCEPTION 'whole feed page exceeds byte limit' USING ERRCODE='54000';END IF;
  PERFORM truss.runtime_require_catalog_revision(captured_revision);
+ -- Do not publish rows authorized only by earlier role membership: a revocation committed while this read ran refuses the page.
+ FOR required_pair IN SELECT pair FROM unnest(required_modules) AS admitted(pair) LOOP
+  IF NOT truss.runtime_can_read(required_pair->>0,required_pair->>1) THEN
+   RAISE EXCEPTION 'current feed module reader required' USING ERRCODE='P1403';END IF;
+ END LOOP;
  RETURN result;
 END;
 $$;
@@ -406,6 +414,7 @@ CREATE FUNCTION truss.graph_association_partner(writer_xid text,selected_documen
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET row_security=off SET TimeZone='UTC' SET bytea_output=hex AS $$
 DECLARE installation truss.catalog_runtime_installation%ROWTYPE;relation truss.rel_def%ROWTYPE;assoc_owner truss.type_def%ROWTYPE;
  target_type int;target_xid xid8;frontier xid8;selected truss.journal%ROWTYPE;event jsonb;image jsonb;key_prop int;item jsonb;found_key text;
+ partner_id bigint;
 BEGIN
  PERFORM truss.runtime_require_history();
  PERFORM truss.runtime_person(false);
@@ -447,9 +456,15 @@ BEGIN
     IF (item->>'propertyId')::int=key_prop THEN found_key:=item->'value'->>'text';EXIT;END IF;
    END LOOP;
   END IF;
-  IF found_key=key_text THEN RETURN selected.entity_id;END IF;
+  IF found_key=key_text THEN
+   -- Do not publish a partner id authorized only by earlier role membership: re-check before returning it.
+   partner_id:=selected.entity_id;EXIT;
+  END IF;
  END LOOP;
- RETURN NULL;
+ IF partner_id IS NULL THEN RETURN NULL;END IF;
+ IF NOT truss.runtime_can_read(relation.document_id,relation.module) OR NOT truss.runtime_can_read(assoc_owner.document_id,assoc_owner.module) THEN
+  RAISE EXCEPTION 'current graph reader required' USING ERRCODE='P1403';END IF;
+ RETURN partner_id;
 END;
 $$;
 REVOKE ALL ON FUNCTION truss.graph_association_partner(text,text,text,text,text,text,text,text) FROM PUBLIC;
