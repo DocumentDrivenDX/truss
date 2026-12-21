@@ -631,3 +631,63 @@ fn malformed_frames_refuse_namedly() {
     let nul = framed(&truss_bulk_loader::encode_segment_body("object", b"a\0b\n"));
     assert_eq!(decode_frames(&nul).unwrap_err().reason, "LOADER_FRAME_INVALID");
 }
+
+#[test]
+fn ends_of_types_sharing_a_type_id_are_encoded_by_their_own_key() {
+    // Amount (scale 2) and Coarse (scale 1) carry one type_id. Each admitted pair must
+    // still encode an end with its own key definition, whatever was loaded before.
+    let mut source: J = serde_json::from_str(&amount_source()).unwrap();
+    let elements = source["modules"][0]["elements"].as_array_mut().unwrap();
+    elements.push(json!({"id": "Coarse", "name": "Coarse", "kind": "record",
+        "members": [{"module": "docs", "element": "Coarse-label"}, {"module": "docs", "element": "Coarse-value"}, {"module": "docs", "element": "Coarse-count"}],
+        "keys": [{"id": "coarse-key", "name": "key", "primary": true,
+                  "fields": [{"module": "docs", "element": "Coarse-label"}, {"module": "docs", "element": "Coarse-value"}, {"module": "docs", "element": "Coarse-count"}]}],
+        "extensions": {}}));
+    for (element, scalar, facets) in [("Coarse-label", "string", json!({})), ("Coarse-value", "decimal", json!({"precision": 18, "scale": 1})), ("Coarse-count", "integer", json!({}))] {
+        elements.push(json!({"id": element, "name": element.rsplit('-').next().unwrap(), "kind": "field",
+            "scalarType": scalar, "nullability": "required", "cardinality": "one", "facets": facets, "extensions": {}}));
+    }
+    let source = source.to_string();
+    let mut context = amount_context();
+    context["types"].as_array_mut().unwrap().push(json!({"type_id": 5, "document_id": "docs", "module": "docs", "element": "Coarse",
+        "namespace_hex": "161718",
+        "key": {"key_id": "coarse-key", "key_num": 1, "prop_ids": [61, 62, 63]},
+        "props": [{"prop_id": 61, "element": "Coarse-label", "name": "label"},
+                  {"prop_id": 62, "element": "Coarse-value", "name": "value"},
+                  {"prop_id": 63, "element": "Coarse-count", "name": "count"}]}));
+    let pair = |element: &str| json!({"source": {"module": "docs", "element": element}, "target": {"module": "docs", "element": element}});
+    context["rels"][0]["endpoints"] = json!([pair("Amount"), pair("Coarse")]);
+    let coarse = |id: i64, value: &str| {
+        let mut record = amount(id, "m", value, "0");
+        record["element"] = json!("Coarse");
+        for (entry, field) in record["values"].as_array_mut().unwrap().iter_mut().zip(["Coarse-label", "Coarse-value", "Coarse-count"]) {
+            entry["field"]["element"] = json!(field);
+        }
+        record
+    };
+    // Both pairs resolve, so the link is ambiguous in either load order.
+    for nodes in [[amount(101, "m", "1.0", "0"), coarse(201, "1.0")], [coarse(201, "1.0"), amount(101, "m", "1.0", "0")]] {
+        let mut loader = open_with(&source, &context);
+        loader.batch_rows("71500", &nodes).unwrap();
+        let err = loader.batch_rows("71501", &[amount_link(701, "l-1", "1.0", "0", "1.0", "0")]).unwrap_err();
+        assert!(err.detail.contains("ambiguous endpoint pair"), "{err}");
+    }
+    // An end Coarse cannot encode is refused by UMF even after Amount loaded that spelling.
+    context["rels"][0]["endpoints"] = json!([pair("Coarse")]);
+    let mut loader = open_with(&source, &context);
+    loader.batch_rows("71502", &[amount(101, "m", "1.25", "0")]).unwrap();
+    let err = loader.batch_rows("71503", &[amount_link(701, "l-1", "1.25", "0", "1.25", "0")]).unwrap_err();
+    assert!(err.detail.contains("key refused"), "{err}");
+}
+
+#[test]
+fn an_unused_types_oversized_key_id_does_not_refuse_at_open() {
+    // The key id is UMF input only when a record or link end of that type needs it.
+    let oversized = json!({"type_id": 9, "document_id": "docs", "module": "docs", "element": "Unused",
+        "namespace_hex": "191a1b",
+        "key": {"key_id": "k".repeat(20_000_000), "key_num": 1, "prop_ids": [91]},
+        "props": [{"prop_id": 91, "element": "Unused-id", "name": "id"}]});
+    let mut loader = open_with(&source_text(), &context_with(&[oversized]));
+    let rows = loader.batch_rows("71600", &[doc(1, "p", "1", None)]).unwrap();
+    assert_eq!(rows_of(&rows, "object").len(), 1);
+}

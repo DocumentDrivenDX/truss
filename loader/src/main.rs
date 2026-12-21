@@ -86,7 +86,7 @@ fn run(request: &J, out: &mut impl Write) -> Result<(), (&'static str, String)> 
         total_rows += report.rows.len();
         for row in &report.rows {
             *table_rows.entry(row.table()).or_default() += 1;
-            *table_bytes.entry(row.table()).or_default() += row.copy_line().len();
+            *table_bytes.entry(row.table()).or_default() += row.copy_text().len() + 1;
         }
         id_high_water = id_high_water.max(report.id_high_water);
         key_storage_high_water = key_storage_high_water.max(report.key_storage_high_water);

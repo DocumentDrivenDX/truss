@@ -9,6 +9,8 @@ as `truss-toolkit`, which is retired.
 
 ## Unreleased
 
+- **The bulk loader renders faster.** It reuses the key bytes of a link end spelled like its node
+  and drops per-record copies. COPY output is unchanged.
 - **Retained reads re-check module readership before they publish.** The journal
   feed read (`graph_read_after`) checks each admitted document/module pair again
   after its catalog-revision check; the association-partner scan
@@ -25,6 +27,7 @@ as `truss-toolkit`, which is retired.
   runtime change, so the qualified target digest changes; a store installed by an
   earlier release is refused rather than upgraded in place and must be reinstalled
   from its source, as ADR-008 allows before 1.0.
+
 - **Query streams restore the caller `search_path` after each successful call.**
   `query_stream_open_in_transaction` and `query_stream_fetch_in_transaction` pin
   `search_path` to `pg_catalog,pg_temp` inside their guarded operation and now
