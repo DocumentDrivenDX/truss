@@ -18,6 +18,7 @@ import re
 import shutil
 import struct
 import subprocess
+import sys
 
 import pytest
 
@@ -28,6 +29,7 @@ from truss import _bulk_load_process
 from truss._bulk_load_catalog import BulkLoadRefused
 from truss._bulk_load_driver import load_single_transaction
 from truss._bulk_load_process import LoaderRun, loader_request
+from truss._bulk_load_transport import stream_load
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 UMF_CHECKOUT = Path(os.environ.get('TRUSS_UMF_ROOT', str(REPO_ROOT.parent.parent / 'umf')))
@@ -128,6 +130,53 @@ def test_loader_request_splits_large_runs_into_ordered_render_batches():
     assert all(batch['xid'] == 'tx-1' for batch in batches)
 
 
+def test_loader_run_drains_large_stderr_and_reaps_abandoned_child(monkeypatch):
+    segment = b'S\x06object1\t1\n'
+    frame = struct.pack('>I', len(segment)) + segment
+    children = []
+
+    def spawn(argv, **kwargs):
+        if not children:
+            code = ("import json,sys; sys.stdin.buffer.read(); "
+                    f"sys.stdout.buffer.write({frame!r}); sys.stdout.buffer.flush(); "
+                    "sys.stderr.write(json.dumps({'error':'LOADER_RECORD_INVALID',"
+                    "'detail':'x'*1000053})+'\\n'); sys.stderr.flush(); sys.exit(1)")
+        else:
+            code = ("import sys,time; sys.stdin.buffer.read(); "
+                    f"sys.stdout.buffer.write({frame!r}); sys.stdout.buffer.flush(); time.sleep(30)")
+        child = subprocess.Popen([sys.executable, '-c', code], **kwargs)
+        children.append(child)
+        return child
+
+    monkeypatch.setattr(_bulk_load_process, 'Popen', spawn)
+    run = LoaderRun({}, binary='synthetic-loader')
+    iterator = iter(run)
+    assert next(iterator) == ('object', [b'1\t1\n'])
+    with pytest.raises(BulkLoadRefused) as refused:
+        next(iterator)
+    assert refused.value.reason == 'LOADER_RECORD_INVALID'
+    assert len(refused.value.detail) == 1_000_053
+
+    abandoned = LoaderRun({}, binary='synthetic-loader').segments()
+    assert next(abandoned) == ('object', [b'1\t1\n'])
+    abandoned.close()
+    assert children[-1].returncode is not None
+
+
+def test_stream_load_drains_loader_after_copy_error_to_preserve_refusal(monkeypatch):
+    def fail_copy(connection, table, chunks):
+        raise RuntimeError('synthetic COPY constraint failure')
+
+    def segments():
+        yield 'object', [b'first\n']
+        raise BulkLoadRefused('LOADER_UNKNOWN_TYPE', 'later record')
+
+    monkeypatch.setattr('truss._bulk_load_transport.stream_segment', fail_copy)
+    with pytest.raises(BulkLoadRefused) as refused:
+        stream_load(None, segments())
+    assert refused.value.reason == 'LOADER_UNKNOWN_TYPE'
+
+
 def test_bulk_load_round_trips_a_corpus_and_reserves_sequences(database, loader_binary):
     binary, umf_root, commit = loader_binary
     store.install_copy_store(database)
@@ -213,7 +262,16 @@ class _ScriptedLoader:
                 self._stdout = io.BytesIO(self._canned)
         return self._stdout
 
-    def wait(self):
+    def poll(self):
+        return self.code
+
+    def terminate(self):
+        self.code = -15
+
+    def kill(self):
+        self.code = -9
+
+    def wait(self, timeout=None):
         return self.code
 
 

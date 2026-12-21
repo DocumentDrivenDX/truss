@@ -17,7 +17,8 @@ from pathlib import Path
 import json
 import os
 import struct
-from subprocess import PIPE, Popen
+from subprocess import PIPE, Popen, TimeoutExpired
+from threading import Thread
 
 from psycopg import sql
 
@@ -235,27 +236,51 @@ class LoaderRun:
 
     def segments(self):
         process = Popen([self.binary], stdin=PIPE, stdout=PIPE, stderr=PIPE)
+        stderr = []
+        stderr_reader = Thread(target=lambda: stderr.append(process.stderr.read()), daemon=True)
+        stderr_reader.start()
         try:
-            process.stdin.write(json.dumps(self.request).encode('utf-8'))
-        except BrokenPipeError:
-            pass  # the loader may refuse before reading; its exit codes below name it
-        finally:
-            process.stdin.close()
-        for kind, *payload in iter_frames(process.stdout):
-            if kind == 'segment':
-                yield payload[0], [payload[1]]
-            else:
-                self.report = payload[0]
-        code = process.wait()
-        if code != 0:
-            detail = process.stderr.read().decode('utf-8', 'replace').strip()
             try:
-                refusal = json.loads(detail.splitlines()[-1])
-                _refuse(refusal['error'], refusal.get('detail', ''))
-            except (ValueError, KeyError, TypeError):
-                _refuse('LOADER_BINARY_FAILED', f'exit {code}: {detail}')
-        if self.report is None:
-            _refuse('LOADER_FRAME_INVALID', 'the loader exited cleanly without a report frame')
+                process.stdin.write(json.dumps(self.request).encode('utf-8'))
+            except BrokenPipeError:
+                pass  # the loader may refuse before reading; its exit codes below name it
+            try:
+                process.stdin.close()
+            except BrokenPipeError:
+                pass
+            for kind, *payload in iter_frames(process.stdout):
+                if kind == 'segment':
+                    yield payload[0], [payload[1]]
+                else:
+                    self.report = payload[0]
+            code = process.wait()
+            stderr_reader.join()
+            if code != 0:
+                detail = (stderr[0] if stderr else b'').decode('utf-8', 'replace').strip()
+                try:
+                    refusal = json.loads(detail.splitlines()[-1])
+                    _refuse(refusal['error'], refusal.get('detail', ''))
+                except (ValueError, KeyError, TypeError, IndexError):
+                    _refuse('LOADER_BINARY_FAILED', f'exit {code}: {detail}')
+            if self.report is None:
+                _refuse('LOADER_FRAME_INVALID', 'the loader exited cleanly without a report frame')
+        finally:
+            if process.poll() is None:
+                try:
+                    process.terminate()
+                except ProcessLookupError:
+                    pass
+                try:
+                    process.wait(timeout=5)
+                except TimeoutExpired:
+                    try:
+                        process.kill()
+                    except ProcessLookupError:
+                        pass
+                    process.wait()
+            process.stdout.close()
+            process.stderr.close()
+            stderr_reader.join(timeout=5)
 
 
 def probe_loader_pin(binding: LoaderBinding, sources: dict) -> LoaderReport:

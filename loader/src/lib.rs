@@ -381,7 +381,7 @@ pub fn core_engine(umf_root: &str) -> Result<Engine, LoaderError> {
 /// PostgreSQL cannot store it in jsonb or COPY text, so the loader refuses any input
 /// carrying a NUL before doing any work. Recurses through arrays and objects; object
 /// keys carry NUL too.
-fn ensure_no_nul(value: &J, at: &str) -> Result<(), LoaderError> {
+pub fn ensure_no_nul(value: &J, at: &str) -> Result<(), LoaderError> {
     match value {
         J::String(s) => {
             if s.contains('\u{0}') {
@@ -571,6 +571,10 @@ pub struct RecordLoader {
     /// the map; an end resolving to more than one candidate refuses instead of guessing
     /// which object it means.
     nodes: HashMap<String, Vec<NodeEnd>>,
+    /// Guard rows are unique across the complete load, even when the transport
+    /// renders it in batches. A batch's pending keys are committed only on success.
+    guard_keys: HashSet<(String, String)>,
+    guard_key_order: Vec<(String, String)>,
 }
 
 /// State changed by one successful batch, retained briefly by the guest until
@@ -582,6 +586,7 @@ pub(crate) struct BatchCheckpoint {
     id_high_water: i64,
     key_storage_high_water: i64,
     nodes: HashMap<String, Vec<NodeEnd>>,
+    guard_key_len: usize,
 }
 
 /// The five engine resources' member names on the guest open path, in
@@ -698,6 +703,7 @@ impl RecordLoader {
             id_high_water: self.id_high_water,
             key_storage_high_water: self.key_storage_high_water,
             nodes: self.nodes.clone(),
+            guard_key_len: self.guard_key_order.len(),
         }
     }
 
@@ -708,6 +714,9 @@ impl RecordLoader {
         self.id_high_water = checkpoint.id_high_water;
         self.key_storage_high_water = checkpoint.key_storage_high_water;
         self.nodes = checkpoint.nodes;
+        for key in self.guard_key_order.drain(checkpoint.guard_key_len..) {
+            self.guard_keys.remove(&key);
+        }
     }
 
     /// `sources` maps each context `document_id` to its stored UMF document text
@@ -1059,6 +1068,8 @@ impl RecordLoader {
             rels_by_assoc,
             docs: prepared_docs,
             nodes: HashMap::new(),
+            guard_keys: HashSet::new(),
+            guard_key_order: Vec::new(),
         })
     }
 
@@ -1144,6 +1155,10 @@ impl RecordLoader {
         self.key_storage_high_water = key_storage_high_water;
         for (map_key, entries) in overlay {
             self.nodes.entry(map_key).or_default().extend(entries);
+        }
+        for key in seen {
+            self.guard_keys.insert(key.clone());
+            self.guard_key_order.push(key);
         }
         Ok(LoadReport {
             rows: out,
@@ -1577,7 +1592,8 @@ impl RecordLoader {
             self.timestamp,
             self.timestamp
         ))];
-        if seen.insert((ns_sha.clone(), key_sha.clone())) {
+        let guard_key = (ns_sha.clone(), key_sha.clone());
+        if !self.guard_keys.contains(&guard_key) && seen.insert(guard_key) {
             rows.push(Row::Guard(format!("\\\\x{ns_sha}\t\\\\x{key_sha}\t0")));
         }
         rows.push(Row::Bucket(format!(

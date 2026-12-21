@@ -19,9 +19,10 @@ Reads one JSON load request on stdin and writes a framed stream on stdout:
 An optional `"kind"` member selects the request kind: absent or `"load"` is the load
 above; `"canary"` is the key-derivation probe below. Any other value refuses.
 
-On refusal nothing reaches stdout; one JSON line `{"error": reason, "detail": detail}`
-goes to stderr and the exit code is non-zero. A refused batch leaves no loader state, so
-the whole run is retryable.
+On refusal, one JSON line `{"error": reason, "detail": detail}` goes to stderr and
+the exit code is non-zero. Frames from earlier completed batches may already be on
+stdout; the host must roll back the surrounding transaction. A refused batch leaves no
+loader state, so the whole run is retryable.
 
 Every engine resource read from `umf_root` (`spec/core/schema.json` and the four others
 the engine consumes) is digest-checked against the SHA-256 digests of the pinned revision

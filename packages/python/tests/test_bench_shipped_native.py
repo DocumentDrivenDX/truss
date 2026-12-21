@@ -176,7 +176,7 @@ def test_bench_shipped_smoke(bench, loader_binary, tmp_path):
     assert outcome['loader_report']['rows'] == sum(expected.values())
     # Clock fields present and honest: total positive, phases covering it exactly.
     assert outcome['seconds'] > 0
-    assert set(outcome['phases']) == {'lock_preflight_drop_loader_render', 'copy_stream_drain',
+    assert set(outcome['phases']) == {'lock_preflight_drop_first_batch_render', 'copy_stream_and_later_render',
                                       'rebuild_analyze_cleanup_commit'}
     assert sum(outcome['phases'].values()) == pytest.approx(outcome['seconds'], rel=1e-6, abs=1e-9)
     assert all(seconds >= 0 for seconds in outcome['phases'].values())

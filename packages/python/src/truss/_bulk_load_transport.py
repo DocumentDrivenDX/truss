@@ -87,12 +87,23 @@ def stream_load(connection, segments: Iterable[tuple[str, Iterable[str | bytes]]
     report what reached STDIN, not what committed; the commit is the driver's.
     """
     receipts: dict[str, CopyReceipt] = {}
+    copy_error = None
     for table, chunks in segments:
-        receipt = stream_segment(connection, table, chunks)
+        if copy_error is not None:
+            # Finish the loader stream so a later loader refusal keeps its original
+            # precedence over an earlier database COPY error. The transaction rolls back.
+            continue
+        try:
+            receipt = stream_segment(connection, table, chunks)
+        except Exception as error:
+            copy_error = error
+            continue
         prior = receipts.get(table)
         receipts[table] = CopyReceipt(
             table,
             receipt.rows + (prior.rows if prior else 0),
             receipt.nbytes + (prior.nbytes if prior else 0))
+    if copy_error is not None:
+        raise copy_error
     return receipts
 

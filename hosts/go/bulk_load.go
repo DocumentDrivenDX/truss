@@ -58,8 +58,8 @@ const (
 	// bulkDocUMFVersion is the only stored document revision the load admits.
 	bulkDocUMFVersion = "0.10.0"
 
-	bulkDefaultBatchSize = 5000
-	bulkMaxBatchSize     = 5000
+	bulkDefaultBatchSize = 256
+	bulkMaxBatchSize     = 1024
 )
 
 // bulkWrittenTables names the five tables the loader writes; the emptiness
@@ -407,6 +407,7 @@ func bulkLoadSegments(ctx context.Context, conn *pgx.Conn, tx pgx.Tx, in BulkLoa
 
 	receipts := map[string]BulkCopyReceipt{}
 	reports := make([]BulkBatchReport, 0, 8)
+	var copyErr error
 	size := min(in.BatchSize, bulkMaxBatchSize)
 	if size <= 0 {
 		size = bulkDefaultBatchSize
@@ -439,14 +440,21 @@ func bulkLoadSegments(ctx context.Context, conn *pgx.Conn, tx pgx.Tx, in BulkLoa
 		}
 		reports = append(reports, batchReport)
 		for _, segment := range segments {
+			if copyErr != nil {
+				continue
+			}
 			receipt, serr := bulkStreamSegment(ctx, conn, segment.Table, []string{segment.Chunk})
 			if serr != nil {
-				return BulkBatchReport{}, nil, serr
+				copyErr = serr
+				continue
 			}
 			prior := receipts[receipt.Table]
 			receipts[receipt.Table] = BulkCopyReceipt{receipt.Table, receipt.Rows + prior.Rows, receipt.NBytes + prior.NBytes}
 		}
 		start = end
+	}
+	if copyErr != nil {
+		return BulkBatchReport{}, nil, copyErr
 	}
 	return composeBulkReports(reports), receipts, nil
 }

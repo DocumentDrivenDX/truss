@@ -352,7 +352,7 @@ pub extern "C" fn loader_guest_batch(
             rollback = Some((entry.clone(), checkpoint));
             report
         };
-        let mut segments = Vec::with_capacity(report.rows.len());
+        let mut segments = Vec::with_capacity(5);
         for (table, chunk) in report.segments() {
             // Chunk bytes are COPY text rendered from UTF-8 strings with control
             // bytes escaped and NUL refused at every gate, so they are always valid

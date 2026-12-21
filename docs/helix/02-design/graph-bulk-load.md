@@ -87,8 +87,9 @@ host connection:
    encoder, checks link ends against an in-memory key map, renders bounded batches of the five tables'
    rows (item xid = this transaction's xid) and writes one table-grouped COPY segment per non-empty
    table in each batch. The host sends each chunk with `COPY FROM STDIN` on the same connection while
-   the loader renders later batches (pipelined). The loader refuses a string
-   containing NUL before it does anything else (`LOADER_NUL_REFUSED`).
+   the loader renders later batches (pipelined). The loader scans a batch for NUL
+   before evaluating any of its records (`LOADER_NUL_REFUSED`); the Python process
+   adapter pre-scans its full request so bounded batches keep the earlier refusal order.
 3. **Build.** `SET CONSTRAINTS ALL IMMEDIATE` (fires the deferred commit checks; `CREATE INDEX` refuses
    while trigger events are pending), rebuild indexes and foreign keys, ANALYZE.
 4. **End.** Call `copy_end` and commit. The transaction lock releases at commit or rollback.

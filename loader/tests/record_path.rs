@@ -229,6 +229,16 @@ fn guards_dedup_within_a_batch_and_renders_are_exact() {
 }
 
 #[test]
+fn guards_remain_deduplicated_across_render_batch_boundaries() {
+    let mut loader = new_loader();
+    let first = loader.batch_rows("71001", &[doc(1, "p", "1", None)]).unwrap();
+    let second = loader.batch_rows("71001", &[doc(2, "p", "1", None)]).unwrap();
+    assert_eq!(rows_of(&first, "key_bucket_guard").len(), 1);
+    assert_eq!(rows_of(&second, "key_bucket_guard").len(), 0);
+    assert_eq!(rows_of(&second, "object_key_bucket").len(), 1);
+}
+
+#[test]
 fn defects_are_named_refusals() {
     let mut loader = new_loader();
     let unknown = json!({"id": 1, "module": "docs", "element": "Missing", "values": []});
