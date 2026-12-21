@@ -9,6 +9,9 @@ as `truss-toolkit`, which is retired.
 
 ## Unreleased
 
+- **The bulk loader renders faster.** It reuses the key bytes of a link end spelled like its node,
+  parses each type's identity once, and drops per-record copies. COPY output is unchanged.
+
 - **Query streams restore the caller `search_path` after each successful call.**
   `query_stream_open_in_transaction` and `query_stream_fetch_in_transaction` pin
   `search_path` to `pg_catalog,pg_temp` inside their guarded operation and now

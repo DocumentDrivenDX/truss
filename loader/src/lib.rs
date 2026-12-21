@@ -290,7 +290,8 @@ impl LoadReport {
                 "graph_copy_item" => 4,
                 _ => unreachable!("loader rows use only the five COPY tables"),
             };
-            chunks[index].extend_from_slice(row.copy_line().as_bytes());
+            chunks[index].extend_from_slice(row.copy_text().as_bytes());
+            chunks[index].push(b'\n');
         }
         TABLES.into_iter().zip(chunks).filter(|(_, chunk)| !chunk.is_empty()).collect()
     }
@@ -313,8 +314,11 @@ impl LoadReport {
 
 /// Parse UMF JSON text; a malformed source is a named refusal, never a panic.
 pub fn parse(text: &str) -> Result<Value, LoaderError> {
+    // UTF-16 never has more units than UTF-8 has bytes: one allocation, no regrowth.
+    let mut units = Vec::with_capacity(text.len());
+    units.extend(text.encode_utf16());
     read_json_value(
-        &text.encode_utf16().collect::<Vec<_>>(),
+        &units,
         Format::Json,
         &mut Context::ordinary(),
     )
@@ -448,6 +452,9 @@ fn unhex(s: &str) -> Option<Vec<u8>> {
 fn sha(b: &[u8]) -> String {
     hex(&Sha256::digest(b))
 }
+fn end_key(type_id: i64, carriers_json: &str) -> String {
+    format!("{type_id} {carriers_json}")
+}
 const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 fn b64(data: &[u8]) -> String {
     let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
@@ -527,6 +534,9 @@ struct TypeDef {
     key: KeyDef,
     by_element: HashMap<String, i64>,
     names: HashMap<i64, String>,
+    /// The evaluator's and key encoder's argument trees, parsed once per type.
+    identity_value: Value,
+    key_id_value: Value,
 }
 /// One catalog relationship (slice L3a): an association record type whose admitted
 /// `rel_endpoint` pairs each link a source and a target type. The link path picks the
@@ -592,6 +602,11 @@ pub struct RecordLoader {
     /// the map; an end resolving to more than one candidate refuses instead of guessing
     /// which object it means.
     nodes: HashMap<String, Vec<NodeEnd>>,
+    /// Key-tuple hex already derived for a type's key carriers ([`end_key`]), so a
+    /// link end spelled like its node is not encoded again. A pure function of the
+    /// prepared catalog, so a rolled-back batch need not remove entries; another
+    /// spelling of the same key misses here and goes through the encoder.
+    end_keys: HashMap<String, String>,
 }
 
 /// State changed by one successful batch, retained briefly by the guest until
@@ -900,6 +915,10 @@ impl RecordLoader {
             if prop_ids.iter().any(|p| !by_prop.contains_key(p)) {
                 return Err(bad("key prop ids must name declared properties".into()));
             }
+            let identity_value = parse(&json!({"module": module, "element": element}).to_string())?;
+            let key_id_value = parse(
+                &json!({"module": module, "element": element, "key": key_id}).to_string(),
+            )?;
             if by_type
                 .insert(
                     (module.to_string(), element.to_string()),
@@ -916,6 +935,8 @@ impl RecordLoader {
                         },
                         by_element,
                         names,
+                        identity_value,
+                        key_id_value,
                     },
                 )
                 .is_some()
@@ -1080,6 +1101,7 @@ impl RecordLoader {
             rels_by_assoc,
             docs: prepared_docs,
             nodes: HashMap::new(),
+            end_keys: HashMap::new(),
         })
     }
 
@@ -1102,6 +1124,7 @@ impl RecordLoader {
         // Allocation and resolver state commit only when every record passes: work
         // against local copies and a per-batch overlay over the committed node map.
         let mut overlay: HashMap<String, Vec<NodeEnd>> = HashMap::new();
+        let mut end_keys: HashMap<String, String> = HashMap::new();
         let mut bucket_id = self.next_bucket_id;
         let mut edge_id = self.next_edge_id;
         let mut id_high_water = self.id_high_water;
@@ -1117,11 +1140,10 @@ impl RecordLoader {
             let t = self
                 .types
                 .get(&(module.to_string(), element.to_string()))
-                .ok_or_else(|| refuse("LOADER_UNKNOWN_TYPE", format!("{module}.{element}")))?
-                .clone();
+                .ok_or_else(|| refuse("LOADER_UNKNOWN_TYPE", format!("{module}.{element}")))?;
             let doc = &self.docs[&t.document_id];
             let (rows, keyed) =
-                self.record_rows(&t, doc, record, bucket_id, &mut seen, &mut caps)?;
+                self.record_rows(t, doc, record, bucket_id, &mut seen, &mut end_keys, &mut caps)?;
             overlay
                 .entry(keyed.key_hex.clone())
                 .or_default()
@@ -1133,11 +1155,10 @@ impl RecordLoader {
             id_high_water = id_high_water.max(keyed.id);
             let rel = self
                 .rels_by_assoc
-                .get(&(t.module.clone(), t.element.clone()))
-                .cloned();
+                .get(&(t.module.clone(), t.element.clone()));
             out.extend(rows);
             let is_link = rel.is_some();
-            out.extend(self.item_rows(&t, keyed, xid, record, rel, &mut edge_id, &overlay)?);
+            out.extend(self.item_rows(t, keyed, xid, record, rel, &mut edge_id, &overlay, &end_keys)?);
             if is_link {
                 id_high_water = id_high_water.max(edge_id - 1);
             }
@@ -1148,6 +1169,7 @@ impl RecordLoader {
         self.next_edge_id = edge_id;
         self.id_high_water = id_high_water;
         self.key_storage_high_water = key_storage_high_water;
+        self.end_keys.extend(end_keys);
         for (map_key, entries) in overlay {
             self.nodes.entry(map_key).or_default().extend(entries);
         }
@@ -1245,9 +1267,10 @@ impl RecordLoader {
         keyed: KeyedRecord,
         xid: &str,
         record: &J,
-        rel: Option<RelDef>,
+        rel: Option<&RelDef>,
         edge_id: &mut i64,
         overlay: &HashMap<String, Vec<NodeEnd>>,
+        end_keys: &HashMap<String, String>,
     ) -> Result<Vec<Row>, LoaderError> {
         let invalid = |d: &str| refuse("LOADER_RECORD_INVALID", d.to_string());
         let Some(rel) = rel else {
@@ -1278,8 +1301,8 @@ impl RecordLoader {
         let mut misses: Vec<String> = Vec::new();
         for (src_side, tgt_side) in &rel.pairs {
             match (
-                self.resolve_end(src_side, &src_end, overlay),
-                self.resolve_end(tgt_side, &tgt_end, overlay),
+                self.resolve_end(src_side, &src_end, overlay, end_keys),
+                self.resolve_end(tgt_side, &tgt_end, overlay, end_keys),
             ) {
                 (Ok(src), Ok(tgt)) => hits.push((src_side.clone(), tgt_side.clone(), src, tgt)),
                 (Err(e), _) | (_, Err(e)) => misses.push(format!(
@@ -1360,6 +1383,7 @@ impl RecordLoader {
         side: &(String, String),
         carriers: &[J],
         overlay: &HashMap<String, Vec<NodeEnd>>,
+        end_keys: &HashMap<String, String>,
     ) -> Result<NodeEnd, LoaderError> {
         let st = self.types.get(side).ok_or_else(|| {
             refuse(
@@ -1374,48 +1398,57 @@ impl RecordLoader {
             ));
         }
         let end_refused = |d: String| refuse("LOADER_LINK_END_REFUSED", d);
-        let doc = &self.docs[&st.document_id];
-        let key_id =
-            parse(&json!({"module": side.0, "element": side.1, "key": st.key.key_id}).to_string())?;
-        let tree = parse(&J::Array(carriers.to_vec()).to_string())?;
-        let mut caps = NoCaps;
-        let encoded = doc
-            .keys
-            .encode_hex(
-                &key_id,
-                &tree,
-                &self.engine,
-                &self.registry,
-                &mut caps,
-                &mut Context::ordinary(),
-            )
-            .map_err(|e| {
-                end_refused(format!(
-                    "end {}.{} key refused: {} {}",
-                    side.0,
-                    side.1,
-                    e.code,
-                    e.message.to_utf8().unwrap_or_default()
-                ))
-            })?;
-        let Value::String(end_hex) = encoded else {
-            return Err(end_refused(format!(
-                "the encoder returned no hex for end {}.{}",
-                side.0, side.1
-            )));
+        let tree_text = serde_json::to_string(carriers).expect("carriers render to JSON");
+        let cache_key = end_key(st.type_id, &tree_text);
+        let cached = end_keys
+            .get(&cache_key)
+            .or_else(|| self.end_keys.get(&cache_key));
+        let end_hex = match cached {
+            Some(known) => known.clone(),
+            None => {
+                let doc = &self.docs[&st.document_id];
+                let tree = parse(&tree_text)?;
+                let mut caps = NoCaps;
+                let encoded = doc
+                    .keys
+                    .encode_hex(
+                        &st.key_id_value,
+                        &tree,
+                        &self.engine,
+                        &self.registry,
+                        &mut caps,
+                        &mut Context::ordinary(),
+                    )
+                    .map_err(|e| {
+                        end_refused(format!(
+                            "end {}.{} key refused: {} {}",
+                            side.0,
+                            side.1,
+                            e.code,
+                            e.message.to_utf8().unwrap_or_default()
+                        ))
+                    })?;
+                let Value::String(end_hex) = encoded else {
+                    return Err(end_refused(format!(
+                        "the encoder returned no hex for end {}.{}",
+                        side.0, side.1
+                    )));
+                };
+                let Ok(end_hex) = end_hex.to_utf8() else {
+                    return Err(end_refused(format!(
+                        "the encoder returned non-text bytes for end {}.{}",
+                        side.0, side.1
+                    )));
+                };
+                if unhex(&end_hex).is_none() {
+                    return Err(end_refused(format!(
+                        "the encoder returned non-hex bytes for end {}.{}",
+                        side.0, side.1
+                    )));
+                }
+                end_hex
+            }
         };
-        let Ok(end_hex) = end_hex.to_utf8() else {
-            return Err(end_refused(format!(
-                "the encoder returned non-text bytes for end {}.{}",
-                side.0, side.1
-            )));
-        };
-        if unhex(&end_hex).is_none() {
-            return Err(end_refused(format!(
-                "the encoder returned non-hex bytes for end {}.{}",
-                side.0, side.1
-            )));
-        }
         let cands: Vec<&NodeEnd> = self
             .nodes
             .get(&end_hex)
@@ -1449,6 +1482,7 @@ impl RecordLoader {
         record: &J,
         bucket_id: i64,
         seen: &mut HashSet<(String, String)>,
+        end_keys: &mut HashMap<String, String>,
         caps: &mut dyn Capabilities,
     ) -> Result<(Vec<Row>, KeyedRecord), LoaderError> {
         let invalid = |d: &str| refuse("LOADER_RECORD_INVALID", d.to_string());
@@ -1456,17 +1490,14 @@ impl RecordLoader {
             .get("id")
             .and_then(J::as_i64)
             .ok_or_else(|| invalid("record id must be an integer"))?;
-        let module = record["module"].as_str().unwrap_or_default();
-        let element = record["element"].as_str().unwrap_or_default();
         let values = record
             .get("values")
             .and_then(J::as_array)
             .ok_or_else(|| invalid("record values must be an array"))?;
-        let identity = parse(&json!({"module": module, "element": element}).to_string())?;
-        let tree = parse(&J::Array(values.clone()).to_string())?;
+        let tree = parse(&serde_json::to_string(values).expect("values render to JSON"))?;
         let result = doc
             .values
-            .evaluate(&self.engine, &identity, &tree, &mut Context::ordinary())
+            .evaluate(&self.engine, &t.identity_value, &tree, &mut Context::ordinary())
             .map_err(|e| {
                 refuse(
                     "LOADER_RECORD_REFUSED",
@@ -1525,13 +1556,12 @@ impl RecordLoader {
             .iter()
             .map(|c| cell_of(Some(c)))
             .collect::<Result<Vec<_>, _>>()?;
-        let key_id =
-            parse(&json!({"module": module, "element": element, "key": t.key.key_id}).to_string())?;
+        let key_text = serde_json::to_string(&key_carriers).expect("carriers render to JSON");
         let encoded = doc
             .keys
             .encode_hex(
-                &key_id,
-                &parse(&J::Array(key_carriers).to_string())?,
+                &t.key_id_value,
+                &parse(&key_text)?,
                 &self.engine,
                 &self.registry,
                 caps,
@@ -1561,6 +1591,7 @@ impl RecordLoader {
                 "the encoder returned non-hex bytes".to_string(),
             ));
         }
+        end_keys.insert(end_key(t.type_id, &key_text), key_hex.clone());
         let key_props: HashSet<i64> = t.key.prop_ids.iter().copied().collect();
         let named = present
             .into_iter()
