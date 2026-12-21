@@ -428,7 +428,13 @@ pub fn validate_batch_input(xid: &str, records: &[J]) -> Result<(), LoaderError>
 }
 
 fn hex(b: &[u8]) -> String {
-    b.iter().map(|x| format!("{x:02x}")).collect()
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let mut output = String::with_capacity(b.len() * 2);
+    for &byte in b {
+        output.push(char::from(DIGITS[usize::from(byte >> 4)]));
+        output.push(char::from(DIGITS[usize::from(byte & 0x0f)]));
+    }
+    output
 }
 fn unhex(s: &str) -> Option<Vec<u8>> {
     if s.len() % 2 != 0 {

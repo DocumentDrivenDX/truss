@@ -101,9 +101,10 @@ PostgreSQL started on a Unix socket (never TCP), with build and data directories
   pages proportionally); the largest single process in the tree is reported alongside it. Peak
   memory is PSS where the kernel exposes it and RSS otherwise — the metric used
   is reported, and a root that was never cleanly sampled says `unavailable` instead of a fake
-  zero. F4m reuses the timed region through `prepare_plan(connection, umf_root, binary, records)`
-  and `timed_trial(connection, plan, postmaster_pid=...)`; keep everything expensive in
-  `prepare_plan`.
+  zero. The sampler pauses longer after expensive scans to spend at most about 10% of its
+  elapsed time sampling. F4m reuses the timed region through
+  `prepare_plan(connection, umf_root, binary, records)` and
+  `timed_trial(connection, plan, postmaster_pid=...)`; keep everything expensive in `prepare_plan`.
 - Smoke coverage: `packages/python/tests/test_bench_shipped_native.py`
   (`test_bench_corpus_named_counts`, `test_bench_shipped_smoke`) runs the converter and one full
   small trial on a private socket; it skips where cargo or a pinned UMF checkout is absent.

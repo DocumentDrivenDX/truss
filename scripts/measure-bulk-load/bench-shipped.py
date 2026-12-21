@@ -479,7 +479,8 @@ class _RootTracker:
     really is a sum. Best effort by design: short-lived processes between samples can be
     missed."""
 
-    SAMPLE_INTERVAL = 0.02  # s
+    SAMPLE_INTERVAL = 0.02  # minimum pause in seconds
+    SAMPLE_DUTY_CYCLE = 0.1
 
     def __init__(self, postmaster_pid: int | None = None):
         import psutil
@@ -518,6 +519,7 @@ class _RootTracker:
         psutil = self._psutil
         me = psutil.Process()
         while not self._stop.is_set():
+            sample_started = time.perf_counter()
             try:
                 self._observe('driver', me)
                 for child in me.children():
@@ -549,7 +551,10 @@ class _RootTracker:
                 self.samples += 1
             except psutil.Error:
                 self.sample_errors += 1
-            self._stop.wait(self.SAMPLE_INTERVAL)
+            # PSS scans can dominate a large load when the benchmark polls constantly.
+            sample_seconds = time.perf_counter() - sample_started
+            pause = sample_seconds / self.SAMPLE_DUTY_CYCLE - sample_seconds
+            self._stop.wait(max(self.SAMPLE_INTERVAL, pause))
 
     def start(self) -> None:
         self._thread = threading.Thread(target=self._sample, daemon=True)

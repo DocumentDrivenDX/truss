@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+from types import SimpleNamespace
 
 import psycopg
 import pytest
@@ -141,6 +142,24 @@ def test_bench_corpus_named_counts(bench, tmp_path):
     assert expected['object'] == expected['graph_copy_item'] == expected['key_bucket_guard'] \
         == expected['object_key_bucket'] == documents + folders + expected_links
     assert expected['edge'] == expected_links
+
+
+@pytest.mark.parametrize(('scan_seconds', 'expected_pause'), [(0.001, 0.02), (0.05, 0.45)])
+def test_root_tracker_backs_off_after_a_slow_scan(bench, monkeypatch, scan_seconds, expected_pause):
+    tracker = bench._RootTracker()
+    process = SimpleNamespace(children=lambda: [])
+    monkeypatch.setattr(tracker, '_psutil', SimpleNamespace(Process=lambda: process))
+    monkeypatch.setattr(tracker, '_observe', lambda *_: None)
+    clock = iter([0.0, scan_seconds])
+    monkeypatch.setattr(bench, 'time', SimpleNamespace(perf_counter=lambda: next(clock)))
+
+    def stop_after_sample(pause):
+        tracker._stop.set()
+        assert pause == pytest.approx(expected_pause)
+
+    monkeypatch.setattr(tracker._stop, 'wait', stop_after_sample)
+    tracker._sample()
+    assert tracker.samples == 1
 
 
 @pytest.mark.slow  # builds the release loader binary and runs one full trial; nightly job
