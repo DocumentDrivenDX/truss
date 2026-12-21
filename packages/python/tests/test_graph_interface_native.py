@@ -42,6 +42,29 @@ def add_graph(source):
         'associationRecord': {'module': 'm', 'element': 'E'}})
 
 
+def add_two_modules(source):
+    """add_graph plus module m2, which owns relationship L (N -> N, both in m) and its association record E2."""
+    add_graph(source)
+    source['modules'].append({
+        'id': 'm2', 'namespace': 'm2', 'extensions': {},
+        'elements': [
+            {'id': 'E2', 'name': 'E2', 'kind': 'record', 'members': [{'module': 'm2', 'element': 'E2-id'}],
+             'keys': [{'id': 'e2-primary', 'name': 'primary', 'primary': True, 'fields': [{'module': 'm2', 'element': 'E2-id'}]}], 'extensions': {}},
+            {'id': 'E2-id', 'name': 'id', 'kind': 'field', 'scalarType': 'string', 'nullability': 'required', 'cardinality': 'one', 'extensions': {}},
+        ],
+        'relationships': [{
+            'id': 'L', 'name': 'links-m2', 'source': [{'module': 'm', 'element': 'N'}],
+            'target': [{'module': 'm', 'element': 'N', 'key': 'n-primary'}],
+            'sourceMultiplicity': {'min': 0, 'max': '*'}, 'targetMultiplicity': {'min': 0, 'max': '*'},
+            'targetLifecycle': 'independent', 'directed': True,
+            'associationRecord': {'module': 'm2', 'element': 'E2'},
+        }],
+    })
+
+
+LINK_M2 = EdgeType('adoc', 'm2', 'L')
+
+
 class GraphInterfaceTests(object_tests.ObjectMutationTests):
     for _name in tuple(n for n in dir(object_tests.ObjectMutationTests) if n.startswith('test_')):
         locals()[_name] = None
@@ -663,31 +686,10 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
         self.assertEqual(tiny.kind, 'invalid')
         host.detach(); connection.rollback()
 
-    def test_incident_edges_multi_module_isolation_and_unauthorized_omission(self):
-        """@covers CONTRACT-016-AC6"""
+    def grant_two_modules(self):
+        """Give modules m and m2 their own reader and writer roles; consumer writes both."""
         import psycopg
         from truss import CatalogRuntimeConfiguration, ModuleAccessGrant, adopt_psycopg_host, create_reference_assembly
-        def add_two_modules(source):
-            add_graph(source)
-            source['modules'].append({
-                'id': 'm2', 'namespace': 'm2', 'extensions': {},
-                'elements': [
-                    {'id': 'E2', 'name': 'E2', 'kind': 'record', 'members': [{'module': 'm2', 'element': 'E2-id'}],
-                     'keys': [{'id': 'e2-primary', 'name': 'primary', 'primary': True, 'fields': [{'module': 'm2', 'element': 'E2-id'}]}], 'extensions': {}},
-                    {'id': 'E2-id', 'name': 'id', 'kind': 'field', 'scalarType': 'string', 'nullability': 'required', 'cardinality': 'one', 'extensions': {}},
-                ],
-                'relationships': [{
-                    'id': 'L', 'name': 'links-m2', 'source': [{'module': 'm', 'element': 'N'}],
-                    'target': [{'module': 'm', 'element': 'N', 'key': 'n-primary'}],
-                    'sourceMultiplicity': {'min': 0, 'max': '*'}, 'targetMultiplicity': {'min': 0, 'max': '*'},
-                    'targetLifecycle': 'independent', 'directed': True,
-                    'associationRecord': {'module': 'm2', 'element': 'E2'},
-                }],
-            })
-        LINK_M2 = EdgeType('adoc', 'm2', 'L')
-        connection, host, assembly, tx = self.ready(add_two_modules, document_ids=('adoc',))
-        host.detach(); connection.rollback()
-        # Grant consumer access to both m and m2 first, and create edges with identical rel_id ('L') and key ('k1').
         for role in ('m2_reader', 'm2_writer'):
             self.admin.execute(psycopg.sql.SQL('CREATE ROLE {} NOLOGIN').format(psycopg.sql.Identifier(role)))
             self.addCleanup(self.admin.execute, psycopg.sql.SQL('DROP ROLE {}').format(psycopg.sql.Identifier(role)))
@@ -702,6 +704,125 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
         self.assertIsInstance(configured, Ok, repr(configured))
         owner_host.detach(); self.admin.commit()
         self.admin.execute('GRANT m2_writer TO consumer WITH SET FALSE')
+
+    def test_cross_module_reads_refuse_membership_revoked_before_they_publish(self):
+        """@covers CONTRACT-016-AC19 — nodes live in module m, the relationship and its
+        association record in m2. Each case revokes one of the two reader memberships
+        while the read is held after admission, so only the publication-time check of
+        that route can notice: the point read's found edge, the neighborhood page's
+        collected edges (m2, under a readable node in m) and the entity events'
+        collected groups (endpoints in m, under a readable relationship in m2),
+        including a revocation that lands while the events answer is being built."""
+        import threading
+        import uuid
+        import psycopg
+        from truss.catalog_runtime import _release
+        from test_bulk_fast_control_native import wait_until_blocked
+
+        connection, host, assembly, tx = self.ready(add_two_modules, document_ids=('adoc',))
+        host.detach(); connection.rollback()
+        self.grant_two_modules()
+        connection, host, assembly, tx = self.consumer()
+        graph = self.graph(assembly)
+        applied = self.apply(graph, tx, self.put('a'), self.put('b'),
+                             PutEdge(type=LINK_M2, key=('k1',), source=NodeRef(NODE, ('a',)), target=NodeRef(NODE, ('b',))))
+        self.assertIsInstance(applied, GraphApplied, repr(applied))
+        host.detach(); connection.commit()
+
+        node_id, node_type = self.admin.execute('SELECT source_id,source_type FROM truss.edge').fetchone()
+        edge_id = self.admin.execute('SELECT id FROM truss.edge').fetchone()[0]
+        selection = json.dumps({'kind': 'edge', 'documentId': 'adoc', 'moduleId': 'm2', 'definitionId': 'L', 'id': str(edge_id)})
+        manifest, digest, _ = _release()
+        release = (manifest['releaseId'], digest)
+
+        role = 'person_' + uuid.uuid4().hex[:16]
+        name = psycopg.sql.Identifier(role)
+        self.admin.execute(psycopg.sql.SQL('CREATE ROLE {} LOGIN').format(name))
+        self.addCleanup(self.admin.execute, psycopg.sql.SQL('DROP ROLE {}').format(name))
+        for membership in ('group_reader', 'm2_reader'):
+            self.admin.execute(psycopg.sql.SQL('GRANT {} TO {} WITH SET FALSE').format(psycopg.sql.Identifier(membership), name))
+        params = psycopg.conninfo.conninfo_to_dict(self.info.connection_uri)
+        reader = psycopg.connect(**{**params, 'user': role}, autocommit=True,
+                                 options='-c statement_timeout=60000 -c truss.runtime_digest=' + digest)
+        self.addCleanup(reader.close)
+        blocker = psycopg.connect(**params, autocommit=True, options='-c statement_timeout=60000')
+        self.addCleanup(blocker.close)
+
+        def refused_after_revoking(membership, function, args, hold, message):
+            placeholders = ','.join(['%s'] * len(args))
+            answers, errors = [], []
+
+            def read():
+                try:
+                    answers.append(reader.execute(f'SELECT truss.{function}({placeholders})', args, prepare=False).fetchone()[0])
+                except BaseException as error:  # reported on the main thread
+                    errors.append(error)
+
+            worker = threading.Thread(target=read)
+            with blocker.transaction():
+                blocker.execute(hold)
+                worker.start()
+                wait_until_blocked(self.admin, reader.info.backend_pid, blocker.info.backend_pid)
+                self.admin.execute(psycopg.sql.SQL('REVOKE {} FROM {}').format(psycopg.sql.Identifier(membership), name))
+            worker.join(timeout=30)
+            self.assertFalse(worker.is_alive(), function)
+            self.assertEqual(answers, [], function)
+            self.assertIsInstance(errors[0], psycopg.errors.ProgrammingError, repr(errors))
+            self.assertIn(message, str(errors[0]))
+            self.admin.execute(psycopg.sql.SQL('GRANT {} TO {} WITH SET FALSE').format(psycopg.sql.Identifier(membership), name))
+
+        def answers(function, args):
+            placeholders = ','.join(['%s'] * len(args))
+            return bytes(reader.execute(f'SELECT truss.{function}({placeholders})', args, prepare=False).fetchone()[0])
+
+        by_key = ('person_graph_edge_by_key', ('adoc', 'm2', 'L', 'k1', *release))
+        incident = ('person_graph_incident_edges', (node_id, node_type, 'both', None, None, 100, 1048576, *release))
+        events = ('person_graph_entity_events', (selection, 64, 1048576, *release))
+        for function, args in (by_key, incident, events):
+            self.assertIn(b'k1' if function != events[0] else b'contentBase64', answers(function, args))
+
+        # Both edge reads block on the object table while they build the edge row.
+        for function, args in (by_key, incident):
+            refused_after_revoking('m2_reader', function, args, 'LOCK TABLE truss.object IN ACCESS EXCLUSIVE MODE',
+                                   'current graph reader required')
+
+        # The events route touches no new table after it collects its groups, so
+        # hold it with a test-only wrapper that waits after one chosen call.
+        def gated(function, signature, arguments, call):
+            self.admin.execute('DROP SEQUENCE IF EXISTS public.read_gate_calls')
+            self.admin.execute('CREATE SEQUENCE public.read_gate_calls')
+            self.admin.execute('GRANT USAGE ON SEQUENCE public.read_gate_calls TO PUBLIC')
+            self.admin.execute(f'ALTER FUNCTION truss.{function}({signature}) RENAME TO read_gate_original')
+            owner = self.admin.execute("SELECT pg_get_userbyid(proowner) FROM pg_proc WHERE proname='read_gate_original'").fetchone()[0]
+            positional = ','.join(f'${n}' for n in range(1, arguments + 1))
+            self.admin.execute(f"""CREATE FUNCTION truss.{function}({signature}) RETURNS jsonb LANGUAGE plpgsql VOLATILE AS $gate$
+                DECLARE answer jsonb;
+                BEGIN
+                 answer:=truss.read_gate_original({positional});
+                 IF pg_catalog.nextval('public.read_gate_calls')={call} THEN PERFORM pg_catalog.pg_advisory_xact_lock_shared(1601); END IF;
+                 RETURN answer;
+                END $gate$""")
+            self.admin.execute(psycopg.sql.SQL('ALTER FUNCTION truss.{}({}) OWNER TO {}').format(
+                psycopg.sql.Identifier(function), psycopg.sql.SQL(signature), psycopg.sql.Identifier(owner)))
+            try:
+                refused_after_revoking('group_reader', *events, 'SELECT pg_advisory_xact_lock(1601)', 'reader required')
+            finally:
+                self.admin.execute(f'DROP FUNCTION truss.{function}({signature})')
+                self.admin.execute(f'ALTER FUNCTION truss.read_gate_original({signature}) RENAME TO {function}')
+                self.admin.execute('DROP SEQUENCE public.read_gate_calls')
+
+        # Revoked after the only group was collected.
+        gated('runtime_history_group_qualified', 'jsonb,xid8,bigint,int,int,oid', 6, 1)
+        # Revoked after the answer was built, at the closing entity re-admission.
+        gated('runtime_history_entity', 'jsonb,text,text', 3, 2)
+
+    def test_incident_edges_multi_module_isolation_and_unauthorized_omission(self):
+        """@covers CONTRACT-016-AC6"""
+        import psycopg
+        from truss import CatalogRuntimeConfiguration, ModuleAccessGrant, adopt_psycopg_host, create_reference_assembly
+        connection, host, assembly, tx = self.ready(add_two_modules, document_ids=('adoc',))
+        host.detach(); connection.rollback()
+        self.grant_two_modules()
         connection, host, assembly, tx = self.consumer()
         graph = self.graph(assembly)
         applied = self.apply(graph, tx, self.put('a'), self.put('b'),

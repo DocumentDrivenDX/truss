@@ -330,6 +330,9 @@ BEGIN
  IF NOT FOUND THEN PERFORM truss.runtime_require_catalog_revision(captured_revision); RETURN NULL;END IF;
  row:=truss.runtime_graph_edge_row(selected);
  PERFORM truss.runtime_require_catalog_revision(captured_revision);
+ -- Building the row reads further tables: re-check the whole edge before returning it.
+ IF NOT truss.runtime_can_read_graph_edge_qualified(selected,person) THEN
+  RAISE EXCEPTION 'current graph reader required' USING ERRCODE='P1403';END IF;
  RETURN convert_to(row::text,'UTF8');
 END;
 $$;
@@ -484,11 +487,11 @@ BEGIN
    END LOOP;
   END IF;
   IF found_key=key_text THEN
-   -- Do not publish a partner id authorized only by earlier role membership: re-check before returning it.
+   -- Do not publish an answer authorized only by earlier role membership: leave the scan and re-check.
    partner_id:=selected.entity_id;EXIT;
   END IF;
  END LOOP;
- IF partner_id IS NULL THEN RETURN NULL;END IF;
+ -- An absent partner is an answer too, so it is re-checked the same way.
  IF NOT truss.runtime_can_read(relation.document_id,relation.module) OR NOT truss.runtime_can_read(assoc_owner.document_id,assoc_owner.module) THEN
   RAISE EXCEPTION 'current graph reader required' USING ERRCODE='P1403';END IF;
  RETURN partner_id;
@@ -559,12 +562,6 @@ BEGIN
   collected_groups_xid:=array_append(collected_groups_xid,first_event.xid);
   collected_groups_ver:=array_append(collected_groups_ver,first_event.ver);
  END LOOP;
- -- Do not publish groups authorized only by earlier role membership: re-check every collected group dependency.
- FOR required_group IN 1..coalesce(array_length(collected_groups_xid,1),0) LOOP
-  PERFORM truss.runtime_history_group_qualified(entity,collected_groups_xid[required_group],collected_groups_ver[required_group],
-   maximum_events,maximum_bytes,person);
- END LOOP;
- PERFORM truss.runtime_history_entity(selection,expected_release,expected_digest);
  -- Weft reads before.updatedAt to date deletions. The complete original
  -- group has already passed history validation, so project the journal clock
  -- only in the response used for graph decoding.
@@ -585,6 +582,12 @@ BEGIN
  result:=convert_to(jsonb_build_object('outcome','events','safeWatermarkXid',frontier::text,'events',events)::text,'UTF8');
  IF octet_length(result)>maximum_bytes THEN RAISE EXCEPTION 'entity events exceed bound' USING ERRCODE='54000';END IF;
  PERFORM truss.runtime_require_catalog_revision(captured_revision);
+ PERFORM truss.runtime_history_entity(selection,expected_release,expected_digest);
+ -- Do not publish groups authorized only by earlier role membership: re-check every collected group dependency.
+ FOR required_group IN 1..coalesce(array_length(collected_groups_xid,1),0) LOOP
+  PERFORM truss.runtime_history_group_qualified(entity,collected_groups_xid[required_group],collected_groups_ver[required_group],
+   maximum_events,maximum_bytes,person);
+ END LOOP;
  RETURN result;
 END;
 $$;

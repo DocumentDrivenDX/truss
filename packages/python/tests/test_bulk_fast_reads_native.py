@@ -1525,6 +1525,10 @@ def test_retained_reads_refuse_membership_revoked_during_the_read(database):
     revoked_midflight_read(database, reader_role, 'person_graph_association_partner',
                            (writer_xid, 'docs', 'docs', 'links', 'e', 'probe-key', *release),
                            'current graph reader required')
+    # "No partner" is an answer too: it is withheld the same way.
+    revoked_midflight_read(database, reader_role, 'person_graph_association_partner',
+                           (writer_xid, 'docs', 'docs', 'links', 'e', 'absent-key', *release),
+                           'current graph reader required', answer_expected=False)
 
 
 def test_graph_reads_refuse_membership_revoked_before_they_publish(database):
