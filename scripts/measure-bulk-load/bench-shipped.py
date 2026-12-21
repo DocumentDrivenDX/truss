@@ -35,9 +35,9 @@ batch rendering. Only encoding each request's JSON payload happens inside that c
 
 The timed trial is reusable (F4m entry point): :func:`prepare_plan` builds everything outside
 the clock and :func:`timed_trial(connection, plan)` runs exactly the timed region, returning a
-dict of phase seconds, receipts, the loader report and root observations: peak driver, loader
-and postmaster-tree memory (PSS where the kernel exposes it, otherwise RSS -- the metric used
-is reported; roots with no clean sample say ``unavailable`` rather than pretending zero).
+dict of phase seconds, receipts, the loader report and sampled memory maxima for the driver,
+loader and postmaster tree. The result reports PSS where the kernel exposes it and RSS
+otherwise. Roots with no clean sample say ``unavailable``.
 """
 from __future__ import annotations
 
@@ -473,13 +473,14 @@ class _RootTracker:
     (direct children of the driver) and the postmaster tree. Memory is PSS where the
     kernel exposes it and RSS otherwise; the metric actually sampled is reported, and a
     root that never got a clean sample stays ``'unavailable'`` instead of a fake zero.
-    The postmaster-tree peaks are per-sample sums across the whole tree (postmaster plus
-    every descendant), which is what attributes shared pages proportionally; alongside
-    them the largest single process in the tree is tracked so a test can check the sum
-    really is a sum. Best effort by design: short-lived processes between samples can be
-    missed."""
+    Each peak is the maximum across samples. The postmaster-tree peak uses per-sample
+    sums across the whole tree (postmaster plus every descendant) to attribute shared
+    pages proportionally. The sampler also tracks the largest single process in the
+    tree. Short-lived processes between samples can be missed."""
 
-    SAMPLE_INTERVAL = 0.02  # s
+    SAMPLE_INTERVAL = 0.02  # minimum pause in seconds
+    MAX_SAMPLE_PAUSE = 0.25
+    SAMPLE_DUTY_CYCLE = 0.1
 
     def __init__(self, postmaster_pid: int | None = None):
         import psutil
@@ -518,6 +519,7 @@ class _RootTracker:
         psutil = self._psutil
         me = psutil.Process()
         while not self._stop.is_set():
+            sample_started = time.perf_counter()
             try:
                 self._observe('driver', me)
                 for child in me.children():
@@ -549,7 +551,10 @@ class _RootTracker:
                 self.samples += 1
             except psutil.Error:
                 self.sample_errors += 1
-            self._stop.wait(self.SAMPLE_INTERVAL)
+            # PSS scans can dominate a large load when the benchmark polls constantly.
+            sample_seconds = time.perf_counter() - sample_started
+            pause = sample_seconds / self.SAMPLE_DUTY_CYCLE - sample_seconds
+            self._stop.wait(min(self.MAX_SAMPLE_PAUSE, max(self.SAMPLE_INTERVAL, pause)))
 
     def start(self) -> None:
         self._thread = threading.Thread(target=self._sample, daemon=True)
