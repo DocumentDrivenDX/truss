@@ -180,6 +180,70 @@ For deletes the graph-only history response projects the delete clock into
 that slot for Weft (including for association feed changes). Retained journal
 bytes and the general history API preserve the original before-image.
 
+### String property size (`group.apply`)
+
+The limit on a string property is the limit on the group that carries it. Weft turns the
+operations of one `group.apply` (Python `GraphInterface.apply`) into the group input, JSON
+in UTF-8, and that input is at most 1,048,576 bytes (CONTRACT-004, the semantic input limit).
+The catalog documents passed with the call do not count. Everything else in the group
+does: every operation, key, field name and value, and an envelope of about 1.1 KB.
+
+- **Unit.** A string counts as its bytes inside a JSON string: each character as its UTF-8
+  bytes, except that `"`, `\` and the control characters (line end, tab and the rest) take two
+  bytes, or six for the control characters with no short escape. So
+  1,048,576 ASCII letters, 524,288 two-byte characters, or 524,288 quotes each make one value of
+  1,048,576 bytes.
+- **Guarantee.** A string property of up to 1,000,000 bytes, counted that way, is accepted when
+  the rest of the group is under 40,000 bytes. Markdown is mostly line ends and printable
+  characters, so a document body of 300,000 bytes counts about 310,000 and fits with room to spare.
+  The largest single ASCII value measured in a one-operation group with a short key is
+  1,047,467 bytes; that figure is observed, not promised.
+- **Over the limit.** The group is refused `invalid` with detail `resource`. Nothing is written,
+  no operation index is given, and the caller's transaction stays usable.
+- **Far over the limit.** Weft refuses a call whose own request is over its request bound (about
+  8 MiB) before Truss sees it. Python returns `Error(ExecutionFailure('execution_obligation',
+  'invalid_request: …'))` rather than `GraphRefused`. Nothing is written and the transaction
+  stays usable.
+- **Reads.** Object, edge, neighborhood, history and feed reads return a 300,000-byte value whole
+  with their default page budgets (8 MiB for neighborhood and feed), and an object read returns a
+  1,000,000-byte value whole (AC22). A neighborhood page ends early with a continuation when the
+  next edge would pass its budget. A feed transaction whose changes together pass the feed budget,
+  which several large groups in one transaction can make, is not covered by AC22.
+- **Copy stores.** `graph.apply_batch` and `graph_replace` count each item on its own: at most
+  1,048,576 bytes as `jsonb::text` writes it ("One item", AC17).
+
+A body larger than the limit must be split by the application or stored outside the graph and
+referred to by a property; Truss does not split values (RES-01: no truncation).
+
+### Qualifying a server
+
+A server, such as a managed PostgreSQL service, is qualified for the graph interface only when the
+qualification run passes on it and a CI job runs it again (AGENTS.md: a support claim needs a CI
+test). The run is `packages/python/tests/graph_qualification.py`. It takes an installer login to a
+fresh database (`TRUSS_QUALIFY_ADMIN_URI`) and an ordinary person login (`TRUSS_QUALIFY_PERSON_URI`),
+plus the platform roles to tolerate (CONTRACT-008), and writes one JSON receipt:
+
+| Step | Checks |
+|---|---|
+| `server` | PostgreSQL 18.x at or above 18.6 (ADR-012); no `truss` schema yet; records the installer's attributes and the enabled event triggers |
+| `install` | Fresh installation with the tolerated grantees, confirmed by a new transaction |
+| `roles`, `catalog`, `module_access` | Module reader and writer roles; the person registers the qualification catalog as registrar and then writes as a module writer only |
+| `closure` | The scoped closure check (ADR-011 D8, AC11) passes for those roles and the person |
+| `write`, `replay` | Two nodes (one with a 300,000-byte body) and one association edge in one group; replay of the same request returns the original result |
+| `reads` | Object, edge, neighborhood, history and feed reads return the body exactly |
+| `string_limit`, `after_limit` | A 1,000,000-byte body is accepted, a 1,048,576-byte body is refused `invalid` with nothing written, and the stored body survives the commit |
+
+The receipt names the server version, the installer's attributes, the event triggers and the
+versions of Python, psycopg, libpq, `umf-truss` and `umf-weft`. The run does not drop what it
+creates; use a disposable database.
+
+CI runs it on every pull request against a local PostgreSQL 18.7 shaped like Lakebase: an installer
+with `CREATEROLE` and no superuser, and superuser-owned `ddl_command_end` triggers that grant four
+platform roles on every new object, as recorded in CONTRACT-008 (2026-12-10). That proves the run
+and the managed-service install path; it does not qualify Lakebase. **Lakebase is not qualified**
+until the run passes on a real Lakebase database and a CI job repeats it there. The remaining steps are in
+[graph-lakebase-qualification.md](../graph-lakebase-qualification.md).
+
 ### Copy stores
 
 **Status:** installation, catalog validation, write guards, position reset, SQL replace and the SQL changes reader are implemented.
@@ -983,7 +1047,8 @@ pin) and the state-table privacy assertions run on the installed copy store.
   `test_graph_acceptance_native.py` (AC1 enforcement report for a bounded
   association, AC5 concurrent identical requests, AC6 across two relationships,
   AC9 rollback, AC10 decimal, timestamp with offset and integer beyond 2^53) and
-  `test_graph_closure_native.py` (AC11).
+  `test_graph_closure_native.py` (AC11), `test_graph_qualification_native.py` (AC21) and
+  `test_graph_string_limit_native.py` (AC22).
 - Known gaps: relationship multiplicity counts edge rows, not distinct
   endpoints; the import path, traversal and query still refuse association
   relationships; `history.revisions` reads retained committed history below
@@ -1123,6 +1188,18 @@ after a committed link replace.
 The installation tests cover AC19 before the first replace. The installed copy-path tests cover the other writers after
 a committed replace and after a replace in the same transaction.
 
+- **CONTRACT-016-AC21** Input: the qualification run on a fresh database whose installer has
+  `CREATEROLE` and no superuser, under event triggers that grant four platform roles on each new
+  object; then the same without tolerating those roles. Expected: every step passes and the
+  receipt names the server, installer and triggers; without the roles the run stops at `install`
+  with `third_party_grant`. With `TRUSS_QUALIFY_ADMIN_URI` and `TRUSS_QUALIFY_PERSON_URI` set, the
+  same run passes on that server.
+- **CONTRACT-016-AC22** Input: a 300,000-byte string on a node and on an association edge; one
+  string of 1,000,000 escaped bytes; 500,000 two-byte characters; 1,048,576 ASCII letters,
+  524,288 two-byte characters and 524,288 quotes; an 8 MiB string. Expected: the first four are
+  stored and every read returns them exactly; each of the next three is refused `invalid` with
+  detail `resource` and leaves the stored value and version unchanged; the last is an
+  `execution_obligation` error, and the next write in the same transaction succeeds.
 - **CONTRACT-016-AC20** (ADR-013 V3) Input: creates, a value change, an end change, both at once,
   and deletes of nodes and links, with `graph_replace` in a copy store and with `graph.apply` in an
   ordinary one. Expected: `object.read_by_key`, `edge.read_by_key` and `edges.neighborhood` give

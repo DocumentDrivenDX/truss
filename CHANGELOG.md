@@ -9,6 +9,15 @@ as `truss-toolkit`, which is retired.
 
 ## Unreleased
 
+- **The string property limit of the graph interface is stated and tested.** One group's
+  operations are at most 1,048,576 bytes as JSON, so one string property of up to 1,000,000 bytes
+  is accepted beside up to 40,000 bytes of other content; a larger group is refused `invalid` with
+  detail `resource` and nothing written (CONTRACT-016 "String property size", AC22). Behaviour is
+  unchanged.
+- **Graph qualification run for a host-supplied server.** `packages/python/tests/graph_qualification.py`
+  installs, registers a catalog, runs the closure check and every graph operation, and writes a
+  receipt. CI runs it on a local server shaped like Lakebase (AC21). Lakebase is still not
+  qualified.
 - **`graph_apply_batch` writes each phase as one set.** Rows and items of a phase are written and
   checked together instead of one at a time, and key codec metadata is cached within a batch. On
   2,000 documents and 12,000 links the link step p50 falls from 3.1 s to 2.0 s. Stored output and
