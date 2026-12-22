@@ -1,7 +1,4 @@
 -- SPDX-License-Identifier: MIT OR Apache-2.0
--- Distinct stored-object value updates with unchanged ownership
--- have no order-dependent effects. The original planner, key preflight and
--- finish/commit validators still establish their complete source correspondence.
 CREATE FUNCTION truss.runtime_owned_update_batch(selected_attempt uuid) RETURNS void
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp SET TimeZone='UTC' SET bytea_output=hex AS $$
 DECLARE attempt truss.runtime_object_attempt%ROWTYPE;installation truss.catalog_runtime_installation%ROWTYPE;
@@ -42,14 +39,9 @@ BEGIN
  THEN
   RAISE EXCEPTION 'independent original value update batch required' USING ERRCODE='55000';END IF;
  SELECT * INTO STRICT installation FROM truss.runtime_current_installation();
- -- Bind every physical before-image before the single UPDATE. The initial
- -- scope has already locked these rows; duplicate targets use ordered execution.
  IF compact_plans THEN
   IF jsonb_typeof(scope_nodes) IS DISTINCT FROM 'object' THEN
    RAISE EXCEPTION 'one compact original rootless source snapshot required' USING ERRCODE='55000';END IF;
-  -- The capture locked the source rows and retained this snapshot. Reuse it
-  -- for history and apply the expected-version predicate in the UPDATE below;
-  -- do not clone/recompare complete physical and planned images in four spools.
   WITH members AS (
    SELECT p.operation_index,q."applicationPatch" application_patch,
     q."beforeNodes"->q."primary" prior,q."afterNodes"->q."primary" desired,
@@ -98,7 +90,6 @@ BEGIN
   OR o.value->'changed'='true'::jsonb AND ((o.value->'before'->>'ver')::bigint=9223372036854775807
    OR (o.value->'after'->>'ver')::bigint<>(o.value->'before'->>'ver')::bigint+1)) THEN
   RAISE EXCEPTION 'original batch object prestate and version required' USING ERRCODE='55000';END IF;
- -- Resolve native history metadata once per type and image revision.
  FOR source IN SELECT DISTINCT (image->>'type_id')::int type_id,(image->>'rev')::int revision
   FROM jsonb_array_elements(objects) o CROSS JOIN LATERAL (VALUES(o.value->'before'),(o.value->'after')) v(image)
   WHERE o.value->'changed'='true'::jsonb LOOP
@@ -115,9 +106,6 @@ BEGIN
  END LOOP;
  SELECT coalesce(jsonb_object_agg(k,v),'{}'::jsonb) INTO dictionary
   FROM unnest(dictionary_keys,dictionary_values) AS entries(k,v);
- -- Preserve the preflight's complete ordered key simulation and locks. Lower
- -- only the already admitted physical key changes; unchanged memberships keep
- -- their original bytes and permanent reservations are never removed.
  FOR selected_type IN SELECT DISTINCT (value->'after'->>'type_id')::int FROM jsonb_array_elements(objects) LOOP
   FOR definition IN SELECT * FROM truss.key_def WHERE type_id=selected_type AND retired_rev IS NULL ORDER BY key_num LOOP
    SELECT * INTO STRICT pin FROM truss.runtime_owned_definition_metadata('key',selected_type,definition.key_num);
@@ -140,8 +128,6 @@ BEGIN
   FROM unnest(codec_keys,codec_values) AS entries(k,v);
  SELECT coalesce(jsonb_object_agg(k,v),'{}'::jsonb) INTO namespaces
   FROM unnest(namespace_keys,namespace_values) AS entries(k,v);
- -- Key rows carry identity scalars, never the object's complete images. Each
- -- object can have many keys; retaining its image here multiplies every spool.
  WITH cells AS MATERIALIZED (
   SELECT o.value->>'index' operation_index,(o.value->'after'->>'id')::bigint object_id,
    (o.value->'after'->>'type_id')::int type_id,
@@ -177,11 +163,6 @@ BEGIN
     'keyNumber',key_num::text,'xid',attempt.writer_xid::text)::text,'UTF8')))),'[]') INTO keys FROM allocated;
  IF EXISTS(SELECT 1 FROM jsonb_array_elements(keys) k WHERE k.value->'old'='null'::jsonb) THEN
   RAISE EXCEPTION 'original live batch key membership required' USING ERRCODE='55000';END IF;
- -- Key uniqueness and reservations were observed once by preflight under
- -- the held global writer gate; producer DML cannot interleave caller writes.
- -- The trusted producer selects locked keys and native constraints enforce
- -- their identities. Count affected rows; do not serialize every row twice to
- -- defend against administrator-installed rewriting triggers.
  SELECT count(*) INTO changed_key_count FROM jsonb_array_elements(keys) k WHERE k.value->'changed'='true'::jsonb;
  DELETE FROM truss.object_key_bucket old USING jsonb_array_elements(keys) k
  WHERE k.value->'changed'='true'::jsonb AND old.storage_row_id=(k.value->'old'->>'storage_row_id')::bigint;
@@ -288,8 +269,6 @@ BEGIN
   INTO journal_refs
  FROM unnest(journal_ref_chunks) WITH ORDINALITY page(page_refs,page_index)
  CROSS JOIN LATERAL jsonb_array_elements(page.page_refs) WITH ORDINALITY entry(value,item_index);
- -- The physical journal owns the canonical event and origin payloads. Object
- -- transitions retain compact, payload-free references with their exact digests.
  WITH journal_sets AS MATERIALIZED (
   SELECT (r.value->>'index')::int operation_index,
    jsonb_agg(r.value->'reference' ORDER BY (r.value->'reference'->>'seq')::bigint) rows
@@ -328,10 +307,6 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_owned_update_batch(uuid) FROM PUBLIC;
 
--- The trusted producer owns plan interpretation and exact event construction.
--- Settlement checks freshness and transaction custody; common group settlement
--- checks the retained result inventory and current authority. Do not replay the
--- private immutable plans as an independent semantic verifier.
 CREATE FUNCTION truss.runtime_owned_update_batch_validate(attempt truss.runtime_object_attempt,input jsonb,history_dictionary jsonb,actor oid) RETURNS void
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE revision int;

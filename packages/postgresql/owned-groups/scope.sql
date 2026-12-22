@@ -1,7 +1,4 @@
 -- SPDX-License-Identifier: MIT OR Apache-2.0
--- Uninstalled observation component. One invocation uses one statement snapshot.
--- No locks, authority issuance or effects. Reobserve after the graph-write gate;
--- the executor must refuse newly required earlier guards before performing writes.
 CREATE FUNCTION truss.owned_graph_scope(seeds jsonb,include_independent boolean DEFAULT true) RETURNS jsonb
 LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE node_keys text[]:='{}';edge_keys text[]:='{}';boundary_keys text[]:='{}';owned_edge_order text[]:='{}';
@@ -30,9 +27,6 @@ BEGIN
   IF seed_ordinal=duplicate_seed_ordinal THEN RAISE EXCEPTION 'duplicate scope seed' USING ERRCODE='22023';END IF;
  END LOOP;
  SELECT rev INTO STRICT head FROM truss.schema_head WHERE id=1;
- -- UNION owns the visited set. Nodes discover incident edge identities and
- -- owned edges discover both endpoints, without copying growing image maps.
- -- A valid component has at most 1024 nodes plus 1024 incident edges.
  WITH RECURSIVE seed_positions AS MATERIALIZED (
   SELECT (s.value->>'typeId')::int type_id,(s.value->>'id')::bigint object_id,s.ordinal
   FROM jsonb_array_elements(seeds) WITH ORDINALITY s(value,ordinal)),
@@ -41,9 +35,6 @@ BEGIN
   UNION
   SELECT next_member.kind,next_member.member_type,next_member.member_id FROM members current_member
   CROSS JOIN LATERAL (
-   -- Full observations use separate endpoint-index probes. Their output is
-   -- canonically sorted after the visited-set union, so no unbounded sort is
-   -- needed before the 1025-row refusal threshold.
    (SELECT 'e'::text kind,e.rel_type_id member_type,e.id member_id FROM truss.edge e
     WHERE current_member.kind='n' AND include_independent IS TRUE
      AND e.source_id=current_member.member_id AND e.source_type=current_member.member_type LIMIT 1025)
@@ -52,9 +43,6 @@ BEGIN
     WHERE current_member.kind='n' AND include_independent IS TRUE
      AND e.target_id=current_member.member_id AND e.target_type=current_member.member_type LIMIT 1025)
    UNION ALL
-   -- Partial observations enumerate only owned relation IDs before probing
-   -- their source/target endpoint indexes. Unrelated independent degrees
-   -- therefore do not enter a broad incident-edge scan.
    (SELECT 'e'::text,e.rel_type_id,e.id FROM
     (SELECT DISTINCT ep.rel_type_id FROM truss.rel_endpoint ep
      JOIN truss.rel_def selected_relation USING(rel_type_id)
@@ -134,7 +122,6 @@ BEGIN
    'target',(node_positions->>((o.image->>'target_type')||':'||(o.image->>'target_id')))::int) ORDER BY o.ordinal),'[]'::jsonb),
   coalesce(array_agg(o.image->>'id' ORDER BY o.ordinal),'{}'::text[])
  INTO local_edges,owned_edge_order FROM owned o;
- -- Independent endpoints and their roots are witnesses, not traversed nodes.
  WITH RECURSIVE witnesses(type_id,object_id) AS (
   SELECT endpoint.type_id,endpoint.object_id FROM unnest(edge_images) e(image)
    JOIN truss.rel_def r ON r.rel_type_id=(e.image->>'rel_type_id')::int
@@ -158,8 +145,6 @@ BEGIN
  END LOOP;
  SELECT coalesce(jsonb_object_agg(b.key,b.image),'{}'::jsonb) INTO boundary
  FROM unnest(boundary_keys,boundary_images) b(key,image);
- -- An aggregate root pointer without a connecting owned-edge path is corrupt
- -- membership, not permission to invent an edge or silently omit a cascade child.
  IF EXISTS(SELECT 1 FROM unnest(node_keys) n(node_key) JOIN truss.object o
    ON o.root_type=split_part(n.node_key,':',1)::int AND o.root_id=split_part(n.node_key,':',2)::bigint
    WHERE NOT (node_positions ? (o.type_id::text||':'||o.id::text)) LIMIT 1) THEN
@@ -186,9 +171,6 @@ $$;
 REVOKE ALL ON FUNCTION truss.owned_graph_scope(jsonb,boolean) FROM PUBLIC;
 
 
--- Discover stored components from original operations before acquiring graph
--- locks. This grants no authority; the caller must authorize all discovered
--- owners, acquire the common gate, and compare a second observation.
 CREATE FUNCTION truss.runtime_owned_input_scope(input jsonb) RETURNS jsonb
 LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE operation jsonb;object_references jsonb;reference jsonb;identity jsonb;selected_operation jsonb;
@@ -209,7 +191,6 @@ BEGIN
      WHERE id=(identity->>'id')::bigint AND rel_type_id=(identity->>'typeId')::int;
     IF NOT FOUND THEN RAISE EXCEPTION 'target edge absent' USING ERRCODE='P1004';END IF;
     selected_edge_images:=array_append(selected_edge_images,jsonb_build_object('edge',to_jsonb(stored_edge)));
-    -- Native witnesses stay separate from all caller-authored references.
     FOR seed IN SELECT value FROM jsonb_array_elements(jsonb_build_array(
      jsonb_build_object('id',stored_edge.source_id::text,'typeId',stored_edge.source_type::text),
      jsonb_build_object('id',stored_edge.target_id::text,'typeId',stored_edge.target_type::text))) LOOP
@@ -243,15 +224,11 @@ BEGIN
    END IF;
   END LOOP;
  END LOOP;
- -- Deduplicate once, preserving the original first-discovery order. Every
- -- authored reference above is still independently validated and authorized.
  SELECT coalesce(jsonb_agg(seed_value ORDER BY first_ordinal),'[]'::jsonb) INTO seeds
  FROM (SELECT item seed_value,min(ordinality) first_ordinal
   FROM unnest(seed_items) WITH ORDINALITY entries(item,ordinality) GROUP BY item) distinct_seeds;
  SELECT coalesce(array_agg(DISTINCT (value->>'typeId')::int),'{}'::int[]) INTO seed_types
  FROM jsonb_array_elements(seeds);
- -- Topology-preserving groups retain the owned closure and exact selected
- -- independent edge beforeimages, omitting unrelated independent rows.
  SELECT coalesce(bool_and(CASE
    WHEN value->>'operation'='create_object' THEN value->'ownership'->>'state'='rootless'
      AND NOT (value ? 'ownershipChange')
@@ -334,7 +311,6 @@ BEGIN
    RAISE EXCEPTION 'bounded complete graph image result required' USING ERRCODE='54000';END IF;
   RETURN partial_scope;
  END IF;
- -- The scope observer checks exact native ranges and complete membership.
  RETURN truss.owned_graph_scope(seeds,true);
 END;
 $$;

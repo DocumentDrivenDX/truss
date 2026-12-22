@@ -1,7 +1,4 @@
 -- SPDX-License-Identifier: MIT OR Apache-2.0
--- Independent rootless creates have no order-dependent reads. Lower their
--- already admitted native plans to INSERT ... SELECT, retaining the ordinary
--- transitions, original journals, permanent key reservations and settlement.
 CREATE FUNCTION truss.runtime_owned_create_batch(selected_attempt uuid) RETURNS void
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp SET TimeZone='UTC' SET bytea_output=hex AS $$
 DECLARE attempt truss.runtime_object_attempt%ROWTYPE;installation truss.catalog_runtime_installation%ROWTYPE;
@@ -37,7 +34,6 @@ BEGIN
   OR (SELECT value FROM truss.setting WHERE key='journal_mode') IS DISTINCT FROM '"engine"'::jsonb THEN
   RAISE EXCEPTION 'selected engine key/history settings required' USING ERRCODE='0A000';END IF;
  SELECT rev INTO STRICT head_revision FROM truss.schema_head WHERE id=1;
- -- Catalog interpretation is compiled once per type, not once per object.
  FOR selected_type IN SELECT DISTINCT (p.plan->'afterNodes'->(p.plan->>'primary')->'image'->>'type_id')::int
   FROM truss.runtime_owned_operation p WHERE p.attempt_id=selected_attempt LOOP
   SELECT * INTO STRICT pin FROM truss.runtime_owned_definition_metadata('type',selected_type);
@@ -58,8 +54,6 @@ BEGIN
    'revision',head_revision::text,'typePin',type_pin,'propertyOrder',property_order,'propertyPins',property_pins);
   FOR definition IN SELECT * FROM truss.key_def WHERE type_id=selected_type AND retired_rev IS NULL ORDER BY key_num LOOP
    SELECT * INTO STRICT pin FROM truss.runtime_owned_definition_metadata('key',selected_type,definition.key_num);
-   -- The current, exactly bound type schema above already owns this codec.
-   -- Avoid resolving the same owner/key/schema again for every key.
    codec:=metadata->'keyCodecs'->definition.key_num::text;
    IF codec IS NULL THEN
     codec:=truss.runtime_owned_key_codec_metadata(selected_type,definition.key_num);
@@ -78,8 +72,6 @@ BEGIN
    namespace_values[map_count]:=to_jsonb(encode(compiled_namespace,'hex'));
   END LOOP;
  END LOOP;
- -- Assemble each wide lookup map once after its inputs have been collected.
- -- Repeated jsonb concatenation recopies the growing map for every distinct type.
  SELECT coalesce(jsonb_object_agg(k,v),'{}'::jsonb) INTO dictionary
   FROM unnest(dictionary_keys,dictionary_values) AS entries(k,v);
  SELECT coalesce(jsonb_object_agg(k,v),'{}'::jsonb) INTO codecs
@@ -100,16 +92,10 @@ BEGIN
  INTO objects FROM rows;
  IF EXISTS(SELECT 1 FROM jsonb_array_elements(objects) o WHERE (o.value->'object'->>'id')::bigint<=0) THEN
   RAISE EXCEPTION 'positive native object ids required' USING ERRCODE='54000';END IF;
- -- The trusted producer submits each canonical image once. Constraints and
- -- the versioned object identity govern storage; count the actual INSERT rows
- -- to detect a suppressed/missing insert without serializing the full rows
- -- back into JSON and reading them a second time.
  INSERT INTO truss.object SELECT r.* FROM jsonb_array_elements(objects) o
   CROSS JOIN LATERAL jsonb_populate_record(NULL::truss.object,o.value->'object') r;
  GET DIAGNOSTICS counted=ROW_COUNT;
  IF counted<>total THEN RAISE EXCEPTION 'complete batch object insert required' USING ERRCODE='55000';END IF;
- -- Key expansion needs three object scalars, not a copy of its full image
- -- and authored operation for every key and every materialized stage.
  WITH cells AS MATERIALIZED (
   SELECT (o.value->>'index')::int operation_index,(o.value->'object'->>'id')::bigint object_id,
    (o.value->'object'->>'type_id')::int type_id,
@@ -138,8 +124,6 @@ BEGIN
      'contextBase64',replace(encode(context,'base64'),chr(10),''))::text,'UTF8')) reservation
   FROM encoded)
  SELECT coalesce(jsonb_agg(to_jsonb(rows) ORDER BY (index#>>'{}')::int,(membership->>'key_num')::int),'[]'::jsonb) INTO keys FROM rows;
- -- Key preflight already observed these exact bytes under the held writer
- -- gate. No ordinary caller can interleave membership/reservation writes.
  INSERT INTO truss.object_key_bucket(storage_row_id,type_id,key_num,object_id,namespace_bytes,key_bytes,original_context_bytes)
  SELECT r.storage_row_id,r.type_id,r.key_num,r.object_id,r.namespace_bytes,r.key_bytes,r.original_context_bytes
  FROM jsonb_array_elements(keys) o CROSS JOIN LATERAL jsonb_populate_record(NULL::truss.object_key_bucket,o.value->'membership') r;
@@ -198,16 +182,10 @@ BEGIN
  IF counted<>total THEN RAISE EXCEPTION 'complete sealed batch result slots required' USING ERRCODE='55000';END IF;
  UPDATE truss.runtime_object_attempt SET next_index=total WHERE id=selected_attempt AND next_index=0 AND NOT complete;
  IF NOT FOUND THEN RAISE EXCEPTION 'one batch progress advance required' USING ERRCODE='55000';END IF;
- -- Settlement retains current authority, result/effect custody and final native
- -- state. Canonical returned rows above already bind the immutable payloads.
 END;
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_owned_create_batch(uuid) FROM PUBLIC;
 
--- The independent producer binds every canonical native INSERT and result
--- UPDATE before advancing progress. Journal, transition and reservation rows
--- are immutable; settlement checks custody, current authority and inventory
--- rather than producing their semantic payloads a second time.
 CREATE FUNCTION truss.runtime_owned_create_batch_validate(attempt truss.runtime_object_attempt,input jsonb,history_dictionary jsonb,check_final boolean,actor oid) RETURNS void
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp SET TimeZone='UTC' SET bytea_output=hex AS $$
 DECLARE total int:=attempt.next_index;final_revision int;owner record;
@@ -228,9 +206,6 @@ BEGIN
   IF NOT truss.runtime_object_values_readable_qualified(owner.type_id,actor) THEN
    RAISE EXCEPTION 'current original property readers required' USING ERRCODE='42501';END IF;
  END LOOP;
- -- The producer counted every reservation and transition write before sealing
- -- them. Settlement keeps freshness, effect inventory and current distinct
- -- owner authority without reconstructing each trusted operation's semantics.
 
 END;
 $$;
