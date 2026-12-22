@@ -109,7 +109,9 @@ After checks, turn `synchronous_commit` on and open the guard. Write new nodes a
 before link puts. Delete named link rows before their association objects, apply link
 puts and moves, then delete nodes, writing each `graph_copy_item` row with its graph
 rows. Reconstruct
-and compare each changed live item with its object, key row and edge as applicable.
+and compare each changed live item with its object, key row and edge as applicable,
+keeping the comparison's written join order so that with stale planner statistics a
+reordered plan cannot scan whole tables per item.
 Check deleted physical rows are absent and that the xid-indexed copy-item delta and
 actual DML row identities and counts match the plan. Use targeted indexed lookups and
 the invariant established by installation and maintained by both guarded writers.
