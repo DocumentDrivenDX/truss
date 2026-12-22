@@ -9,6 +9,10 @@ as `truss-toolkit`, which is retired.
 
 ## Unreleased
 
+- **`graph_apply_batch` writes each phase as one set.** Rows and items of a phase are written and
+  checked together instead of one at a time, and key codec metadata is cached within a batch. On
+  2,000 documents and 12,000 links the link step p50 falls from 3.1 s to 2.0 s. Stored output and
+  refusals are unchanged. Memory is bounded by one batch of rendered items, not one item.
 - **`graph_apply_batch` is faster.** It renders each written item twice instead of three times,
   derives each key namespace only when writing, and keeps the row check's join order so stale
   planner statistics cannot slow it sharply. Stored output is unchanged.

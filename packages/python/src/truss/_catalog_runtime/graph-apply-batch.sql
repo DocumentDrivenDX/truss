@@ -76,10 +76,29 @@ LANGUAGE sql STABLE SET search_path=pg_catalog,pg_temp AS $$
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_graph_batch_values(int,int[],jsonb) FROM PUBLIC;
 
+CREATE FUNCTION truss.runtime_graph_batch_key(record_type int,key_number smallint,cells jsonb) RETURNS bytea
+LANGUAGE plpgsql VOLATILE STRICT SET search_path=pg_catalog,pg_temp AS $$
+DECLARE batch text:=nullif(current_setting('truss_batch.id',true),''); slot text; metadata jsonb;
+BEGIN
+ IF batch IS NULL THEN RETURN truss.runtime_graph_replace_key(record_type,key_number,cells); END IF;
+ slot:='truss_batch.c'||batch||'_'||record_type||'_'||key_number;
+ metadata:=nullif(current_setting(slot,true),'')::jsonb;
+ IF metadata IS NULL THEN
+  metadata:=truss.runtime_owned_key_codec_metadata(record_type,key_number,NULL,cells,true);
+  PERFORM set_config(slot,metadata::text,true);
+ END IF;
+ RETURN truss.runtime_owned_key_tuple_in_metadata(record_type,key_number,cells,metadata);
+EXCEPTION WHEN invalid_parameter_value OR program_limit_exceeded THEN
+ IF SQLSTATE NOT IN ('22023','54000') THEN RAISE; END IF;
+ RETURN NULL;
+END;
+$$;
+REVOKE ALL ON FUNCTION truss.runtime_graph_batch_key(int,smallint,jsonb) FROM PUBLIC;
+
 CREATE FUNCTION truss.runtime_graph_batch_node_key(scopes jsonb,ref jsonb)
 RETURNS TABLE(type_id int,key_bytes bytea)
 LANGUAGE sql VOLATILE SET search_path=pg_catalog,pg_temp AS $$
- SELECT t.type_id,truss.runtime_graph_replace_key(t.type_id,k.key_num,ref->'key')
+ SELECT t.type_id,truss.runtime_graph_batch_key(t.type_id,k.key_num,ref->'key')
  FROM truss.type_def t JOIN truss.key_def k USING(type_id)
  WHERE (t.document_id,t.module,t.element)=(ref#>>'{type,0}',ref#>>'{type,1}',ref#>>'{type,2}')
   AND scopes ? t.type_id::text AND k.is_primary AND k.retired_rev IS NULL;
@@ -144,7 +163,7 @@ BEGIN
    SELECT jsonb_object_agg(prop_id::text,key_cells->(ord::int-1))
    FROM unnest(key_props) WITH ORDINALITY p(prop_id,ord));
  END IF;
- key_bytes:=truss.runtime_graph_replace_key(e.record_type,e.key_num,item->'key');
+ key_bytes:=truss.runtime_graph_batch_key(e.record_type,e.key_num,item->'key');
  object_id:=CASE WHEN disposition='created' THEN object_ids[-e.object_id::int] ELSE e.object_id END;
  edge_id:=CASE WHEN disposition='created' THEN edge_ids[-e.object_id::int] ELSE e.edge_id END;
  source_id:=CASE WHEN e.source_id<0 THEN object_ids[-e.source_id::int] ELSE e.source_id END;
@@ -265,9 +284,9 @@ REVOKE ALL ON FUNCTION truss.runtime_graph_batch_multiplicity(jsonb[],jsonb,int)
 CREATE FUNCTION truss.runtime_graph_batch_write(submitted jsonb, items jsonb[], revision int, delta_count int)
 RETURNS void
 LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,pg_temp AS $$
-DECLARE e record; entry jsonb; n int:=cardinality(items); i int; phase int; delta jsonb; writer_xid xid8;
+DECLARE e record; n int:=cardinality(items); i int; phase int; delta jsonb; writer_xid xid8;
  object_ids bigint[]; edge_ids bigint[]; expected_inserts bigint; expected_updates bigint;
- namespaces jsonb:='{}'; namespace_key text;
+ namespaces jsonb; mismatched bigint; written bigint;
 BEGIN
  writer_xid:=truss.runtime_graph_copy_begin();
  object_ids:=array_fill(NULL::bigint,ARRAY[n]);
@@ -279,57 +298,58 @@ BEGIN
    IF e.kind='link' THEN edge_ids[i]:=nextval('truss.id_seq'); END IF;
   END IF;
  END LOOP;
- -- Preserve the writer's dependency order, including immediate foreign keys.
  FOREACH phase IN ARRAY ARRAY[1,4,2,3] LOOP
-  FOREACH entry IN ARRAY items LOOP
-   SELECT * INTO STRICT e FROM truss.runtime_graph_batch_entries(ARRAY[entry]);
-   IF e.operation<>phase OR e.change='unchanged' THEN CONTINUE; END IF;
-   delta:=truss.runtime_graph_batch_render(submitted,to_jsonb(e),object_ids,edge_ids);
-   IF delta->>'change' IS DISTINCT FROM e.change THEN
+  SELECT coalesce(jsonb_object_agg(k.record_type||':'||k.key_num,truss.runtime_graph_copy_key_namespace(k.record_type,k.key_num)),'{}')
+  INTO namespaces
+  FROM (SELECT DISTINCT a.record_type,a.key_num FROM truss.runtime_graph_batch_entries(items) a
+   WHERE phase IN (1,2) AND a.operation=phase AND a.change<>'unchanged') k;
+  SELECT coalesce(jsonb_agg(r.delta ORDER BY a.seq),'[]'),
+   count(*) FILTER (WHERE r.delta->>'change' IS DISTINCT FROM a.change),
+   count(*) FILTER (WHERE a.change='created'),count(*) FILTER (WHERE a.change='changed')
+  INTO delta,mismatched,expected_inserts,expected_updates
+  FROM truss.runtime_graph_batch_entries(items) a
+  CROSS JOIN LATERAL (SELECT truss.runtime_graph_batch_render(submitted,items[a.seq],object_ids,edge_ids)
+   || CASE WHEN phase IN (1,2) THEN jsonb_build_object('namespace_bytes',namespaces->(a.record_type||':'||a.key_num))
+      ELSE '{}'::jsonb END AS delta) r
+  WHERE a.operation=phase AND a.change<>'unchanged';
+  IF mismatched>0 THEN
+   RAISE EXCEPTION 'copy-store writes differ from checked plan' USING ERRCODE='55000';
+  END IF;
+  written:=jsonb_array_length(delta);
+  IF written=0 THEN CONTINUE; END IF;
+  IF phase IN (1,2) THEN
+   IF truss.runtime_graph_copy_put_records(delta,revision)
+    IS DISTINCT FROM ARRAY[expected_inserts,expected_inserts,expected_updates] THEN
     RAISE EXCEPTION 'copy-store writes differ from checked plan' USING ERRCODE='55000';
    END IF;
-   IF phase IN (1,2) THEN
-    namespace_key:=e.record_type||':'||e.key_num;
-    IF NOT namespaces ? namespace_key THEN
-     namespaces:=namespaces||jsonb_build_object(namespace_key,
-      truss.runtime_graph_copy_key_namespace(e.record_type,e.key_num));
-    END IF;
-    delta:=delta||jsonb_build_object('namespace_bytes',namespaces->namespace_key);
-    expected_inserts:=(e.change='created')::int;
-    expected_updates:=(e.change='changed')::int;
-    IF truss.runtime_graph_copy_put_records(jsonb_build_array(delta),revision)
-     IS DISTINCT FROM ARRAY[expected_inserts,expected_inserts,expected_updates] THEN
-     RAISE EXCEPTION 'copy-store writes differ from checked plan' USING ERRCODE='55000';
-    END IF;
-    IF phase=2 THEN
-     IF truss.runtime_graph_copy_put_edges(jsonb_build_array(delta),revision)
-      IS DISTINCT FROM ARRAY[expected_inserts,expected_updates] THEN
-      RAISE EXCEPTION 'copy-store writes differ from checked plan' USING ERRCODE='55000';
-     END IF;
-    END IF;
-   ELSE
-    IF phase=4 THEN
-     IF truss.runtime_graph_copy_delete_edges(jsonb_build_array(delta))<>1 THEN
-      RAISE EXCEPTION 'copy-store writes differ from checked plan' USING ERRCODE='55000';
-     END IF;
-    END IF;
-    IF truss.runtime_graph_copy_delete_records(jsonb_build_array(delta),e.kind) IS DISTINCT FROM ARRAY[1::bigint,1] THEN
+   IF phase=2 THEN
+    IF truss.runtime_graph_copy_put_edges(delta,revision) IS DISTINCT FROM ARRAY[expected_inserts,expected_updates] THEN
      RAISE EXCEPTION 'copy-store writes differ from checked plan' USING ERRCODE='55000';
     END IF;
    END IF;
-   IF truss.runtime_graph_copy_write_items(jsonb_build_array(delta),writer_xid)<>1 THEN
+  ELSE
+   IF phase=4 THEN
+    IF truss.runtime_graph_copy_delete_edges(delta)<>written THEN
+     RAISE EXCEPTION 'copy-store writes differ from checked plan' USING ERRCODE='55000';
+    END IF;
+   END IF;
+   IF truss.runtime_graph_copy_delete_records(delta,CASE WHEN phase=4 THEN 'link' ELSE 'node' END)
+    IS DISTINCT FROM ARRAY[written,written] THEN
     RAISE EXCEPTION 'copy-store writes differ from checked plan' USING ERRCODE='55000';
    END IF;
-   PERFORM truss.runtime_graph_copy_verify_rows(jsonb_build_array(delta),revision);
-   IF NOT EXISTS (
-    SELECT FROM truss.runtime_graph_replace_delta(jsonb_build_array(delta)) d
-    JOIN truss.graph_copy_item c ON (c.kind,c.type_id,c.key_sha256)=(e.kind,e.type_id,e.key_hash)
-    WHERE c.key_bytes=d.key_bytes AND c.xid=writer_xid AND c.live=(d.change<>'deleted')
-     AND c.version=d.version AND c.item=d.item
-     AND c.object_id IS NOT DISTINCT FROM CASE WHEN c.live THEN d.object_id END
-     AND c.edge_id IS NOT DISTINCT FROM CASE WHEN c.live THEN d.edge_id END
-   ) THEN RAISE EXCEPTION 'copy-store writes differ from checked plan' USING ERRCODE='55000'; END IF;
-  END LOOP;
+  END IF;
+  IF truss.runtime_graph_copy_write_items(delta,writer_xid)<>written THEN
+   RAISE EXCEPTION 'copy-store writes differ from checked plan' USING ERRCODE='55000';
+  END IF;
+  PERFORM truss.runtime_graph_copy_verify_rows(delta,revision);
+  IF (
+   WITH d AS MATERIALIZED (SELECT * FROM truss.runtime_graph_replace_delta(delta))
+   SELECT count(*) FROM d JOIN truss.graph_copy_item c ON (c.kind,c.type_id,c.key_sha256)=(d.kind,d.type_id,sha256(d.key_bytes))
+   WHERE c.key_bytes=d.key_bytes AND c.xid=writer_xid AND c.live=(d.change<>'deleted')
+    AND c.version=d.version AND c.item=d.item
+    AND c.object_id IS NOT DISTINCT FROM CASE WHEN c.live THEN d.object_id END
+    AND c.edge_id IS NOT DISTINCT FROM CASE WHEN c.live THEN d.edge_id END
+  )<>written THEN RAISE EXCEPTION 'copy-store writes differ from checked plan' USING ERRCODE='55000'; END IF;
  END LOOP;
  PERFORM truss.runtime_graph_copy_end();
 
@@ -368,6 +388,7 @@ BEGIN
  SELECT * INTO STRICT state FROM truss.graph_copy_state WHERE singleton FOR NO KEY UPDATE NOWAIT;
  IF state.write_xid=pg_current_xact_id_if_assigned() THEN RETURN truss.runtime_graph_batch_refusal('second_write'); END IF;
  PERFORM truss.runtime_graph_copy_grants(state.modules,actor);
+ PERFORM set_config('truss_batch.id',replace(gen_random_uuid()::text,'-',''),true);
 
  BEGIN
   input_text:=convert_from(original_batch,'UTF8');
@@ -428,7 +449,7 @@ BEGIN
     fields:=array_append(fields,'type');
    ELSE
     IF e.kind='node' OR octet_length(convert_to(item#>>'{key,0,text}','UTF8')) BETWEEN 1 AND 2688 THEN
-     bytes:=truss.runtime_graph_replace_key(e.record_type,e.key_num,item->'key');
+     bytes:=truss.runtime_graph_batch_key(e.record_type,e.key_num,item->'key');
     END IF;
     IF bytes IS NULL THEN fields:=array_append(fields,'key'); END IF;
     IF op<=2 THEN
@@ -470,11 +491,11 @@ BEGIN
  LOOP
   SELECT * INTO STRICT e FROM truss.runtime_graph_batch_entries(ARRAY[items[group_of_keys.ords[1]]]);
   item:=submitted->truss.runtime_graph_batch_array(e.operation)->e.idx;
-  bytes:=truss.runtime_graph_replace_key(e.record_type,e.key_num,item->'key');
+  bytes:=truss.runtime_graph_batch_key(e.record_type,e.key_num,item->'key');
   FOREACH i IN ARRAY group_of_keys.ords[2:] LOOP
    SELECT * INTO STRICT other FROM truss.runtime_graph_batch_entries(ARRAY[items[i]]);
    item:=submitted->truss.runtime_graph_batch_array(other.operation)->other.idx;
-   IF bytes IS DISTINCT FROM truss.runtime_graph_replace_key(other.record_type,other.key_num,item->'key') THEN
+   IF bytes IS DISTINCT FROM truss.runtime_graph_batch_key(other.record_type,other.key_num,item->'key') THEN
     RAISE EXCEPTION 'copy-store key hash collision' USING ERRCODE='55000';
    END IF;
   END LOOP;
@@ -490,7 +511,7 @@ BEGIN
  FOR i IN 1..n LOOP
   SELECT * INTO STRICT e FROM truss.runtime_graph_batch_entries(ARRAY[items[i]]);
   item:=submitted->truss.runtime_graph_batch_array(e.operation)->e.idx;
-  bytes:=truss.runtime_graph_replace_key(e.record_type,e.key_num,item->'key');
+  bytes:=truss.runtime_graph_batch_key(e.record_type,e.key_num,item->'key');
   SELECT * INTO old_item FROM truss.runtime_graph_batch_lookup(e.kind,e.type_id,e.key_hash,bytes);
   e.object_id:=old_item.object_id; e.edge_id:=old_item.edge_id;
   IF e.operation<=2 AND old_item.live IS NOT TRUE THEN e.object_id:=-i; END IF;
@@ -513,7 +534,7 @@ BEGIN
    END IF;
    SELECT k.key_num INTO STRICT source_key_num FROM truss.key_def k
    WHERE k.type_id=endpoint_type AND k.is_primary AND k.retired_rev IS NULL;
-   bytes:=truss.runtime_graph_replace_key(endpoint_type,source_key_num,ref->'key');
+   bytes:=truss.runtime_graph_batch_key(endpoint_type,source_key_num,ref->'key');
    route:=endpoint_type::text||':'||encode(endpoint_hash,'hex');
    SELECT * INTO previous FROM truss.runtime_graph_batch_lookup('node',endpoint_type,endpoint_hash,bytes);
    final_id:=previous.object_id;
@@ -532,7 +553,7 @@ BEGIN
     END IF;
    END IF;
    IF previous_ref IS NOT NULL AND bytes IS DISTINCT FROM
-    truss.runtime_graph_replace_key(endpoint_type,source_key_num,previous_ref->'key') THEN
+    truss.runtime_graph_batch_key(endpoint_type,source_key_num,previous_ref->'key') THEN
     RAISE EXCEPTION 'copy-store key hash collision' USING ERRCODE='55000';
    END IF;
    IF side=1 THEN e.source_id:=final_id; ELSE e.target_id:=final_id; END IF;
@@ -580,6 +601,7 @@ BEGIN
  IF cardinality(diagnostics)>0 THEN RETURN truss.runtime_graph_batch_refusal('too_large',diagnostics); END IF;
 
  PERFORM truss.runtime_graph_batch_write(submitted,items,revision,created+changed+deleted);
+ PERFORM set_config('truss_batch.id','',true);
  RETURN convert_to(jsonb_build_object('outcome','applied','created',created::text,'changed',changed::text,
   'deleted',deleted::text,'unchanged',unchanged::text)::text,'UTF8');
 END;

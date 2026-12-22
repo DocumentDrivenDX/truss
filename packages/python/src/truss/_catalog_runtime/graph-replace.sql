@@ -389,8 +389,6 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_graph_replace_verify(jsonb,int,xid8) FROM PUBLIC;
 
--- Replace feeds whole sets to these phases. Batch feeds one checked item
--- at a time so old values and retained spellings never accumulate.
 CREATE FUNCTION truss.runtime_graph_copy_put_records(changes jsonb,revision int) RETURNS bigint[]
 LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,pg_temp AS $$
 DECLARE objects bigint; keys bigint; updates bigint; wrong_guard boolean;
