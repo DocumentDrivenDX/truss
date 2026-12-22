@@ -93,7 +93,8 @@ Stop at the first failing stage. Keep all refusal paths before the write guard o
    input indices and fixed-size key hashes in the plan. Compare full keys on
    hash matches without accumulating copies. Fetch old bodies and resolve retained spellings,
    canonicalize, render and compare one item at a time. Re-render checked items
-   on write under the same writer lock. Use `too_large` for byte and operation
+   once on write under the same writer lock, writing and verifying each copy item in
+   the same pass as its rows. Use `too_large` for byte and operation
    limits. These numerical batch limits are qualification targets, pending measurement.
 
 Malformed wire input raises `22023`. Use Replace's authorization and busy mappings.
@@ -106,8 +107,11 @@ truncation. The result never needs to copy an old item or enumerate all its edge
 
 After checks, turn `synchronous_commit` on and open the guard. Write new nodes and keys
 before link puts. Delete named link rows before their association objects, apply link
-puts and moves, then delete nodes and write the `graph_copy_item` delta. Reconstruct
-and compare each changed live item with its object, key row and edge as applicable.
+puts and moves, then delete nodes, writing each `graph_copy_item` row with its graph
+rows. Reconstruct
+and compare each changed live item with its object, key row and edge as applicable,
+keeping the comparison's written join order so that with stale planner statistics a
+reordered plan cannot scan whole tables per item.
 Check deleted physical rows are absent and that the xid-indexed copy-item delta and
 actual DML row identities and counts match the plan. Use targeted indexed lookups and
 the invariant established by installation and maintained by both guarded writers.

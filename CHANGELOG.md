@@ -9,6 +9,9 @@ as `truss-toolkit`, which is retired.
 
 ## Unreleased
 
+- **`graph_apply_batch` is faster.** It renders each written item twice instead of three times,
+  derives each key namespace only when writing, and keeps the row check's join order so stale
+  planner statistics cannot slow it sharply. Stored output is unchanged.
 - **The bulk loader renders faster.** It reuses the key bytes of a link end spelled like its node
   and drops per-record copies. COPY output is unchanged.
 - **Retained reads re-check module readership before they publish.** The journal

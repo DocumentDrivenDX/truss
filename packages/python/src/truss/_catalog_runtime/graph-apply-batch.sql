@@ -113,7 +113,7 @@ CREATE FUNCTION truss.runtime_graph_batch_render(submitted jsonb,entry jsonb,
 LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,pg_temp AS $$
 DECLARE e record; item jsonb; old_item jsonb; old_version bigint; was_live boolean;
  key_cells jsonb; key_bytes bytea; key_props int[]; named jsonb; props jsonb; content jsonb; rendered text;
- disposition text; version bigint; namespace bytea; object_id bigint; edge_id bigint; source_id bigint; target_id bigint;
+ disposition text; version bigint; object_id bigint; edge_id bigint; source_id bigint; target_id bigint;
 BEGIN
  SELECT * INTO STRICT e FROM truss.runtime_graph_batch_entries(ARRAY[entry]);
  item:=submitted->truss.runtime_graph_batch_array(e.operation)->e.idx;
@@ -143,7 +143,6 @@ BEGIN
   props:=props||(
    SELECT jsonb_object_agg(prop_id::text,key_cells->(ord::int-1))
    FROM unnest(key_props) WITH ORDINALITY p(prop_id,ord));
-  namespace:=truss.runtime_graph_copy_key_namespace(e.record_type,e.key_num);
  END IF;
  key_bytes:=truss.runtime_graph_replace_key(e.record_type,e.key_num,item->'key');
  object_id:=CASE WHEN disposition='created' THEN object_ids[-e.object_id::int] ELSE e.object_id END;
@@ -153,7 +152,7 @@ BEGIN
  RETURN jsonb_build_object('kind',e.kind,'type_id',e.type_id,'record_type',e.record_type,'key_num',e.key_num,
   'key_bytes',key_bytes,'object_id',object_id,'edge_id',edge_id,'source_id',source_id,'source_type',e.source_type,
   'target_id',target_id,'target_type',e.target_type,'version',version,'item',rendered,'props',props,
-  'namespace_bytes',namespace,'key_transport',convert_to('umf-key-tuple-v1:hex:'||encode(key_bytes,'hex'),'UTF8'),
+  'key_transport',convert_to('umf-key-tuple-v1:hex:'||encode(key_bytes,'hex'),'UTF8'),
   'change',disposition);
 END;
 $$;
@@ -268,6 +267,7 @@ RETURNS void
 LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,pg_temp AS $$
 DECLARE e record; entry jsonb; n int:=cardinality(items); i int; phase int; delta jsonb; writer_xid xid8;
  object_ids bigint[]; edge_ids bigint[]; expected_inserts bigint; expected_updates bigint;
+ namespaces jsonb:='{}'; namespace_key text;
 BEGIN
  writer_xid:=truss.runtime_graph_copy_begin();
  object_ids:=array_fill(NULL::bigint,ARRAY[n]);
@@ -289,6 +289,12 @@ BEGIN
     RAISE EXCEPTION 'copy-store writes differ from checked plan' USING ERRCODE='55000';
    END IF;
    IF phase IN (1,2) THEN
+    namespace_key:=e.record_type||':'||e.key_num;
+    IF NOT namespaces ? namespace_key THEN
+     namespaces:=namespaces||jsonb_build_object(namespace_key,
+      truss.runtime_graph_copy_key_namespace(e.record_type,e.key_num));
+    END IF;
+    delta:=delta||jsonb_build_object('namespace_bytes',namespaces->namespace_key);
     expected_inserts:=(e.change='created')::int;
     expected_updates:=(e.change='changed')::int;
     IF truss.runtime_graph_copy_put_records(jsonb_build_array(delta),revision)
@@ -311,27 +317,19 @@ BEGIN
      RAISE EXCEPTION 'copy-store writes differ from checked plan' USING ERRCODE='55000';
     END IF;
    END IF;
+   IF truss.runtime_graph_copy_write_items(jsonb_build_array(delta),writer_xid)<>1 THEN
+    RAISE EXCEPTION 'copy-store writes differ from checked plan' USING ERRCODE='55000';
+   END IF;
+   PERFORM truss.runtime_graph_copy_verify_rows(jsonb_build_array(delta),revision);
+   IF NOT EXISTS (
+    SELECT FROM truss.runtime_graph_replace_delta(jsonb_build_array(delta)) d
+    JOIN truss.graph_copy_item c ON (c.kind,c.type_id,c.key_sha256)=(e.kind,e.type_id,e.key_hash)
+    WHERE c.key_bytes=d.key_bytes AND c.xid=writer_xid AND c.live=(d.change<>'deleted')
+     AND c.version=d.version AND c.item=d.item
+     AND c.object_id IS NOT DISTINCT FROM CASE WHEN c.live THEN d.object_id END
+     AND c.edge_id IS NOT DISTINCT FROM CASE WHEN c.live THEN d.edge_id END
+   ) THEN RAISE EXCEPTION 'copy-store writes differ from checked plan' USING ERRCODE='55000'; END IF;
   END LOOP;
- END LOOP;
- FOREACH entry IN ARRAY items LOOP
-  SELECT * INTO STRICT e FROM truss.runtime_graph_batch_entries(ARRAY[entry]);
-  IF e.change='unchanged' THEN CONTINUE; END IF;
-  delta:=truss.runtime_graph_batch_render(submitted,to_jsonb(e),object_ids,edge_ids);
-  IF delta->>'change' IS DISTINCT FROM e.change THEN
-   RAISE EXCEPTION 'copy-store writes differ from checked plan' USING ERRCODE='55000';
-  END IF;
-  IF truss.runtime_graph_copy_write_items(jsonb_build_array(delta),writer_xid)<>1 THEN
-   RAISE EXCEPTION 'copy-store writes differ from checked plan' USING ERRCODE='55000';
-  END IF;
-  PERFORM truss.runtime_graph_copy_verify_rows(jsonb_build_array(delta),revision);
-  IF NOT EXISTS (
-   SELECT FROM truss.runtime_graph_replace_delta(jsonb_build_array(delta)) d
-   JOIN truss.graph_copy_item c ON (c.kind,c.type_id,c.key_sha256)=(e.kind,e.type_id,e.key_hash)
-   WHERE c.key_bytes=d.key_bytes AND c.xid=writer_xid AND c.live=(d.change<>'deleted')
-    AND c.version=d.version AND c.item=d.item
-    AND c.object_id IS NOT DISTINCT FROM CASE WHEN c.live THEN d.object_id END
-    AND c.edge_id IS NOT DISTINCT FROM CASE WHEN c.live THEN d.edge_id END
-  ) THEN RAISE EXCEPTION 'copy-store writes differ from checked plan' USING ERRCODE='55000'; END IF;
  END LOOP;
  PERFORM truss.runtime_graph_copy_end();
 

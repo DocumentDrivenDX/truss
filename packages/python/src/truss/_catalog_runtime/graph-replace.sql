@@ -320,7 +320,7 @@ $$;
 REVOKE ALL ON FUNCTION truss.runtime_graph_replace_node_ref(int,jsonb) FROM PUBLIC;
 
 CREATE FUNCTION truss.runtime_graph_copy_verify_rows(changes jsonb,revision int) RETURNS void
-LANGUAGE plpgsql STABLE SET search_path=pg_catalog,pg_temp AS $$
+LANGUAGE plpgsql STABLE SET search_path=pg_catalog,pg_temp SET join_collapse_limit=1 AS $$
 BEGIN
  IF EXISTS(
  WITH delta AS MATERIALIZED (SELECT * FROM truss.runtime_graph_replace_delta(changes))
