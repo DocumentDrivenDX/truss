@@ -129,8 +129,6 @@ export function createReferenceAssembly<HostTransaction>(
       const value = selection(request);
       if (disposed || !value || !keys.has(selectionKey(value))) return {status: 'error', error: {
         code: 'execution_obligation', retryScope: 'none', message: disposed ? 'Assembly disposed' : 'Selection not configured'}};
-      // No native observer is implemented or invoked. Unverified is deliberate;
-      // a valid configuration can never manufacture installed/available evidence.
       return {status: 'ok', value: Object.freeze({interfaceVersion: 'truss-capability-readiness/0.1.0', selection: value, state: 'unverified'})};
     },
     async dispose() {disposed = true; return disposal;}
@@ -165,7 +163,6 @@ export function decodeNativeVector(family: NativeVectorFamily, text: string,
       text.length > limits.maxBytes) throw new NativeVectorError('resource-limit');
   if (declaredCount !== undefined && (typeof declaredCount !== 'string' ||
       !/^(0|[1-9][0-9]*)$/.test(declaredCount))) throw new NativeVectorError('count-correspondence');
-  // Bound count conversion independently: no unbounded bigint allocation.
   if (declaredCount !== undefined && (declaredCount.length > String(limits.maxTokens).length ||
       BigInt(declaredCount) > BigInt(limits.maxTokens))) throw new NativeVectorError('resource-limit');
   limits.ledger?.reserve(text.length, 1);
@@ -178,7 +175,6 @@ export function decodeNativeVector(family: NativeVectorFamily, text: string,
     const token = text.slice(start, end);
     const grammar = family === 'oidvector' ? /^(0|[1-9][0-9]*)$/ : /^(0|-?[1-9][0-9]*)$/;
     if (!grammar.test(token)) throw new NativeVectorError('output-grammar');
-    // Reject oversized tokens before exact integer allocation.
     if (token.length > (family === 'oidvector' ? 10 : 6)) throw new NativeVectorError('native-domain');
     const value = BigInt(token);
     if (family === 'oidvector' ? value > 4294967295n : value < -32768n || value > 32767n)
@@ -209,7 +205,6 @@ export function decodeNativeTextArray(text: string | null, dimensions: string | 
   }
   if (typeof text !== 'string' || (dimensions !== null && typeof dimensions !== 'string')) refuse('grammar');
   let bytes = 0;
-  // Validate scalar UTF-8 without replacement or allocating a second full carrier.
   for (let i=0; i<text.length; i++) {
     const c = text.charCodeAt(i);
     if (c === 0) refuse('grammar');
@@ -334,16 +329,14 @@ export function decodeNativeTriggerArguments(count: string, hex: string | null,
   for (const n of [limits.maxBytes,limits.maxArguments])
     if (!Number.isSafeInteger(n) || n < 0) refuse('resource-limit');
   if (typeof byteLength !== 'string' || !/^(0|[1-9][0-9]*)$/.test(byteLength)) refuse('byte-length');
-  // Bound exact conversion and backing allocation before reading hex bytes.
   if (byteLength!.length > String(limits.maxBytes).length || BigInt(byteLength!) > BigInt(limits.maxBytes) ||
       BigInt(count) > BigInt(limits.maxArguments)) refuse('resource-limit');
-  const bytesCount = Number(BigInt(byteLength!)); // admitted allocation length; not a stored native value
+  const bytesCount = Number(BigInt(byteLength!));
   if (typeof hex !== 'string' || hex.length % 2 || !/^[0-9a-f]*$/.test(hex)) refuse('hex-domain');
   if (BigInt(hex!.length) !== BigInt(byteLength!)*2n) refuse('byte-length');
   if (count === '0' && bytesCount !== 0) refuse('count');
   const bytes = new Uint8Array(bytesCount);
   for(let i=0;i<bytesCount;i++) bytes[i] = parseInt(hex!.slice(i*2,i*2+2),16);
-  // ignoreBOM retains U+FEFF as actual argument data, rather than stripping it.
   const decoder = new TextDecoder('utf-8',{fatal:true,ignoreBOM:true});
   const arguments_: string[] = [];
   let start = 0;
@@ -387,7 +380,6 @@ export function decodeNativeRoutineCarriers(input: NativeRoutineCarrier,
     limits.ledger?.reserve(nativeScalarByteLength(carrier.rawJson), 1);
     let raw:unknown;
     try{raw=JSON.parse(carrier.rawJson);}catch{return fail();}
-    // This profile only interprets text leaves; original native row remains untouched.
     const expected=array.kind==='native-null'?null:array.elements;
     if(JSON.stringify(raw)!==JSON.stringify(expected)) fail();
     if(array.kind==='array' && array.bounds.length!==1 && array.elements.length) fail();
@@ -473,11 +465,10 @@ export function createEngineExecutor(source:NativeConnectionSource):Executor<nev
       let entry:Entry|undefined;
       const quarantine=async(reason:'commit_unknown'|'transaction_unusable')=>{
         if(entry)entry.live=false;
-        try{await connection.quarantine(reason);}catch{/* Original resource must remain held by the host source. */}
+        try{await connection.quarantine(reason);}catch{}
         return failure(reason);
       };
       try{await connection.begin(options);}catch{return quarantine('transaction_unusable');}
-      // The canonical brand's runtime authority is this issuer's WeakMap, never a caller cast.
       const handle=Object.freeze({ownership:'engine',isolation:options.isolation,accessMode:options.accessMode}) as TransactionHandle;
       entry={connection,live:true,busy:false,failed:false,savepoints:[]}; entries.set(handle,entry);
       let value:T;
@@ -501,14 +492,12 @@ export function createEngineExecutor(source:NativeConnectionSource):Executor<nev
         const settlement=await connection.commit();
         if(settlement!=='committed'){
           if(settlement.status!=='rejected'||! /^(23|40)[0-9A-Z]{3}$/.test(settlement.sqlState))return quarantine('commit_unknown');
-          // Rejection port requires original server ErrorResponse plus confirmed rollback.
           try{await connection.release();}catch{return quarantine('transaction_unusable');}
           return {status:'error' as const,error:settlement.sqlState==='40001'||settlement.sqlState==='40P01'
             ? {code:'retry' as const,message:'Native commit rejected',retryScope:'whole_transaction' as const,sqlState:settlement.sqlState}
             : {code:'transaction_unusable' as const,message:'Native commit rejected',retryScope:'none' as const,sqlState:settlement.sqlState}};
         }
       }catch{return quarantine('commit_unknown');}
-      // Cleanup failure cannot cause a retry of an already confirmed commit.
       try{await connection.release();}catch{return quarantine('transaction_unusable');}
       return {status:'ok' as const,value:{value,durability:'committed' as const}};
     },
@@ -522,7 +511,6 @@ export function createEngineExecutor(source:NativeConnectionSource):Executor<nev
           if(p.carrier==='integer'&&!/^-?(0|[1-9][0-9]*)$/.test(p.text))throw Error('invalid integer');
           if(p.carrier==='decimal'&&!/^-?(0|[1-9][0-9]*)(\.[0-9]+)?$/.test(p.text))throw Error('invalid decimal');
           if(p.carrier==='boolean'&&p.text!=='true'&&p.text!=='false')throw Error('invalid boolean');
-          // Syntax check only: retain and transmit the original JSON text, never the decoded tree.
           if(p.carrier==='json'){try{JSON.parse(p.text);}catch{throw Error('invalid JSON');}}
         }
         return Object.freeze({...p});
