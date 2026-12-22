@@ -92,9 +92,14 @@ Stop at the first failing stage. Keep all refusal paths before the write guard o
    and old bodies can be much larger than their references, so keep row IDs,
    input indices and fixed-size key hashes in the plan. Compare full keys on
    hash matches without accumulating copies. Fetch old bodies and resolve retained spellings,
-   canonicalize, render and compare one item at a time. Re-render checked items
-   once on write under the same writer lock, writing and verifying each copy item in
-   the same pass as its rows. Use `too_large` for byte and operation
+   canonicalize, render and compare at most one batch of rendered items at a time:
+   the check renders and measures one item at a time and keeps none, and the write
+   renders the items of one phase as one set, so memory is bounded by one batch and
+   no longer by one item. Re-render checked items once on write under the same writer
+   lock, writing and verifying each phase's copy items as one set with its rows.
+   Measured peak backend memory at the maximum batch, 2,048 puts in a 2,082,929-byte
+   request, is 141 MB against 70 MB one item at a time; a connection starts at 14 MB.
+   Cache key codec metadata only within one batch. Use `too_large` for byte and operation
    limits. These numerical batch limits are qualification targets, pending measurement.
 
 Malformed wire input raises `22023`. Use Replace's authorization and busy mappings.
