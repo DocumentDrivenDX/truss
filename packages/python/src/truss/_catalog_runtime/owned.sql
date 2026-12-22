@@ -10,9 +10,6 @@ CREATE TRIGGER runtime_owned_operation_no_truncate BEFORE TRUNCATE ON truss.runt
 REVOKE ALL ON TABLE truss.runtime_owned_operation FROM PUBLIC;
 
 -- SPDX-License-Identifier: MIT OR Apache-2.0
--- Ordered object-value simulation for the owned-group executor.
--- Uninstalled candidate. Caller supplies an admitted type and simulated prior image;
--- this function performs no graph write, allocation or authorization issuance.
 CREATE FUNCTION truss.owned_object_values(selected_type int,operation jsonb,prior_props jsonb,prior_retained jsonb) RETURNS jsonb
 LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE authored jsonb;removed jsonb;props jsonb;retained jsonb;removed_props text[];removed_retained text[];set_props jsonb;set_retained jsonb;
@@ -42,7 +39,6 @@ BEGIN
   OR jsonb_array_length(removed)<>(SELECT count(DISTINCT v.value) FROM jsonb_array_elements(removed) v)
   OR EXISTS(SELECT 1 FROM jsonb_array_elements(authored) a JOIN jsonb_array_elements(removed) r ON a.value->>'name'=r.value#>>'{}') THEN
   RAISE EXCEPTION 'unique disjoint exact authored values required' USING ERRCODE='22023';END IF;
- -- Refuse unknown physical cells rather than silently dropping them while planning.
  IF EXISTS(SELECT 1 FROM jsonb_object_keys(props) k WHERE NOT EXISTS(
    SELECT 1 FROM truss.prop_def p WHERE p.type_id=selected_type AND p.retired_rev IS NULL AND p.prop_id::text=k))
   OR EXISTS(SELECT 1 FROM jsonb_each(retained) e WHERE truss.valid_flat_cell(e.value) IS NOT TRUE) THEN
@@ -82,9 +78,6 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.owned_object_values(int,jsonb,jsonb,jsonb) FROM PUBLIC;
 
--- Ordered object-value simulation for the owned-group executor.
--- Uninstalled candidate. Caller supplies an admitted type and simulated prior image;
--- this function performs no graph write, allocation or authorization issuance.
 CREATE FUNCTION truss.runtime_owned_object_value_delta(selected_type int,operation jsonb,prior_props jsonb,prior_retained jsonb,selected_id bigint) RETURNS jsonb
 LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE authored jsonb;removed jsonb;props jsonb;retained jsonb;removed_props text[];removed_retained text[];set_props jsonb;set_retained jsonb;
@@ -150,10 +143,6 @@ $$;
 REVOKE ALL ON FUNCTION truss.runtime_owned_object_value_delta(int,jsonb,jsonb,jsonb,bigint) FROM PUBLIC;
 
 -- SPDX-License-Identifier: MIT OR Apache-2.0
--- Private valid-forest projection used by the installed owned runtime.
--- Ordinals refer to the executor's complete scoped simulation, never native IDs.
--- The executor retains its original identity/alias mapping separately.
--- Invoke only at states requiring forest validity; final checks remain deferred.
 CREATE FUNCTION truss.owned_forest_projection(node_count int,owned_edges jsonb) RETURNS jsonb
 LANGUAGE plpgsql IMMUTABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE parents int[];seen_edges boolean[];entry jsonb;edge_number int;source_node int;target_node int;
@@ -190,8 +179,6 @@ BEGIN
    RAISE EXCEPTION 'multiple ownership parents' USING ERRCODE='22023';END IF;
   parents[target_node+1]:=source_node;
  END LOOP;
- -- Resolve each parent chain once. A visiting node belongs to this walk;
- -- completed chains already retain the root for every member on their path.
  FOR node_number IN 0..node_count-1 LOOP
   IF marks[node_number+1]=2 THEN CONTINUE;END IF;
   ancestor:=node_number;path_count:=0;
@@ -211,8 +198,6 @@ BEGIN
    marks[ancestor+1]:=2;
   END LOOP;
  END LOOP;
- -- Assemble once after validation and the memoized root walk. Repeated JSONB
- -- concatenation and one full edge scan per node made this projection quadratic.
  SELECT coalesce(jsonb_agg(jsonb_build_object('node',n.node,
   'parent',nullif(parents[n.node+1],-1),'root',nullif(roots[n.node+1],-1),
   'incomingEdges',coalesce(incoming.edges,'[]'::jsonb)) ORDER BY n.node),'[]'::jsonb)
@@ -229,9 +214,6 @@ $$;
 REVOKE ALL ON FUNCTION truss.owned_forest_projection(int,jsonb) FROM PUBLIC;
 
 -- SPDX-License-Identifier: MIT OR Apache-2.0
--- Uninstalled observation component. One invocation uses one statement snapshot.
--- No locks, authority issuance or effects. Reobserve after the graph-write gate;
--- the executor must refuse newly required earlier guards before performing writes.
 CREATE FUNCTION truss.owned_graph_scope(seeds jsonb,include_independent boolean DEFAULT true) RETURNS jsonb
 LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE node_keys text[]:='{}';edge_keys text[]:='{}';boundary_keys text[]:='{}';owned_edge_order text[]:='{}';
@@ -260,9 +242,6 @@ BEGIN
   IF seed_ordinal=duplicate_seed_ordinal THEN RAISE EXCEPTION 'duplicate scope seed' USING ERRCODE='22023';END IF;
  END LOOP;
  SELECT rev INTO STRICT head FROM truss.schema_head WHERE id=1;
- -- UNION owns the visited set. Nodes discover incident edge identities and
- -- owned edges discover both endpoints, without copying growing image maps.
- -- A valid component has at most 1024 nodes plus 1024 incident edges.
  WITH RECURSIVE seed_positions AS MATERIALIZED (
   SELECT (s.value->>'typeId')::int type_id,(s.value->>'id')::bigint object_id,s.ordinal
   FROM jsonb_array_elements(seeds) WITH ORDINALITY s(value,ordinal)),
@@ -271,9 +250,6 @@ BEGIN
   UNION
   SELECT next_member.kind,next_member.member_type,next_member.member_id FROM members current_member
   CROSS JOIN LATERAL (
-   -- Full observations use separate endpoint-index probes. Their output is
-   -- canonically sorted after the visited-set union, so no unbounded sort is
-   -- needed before the 1025-row refusal threshold.
    (SELECT 'e'::text kind,e.rel_type_id member_type,e.id member_id FROM truss.edge e
     WHERE current_member.kind='n' AND include_independent IS TRUE
      AND e.source_id=current_member.member_id AND e.source_type=current_member.member_type LIMIT 1025)
@@ -282,9 +258,6 @@ BEGIN
     WHERE current_member.kind='n' AND include_independent IS TRUE
      AND e.target_id=current_member.member_id AND e.target_type=current_member.member_type LIMIT 1025)
    UNION ALL
-   -- Partial observations enumerate only owned relation IDs before probing
-   -- their source/target endpoint indexes. Unrelated independent degrees
-   -- therefore do not enter a broad incident-edge scan.
    (SELECT 'e'::text,e.rel_type_id,e.id FROM
     (SELECT DISTINCT ep.rel_type_id FROM truss.rel_endpoint ep
      JOIN truss.rel_def selected_relation USING(rel_type_id)
@@ -364,7 +337,6 @@ BEGIN
    'target',(node_positions->>((o.image->>'target_type')||':'||(o.image->>'target_id')))::int) ORDER BY o.ordinal),'[]'::jsonb),
   coalesce(array_agg(o.image->>'id' ORDER BY o.ordinal),'{}'::text[])
  INTO local_edges,owned_edge_order FROM owned o;
- -- Independent endpoints and their roots are witnesses, not traversed nodes.
  WITH RECURSIVE witnesses(type_id,object_id) AS (
   SELECT endpoint.type_id,endpoint.object_id FROM unnest(edge_images) e(image)
    JOIN truss.rel_def r ON r.rel_type_id=(e.image->>'rel_type_id')::int
@@ -388,8 +360,6 @@ BEGIN
  END LOOP;
  SELECT coalesce(jsonb_object_agg(b.key,b.image),'{}'::jsonb) INTO boundary
  FROM unnest(boundary_keys,boundary_images) b(key,image);
- -- An aggregate root pointer without a connecting owned-edge path is corrupt
- -- membership, not permission to invent an edge or silently omit a cascade child.
  IF EXISTS(SELECT 1 FROM unnest(node_keys) n(node_key) JOIN truss.object o
    ON o.root_type=split_part(n.node_key,':',1)::int AND o.root_id=split_part(n.node_key,':',2)::bigint
    WHERE NOT (node_positions ? (o.type_id::text||':'||o.id::text)) LIMIT 1) THEN
@@ -416,9 +386,6 @@ $$;
 REVOKE ALL ON FUNCTION truss.owned_graph_scope(jsonb,boolean) FROM PUBLIC;
 
 
--- Discover stored components from original operations before acquiring graph
--- locks. This grants no authority; the caller must authorize all discovered
--- owners, acquire the common gate, and compare a second observation.
 CREATE FUNCTION truss.runtime_owned_input_scope(input jsonb) RETURNS jsonb
 LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE operation jsonb;object_references jsonb;reference jsonb;identity jsonb;selected_operation jsonb;
@@ -439,7 +406,6 @@ BEGIN
      WHERE id=(identity->>'id')::bigint AND rel_type_id=(identity->>'typeId')::int;
     IF NOT FOUND THEN RAISE EXCEPTION 'target edge absent' USING ERRCODE='P1004';END IF;
     selected_edge_images:=array_append(selected_edge_images,jsonb_build_object('edge',to_jsonb(stored_edge)));
-    -- Native witnesses stay separate from all caller-authored references.
     FOR seed IN SELECT value FROM jsonb_array_elements(jsonb_build_array(
      jsonb_build_object('id',stored_edge.source_id::text,'typeId',stored_edge.source_type::text),
      jsonb_build_object('id',stored_edge.target_id::text,'typeId',stored_edge.target_type::text))) LOOP
@@ -473,15 +439,11 @@ BEGIN
    END IF;
   END LOOP;
  END LOOP;
- -- Deduplicate once, preserving the original first-discovery order. Every
- -- authored reference above is still independently validated and authorized.
  SELECT coalesce(jsonb_agg(seed_value ORDER BY first_ordinal),'[]'::jsonb) INTO seeds
  FROM (SELECT item seed_value,min(ordinality) first_ordinal
   FROM unnest(seed_items) WITH ORDINALITY entries(item,ordinality) GROUP BY item) distinct_seeds;
  SELECT coalesce(array_agg(DISTINCT (value->>'typeId')::int),'{}'::int[]) INTO seed_types
  FROM jsonb_array_elements(seeds);
- -- Topology-preserving groups retain the owned closure and exact selected
- -- independent edge beforeimages, omitting unrelated independent rows.
  SELECT coalesce(bool_and(CASE
    WHEN value->>'operation'='create_object' THEN value->'ownership'->>'state'='rootless'
      AND NOT (value ? 'ownershipChange')
@@ -564,15 +526,12 @@ BEGIN
    RAISE EXCEPTION 'bounded complete graph image result required' USING ERRCODE='54000';END IF;
   RETURN partial_scope;
  END IF;
- -- The scope observer checks exact native ranges and complete membership.
  RETURN truss.owned_graph_scope(seeds,true);
 END;
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_owned_input_scope(jsonb) FROM PUBLIC;
 
 -- SPDX-License-Identifier: MIT OR Apache-2.0
--- Ordered simulation only. The executor supplies the complete current graph
--- after earlier operations; a later unlink cannot rescue this delete.
 CREATE FUNCTION truss.owned_delete_projection(node_count int,owned_edges jsonb,
  independent_edges jsonb,delete_node int) RETURNS jsonb
 LANGUAGE plpgsql IMMUTABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
@@ -591,8 +550,6 @@ BEGIN
   OR octet_length(convert_to(independent_edges::text,'UTF8'))>1048576
   OR octet_length(convert_to(owned_edges::text,'UTF8'))>1048576 THEN
   RAISE EXCEPTION 'bounded complete incident edges required' USING ERRCODE='54000';END IF;
- -- Shape admission only: cycles/multiple parents can exist between ordered
- -- operations. Their final-state validation belongs to the executor.
  FOR entry IN SELECT value FROM jsonb_array_elements(owned_edges) LOOP
   IF jsonb_typeof(entry) IS DISTINCT FROM 'object' THEN
    RAISE EXCEPTION 'exact owned edge required' USING ERRCODE='22023';END IF;
@@ -611,8 +568,6 @@ BEGIN
    RAISE EXCEPTION 'unique local edge correspondence required' USING ERRCODE='22023';END IF;
   seen_edges[edge_number+1]:=true;
  END LOOP;
- -- Build adjacency once and visit each reachable vertex/edge once, even
- -- when intermediate ordered states contain a cycle or multiple parents.
  children:=array_fill('[]'::jsonb,ARRAY[node_count]);
  FOR adjacency IN SELECT (value->>'source')::int source,
   jsonb_agg((value->>'target')::int) targets FROM jsonb_array_elements(owned_edges)
@@ -642,8 +597,6 @@ BEGIN
    RAISE EXCEPTION 'closed bounded independent edge required' USING ERRCODE='22023';END IF;
   edge_number:=(entry->>'edge')::int;
   source_node:=(entry->>'source')::int;target_node:=(entry->>'target')::int;
-  -- Boundary witnesses occupy the following 256 ordinals. They cannot be
-  -- selected for deletion or reached through owned_edges.
   IF edge_number>=1024 OR source_node>=node_count+256 OR target_node>=node_count+256
    OR seen_edges[edge_number+1] THEN
    RAISE EXCEPTION 'unique local edge correspondence required' USING ERRCODE='22023';END IF;
@@ -660,8 +613,6 @@ $$;
 REVOKE ALL ON FUNCTION truss.owned_delete_projection(int,jsonb,jsonb,int) FROM PUBLIC;
 
 -- SPDX-License-Identifier: MIT OR Apache-2.0
--- Per-invocation mutable planner helpers.  The executor passes the identifier
--- of its uniquely named pg_temp relation; these helpers never retain state.
 CREATE FUNCTION truss.runtime_owned_workspace_state(workspace text,member_kind char,member_ref text,header_only boolean DEFAULT false) RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE result jsonb;
@@ -847,17 +798,12 @@ REVOKE ALL ON FUNCTION truss.runtime_owned_workspace_delete_plan(text,text) FROM
 
 
 -- SPDX-License-Identifier: MIT OR Apache-2.0
--- Profile digest: SHA-256 of these exact UTF-8 bytes, without a newline:
--- Owned scalar graph groups v1: existing exact value profile; explicit aggregate root selection and subtree reparent; directed acyclic owned forest; independent edge delete refusal; ordered cascade; global native keys; original per-operation custody; same host transaction and idempotent receipts.
 CREATE FUNCTION truss.runtime_owned_profile() RETURNS jsonb
 LANGUAGE sql IMMUTABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
  SELECT '{"identity":"truss-owned-scalar-graph","version":"0.1","sha256":"5f5badaa3b0beb01fef08d48883395eabc8499155d4c31f7ef802e63d49a6dde"}'::jsonb;
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_owned_profile() FROM PUBLIC;
 
--- Native owned-group execution preparation. Called only by the installed
--- mutation entry point after original-input admission and the graph-write gate.
--- References for new objects/edges are original create ordinals, never fake IDs.
 CREATE FUNCTION truss.runtime_owned_reference(reference jsonb,aliases jsonb,states jsonb) RETURNS text
 LANGUAGE plpgsql IMMUTABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE selected text;identity jsonb;state jsonb;
@@ -908,9 +854,6 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_owned_local_edges(jsonb,text[],text[],boolean) FROM PUBLIC;
 
--- Trusted application preparation resolves fields and validates supplied values
--- against one immutable schema index. Native admission separately binds its
--- exact input, current revision, source basis and actor before this projection.
 CREATE FUNCTION truss.runtime_owned_application_values(selected_type int,operation_index int,prepared jsonb,prior_props jsonb,prior_retained jsonb) RETURNS jsonb
 LANGUAGE plpgsql IMMUTABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE patch jsonb;props jsonb;retained jsonb;result jsonb;removed_props text[];removed_retained text[];
@@ -975,19 +918,13 @@ BEGIN
   WHERE jsonb_typeof(value->'alias')='string' AND octet_length(value->>'alias') BETWEEN 1 AND 1024
   ORDER BY (value->>'alias') COLLATE "C",ordinal
  ) original_aliases;
- -- Buffer independent new roots; no operation in this closed shape reads an
- -- earlier node. Keep the same ordered plans and complete final graph checks.
  rootless_creates:=coalesce(scope->'nodes'='{}'::jsonb AND scope->'edges'='{}'::jsonb
   AND scope->'boundary'='{}'::jsonb AND NOT EXISTS(
    SELECT 1 FROM jsonb_array_elements(input_operations) o
    WHERE o.value->>'operation' IS DISTINCT FROM 'create_object'
     OR o.value->'ownership' IS DISTINCT FROM '{"state":"rootless"}'::jsonb),false);
- -- Pure edge creates cannot read an earlier newly-created edge. Buffer them
- -- and build the complete final map once, avoiding growing JSONB copies/counts.
  edge_creates:=NOT EXISTS(SELECT 1 FROM jsonb_array_elements(input_operations) o
   WHERE o.value->>'operation' IS DISTINCT FROM 'create_edge');
- -- Distinct stored rootless targets cannot observe one another's value edits.
- -- Keep ordinary validation in order; malformed shapes use the general path.
  value_updates:=NOT EXISTS(
   SELECT 1 FROM jsonb_array_elements(input_operations) o
   WHERE o.value->>'operation' IS DISTINCT FROM 'update_object'
@@ -1033,8 +970,6 @@ BEGIN
   INTO resolved_creates FROM matched;
  FOR entry IN SELECT key,value FROM jsonb_each(scope->'nodes') ORDER BY (value->>'type_id')::int,(value->>'id')::bigint LOOP
   selected:='stored:'||entry.key;image:=entry.value;
-  -- Ordered initial rows share immutable catalog meaning; permissions and
-  -- per-object state are still checked on their original paths.
   IF scope_node_type IS NULL OR scope_node_type IS DISTINCT FROM (image->>'type_id')::int THEN
    SELECT * INTO STRICT pin FROM truss.runtime_owned_definition_metadata('type',(image->>'type_id')::int);
    scope_node_type:=(image->>'type_id')::int;
@@ -1045,8 +980,6 @@ BEGIN
   scope_node_states:=array_append(scope_node_states,jsonb_build_object(selected,jsonb_build_object('identity',identity,'image',image-ARRAY['root_id','root_type','updated_at'],
    'root',root_ref,'deleted',false)));node_order:=array_append(node_order,selected);
  END LOOP;
- -- No initial member reads these maps while they are built. Materialize once
- -- instead of copying every previously captured member on each append.
  SELECT coalesce(jsonb_object_agg(member.key,member.value ORDER BY n.ordinal),'{}'::jsonb) INTO nodes
   FROM unnest(scope_node_states) WITH ORDINALITY n(state,ordinal) CROSS JOIN LATERAL jsonb_each(n.state) member;
  FOR entry IN SELECT key,value FROM jsonb_each(scope->'boundary') ORDER BY key COLLATE "C" LOOP
@@ -1099,7 +1032,6 @@ BEGIN
     IF NOT truss.runtime_object_values_readable_qualified(selected_type.type_id,current_actor) THEN
      RAISE EXCEPTION 'current property and item interpretation reader required' USING ERRCODE='P1403';END IF;
    ELSE
-    -- Only alias resolution reads earlier operations; stored/create targets do not.
     selected_type:=truss.runtime_owned_operation_type_qualified(operation,
      CASE WHEN operation->'target'->>'state'='alias' THEN alias_operations END,index,current_actor);
    END IF;
@@ -1209,8 +1141,6 @@ BEGIN
     END IF;
     changed_nodes:=array_append(changed_nodes,selected);
     IF rootless_creates THEN created_states:=array_append(created_states,state);
-    -- Ordinary updates install their final versioned member below; no-op
-    -- updates already have that exact state in the working graph.
      ELSIF operation->>'operation'<>'update_object' OR operation ? 'ownershipChange' THEN
       nodes:=truss.runtime_owned_workspace_write(workspace_name,'n',selected,index,state,nodes);END IF;
     IF operation->>'operation'='update_object' AND NOT (operation ? 'ownershipChange') THEN
@@ -1344,9 +1274,6 @@ BEGIN
    before_edges:=truss.runtime_owned_workspace_map(workspace_name,'e',index,changed_edges,true);
    edges:=truss.runtime_owned_workspace_map(workspace_name,'e',index,changed_edges,false);
   END IF;
-  -- Keep one working graph for ordered simulation. Persist only this step's
-  -- changed members and identity witnesses; full graph projection is ephemeral
-  -- after the ordered operation plans have been assembled.
   IF rootless_creates AND index=jsonb_array_length(input_operations)-1 THEN
    SELECT jsonb_object_agg(node_order[n.ordinal::int],n.state) INTO nodes
     FROM unnest(created_states) WITH ORDINALITY n(state,ordinal);
@@ -1377,8 +1304,6 @@ BEGIN
     'beforeEdges','{}'::jsonb,'afterEdges',jsonb_build_object(selected,state));
   ELSIF operation->>'operation'='create_object'
    OR (operation->>'operation'='update_object' AND NOT (operation ? 'ownershipChange')) THEN
-   -- These operations change one object only. Use point lookups for its root
-   -- witnesses instead of rescanning the complete growing working graph.
    SELECT array_agg(DISTINCT reference) INTO retained_nodes FROM unnest(ARRAY[
     selected,truss.runtime_owned_workspace_state_at_or(workspace_name,'n',selected,index,true,before_nodes,true)->>'root',truss.runtime_owned_workspace_state_or(workspace_name,'n',selected,nodes,true)->>'root']) r(reference) WHERE reference IS NOT NULL;
    plan:=jsonb_build_object(
@@ -1445,13 +1370,7 @@ BEGIN
   selected:=node_order[(entry.value->>'node')::int+1];root_ref:=CASE WHEN entry.value->'root'='null'::jsonb THEN NULL ELSE node_order[(entry.value->>'root')::int+1] END;
   IF truss.runtime_owned_workspace_state_or(workspace_name,'n',selected,nodes,true)->'root' IS DISTINCT FROM coalesce(to_jsonb(root_ref),'null'::jsonb) THEN RAISE EXCEPTION 'final ownership graph requires explicit root change' USING ERRCODE='22023';END IF;
  END LOOP;
- -- Partial endpoint/owned scopes omit old independent edge images. Such scopes
- -- are admitted only for ownership-preserving object and independent-edge
- -- operations; authoritative final checks still inspect actual affected rows.
- -- Do not interpret an intentionally omitted edge as a zero multiplicity.
  IF scope->'independentEdgesIncluded' IS DISTINCT FROM 'false'::jsonb THEN
- -- The final simulated edges are immutable here. Count each live edge once
- -- per direction rather than scanning the full map for every node/relation.
  WITH counts AS (
   SELECT e.value->'identity'->>'typeId' relation_id,endpoint.direction,endpoint.reference,count(*) amount
   FROM jsonb_each(edges) e CROSS JOIN LATERAL
@@ -1463,9 +1382,6 @@ BEGIN
   coalesce(jsonb_object_agg(jsonb_build_array(relation_id,reference)::text,amount)
    FILTER(WHERE direction='incoming'),'{}'::jsonb)
  INTO outgoing_counts,incoming_counts FROM counts;
- -- Maximums apply only to actual nonempty endpoint groups. Zero-edge
- -- checks are necessary only for positive minimums; do not cross every node
- -- with every unbounded or max-only relationship in the catalog.
  WITH live_nodes AS MATERIALIZED (
   SELECT n.reference,(nodes->n.reference->'identity'->>'typeId')::int type_id FROM unnest(node_order) n(reference)),
  actual_counts AS (
@@ -1504,7 +1420,6 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_owned_prepare_application(jsonb,jsonb,jsonb) FROM PUBLIC;
 
--- The independently supported SQL/general route retains its original validator.
 CREATE FUNCTION truss.runtime_owned_prepare(input jsonb,scope jsonb) RETURNS jsonb
 LANGUAGE sql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
  SELECT truss.runtime_owned_prepare_application(input,scope,NULL);
@@ -1512,8 +1427,6 @@ $$;
 REVOKE ALL ON FUNCTION truss.runtime_owned_prepare(jsonb,jsonb) FROM PUBLIC;
 
 
--- This is the execution entry's native preflight, not a caller-supplied plan.
--- Admission is before predicate/key/row locks. No canonical graph rows change.
 CREATE FUNCTION truss.runtime_owned_capture_application(selected_attempt uuid,application_prepared jsonb) RETURNS void
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE observed_operation_count int;input_operations jsonb;
@@ -1532,10 +1445,7 @@ BEGIN
   OR NOT truss.runtime_is_owned_profile(input->'mutationProfile')
   OR EXISTS(SELECT 1 FROM truss.runtime_owned_operation WHERE attempt_id=selected_attempt) THEN
   RAISE EXCEPTION 'original unused owned attempt required' USING ERRCODE='55000';END IF;
- -- The admitted entry already holds the graph gate and table locks.
  locked:=truss.runtime_owned_input_scope(input);
- -- All component objects and relationships can participate in reparent/cascade;
- -- outside independent endpoints are read witnesses only.
  FOR owner IN SELECT document_id,module_id FROM (SELECT DISTINCT document_id,module_id FROM (
   SELECT value->>'document_id' document_id,value->>'module' module_id FROM jsonb_each(locked->'types')
   UNION ALL SELECT value->>'document_id',value->>'module' FROM jsonb_each(locked->'relationships')
@@ -1548,16 +1458,8 @@ BEGIN
   IF NOT truss.runtime_can_read_qualified(owner.document_id,owner.module_id,current_actor) THEN
    RAISE EXCEPTION 'current outside endpoint reader required' USING ERRCODE='P1403';END IF;
  END LOOP;
- -- Implicit descendant values and zero-edge multiplicity checks require the
- -- same original readers as explicit operations, before graph exclusion.
  FOR selected_type IN SELECT type_id FROM (
   SELECT DISTINCT (value->>'type_id')::int type_id FROM jsonb_each(locked->'types')
-  -- Stored update/delete targets are already in locked.types; alias targets
-  -- come from the CREATE pins below. Original reference admission remains in
-  -- input_scope and the ordered planner, so this type-set pass adds no new type.
-  -- This is a type set, not operation admission. Resolve each exact CREATE pin
-  -- once using its first original operation; all per-operation admission,
-  -- execution and settlement checks remain on their original paths.
   UNION SELECT (truss.runtime_owned_operation_type_qualified(value,input_operations,(ordinal-1)::int,current_actor)).type_id
    FROM (SELECT DISTINCT ON ((value->>'typeDefinitionPin') COLLATE "C") value,ordinal
     FROM jsonb_array_elements(input_operations) WITH ORDINALITY o(value,ordinal)
@@ -1582,9 +1484,6 @@ BEGIN
  END LOOP;
  inventory:=truss.runtime_owned_prepare_application(input,locked,application_prepared);
  PERFORM truss.runtime_owned_key_preflight(inventory);
- -- The shared original scope owns one before snapshot. Trusted independent
- -- updates need only scalar plan custody and their exact mapped patch after
- -- preflight; the producer binds actual rows and emits the full transition.
  compact_updates:=application_prepared IS NOT NULL
   AND locked->'independentEndpointScope'='true'::jsonb
   AND NOT EXISTS(SELECT 1 FROM jsonb_array_elements(input_operations) o
@@ -1595,7 +1494,6 @@ BEGIN
    WHERE n.value->'root_id' IS DISTINCT FROM 'null'::jsonb OR n.value->'root_type' IS DISTINCT FROM 'null'::jsonb
     OR n.value->'rev' IS DISTINCT FROM inventory->'catalogRevision');
  application_operations:=application_prepared->'operations';
- -- Retain all immutable plans with one INSERT, preserving exact row images.
  WITH selected_plans AS MATERIALIZED (
   SELECT CASE WHEN compact_updates THEN v.value||jsonb_build_object(
    'compactProfile','truss-application-value-plan/0.1',
@@ -1632,25 +1530,18 @@ LANGUAGE sql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_owned_capture(uuid) FROM PUBLIC;
 
--- Reuse original operation evidence after rows move or disappear. Identity-only
--- matching never attributes a descendant transition to an unrelated operation.
 CREATE FUNCTION truss.runtime_owned_plan(selected_attempt uuid,selected_index int) RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE original record;scope_image jsonb;before_state jsonb;after_state jsonb;after_image jsonb;reference text;
 BEGIN
  SELECT plan INTO STRICT original FROM truss.runtime_owned_operation
   WHERE attempt_id=selected_attempt AND operation_index=selected_index;
- -- Both source bytes and prepared operations are immutable after capture.
- -- Full source correspondence is checked once at each group settlement.
  IF selected_index<0
   OR original.plan->>'profile' IS DISTINCT FROM 'truss-owned-operation-plan/0.2'
   OR original.plan->'operationIndex' IS DISTINCT FROM to_jsonb(selected_index)
   OR NOT truss.runtime_is_owned_profile(original.plan->'mutationProfile') THEN
   RAISE EXCEPTION 'original owned operation correspondence required' USING ERRCODE='55000';END IF;
  IF original.plan->>'compactProfile'='truss-application-value-plan/0.1' THEN
-  -- Historical/general readers reconstruct the former virtual frame lazily.
-  -- No-op updates have no transition; their one original scope image remains
-  -- sufficient even if a later operation or catalog acceptance changed the row.
   reference:=original.plan->>'primary';
   before_state:=original.plan->'beforeNodes'->reference;after_state:=original.plan->'afterNodes'->reference;
   SELECT p.plan->'initialScope'->'nodes'->((before_state->'identity'->>'typeId')||':'||(before_state->'identity'->>'id'))
@@ -1673,8 +1564,6 @@ $$;
 REVOKE ALL ON FUNCTION truss.runtime_owned_plan(uuid,int) FROM PUBLIC;
 
 
--- Actual identities come only from the admitted stored state or the genuine
--- original create result. Local create ordinals never stand in for native IDs.
 CREATE FUNCTION truss.runtime_owned_identity(selected_attempt uuid,selected_index int,reference text,entity_kind text,prepared_plan jsonb DEFAULT NULL,prepared_attempt truss.runtime_object_attempt DEFAULT NULL) RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE plan jsonb;state jsonb;identity jsonb;attempt truss.runtime_object_attempt%ROWTYPE;
@@ -1710,8 +1599,6 @@ BEGIN
   SELECT p.result,p.plan INTO STRICT result,creation_plan FROM truss.runtime_owned_operation p
    WHERE p.attempt_id=selected_attempt AND p.operation_index=creation_index AND p.writer_xid=attempt.writer_xid;
   IF result IS NULL THEN RAISE EXCEPTION 'sealed original create result required' USING ERRCODE='55000';END IF;
-  -- The sealed result and immutable source plan are the same original slot.
-  -- Keep the standalone plan reader's checks after the result refusal.
   IF creation_index<0
    OR creation_plan->>'profile' IS DISTINCT FROM 'truss-owned-operation-plan/0.2'
    OR creation_plan->'operationIndex' IS DISTINCT FROM to_jsonb(creation_index)
@@ -1733,8 +1620,6 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_owned_identity(uuid,int,text,text,jsonb,truss.runtime_object_attempt) FROM PUBLIC;
 
--- Compare semantic simulation with realized transitions. Physical timestamps
--- remain in the original member/transition; this is not their replacement.
 CREATE FUNCTION truss.runtime_owned_object_image(selected_attempt uuid,selected_index int,reference text,phase text,prepared_plan jsonb DEFAULT NULL,prepared_attempt truss.runtime_object_attempt DEFAULT NULL) RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE plan jsonb;state jsonb;identity jsonb;root_identity jsonb;root_reference text;
@@ -1833,7 +1718,6 @@ $$;
 REVOKE ALL ON FUNCTION truss.runtime_owned_edge_effect_selection(uuid,int,jsonb,text,oid) FROM PUBLIC;
 
 
--- Original operation-time endpoint roots; no live endpoint/root lookup.
 CREATE FUNCTION truss.runtime_owned_endpoint_at(selected_attempt uuid,selected_index int,reference text,phase text,prepared_plan jsonb DEFAULT NULL,prepared_attempt truss.runtime_object_attempt DEFAULT NULL) RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE plan jsonb;state jsonb;identity jsonb;ownership jsonb;root_identity jsonb;
@@ -1866,8 +1750,6 @@ BEGIN
  ELSE SELECT * INTO STRICT attempt FROM truss.runtime_object_attempt WHERE id=transition.attempt_id;END IF;
  IF prepared_input IS NOT NULL AND (source_bytes IS NULL OR source_bytes IS DISTINCT FROM attempt.input_bytes) THEN
   RAISE EXCEPTION 'original checked transition input required' USING ERRCODE='55000';END IF;
- -- Only group settlement supplies the original attempt and input after its
- -- complete immutable result-slot census. Per-step and history calls recount.
  current_actor:=coalesce(qualified_actor,truss.runtime_person(false));
  IF attempt.writer_xid IS DISTINCT FROM transition.writer_xid OR transition.operation_index<0 OR transition.operation_index>=attempt.next_index
   OR (CASE WHEN NOT authorize_read AND prepared_attempt.id IS NOT NULL AND prepared_input IS NOT NULL
@@ -1893,8 +1775,6 @@ BEGIN
   OR transition.before_edge-ARRAY['created_at','updated_at'] IS DISTINCT FROM truss.runtime_owned_edge_image(attempt.id,transition.operation_index,reference,'before',plan,attempt)
   OR transition.after_edge-ARRAY['created_at','updated_at'] IS DISTINCT FROM truss.runtime_owned_edge_image(attempt.id,transition.operation_index,reference,'after',plan,attempt) THEN
   RAISE EXCEPTION 'original edge plan and transition images required' USING ERRCODE='55000';END IF;
- -- Exact physical prestate chains back to the original captured scope, including
- -- timestamps, rather than being reconstructed from the semantic projection.
  SELECT after_edge INTO previous_image FROM truss.runtime_edge_transition
   WHERE attempt_id=attempt.id AND edge_id=transition.edge_id AND rel_type_id=transition.rel_type_id
    AND operation_index<transition.operation_index ORDER BY operation_index DESC LIMIT 1;
@@ -1951,8 +1831,6 @@ $$;
 REVOKE ALL ON FUNCTION truss.runtime_owned_edge_transition_validate(bigint,boolean,oid) FROM PUBLIC;
 
 
--- Apply one object member of an original operation. The outer step alone emits
--- its public result and advances progress; descendants are never child groups.
 CREATE FUNCTION truss.runtime_owned_object_effect(selected_attempt uuid,selected_index int,reference text,prepared_input jsonb DEFAULT NULL,qualified_actor oid DEFAULT NULL) RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp SET TimeZone='UTC' SET bytea_output=hex AS $$
 DECLARE attempt truss.runtime_object_attempt%ROWTYPE;plan jsonb;input jsonb;prior jsonb;desired jsonb;identity jsonb;
@@ -2052,7 +1930,6 @@ BEGIN
   FROM unnest(journal_items) WITH ORDINALITY AS item(value,ordinality);
  SELECT coalesce(jsonb_agg(item.value ORDER BY item.ordinality),'[]'::jsonb) INTO event_refs
   FROM unnest(event_ref_items) WITH ORDINALITY AS item(value,ordinality);
- -- Physical key rows are canonical; no duplicate expected-key image is retained.
  keys:='[]'::jsonb;
  INSERT INTO truss.runtime_object_transition(attempt_id,operation_index,writer_xid,object_id,type_id,before_object,after_object,after_keys,journal)
  VALUES(selected_attempt,selected_index,attempt.writer_xid,object_row.id,object_row.type_id,old_image,new_image,keys,journals);
@@ -2082,10 +1959,6 @@ BEGIN
  plan:=truss.runtime_owned_plan(selected_attempt,selected_index);mode:=plan->'operation'->>'operation';primary_reference:=plan->>'primary';
  IF mode NOT IN ('create_edge','update_edge','delete_edge','update_object','delete_object') THEN
   RAISE EXCEPTION 'selected original owned operation required' USING ERRCODE='55000';END IF;
- -- Cascade edges precede every endpoint deletion. No child effect advances the
- -- original attempt or adds a synthetic operation/result to its input.
- -- Extract each immutable before-map once; the final slot can contain the
- -- complete graph even when only one member changes.
  before_edges:=plan->'beforeEdges';
  FOR entry IN SELECT key,value FROM jsonb_each(plan->'afterEdges') e WHERE e.value IS DISTINCT FROM before_edges->e.key
   OR e.key=primary_reference AND mode='update_edge' ORDER BY key COLLATE "C" LOOP
@@ -2098,7 +1971,6 @@ BEGIN
   deleted_chunks[cardinality(deleted_chunks)+1]:=coalesce(effect->'deleted','[]'::jsonb);
   IF entry.key=primary_reference THEN primary_result:=effect;END IF;
  END LOOP;
- -- Aggregate-root FKs are immediate: remove nonroots before their root.
  before_nodes:=plan->'beforeNodes';
  FOR entry IN SELECT key,value FROM jsonb_each(plan->'afterNodes') n WHERE
   before_nodes ? n.key AND (n.value IS DISTINCT FROM before_nodes->n.key OR n.key=primary_reference AND mode='update_object')
@@ -2135,9 +2007,6 @@ $$;
 REVOKE ALL ON FUNCTION truss.runtime_owned_step(uuid,int,jsonb,bytea,oid) FROM PUBLIC;
 
 
--- Lock the complete initial/planned key union before allocating an identity or
--- writing a graph row. Reservation simulation preserves key_reuse=forbid even
--- when an earlier operation in this same group changes or deletes its object.
 CREATE FUNCTION truss.runtime_owned_key_preflight(inventory jsonb) RETURNS void
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE installation truss.catalog_runtime_installation%ROWTYPE;candidate jsonb;definition truss.key_def%ROWTYPE;
@@ -2154,8 +2023,6 @@ BEGIN
   OR (SELECT value FROM truss.setting WHERE key='key_reuse') IS DISTINCT FROM '"forbid"'::jsonb THEN
   RAISE EXCEPTION 'original current forbid-reuse inventory required' USING ERRCODE='55000';END IF;
  SELECT * INTO STRICT installation FROM truss.runtime_current_installation();
- -- Build immutable key metadata maps once per distinct selected type/key.
- -- Their entries do not depend on record values or authorization decisions.
  FOR definition IN
   WITH selected_types AS (
    SELECT DISTINCT (n.value->>'type_id')::int type_id FROM jsonb_each(inventory->'initialScope'->'nodes') n
@@ -2197,9 +2064,6 @@ BEGIN
    entry:=jsonb_build_object('phase',candidate->>'phase','operationIndex',candidate->'operationIndex','reference',candidate->>'reference',
     'objectId',candidate->'image'->>'id','typeId',definition.type_id,'keyNumber',definition.key_num,
     'namespace',encode(namespace,'hex'),'transport',encode(transport,'hex'),'tuple',encode(tuple_bytes,'hex'),
-    -- Identical cells have already passed this exact derivation above.
-    -- Keep the original before-image condition and derive unequal cells so
-    -- canonical equivalence and invalid prior values retain their behavior.
     'unchanged',CASE WHEN candidate->'before' IS NOT NULL AND candidate->'before'<>'null'::jsonb
      THEN CASE WHEN before_cells=cells THEN true
       ELSE truss.runtime_owned_key_tuple_in_metadata(definition.type_id,definition.key_num,before_cells,codec)=tuple_bytes END
@@ -2210,8 +2074,6 @@ BEGIN
     RAISE EXCEPTION 'bounded whole-group key footprint required' USING ERRCODE='54000';END IF;
   END LOOP;
  END LOOP;
- -- Retired definitions may still have original live memberships. Deletion
- -- touches these bytes too; include them without reinterpreting retired keys.
  FOR member IN
   WITH planned_routes AS MATERIALIZED (
    SELECT DISTINCT decode(r.value->>'namespace','hex') AS namespace_bytes,
@@ -2229,8 +2091,6 @@ BEGIN
  IF cardinality(lock_route_items)+cardinality(route_items)>16384 OR lock_route_bytes+route_bytes>16777216 THEN
   RAISE EXCEPTION 'bounded whole-group key footprint required' USING ERRCODE='54000';END IF;
  routes:=to_jsonb(route_items);lock_routes:=to_jsonb(lock_route_items);all_routes:=routes||lock_routes;
- -- The admitted entry holds the transaction-wide graph-writer gate. Scalar
- -- callers use that same gate; no second key-row lock pass is necessary.
  IF jsonb_array_length(all_routes)>0 THEN
   IF current_setting('transaction_isolation')<>'read committed' THEN
    RAISE EXCEPTION 'current key observation requires READ COMMITTED' USING ERRCODE='0A000';END IF;
@@ -2240,9 +2100,6 @@ BEGIN
    OR octet_length(decode(r.value->>'transport','hex')) NOT BETWEEN 1 AND 1048576
    OR convert_from(decode(r.value->>'transport','hex'),'UTF8') !~ '^umf-key-tuple-v1:hex:([0-9a-f]{2})+$') THEN
   RAISE EXCEPTION 'bounded original key routing bytes required' USING ERRCODE='22023';END IF;
- -- Build the distinct exact routes once. Creating absent zero-generation rows
- -- setwise is safe under the graph gate; the ordered guard read below verifies
- -- every route and takes each row lock exactly once.
  WITH exact_routes AS MATERIALIZED (
   SELECT DISTINCT decode(value->>'namespace','hex') namespace_bytes,decode(value->>'transport','hex') key_bytes
   FROM jsonb_array_elements(all_routes)), hashes AS MATERIALIZED (
@@ -2252,10 +2109,6 @@ BEGIN
  LEFT JOIN truss.key_bucket_guard g USING(namespace_sha256,key_sha256)
  WHERE g.namespace_sha256 IS NULL ORDER BY h.namespace_sha256,h.key_sha256
  ON CONFLICT(namespace_sha256,key_sha256) DO NOTHING;
- -- Generations below come from canonical indexed guard rows. Actual guard
- -- UPDATE statements acquire their own row locks under the held writer gate.
- -- One bounded scan per hash bucket computes collision-budget statistics;
- -- exact byte membership is aggregated separately for each original route.
  WITH exact_routes AS MATERIALIZED (
   SELECT DISTINCT decode(value->>'namespace','hex') namespace_bytes,decode(value->>'transport','hex') key_bytes
   FROM jsonb_array_elements(all_routes)), hashes AS MATERIALIZED (
@@ -2277,9 +2130,6 @@ BEGIN
   FROM exact_routes r JOIN stats s ON s.namespace_sha256=sha256(r.namespace_bytes)
    AND s.key_sha256=sha256(r.key_bytes)
   JOIN truss.key_bucket_guard g USING(namespace_sha256,key_sha256)
-  -- Each aggregate is an indexed lookup for this exact route. Global grouped
-  -- subqueries here can be reexecuted for each route when planner estimates
-  -- for the JSON input are small, producing route-count-squared work.
   CROSS JOIN LATERAL (
    SELECT coalesce(jsonb_agg(jsonb_build_object('storage_row_id',m.storage_row_id,
     'object_id',m.object_id,'type_id',m.type_id,'key_num',m.key_num,
@@ -2297,8 +2147,6 @@ BEGIN
   jsonb_build_object('generation',generation,'candidateCount',candidate_count,'candidateBytes',candidate_bytes,
   'memberRows',coalesce(member_rows,'[]'::jsonb),'reservationIds',coalesce(reservation_ids,'[]'::jsonb))),'{}'::jsonb)
  INTO route_observations FROM observed_routes;
- -- Retired live memberships are locked/checked before current active routes,
- -- matching the former two-phase ordering. Their bytes are not reinterpreted.
  FOR route IN SELECT DISTINCT ON ((r.value->>'namespace') COLLATE "C",(r.value->>'transport') COLLATE "C") r.value entry,route_observations->((r.value->>'namespace')||':'||(r.value->>'transport')) observation
   FROM jsonb_array_elements(lock_routes) r
   ORDER BY (r.value->>'namespace') COLLATE "C",(r.value->>'transport') COLLATE "C" LOOP
@@ -2307,8 +2155,6 @@ BEGIN
   IF (route.observation->>'generation')::bigint=9223372036854775807 THEN
    RAISE EXCEPTION 'key guard generation exhausted' USING ERRCODE='54000';END IF;
  END LOOP;
- -- Preserve operation-order error selection while all exact bucket observations
- -- and guard locks are shared by every repeated route.
  FOR route IN SELECT r.value entry,
   lag(r.value->>'reference') OVER route_history previous_reference,
   lag(r.ordinality) OVER route_history previous_ordinal,
@@ -2342,8 +2188,6 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_owned_key_preflight(jsonb) FROM PUBLIC;
 
--- Check each changed object against its original operation, including descendants.
--- Physical before-images chain to the captured scope or an earlier original step.
 CREATE FUNCTION truss.runtime_owned_object_transition_validate_qualified(selected_transition bigint,authorize_read boolean,qualified_actor oid,prepared_input jsonb DEFAULT NULL,source_bytes bytea DEFAULT NULL,prepared_attempt truss.runtime_object_attempt DEFAULT NULL,compiled_history jsonb DEFAULT NULL) RETURNS void
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE transition truss.runtime_object_transition%ROWTYPE;attempt truss.runtime_object_attempt%ROWTYPE;
@@ -2354,8 +2198,6 @@ DECLARE transition truss.runtime_object_transition%ROWTYPE;attempt truss.runtime
 BEGIN
  IF authorize_read IS NULL THEN RAISE EXCEPTION 'explicit object validation mode required' USING ERRCODE='55000';END IF;
  SELECT * INTO STRICT transition FROM truss.runtime_object_transition WHERE transition_id=selected_transition;
- -- Independent updates retain versioned journal references. Resolve the sole
- -- physical payload owner before the unchanged semantic and wrapper checks.
  transition.journal:=truss.runtime_owned_journal_materialize(transition.journal);
  IF prepared_attempt.id IS NOT NULL THEN
    IF prepared_attempt.id IS DISTINCT FROM transition.attempt_id THEN RAISE EXCEPTION 'original checked attempt required' USING ERRCODE='55000';END IF;
@@ -2363,9 +2205,6 @@ BEGIN
   ELSE SELECT * INTO STRICT attempt FROM truss.runtime_object_attempt WHERE id=transition.attempt_id;END IF;
  IF prepared_input IS NOT NULL AND (source_bytes IS NULL OR source_bytes IS DISTINCT FROM attempt.input_bytes) THEN
   RAISE EXCEPTION 'original checked transition input required' USING ERRCODE='55000';END IF;
- -- Only the existing private settlement call supplies all checked context.
- -- Its complete immutable slot census is already closed by group_validate;
- -- standalone and history validation retain their independent census.
  IF NOT authorize_read AND prepared_attempt.id IS NOT NULL AND prepared_input IS NOT NULL AND compiled_history IS NOT NULL THEN
   completed_slots:=attempt.next_index;
  ELSE
@@ -2437,9 +2276,6 @@ BEGIN
   FOR property IN SELECT * FROM truss.prop_def WHERE type_id=transition.type_id AND since_rev<=(plan->>'catalogRevision')::int
    AND (retired_rev IS NULL OR retired_rev>(plan->>'catalogRevision')::int) ORDER BY prop_id LOOP
    IF transition.before_object->'props'->property.prop_id::text IS DISTINCT FROM transition.after_object->'props'->property.prop_id::text THEN
-    -- The settlement dictionary was independently resolved for this invocation.
-    -- Reuse only its exact type/revision/property pin; absent entries (including
-    -- removals across revisions) retain the original STRICT reconstruction.
     IF compiled_history IS NOT NULL AND history_metadata->>'typeId'=transition.type_id::text
      AND history_metadata->>'revision'=plan->>'catalogRevision'
      AND jsonb_typeof(history_metadata->'propertyPins'->property.prop_id::text)='string' THEN
@@ -2506,9 +2342,6 @@ $$;
 REVOKE ALL ON FUNCTION truss.runtime_owned_object_transition_validate(bigint,boolean) FROM PUBLIC;
 
 -- SPDX-License-Identifier: MIT OR Apache-2.0
--- Independent rootless creates have no order-dependent reads. Lower their
--- already admitted native plans to INSERT ... SELECT, retaining the ordinary
--- transitions, original journals, permanent key reservations and settlement.
 CREATE FUNCTION truss.runtime_owned_create_batch(selected_attempt uuid) RETURNS void
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp SET TimeZone='UTC' SET bytea_output=hex AS $$
 DECLARE attempt truss.runtime_object_attempt%ROWTYPE;installation truss.catalog_runtime_installation%ROWTYPE;
@@ -2544,7 +2377,6 @@ BEGIN
   OR (SELECT value FROM truss.setting WHERE key='journal_mode') IS DISTINCT FROM '"engine"'::jsonb THEN
   RAISE EXCEPTION 'selected engine key/history settings required' USING ERRCODE='0A000';END IF;
  SELECT rev INTO STRICT head_revision FROM truss.schema_head WHERE id=1;
- -- Catalog interpretation is compiled once per type, not once per object.
  FOR selected_type IN SELECT DISTINCT (p.plan->'afterNodes'->(p.plan->>'primary')->'image'->>'type_id')::int
   FROM truss.runtime_owned_operation p WHERE p.attempt_id=selected_attempt LOOP
   SELECT * INTO STRICT pin FROM truss.runtime_owned_definition_metadata('type',selected_type);
@@ -2565,8 +2397,6 @@ BEGIN
    'revision',head_revision::text,'typePin',type_pin,'propertyOrder',property_order,'propertyPins',property_pins);
   FOR definition IN SELECT * FROM truss.key_def WHERE type_id=selected_type AND retired_rev IS NULL ORDER BY key_num LOOP
    SELECT * INTO STRICT pin FROM truss.runtime_owned_definition_metadata('key',selected_type,definition.key_num);
-   -- The current, exactly bound type schema above already owns this codec.
-   -- Avoid resolving the same owner/key/schema again for every key.
    codec:=metadata->'keyCodecs'->definition.key_num::text;
    IF codec IS NULL THEN
     codec:=truss.runtime_owned_key_codec_metadata(selected_type,definition.key_num);
@@ -2585,8 +2415,6 @@ BEGIN
    namespace_values[map_count]:=to_jsonb(encode(compiled_namespace,'hex'));
   END LOOP;
  END LOOP;
- -- Assemble each wide lookup map once after its inputs have been collected.
- -- Repeated jsonb concatenation recopies the growing map for every distinct type.
  SELECT coalesce(jsonb_object_agg(k,v),'{}'::jsonb) INTO dictionary
   FROM unnest(dictionary_keys,dictionary_values) AS entries(k,v);
  SELECT coalesce(jsonb_object_agg(k,v),'{}'::jsonb) INTO codecs
@@ -2607,16 +2435,10 @@ BEGIN
  INTO objects FROM rows;
  IF EXISTS(SELECT 1 FROM jsonb_array_elements(objects) o WHERE (o.value->'object'->>'id')::bigint<=0) THEN
   RAISE EXCEPTION 'positive native object ids required' USING ERRCODE='54000';END IF;
- -- The trusted producer submits each canonical image once. Constraints and
- -- the versioned object identity govern storage; count the actual INSERT rows
- -- to detect a suppressed/missing insert without serializing the full rows
- -- back into JSON and reading them a second time.
  INSERT INTO truss.object SELECT r.* FROM jsonb_array_elements(objects) o
   CROSS JOIN LATERAL jsonb_populate_record(NULL::truss.object,o.value->'object') r;
  GET DIAGNOSTICS counted=ROW_COUNT;
  IF counted<>total THEN RAISE EXCEPTION 'complete batch object insert required' USING ERRCODE='55000';END IF;
- -- Key expansion needs three object scalars, not a copy of its full image
- -- and authored operation for every key and every materialized stage.
  WITH cells AS MATERIALIZED (
   SELECT (o.value->>'index')::int operation_index,(o.value->'object'->>'id')::bigint object_id,
    (o.value->'object'->>'type_id')::int type_id,
@@ -2645,8 +2467,6 @@ BEGIN
      'contextBase64',replace(encode(context,'base64'),chr(10),''))::text,'UTF8')) reservation
   FROM encoded)
  SELECT coalesce(jsonb_agg(to_jsonb(rows) ORDER BY (index#>>'{}')::int,(membership->>'key_num')::int),'[]'::jsonb) INTO keys FROM rows;
- -- Key preflight already observed these exact bytes under the held writer
- -- gate. No ordinary caller can interleave membership/reservation writes.
  INSERT INTO truss.object_key_bucket(storage_row_id,type_id,key_num,object_id,namespace_bytes,key_bytes,original_context_bytes)
  SELECT r.storage_row_id,r.type_id,r.key_num,r.object_id,r.namespace_bytes,r.key_bytes,r.original_context_bytes
  FROM jsonb_array_elements(keys) o CROSS JOIN LATERAL jsonb_populate_record(NULL::truss.object_key_bucket,o.value->'membership') r;
@@ -2705,16 +2525,10 @@ BEGIN
  IF counted<>total THEN RAISE EXCEPTION 'complete sealed batch result slots required' USING ERRCODE='55000';END IF;
  UPDATE truss.runtime_object_attempt SET next_index=total WHERE id=selected_attempt AND next_index=0 AND NOT complete;
  IF NOT FOUND THEN RAISE EXCEPTION 'one batch progress advance required' USING ERRCODE='55000';END IF;
- -- Settlement retains current authority, result/effect custody and final native
- -- state. Canonical returned rows above already bind the immutable payloads.
 END;
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_owned_create_batch(uuid) FROM PUBLIC;
 
--- The independent producer binds every canonical native INSERT and result
--- UPDATE before advancing progress. Journal, transition and reservation rows
--- are immutable; settlement checks custody, current authority and inventory
--- rather than producing their semantic payloads a second time.
 CREATE FUNCTION truss.runtime_owned_create_batch_validate(attempt truss.runtime_object_attempt,input jsonb,history_dictionary jsonb,check_final boolean,actor oid) RETURNS void
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp SET TimeZone='UTC' SET bytea_output=hex AS $$
 DECLARE total int:=attempt.next_index;final_revision int;owner record;
@@ -2735,17 +2549,12 @@ BEGIN
   IF NOT truss.runtime_object_values_readable_qualified(owner.type_id,actor) THEN
    RAISE EXCEPTION 'current original property readers required' USING ERRCODE='P1403';END IF;
  END LOOP;
- -- The producer counted every reservation and transition write before sealing
- -- them. Settlement keeps freshness, effect inventory and current distinct
- -- owner authority without reconstructing each trusted operation's semantics.
 
 END;
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_owned_create_batch_validate(truss.runtime_object_attempt,jsonb,jsonb,boolean,oid) FROM PUBLIC;
 
 -- SPDX-License-Identifier: MIT OR Apache-2.0
--- Independent edges between stored endpoints do not read earlier operations.
--- Keep ownership-changing/alias/mixed groups on the ordered graph path.
 CREATE FUNCTION truss.runtime_owned_edge_create_batch(selected_attempt uuid) RETURNS void
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp SET TimeZone='UTC' SET bytea_output=hex AS $$
 DECLARE attempt truss.runtime_object_attempt%ROWTYPE;installation truss.catalog_runtime_installation%ROWTYPE;
@@ -2771,7 +2580,6 @@ BEGIN
    RAISE EXCEPTION 'selected independent relationship required' USING ERRCODE='0A000';END IF;
   PERFORM truss.runtime_module_writer_qualified(owner.document_id,owner.module,actor);
  END LOOP;
- -- Resolve each distinct stored endpoint/root context once before edge writes.
  WITH endpoint_refs AS MATERIALIZED (
   SELECT p.operation_index,p.plan,v.reference FROM truss.runtime_owned_operation p
    CROSS JOIN LATERAL (VALUES(p.plan->'afterEdges'->(p.plan->>'primary')->>'source'),
@@ -2853,9 +2661,6 @@ $$;
 REVOKE ALL ON FUNCTION truss.runtime_owned_edge_create_batch(uuid) FROM PUBLIC;
 
 -- SPDX-License-Identifier: MIT OR Apache-2.0
--- Distinct stored-object value updates with unchanged ownership
--- have no order-dependent effects. The original planner, key preflight and
--- finish/commit validators still establish their complete source correspondence.
 CREATE FUNCTION truss.runtime_owned_update_batch(selected_attempt uuid) RETURNS void
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp SET TimeZone='UTC' SET bytea_output=hex AS $$
 DECLARE attempt truss.runtime_object_attempt%ROWTYPE;installation truss.catalog_runtime_installation%ROWTYPE;
@@ -2896,14 +2701,9 @@ BEGIN
  THEN
   RAISE EXCEPTION 'independent original value update batch required' USING ERRCODE='55000';END IF;
  SELECT * INTO STRICT installation FROM truss.runtime_current_installation();
- -- Bind every physical before-image before the single UPDATE. The initial
- -- scope has already locked these rows; duplicate targets use ordered execution.
  IF compact_plans THEN
   IF jsonb_typeof(scope_nodes) IS DISTINCT FROM 'object' THEN
    RAISE EXCEPTION 'one compact original rootless source snapshot required' USING ERRCODE='55000';END IF;
-  -- The capture locked the source rows and retained this snapshot. Reuse it
-  -- for history and apply the expected-version predicate in the UPDATE below;
-  -- do not clone/recompare complete physical and planned images in four spools.
   WITH members AS (
    SELECT p.operation_index,q."applicationPatch" application_patch,
     q."beforeNodes"->q."primary" prior,q."afterNodes"->q."primary" desired,
@@ -2952,7 +2752,6 @@ BEGIN
   OR o.value->'changed'='true'::jsonb AND ((o.value->'before'->>'ver')::bigint=9223372036854775807
    OR (o.value->'after'->>'ver')::bigint<>(o.value->'before'->>'ver')::bigint+1)) THEN
   RAISE EXCEPTION 'original batch object prestate and version required' USING ERRCODE='55000';END IF;
- -- Resolve native history metadata once per type and image revision.
  FOR source IN SELECT DISTINCT (image->>'type_id')::int type_id,(image->>'rev')::int revision
   FROM jsonb_array_elements(objects) o CROSS JOIN LATERAL (VALUES(o.value->'before'),(o.value->'after')) v(image)
   WHERE o.value->'changed'='true'::jsonb LOOP
@@ -2969,9 +2768,6 @@ BEGIN
  END LOOP;
  SELECT coalesce(jsonb_object_agg(k,v),'{}'::jsonb) INTO dictionary
   FROM unnest(dictionary_keys,dictionary_values) AS entries(k,v);
- -- Preserve the preflight's complete ordered key simulation and locks. Lower
- -- only the already admitted physical key changes; unchanged memberships keep
- -- their original bytes and permanent reservations are never removed.
  FOR selected_type IN SELECT DISTINCT (value->'after'->>'type_id')::int FROM jsonb_array_elements(objects) LOOP
   FOR definition IN SELECT * FROM truss.key_def WHERE type_id=selected_type AND retired_rev IS NULL ORDER BY key_num LOOP
    SELECT * INTO STRICT pin FROM truss.runtime_owned_definition_metadata('key',selected_type,definition.key_num);
@@ -2994,8 +2790,6 @@ BEGIN
   FROM unnest(codec_keys,codec_values) AS entries(k,v);
  SELECT coalesce(jsonb_object_agg(k,v),'{}'::jsonb) INTO namespaces
   FROM unnest(namespace_keys,namespace_values) AS entries(k,v);
- -- Key rows carry identity scalars, never the object's complete images. Each
- -- object can have many keys; retaining its image here multiplies every spool.
  WITH cells AS MATERIALIZED (
   SELECT o.value->>'index' operation_index,(o.value->'after'->>'id')::bigint object_id,
    (o.value->'after'->>'type_id')::int type_id,
@@ -3031,11 +2825,6 @@ BEGIN
     'keyNumber',key_num::text,'xid',attempt.writer_xid::text)::text,'UTF8')))),'[]') INTO keys FROM allocated;
  IF EXISTS(SELECT 1 FROM jsonb_array_elements(keys) k WHERE k.value->'old'='null'::jsonb) THEN
   RAISE EXCEPTION 'original live batch key membership required' USING ERRCODE='55000';END IF;
- -- Key uniqueness and reservations were observed once by preflight under
- -- the held global writer gate; producer DML cannot interleave caller writes.
- -- The trusted producer selects locked keys and native constraints enforce
- -- their identities. Count affected rows; do not serialize every row twice to
- -- defend against administrator-installed rewriting triggers.
  SELECT count(*) INTO changed_key_count FROM jsonb_array_elements(keys) k WHERE k.value->'changed'='true'::jsonb;
  DELETE FROM truss.object_key_bucket old USING jsonb_array_elements(keys) k
  WHERE k.value->'changed'='true'::jsonb AND old.storage_row_id=(k.value->'old'->>'storage_row_id')::bigint;
@@ -3142,8 +2931,6 @@ BEGIN
   INTO journal_refs
  FROM unnest(journal_ref_chunks) WITH ORDINALITY page(page_refs,page_index)
  CROSS JOIN LATERAL jsonb_array_elements(page.page_refs) WITH ORDINALITY entry(value,item_index);
- -- The physical journal owns the canonical event and origin payloads. Object
- -- transitions retain compact, payload-free references with their exact digests.
  WITH journal_sets AS MATERIALIZED (
   SELECT (r.value->>'index')::int operation_index,
    jsonb_agg(r.value->'reference' ORDER BY (r.value->'reference'->>'seq')::bigint) rows
@@ -3182,10 +2969,6 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_owned_update_batch(uuid) FROM PUBLIC;
 
--- The trusted producer owns plan interpretation and exact event construction.
--- Settlement checks freshness and transaction custody; common group settlement
--- checks the retained result inventory and current authority. Do not replay the
--- private immutable plans as an independent semantic verifier.
 CREATE FUNCTION truss.runtime_owned_update_batch_validate(attempt truss.runtime_object_attempt,input jsonb,history_dictionary jsonb,actor oid) RETURNS void
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE revision int;
@@ -3206,9 +2989,6 @@ $$;
 REVOKE ALL ON FUNCTION truss.runtime_owned_update_batch_validate(truss.runtime_object_attempt,jsonb,jsonb,oid) FROM PUBLIC;
 
 -- SPDX-License-Identifier: MIT OR Apache-2.0
--- The trusted engine has already planned and written the group. Settlement
--- checks current custody, completeness and authority; it does not execute a
--- second semantic/history program over private immutable plans and effects.
 CREATE FUNCTION truss.runtime_owned_group_validate(selected_attempt uuid,check_final boolean) RETURNS void
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp SET TimeZone='UTC' SET bytea_output=hex AS $$
 DECLARE attempt truss.runtime_object_attempt%ROWTYPE;current_actor oid;initial_scope jsonb;
@@ -3227,12 +3007,8 @@ BEGIN
   RAISE EXCEPTION 'complete owned operation results required' USING ERRCODE='55000';END IF;
  SELECT plan->'initialScope',(plan->>'catalogRevision')::int INTO STRICT initial_scope,selected_revision
  FROM truss.runtime_owned_operation WHERE attempt_id=selected_attempt AND operation_index=0;
- -- At finish this is the executing revision. A later accepted revision in the
- -- same outer transaction may supersede it; commit retains historical readers.
  IF check_final AND selected_revision IS DISTINCT FROM (SELECT rev FROM truss.schema_head WHERE id=1) THEN
   RAISE EXCEPTION 'current finishing catalog revision required' USING ERRCODE='55000';END IF;
- -- Include original component owners and actual selected resources. No-op
- -- results have no transition but still require their original current writer.
  FOR owner IN
   SELECT DISTINCT document_id,module_id FROM (
    SELECT r.value->'identity'->'owner'->>'documentId' document_id,r.value->'identity'->'owner'->>'moduleId' module_id
@@ -3253,8 +3029,6 @@ BEGIN
   IF NOT truss.runtime_can_read_qualified(owner.document_id,owner.module_id,current_actor) THEN
    RAISE EXCEPTION 'current boundary reader required' USING ERRCODE='P1403';END IF;
  END LOOP;
- -- Executed object types (including no-ops) use the compiled dependency
- -- union once per revision/type, rather than one authorization program per row.
  FOR owner IN
   WITH selected_types AS (
    SELECT DISTINCT (r.value->'identity'->>'typeId')::int type_id FROM jsonb_array_elements(attempt.results) r
@@ -3267,8 +3041,6 @@ BEGIN
   IF NOT truss.runtime_can_read_qualified(owner.document_id,owner.module_id,current_actor) THEN
    RAISE EXCEPTION 'current executed property/item reader required' USING ERRCODE='P1403';END IF;
  END LOOP;
- -- Check historical property/item dependencies from actual captured images,
- -- including no-op sources, without reconstructing any history payload.
  FOR source_cut IN
   WITH selected_types AS MATERIALIZED (
    SELECT DISTINCT (r.value->'identity'->>'typeId')::int type_id FROM jsonb_array_elements(attempt.results) r
@@ -3298,7 +3070,6 @@ BEGIN
     RAISE EXCEPTION 'current historical property/item readers required' USING ERRCODE='P1403';END IF;
   END LOOP;
  END LOOP;
- -- Root identity authorization is independent of reading an endpoint's type.
  FOR root_type IN
   SELECT DISTINCT roots.root_type FROM (
    SELECT (value->>'root_type')::int root_type FROM jsonb_each(initial_scope->'nodes')
@@ -3317,8 +3088,6 @@ $$;
 REVOKE ALL ON FUNCTION truss.runtime_owned_group_validate(uuid,boolean) FROM PUBLIC;
 
 -- SPDX-License-Identifier: MIT OR Apache-2.0
--- Owned-provider history implementation; installed with the complete provider.
--- Root interpretation comes from the original image revision, never a live root.
 CREATE FUNCTION truss.runtime_object_ownership_at(object_image jsonb) RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE revision int;root_id bigint;root_type int;pin record;
