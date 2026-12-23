@@ -5,7 +5,6 @@ import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 const weft = require("../weft/weft_wasm.js") as Record<string, (...args: string[]) => string>;
 
-/** Call a Weft operation pair member; check functions take (program, results). */
 export function weftCall(name: string, ...args: string[]): string {
   const fn = weft[name];
   if (typeof fn !== "function") {

@@ -5,10 +5,6 @@ import { StatementError, type DriverAdapter, type TextResult } from "./index.ts"
 
 const raw = { getTypeParser: () => (value: string) => value };
 
-/**
- * Adapt a `pg` client that the caller has already placed in a transaction.
- * The adapter only creates, releases and rolls back its own savepoint.
- */
 export function pgAdapter(client: ClientBase): DriverAdapter {
   return {
     async query(sql: string, params: string[]): Promise<TextResult> {
