@@ -27,7 +27,7 @@ recommended answers to ADR-015's questions.
 | 1 | **First Node-free delivery**: a `umf-truss` release containing PR 136 | S (under 1 week) | Nothing. Waits neither for stage 0 nor for PR 153 |
 | 0 | The function-by-function inventory with per-family sizes, then ADR-015 accepted with its acceptance edits (D12) | M (2 weeks) | Owner review; UMF ADR-010 recording the Truss crate (ADR-015 D3) |
 | 2 | Contract fixtures, run through the Python host's public interface | L (4 to 6 weeks), sliced | Stage 0 |
-| 3 | The shared logic in Rust, one operation family at a time, behind the Python host, starting with L0 (relocating Weft's Truss code) | XL (16 to 26 weeks; least certain number, re-estimated per family in stage 0) | Stage 2 slice for each family; the threat-model ruling (ADR-015 D13); UMF |
+| 3 | The shared logic in Rust, one operation family at a time, behind the Python host, starting with L0 (relocating Weft's Truss code) and with the privilege boundary (LP) no later than L2 | XL (16 to 26 weeks; least certain number, re-estimated per family in stage 0) | Stage 2 slice for each family; the stage 3 prerequisites (ADR-015 D13); UMF |
 | 4 | TypeScript, Go and Rust hosts as minimal I/O over UMF's interfaces | M each (2 to 4 weeks) | The first family in stage 3, in each interface |
 | 5 | In-database logic deleted; the database holds the layout, triggers and privileges | M (2 to 3 weeks) | Stage 3 complete |
 
@@ -79,7 +79,9 @@ release and drops `mini-racer`.
   closure, logic (with its operation family), I/O, or entry point. For each
   logic item, the list also records whether it loops over rows, and so becomes
   a fixed pure function returning set-based statements. It also records each
-  function's `SECURITY DEFINER` status (256 by text count). For triggers, it
+  function's `SECURITY DEFINER` status from the catalog (252 in the release
+  baseline, plus 36 in the security bootstrap), and its privilege class from
+  ADR-015 D13. For triggers, it
   records which functions each
   triggers reaches. ADR-015 D4 is the per-file summary.
 
@@ -120,12 +122,13 @@ round-trip cost is measured (Q6).
 | Family | Replaces (installed SQL / Python) | Size |
 |---|---|---|
 | L0 Relocate Weft's Truss code | Move Weft's `truss_graph` module and the Truss compile/check pairs, which are existing sans-I/O Rust, into the Truss crate behind the dispatch. The Python and Go hosts call the dispatch instead of Weft. Proves the crate, the dispatch and the three interfaces before anything is rewritten | M (2 to 3 weeks) |
+| LP Privilege boundary (ADR-015 D13) | The narrowed P and M boundary (module isolation and read disclosure), its grants, the refusal changes, the denial fixtures and the routine closure check's re-scope. Drops the definer flag from class H helpers. Ships no later than L2 | L (3 to 5 weeks, after a design and cost measurement) |
 | L1 Install, verify, migrate, contract versions (D9) | `layout`, `migrations` application; `_catalog_installation`, `migrations`, `_migration_verify` | M (2 to 3 weeks) |
-| L2 Reads and query shaping | class E (104 functions); `_query_runtime`, `_temporal_query_execution` | L (3 to 5 weeks) |
+| L2 Reads and query shaping | class E (104 functions); `_query_runtime`, `_temporal_query_execution`. Needs LP | L (3 to 5 weeks) |
 | L3 Values and keys | class C (72 functions); Python value, record and key modules, PR 136's UMFK1 codec | M (2 to 4 weeks), mostly existing UMF operations |
 | L4 Catalog accept and revision, preparation | catalog parts of class D; `preparation`, `catalog_runtime` preparation path | L (3 to 4 weeks) |
 | L5 Group writes, imports, graph writes, bulk | the rest of class D (planning, `groups`, `operations`, `imports`, `graph-apply-batch`, `graph-replace`, `graph-copy`) | XL (5 to 8 weeks) |
-| L6 Audits and security | classes F and G (per the ADR-015 D13 ruling); security and access modules; `umf.security` evaluation re-enables `query_current_*` | M (2 to 4 weeks) |
+| L6 Audits and security | audit readers (class F); security and access modules; R and F definers re-scoped to apply what the shared logic computes (they stay); `umf.security` evaluation re-enables `query_current_*` | M (2 to 4 weeks) |
 
 **The families are not independent.** `groups`, `operations`, `imports`,
 `owned`, `graph-apply-batch` and `graph-replace` call class C's key and value
@@ -140,7 +143,55 @@ writers still run there. The order that holds:
    validation.** That is also the release at which the Go host stops following
    Python (ADR-015 D11).
 
-L0, L1, L2 and L4 do not depend on each other's removal.
+L0, L1 and L4 do not depend on each other's removal. L2 depends on LP.
+
+### Stage 3 prerequisites (from the threat model, ADR-015 D13)
+
+1. **The privilege change comes first, with or before L2.** L2 moves queries
+   into host-issued statements, and those need the narrowed P and M boundary of
+   D13: data-table privileges plus module-isolation and read-disclosure
+   policies, or the equivalent the design chooses. Under today's
+   `runtime_person`, a caller with any table privilege is refused, so every
+   person call would fail with `P1403`. The privilege change therefore moves
+   from L6 to a new family, **LP**, which ships no later than L2. Its design and
+   cost measurement come first.
+2. **Change the refusals in the same release as the grants.**
+   `runtime_person`, `require_person_invocation`, `configure_module_access`'s
+   `unsafe_role` check, the installer's ACL verification, the managed grants
+   profile and the migration privilege profile all accept the new grants
+   together.
+3. **Inventory from the catalog.** Stage 0 uses `pg_proc.prosecdef`,
+   `proconfig`, `proacl` and `proowner` on an installed database, including the
+   36 `_security_bootstrap` routines and the triggers' call closure. It records
+   each routine's privilege class (T, R, F, B, H, P, M). The text counts are
+   retired.
+4. **Add denial fixtures to the differential.** Old-versus-new runs (V8)
+   include:
+   - a write to another module, and a read of an unenrolled module;
+   - a reader trying to write, and an unenrolled `PUBLIC` caller;
+   - `SET ROLE`, a superuser person, and a person holding a table privilege
+     outside the allowed set;
+   - a direct `INSERT` into journal, feed and custody tables.
+5. **Keep the trigger closure under the routine closure check.** It keeps
+   comparing the class T bodies, owner, definer flag and path. It names
+   `truss.graph_bulk_load` (whose stored DDL `runtime_bulk_restore_surface`
+   runs) as part of the closure, and that table stays owner-only.
+6. **Make host statements path-safe.** Every generated statement uses qualified
+   names and does not depend on the caller's `search_path`. A fixture runs with
+   a hostile `search_path` and temporary tables that shadow layout names.
+7. **Decide on `row_security = off`** for the definers that remain, if
+   row-level security policies become the isolation boundary.
+8. **Update the documents in the same change as the boundary design.**
+   - ADR-011 D8: the routine closure check's re-scope.
+   - CONTRACT-016 and FEAT-009: module-role semantics, including that
+     membership, not the ability to act as the role, decides enrolment.
+   - AGENTS.md: the routine closure check's name and scope.
+   - ADR-008 is not amended. Its native checks of session identity and
+     effective privileges stay, in the kept routines and the policies.
+9. **Remove a person wrapper only together with its gate.** When a P wrapper
+   goes, its admission checks (enrolment, owner identity, release digest) move
+   into the isolation boundary. The original never becomes callable by
+   `PUBLIC`.
 
 **Gate per family (V8):** the old-versus-new differential is clean, the fixtures
 pass, and no Truss source outside the Python host's I/O implements the family.
