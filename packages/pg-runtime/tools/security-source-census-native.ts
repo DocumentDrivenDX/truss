@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-/** Installer-only native original-response census witness; credentials enter through private stdin. */
 import {Client} from 'pg';
 import {readFileSync,writeFileSync,mkdirSync,readdirSync,statSync} from 'node:fs';
 import {join} from 'node:path';
@@ -60,7 +59,6 @@ try{
  await client.query('CREATE FUNCTION census_probe.overflow() RETURNS text LANGUAGE sql AS $body$ SELECT '+"'"+'Z'.repeat(17000000)+"'::text"+' $body$;');
  await failedCapture('overflow-refusal');await client.query('DROP FUNCTION census_probe.overflow();');
  const final=await capture('final-restoration');check('overflow-restoration:exact-image',baseline.summary.sha256,final.summary.sha256);
- // A caller-owned transaction is refused without rolling back its work/cursor.
  await client.query("BEGIN; INSERT INTO census_probe.facts VALUES ('caller-pending'); DECLARE caller_sentinel CURSOR FOR SELECT value FROM census_probe.facts ORDER BY value;");
  const path=join(input.evidence,'caller-transaction-refusal');mkdirSync(path,{mode:0o700});let result='unexpected';
  try{await captureSourceCensus(client as any,sql,createFileQueryJournal(path));}catch{result='refused';}
@@ -72,8 +70,6 @@ try{
  await client.query('ROLLBACK');
  check('caller-transaction:own-rollback-effects',[['0']],(await client.query({text:"SELECT count(*)::text FROM census_probe.facts WHERE value='caller-pending'",rowMode:'array'})).rows);
  check('caller-transaction:own-rollback-cursor-cleaned',[['0']],(await client.query({text:"SELECT count(*)::text FROM pg_cursors WHERE name='caller_sentinel'",rowMode:'array'})).rows);
- // Fail only after the complete original COMMIT response has been journaled.
- // No assembled image may escape a lost local completion boundary.
  const late=new Client({host:'127.0.0.1',port:input.port,user:'postgres',password:input.password,database:'postgres',connectionTimeoutMillis:5000,types:{getTypeParser:()=> (s:string)=>s}});
  late.on('error',()=>{});await late.connect();
  const latePath=join(input.evidence,'late-journal-refusal');mkdirSync(latePath,{mode:0o700});const baseJournal=createFileQueryJournal(latePath);
