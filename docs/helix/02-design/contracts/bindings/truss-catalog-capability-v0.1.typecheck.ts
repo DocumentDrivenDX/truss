@@ -1,4 +1,3 @@
-/** Design-only consumer witnesses; no acceptance/native qualification. */
 import type {ReferenceAssembly} from './truss-reference-assembly-v0.1';
 import type {CapabilitySelection} from './truss-capability-readiness-v0.1';
 import type {AcceptanceInput, AcceptanceAttemptContext} from './truss-acceptance-input-v0.1';

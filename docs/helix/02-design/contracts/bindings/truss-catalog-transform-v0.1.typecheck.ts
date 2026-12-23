@@ -1,4 +1,3 @@
-/** Design-only original registration and synchronous callback boundaries. */
 import type {CatalogTransformRegistration,CatalogTransformRegistrationHandle,RegisteredCatalogTransform,CatalogTransformResult} from './truss-catalog-transform-v0.1';
 declare const value:CatalogTransformRegistration;
 // @ts-expect-error Plain profile/function configuration cannot mint issuer registration.

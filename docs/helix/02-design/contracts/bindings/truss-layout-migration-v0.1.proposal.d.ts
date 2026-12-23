@@ -1,11 +1,10 @@
-/** CONTRACT-008 draft administrative handoff; no executable installer or admission. */
+// CONTRACT-008
 import type {ExactArtifact,ProfilePin} from './truss-acceptance-input-v0.1';
 import type {RecoveryTargetContext} from './truss-recovery-registry-v0.1';
 
 export interface LayoutMigrationPin {
  readonly version:string;readonly bundleSha256:string;readonly inventorySha256:string;
 }
-/** An original registered route plus its source observations; never a reusable permit. */
 export interface LayoutMigrationRequest {
  readonly interfaceVersion:'truss-layout-migration-request/0.1.0';
  readonly manifest:ExactArtifact;readonly routeId:string;
@@ -14,13 +13,11 @@ export interface LayoutMigrationRequest {
  readonly procedure:ProfilePin;readonly resource:ProfilePin;
  readonly transitionProfile:ProfilePin;
 }
-/** Reuses the installed recovery target; originalEvidence retains this domain/request. */
 export type LayoutMigrationAttempt = Extract<RecoveryTargetContext,{readonly kind:'installed'}> & {
  readonly layoutMigrationAttemptId:string;
  readonly originalRequest:ExactArtifact;
  readonly procedure:ProfilePin;
 };
-/** Exact ordered step evidence prepared in the effects transaction; not commit proof. */
 export interface LayoutMigrationStepEvidence {
  readonly stepId:string;
  readonly source:LayoutMigrationPin;readonly target:LayoutMigrationPin;
@@ -30,7 +27,6 @@ export interface LayoutMigrationStepEvidence {
  readonly validation:ExactArtifact;
  readonly preservation:ExactArtifact;
 }
-/** Native retained body. Visibility/commit correspondence is admitted separately. */
 export interface LayoutMigrationReceiptBody {
  readonly interfaceVersion:'truss-layout-migration-receipt/0.1.0';
  readonly originalAttempt:LayoutMigrationAttempt;
@@ -42,7 +38,6 @@ export interface LayoutMigrationReceiptBody {
  readonly orderedSteps:readonly [LayoutMigrationStepEvidence,...LayoutMigrationStepEvidence[]];
  readonly targetObservation:ExactArtifact;
  readonly preservationEvidence:ExactArtifact;
- /** Proposed target publication prepared atomically; never an observed COMMIT. */
  readonly targetInstallation:ExactArtifact;
  readonly targetInventory:ExactArtifact;
 }
@@ -51,7 +46,6 @@ export type LayoutMigrationStage = 'admission'|'exclusion'|'source_verification'
 export interface LayoutMigrationCommit {
  readonly originalAttempt:LayoutMigrationAttempt;
  readonly source:LayoutMigrationPin;readonly target:LayoutMigrationPin;
- /** Exact serialized LayoutMigrationReceiptBody, independently admitted with commit evidence. */
  readonly receipt:ExactArtifact;
  readonly commitObservation:ExactArtifact;
  readonly committedInstallation:ExactArtifact;
@@ -87,7 +81,6 @@ export type LayoutMigrationResult = {
  readonly originalEvidence:ExactArtifact;readonly recoveryReference:string;
  readonly commit?:never;
 } | {
- /** Confirmed commit survives unavailable/drifted post-commit readiness observation. */
  readonly outcome:'committed_unverified';readonly originalAttempt:LayoutMigrationAttempt;
  readonly commitObservation:ExactArtifact;readonly originalEvidence:ExactArtifact;
  readonly reason:'authorization'|'custody'|'profile'|'resource'|'integrity'|'drift';
@@ -100,13 +93,11 @@ export type LayoutMigrationReconciliation = Exclude<LayoutMigrationResult,{
  readonly reason:'authorization'|'custody'|'profile'|'resource'|'integrity';
  readonly commit?:never;readonly originalAttempt?:never;
 };
-/** Read-only requests still resolve registered procedures and current authority. */
 export interface LayoutMigrationInspection {
  readonly procedure:ProfilePin;readonly resource:ProfilePin;
 }
 export type LayoutMigrationUnavailableReason = 'authorization'|'custody'|'profile'|
  'resource'|'integrity'|'unsupported_installation';
-/** Current observation only; never proof of a prior attempt's outcome. */
 export type LayoutMigrationStatus = {
  readonly outcome:'observed';readonly layout:LayoutMigrationPin;
  readonly installation:ExactArtifact;readonly nativeObservation:ExactArtifact;
@@ -131,12 +122,8 @@ export type LayoutMigrationVerification = {
  readonly nativeObservation?:never;readonly correspondence?:never;
 };
 export interface LayoutMigrationTooling {
- /** Observe current original installation under one admitted read-only cut. */
  status(request:LayoutMigrationInspection):Promise<LayoutMigrationStatus>;
- /** Compare complete selected native inventory without repair or publication. */
  verify(request:LayoutMigrationVerificationRequest):Promise<LayoutMigrationVerification>;
- /** Explicit dedicated administrative transaction for the complete declared route. */
  apply(request:LayoutMigrationRequest):Promise<LayoutMigrationResult>;
- /** Read-only original attempt lookup; cannot resubmit a step or transition. */
  reconcile(recoveryReference:string):Promise<LayoutMigrationReconciliation>;
 }

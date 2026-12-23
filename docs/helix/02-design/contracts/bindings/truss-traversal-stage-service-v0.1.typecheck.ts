@@ -1,4 +1,3 @@
-/** Design-only original issuer and role distinctions. */
 import type {TraversalStageLease,TraversalStageRegistration,TraversalStageConfiguration,TraversalStageOpenRequest,TraversalStagePublishResult} from './truss-traversal-stage-service-v0.1';
 import type {TraversalStageHandle} from './truss-direct-traversal-v0.1';
 declare const handle:TraversalStageHandle;declare const config:TraversalStageConfiguration;

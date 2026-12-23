@@ -1,4 +1,4 @@
-/** CONTRACT-003 candidate; planner statistics are not integrity guarantees. */
+// CONTRACT-003
 import type {ExactArtifact, ProfilePin} from './truss-acceptance-input-v0.1';
 export interface StatisticsJobIdentity {
   readonly interfaceVersion: 'truss-statistics-job/0.1.0';

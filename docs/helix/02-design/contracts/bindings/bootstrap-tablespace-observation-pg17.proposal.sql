@@ -1,5 +1,3 @@
--- Unexecuted original shared pg_tablespace OID lookup; unique nonnull 1D array <=256.
--- No filesystem location function, mutation or credential/configuration discovery.
 SELECT s.tableoid::pg_catalog.oid::pg_catalog.text AS catalog_class_oid,
        s.oid::pg_catalog.text AS object_oid,
        s.spcowner::pg_catalog.text AS owner_oid,

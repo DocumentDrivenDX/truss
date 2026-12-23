@@ -1,4 +1,4 @@
-/** CONTRACT-006 proposed initial registration; no fabricated applied boundary. */
+// CONTRACT-006
 import type {ExactArtifact,ProfilePin} from './truss-acceptance-input-v0.1';
 import type {FeedContext} from './truss-feed-observation-v0.1';
 import type {ConsumerWorkerIdentity,ConsumerAppliedBoundary} from './truss-feed-worker-v0.1';
@@ -12,7 +12,6 @@ export interface FeedRegistrationRequest {
 }
 export type FeedConsumerState = {
  readonly state:'awaiting_seed';readonly worker:ConsumerWorkerIdentity;
- /** Trusted native retention floor; cannot be caller-nominated. */
  readonly inclusiveProtectionXid:string;
  readonly protectionEvidence:ExactArtifact;
  readonly procedureProfile:ProfilePin;

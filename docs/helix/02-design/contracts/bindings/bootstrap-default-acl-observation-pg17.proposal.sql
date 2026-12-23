@@ -1,5 +1,3 @@
--- Unexecuted default-privilege observation; $1 namespace oid, $2 original owner oid[] <=256.
--- Include all namespace entries and global creation defaults of reached owners.
 SELECT a.tableoid::pg_catalog.oid::pg_catalog.text AS catalog_class_oid,
        a.oid::pg_catalog.text AS object_oid,
        a.defaclacl::pg_catalog.text AS defaclacl_native_text,

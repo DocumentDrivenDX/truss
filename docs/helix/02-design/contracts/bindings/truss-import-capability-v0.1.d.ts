@@ -1,4 +1,5 @@
-/** CONTRACT-004/007 candidate import facade; progress survives execution failure. */
+// CONTRACT-004
+// CONTRACT-007
 import type {ImportInput} from './truss-import-input-v0.1';
 import type {ImportReport} from './truss-import-report-v0.1';
 import type {ExecutionFailure, TransactionHandle, TransactionOptions} from './truss-execution-v0.1';
@@ -15,8 +16,6 @@ export type ImportExecutionResult<R extends ImportReport> = {
   readonly report:R & {readonly status:'interrupted'};
 } | {
   readonly outcome:'execution_failed';readonly error:ExecutionFailure;
-  /** Null before submission or when current disclosure authority cannot be established or the report exceeds its bound.
-   * Null does not prove zero writes or rollback; caller-owned effects may remain pending/unresolved. */
   readonly report:R|null;
 } | {
   readonly outcome:'invalid';readonly diagnosticProfile:ProfilePin;

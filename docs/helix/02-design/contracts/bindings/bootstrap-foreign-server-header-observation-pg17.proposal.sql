@@ -1,6 +1,3 @@
--- Unexecuted PG17 declaration header. Options deliberately unselected, not NULL.
--- Original admitted unique nonnull 1D oid batch, lower bound 1, 1..256 items.
--- Host admits original field disclosure/cut/work bounds before sending this query.
 SELECT c.tableoid::pg_catalog.text AS catalog_class_oid,
        c.oid::pg_catalog.text AS server_oid,
        c.srvname::pg_catalog.text AS server_name,

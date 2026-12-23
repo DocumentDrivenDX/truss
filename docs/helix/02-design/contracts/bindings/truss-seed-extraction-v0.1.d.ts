@@ -1,4 +1,4 @@
-/** CONTRACT-006 proposed explicit extraction tooling; no implicit assembly worker. */
+// CONTRACT-006
 import type {ExactArtifact,ProfilePin} from './truss-acceptance-input-v0.1';
 import type {SeedAttemptIdentity} from './truss-seed-activation-v0.1';
 import type {SeedRestartObservation} from './truss-seed-restart-v0.1';
@@ -32,7 +32,6 @@ export type SeedExtractionResult = {
  readonly inventory:ExactArtifact;
  readonly inclusiveReplayXmin:string;
  readonly extractionEvidence:ExactArtifact;
- /** Only snapshot resources owned by this invocation are released. */
  readonly ownedSnapshotReleased:true;
 } | {
  readonly outcome:'unavailable';

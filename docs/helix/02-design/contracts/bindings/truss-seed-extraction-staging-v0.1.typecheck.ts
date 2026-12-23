@@ -1,4 +1,3 @@
-/** Public extraction/staging witnesses; no snapshot or durable custody proof. */
 import type {SeedExtractionTooling,SeedExtractionRequest,SeedExtractionResult,ReplacementSeedExtractionRequest} from './truss-seed-extraction-v0.1';
 import type {HostSeedStagingAdapter,SeedStagingRequest,SeedStagingResult} from './truss-seed-staging-v0.1';
 declare const tooling:SeedExtractionTooling;

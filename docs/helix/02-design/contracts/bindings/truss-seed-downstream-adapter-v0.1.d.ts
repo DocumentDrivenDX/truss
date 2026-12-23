@@ -1,10 +1,9 @@
-/** CONTRACT-006 candidate; host-owned atomic downstream activation. */
+// CONTRACT-006
 import type {ExactArtifact,ProfilePin} from './truss-acceptance-input-v0.1';
 import type {SeedActivationState} from './truss-seed-activation-v0.1';
 export interface SeedActivationRequest {
  readonly interfaceVersion:'truss-seed-downstream-activation/0.1.0';
  readonly staged:Extract<SeedActivationState,{readonly state:'staged'}>;
- /** Trusted current source registration/attempt/protection observation. */
  readonly sourceAdmission:ExactArtifact;
  readonly activationProfile:ProfilePin;
 }

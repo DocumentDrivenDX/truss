@@ -1,4 +1,4 @@
-/** CONTRACT-006 complete-feed observation; native fact-clock profile remains gated. */
+// CONTRACT-006
 import type {ExactArtifact,ProfilePin} from './truss-acceptance-input-v0.1';
 import type {Backlog} from './truss-feed-observation-v0.1';
 import type {ConsumerWorkerIdentity,ConsumerAppliedBoundary} from './truss-feed-worker-v0.1';
@@ -10,7 +10,6 @@ export interface CompleteFeedFreshnessRequest {
 export type CompleteFeedFreshnessResult = {
  readonly outcome:'observed';
  readonly worker:ConsumerWorkerIdentity;
- /** Confirmed source acknowledgment; downstream may be durably ahead. */
  readonly sourceApplied:ConsumerAppliedBoundary;
  readonly checkpointUpdatedAt:string;
  readonly observedAt:string;

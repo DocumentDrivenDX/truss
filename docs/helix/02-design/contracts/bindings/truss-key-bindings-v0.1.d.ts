@@ -1,4 +1,5 @@
-/** CONTRACT-001/003 candidate Truss binding vocabulary, not a UMF key schema. */
+// CONTRACT-001
+// CONTRACT-003
 import type {ProfilePin} from './truss-acceptance-input-v0.1';
 export interface AuthoredRecordReference {
   readonly documentId: string;
@@ -19,7 +20,6 @@ export type TrussKeyBinding = BindingIdentity & ({
   readonly authoredKeyId: string;
   readonly tupleProfile: ProfilePin;
   readonly transportProfile: ProfilePin;
-  /** Must exactly match the source key's ordered owned fields. */
   readonly components: readonly [KeyPropertyReference,...KeyPropertyReference[]];
 } | {
   readonly kind: 'storage_uniqueness';

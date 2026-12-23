@@ -1,4 +1,3 @@
-/** Public adapter consumer witnesses only; no native fencing evidence. */
 import type {HostFeedDownstreamAdapter,CommittedWorkerClaim,DownstreamInstallationResult} from './truss-feed-downstream-adapter-v0.1';
 import type {PendingWorkerClaimResult} from './truss-feed-worker-administration-v0.1';
 import type {ConsumerAppliedBoundary} from './truss-feed-worker-v0.1';

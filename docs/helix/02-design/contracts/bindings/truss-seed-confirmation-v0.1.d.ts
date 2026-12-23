@@ -1,4 +1,4 @@
-/** CONTRACT-006 candidate; source transition is separate from downstream commit. */
+// CONTRACT-006
 import type {ExactArtifact,ProfilePin} from './truss-acceptance-input-v0.1';
 import type {FeedConsumerState} from './truss-feed-registration-v0.1';
 import type {SeedActivationState} from './truss-seed-activation-v0.1';
@@ -15,7 +15,6 @@ export type SeedConfirmationResult = {
  readonly active:Extract<SeedActivationState,{readonly state:'active'}> & {
   readonly sourceConfirmation:{readonly state:'confirmed';readonly evidenceSha256:string};
  };
- /** Source confirmation effects are not durable until this scope commits. */
  readonly durability:'pending';
  readonly confirmationEvidence:ExactArtifact;
 } | {readonly outcome:'conflict'} | {

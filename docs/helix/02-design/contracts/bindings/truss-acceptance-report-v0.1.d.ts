@@ -1,4 +1,4 @@
-/** CONTRACT-003 candidate complete accepted report; no persistence/native claim. */
+// CONTRACT-003
 import type {AcceptanceInput, AcceptanceAttemptContext, ExactArtifact, ProfilePin} from './truss-acceptance-input-v0.1';
 import type {EnforcementReport} from './truss-enforcement-report-v0.1';
 import type {HistoricalEvent, EventContext} from './truss-history-v0.1';
@@ -19,9 +19,7 @@ export interface AcceptanceReport {
     readonly captureProfile: ProfilePin;
     readonly contextEvidence: ExactArtifact;
   };
-  /** Full admitted input retained; its digest alone is not repeat equality. */
   readonly acceptedInput: AcceptanceInput;
-  /** Complete original registrations referenced by acceptedInput.transforms. */
   readonly transformRegistrations:readonly {
     readonly registration:ProfilePin;readonly manifest:ExactArtifact;
     readonly originalImplementationRecognition:ExactArtifact;
@@ -36,7 +34,6 @@ export interface AcceptanceReport {
     readonly content_sha256: string; readonly ord: string;
   }[];
   readonly diagnostics:readonly AcceptanceDiagnostic[];
-  /** Producer interpretation coverage, distinct from Truss inventory scope. */
   readonly documentInterpretations:readonly {
     readonly documentId:string;
     readonly contentSha256:string;
@@ -62,7 +59,6 @@ export interface AcceptanceReport {
     readonly lossProfile: ProfilePin;
     readonly loss: ExactArtifact;
   }[];
-  /** Retained uninterpreted content; does not silently extend required meaning. */
   readonly extensions: readonly ExactArtifact[];
 }
 export interface AcceptanceDiagnostic {
@@ -72,7 +68,6 @@ export interface AcceptanceDiagnostic {
     readonly sourcePointer: string;
   };
   readonly diagnosticProfile: ProfilePin;
-  /** Preserves exact native diagnostics rather than remapping their meaning. */
   readonly diagnostic: ExactArtifact;
 }
 export interface AcceptanceRejection {
@@ -85,7 +80,6 @@ export interface AcceptanceRejection {
   readonly diagnostics: readonly AcceptanceDiagnostic[];
   readonly acceptedRevision?: never;
 }
-/** In-transaction admission result; committed durability is an outer execution fact. */
 export type AcceptanceSemanticResult = {
   readonly outcome:'accepted';
   readonly disposition:'new' | 'exact_repeat';

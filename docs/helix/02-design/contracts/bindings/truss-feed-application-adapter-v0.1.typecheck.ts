@@ -1,4 +1,3 @@
-/** Public application witnesses; native fence/dedup/atomicity remains open. */
 import type {HostFeedApplicationAdapter,FeedApplicationRequest,FeedApplicationResult,FeedCoverageApplicationRequest} from './truss-feed-application-adapter-v0.1';
 import type {ConsumerAcknowledgment} from './truss-feed-worker-v0.1';
 declare const adapter:HostFeedApplicationAdapter;

@@ -1,4 +1,3 @@
-/** Design-only lifetime/error distinctions. */
 import type {DirectReadCapability} from './truss-direct-read-capability-v0.1';
 import type {TraversalStageHandle, TraversalReleaseResult, TraversalResult} from './truss-direct-traversal-v0.1';
 declare const facade: DirectReadCapability; declare const handle: TraversalStageHandle;

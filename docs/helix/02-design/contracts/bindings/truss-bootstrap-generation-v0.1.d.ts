@@ -1,4 +1,4 @@
-/** CONTRACT-008 proposed pure generation surface; candidates are not installed proof. */
+// CONTRACT-008
 import type {ExactArtifact,ProfilePin} from './truss-acceptance-input-v0.1';
 export interface BootstrapBundle {
  readonly interfaceVersion:'truss-bootstrap-bundle/0.1.0';
@@ -30,16 +30,13 @@ export interface BootstrapStatementInventory {
   readonly ordinal:string;readonly sql:ExactArtifact;
   readonly sources:readonly [string,...string[]];
  }[]];
- /** Explicit joins preserve complete SQL bytes without lexical statement splitting. */
  readonly joins:readonly string[];
 }
 export type BootstrapGenerationResult = {
  readonly outcome:'candidate';
  readonly bundle:BootstrapBundle;
- /** Raw content digest of canonical bundleArtifact bytes, without identity-domain prefix. */
  readonly bundleSha256:string;
  readonly bundleArtifact:ExactArtifact;
- /** Complete SQL text and independent ordered statement/source correspondence. */
  readonly sql:ExactArtifact;
  readonly statementInventory:BootstrapStatementInventory;
  readonly coverage:readonly BootstrapCoverageEntry[];
@@ -47,9 +44,7 @@ export type BootstrapGenerationResult = {
  readonly qualification:{readonly state:'unverified'} |
   {readonly state:'qualified';readonly targetProfile:ProfilePin;readonly evidence:ExactArtifact};
  readonly sourcePins:{
-  /** Original model/generator/target/names/initialization/inventory inputs, no qualification receipt. */
   readonly generation:readonly [ExactArtifact,...ExactArtifact[]];
-  /** Independently supplied qualification/custody inputs, never included in bundle identity. */
   readonly qualification:readonly ExactArtifact[];
  };
 } | {
@@ -64,7 +59,6 @@ export interface BootstrapGenerationRequest {
  readonly interfaceVersion:'truss-bootstrap-generation/0.1.0';
  readonly bundle:BootstrapBundle;
  readonly resourceProfile:ProfilePin;
- /** Supplied original independent evidence is re-admitted; no native tests run during generation. */
  readonly qualification:{readonly state:'absent'} | {
   readonly state:'supplied';readonly targetProfile:ProfilePin;readonly evidence:ExactArtifact;
  };
@@ -74,6 +68,5 @@ export interface BootstrapGenerationRequest {
 }
 export interface BootstrapGenerationTooling {
  readonly generationProfile:ProfilePin;
- /** Pure bounded computation using existing pinned UMF APIs and registered composition; no connection/code loading. */
  generate(request:BootstrapGenerationRequest):Promise<BootstrapGenerationResult>;
 }

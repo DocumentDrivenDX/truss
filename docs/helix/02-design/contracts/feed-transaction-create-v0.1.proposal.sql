@@ -1,7 +1,3 @@
--- Protected initial transaction custody only; unadopted source proposal.
--- Complete original context/profile admission, absence proof, native exclusion
--- and resource/containment reservations precede this statement.
--- The producing transaction must already have an actual assigned native xid.
 INSERT INTO truss.feed_tx AS t (
   source_epoch, feed_profile, original_writer_xid, registration_counter,
   prerequisite_registration_counter, configuration_registration_counter,

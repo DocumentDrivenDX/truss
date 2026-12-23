@@ -1,4 +1,3 @@
--- Unexecuted original transform address lookup; unique nonnull 1D oid[] <=256.
 SELECT t.tableoid::pg_catalog.oid::pg_catalog.text AS catalog_class_oid,
        t.oid::pg_catalog.text AS object_oid,
        t.trftype::pg_catalog.text AS type_oid,

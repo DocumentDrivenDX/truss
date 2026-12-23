@@ -1,4 +1,3 @@
-/** Draft reference PostgreSQL definition data; no callable or runtime registration. */
 import type {ExactArtifact} from './truss-acceptance-input-v0.1';
 export interface ReferenceFieldIdentity {
  readonly documentId:string;
@@ -15,12 +14,10 @@ type ReferenceScalarShapeBase = {
  readonly acceptedDefinition:ExactArtifact;
  readonly authoredDefinition:ExactArtifact;
  readonly physicalDefinition:ExactArtifact;
- /** Downstream references are excluded from this leaf. */
  readonly presenceDefinition?:never;
  readonly scalarCodecDefinition?:never;
  readonly valueDefinition?:never;
 };
-/** Full original identity/artifact/root/physical correspondence is runtime admitted. */
 export type ReferenceScalarShapeDefinition = ReferenceScalarShapeBase & (
  {readonly scalarFamily:'string';readonly nullRoot:'refuse'|'explicit-owned-null-root-no-children-no-payload'} |
  {readonly scalarFamily:'decimal';readonly nullRoot:'refuse'}

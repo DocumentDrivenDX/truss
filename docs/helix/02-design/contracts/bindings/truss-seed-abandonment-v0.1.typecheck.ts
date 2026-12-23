@@ -1,4 +1,3 @@
-/** Public abandonment witnesses; native containment/retention remains unqualified. */
 import type {SeedAbandonmentTooling,SeedInvalidationRequest,SeedAbandonmentRequest,SeedAbandonmentResult} from './truss-seed-abandonment-v0.1';
 import type {SeedActivationState} from './truss-seed-activation-v0.1';
 import type {TransactionHandle} from './truss-execution-v0.1';

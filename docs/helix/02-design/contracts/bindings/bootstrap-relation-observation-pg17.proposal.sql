@@ -1,6 +1,4 @@
--- CONTRACT-008 raw namespace enumeration proposal; no native execution evidence.
--- $1: original admitted namespace name, bound as text under protected cut.
--- Do not filter by expected names, supported kinds, estimated counts or flags.
+-- CONTRACT-008
 SELECT n.oid::text AS namespace_oid,
        n.nspname AS schema_name,
        c.oid::text AS relation_oid,
@@ -40,6 +38,3 @@ LEFT JOIN pg_catalog.pg_roles AS r ON r.oid = c.relowner
 LEFT JOIN pg_catalog.pg_am AS am ON am.oid = c.relam
 WHERE n.nspname = $1::pg_catalog.text
 ORDER BY c.oid;
--- An empty result does not prove namespace presence or full installation scope.
--- Follow nonzero TOAST/type/method/tablespace addresses through admitted closure.
--- Lazy hint flags cannot replace actual index/rule/trigger/inheritance enumeration.

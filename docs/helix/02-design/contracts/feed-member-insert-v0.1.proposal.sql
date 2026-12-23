@@ -1,6 +1,3 @@
--- Protected new-member candidate; not an ordinary-role public insertion API.
--- Invoke only after independently admitted originals and confirmed counter
--- reservation, under the same native exclusion and operation savepoint.
 INSERT INTO truss.feed_member AS m (
   source_epoch, feed_profile, original_writer_xid, registration_address,
   fact_kind, original_fact_key_bytes, original_fact_key_profile_bytes,

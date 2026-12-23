@@ -1,7 +1,3 @@
--- Unexecuted PostgreSQL 17 routine ACL expansion proposal.
--- $1: independently admitted unique one-dimensional nonnull pg_proc OIDs,
--- at most 256, with original class/subobject=0 custody. No namespace filter.
--- LEFT JOIN retains routines whose explicit ACL expands to no grants.
 SELECT p.tableoid::pg_catalog.oid::pg_catalog.text AS catalog_class_oid,
        p.oid::pg_catalog.text AS object_oid,
        p.pronamespace::pg_catalog.text AS namespace_oid,

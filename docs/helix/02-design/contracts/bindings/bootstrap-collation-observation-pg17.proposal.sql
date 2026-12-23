@@ -1,4 +1,3 @@
--- Unexecuted PostgreSQL 17 raw collation observation; $1 is admitted namespace OID.
 SELECT x.tableoid::pg_catalog.oid::pg_catalog.text AS catalog_class_oid,
        x.oid::pg_catalog.text AS object_oid,
        x.collnamespace::pg_catalog.text AS namespace_oid,

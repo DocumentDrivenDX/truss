@@ -1,7 +1,3 @@
--- Unadopted protected registration step, not a public allocator or installer.
--- First admit original context/profile, complete duplicate comparison, native
--- exclusion, resource reservation and operation savepoint. Exact repeat skips
--- this update. A new member insert must share the same confirmed containment.
 UPDATE truss.feed_tx AS t
 SET registration_counter = t.registration_counter + 1,
     membership_generation = t.membership_generation + 1

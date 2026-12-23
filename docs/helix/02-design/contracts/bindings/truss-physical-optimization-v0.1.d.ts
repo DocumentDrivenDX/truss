@@ -1,4 +1,3 @@
-/** PRD P2 explicit optional tooling; no automatic catalog-acceptance DDL. */
 import type {ExactArtifact,ProfilePin} from './truss-acceptance-input-v0.1';
 import type {TransactionHandle,Outcome} from './truss-execution-v0.1';
 export interface PhysicalOptimizationRequest {
@@ -16,7 +15,6 @@ export interface PhysicalIndexBudgetObservation {
  readonly admission:{readonly proposedCount:string;readonly totalByteUpperBound:string;
   readonly method:ProfilePin;readonly evidence:ExactArtifact};
  readonly after:{readonly indexCount:string;readonly measuredBytes:string;readonly observation:ExactArtifact};
- /** Observation is for this supplied scope, not future growth or confirmed commit. */
  readonly scope:'supplied_transaction';
 }
 export type PhysicalOptimizationResult = {

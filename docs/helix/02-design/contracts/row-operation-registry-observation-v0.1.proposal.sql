@@ -1,8 +1,4 @@
--- Unadopted OC01-OC07 private observations; no ordinary role grant or execution.
--- Query 1 preserves no-assigned-xid as NULL; it must never assign a new xid.
 SELECT pg_catalog.pg_current_xact_id_if_assigned()::pg_catalog.text AS original_writer_xid;
--- Query 2 retains all actual-transaction operations, including unknown phases.
--- No caller xid, phase filter, LIMIT, DISTINCT, latest ordinal or repair.
 SELECT
   o.original_writer_xid::pg_catalog.text AS original_writer_xid,
   o.operation_ordinal::pg_catalog.text AS operation_ordinal,
@@ -22,6 +18,3 @@ SELECT
   pg_catalog.encode(o.application_result_bytes, 'hex') AS application_result_bytes_hex
 FROM truss.row_home_operation AS o
 WHERE o.original_writer_xid = pg_catalog.pg_current_xact_id_if_assigned();
--- Both queries require the same original admitted connection/transaction/cut.
--- Decode every nullable generation/result separately; NULL is not empty bytes.
--- Source grammar/array order does not provide runtime authority or work bounds.

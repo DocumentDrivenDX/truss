@@ -1,4 +1,3 @@
--- Unexecuted PG17 current connection database observation, not trusted deployment identity.
 SELECT d.tableoid::pg_catalog.oid::pg_catalog.text AS catalog_class_oid,
        d.oid::pg_catalog.text AS database_oid,
        d.datname::pg_catalog.text AS database_name,

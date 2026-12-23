@@ -1,5 +1,3 @@
--- Unexecuted PG17 type rights; unique original role/object oid[] pairs <=256.
--- Equal nonnull one-dimensional input arrays and exact class/kind admission required.
 WITH pairs AS (
  SELECT f.role_oid,f.object_oid
  FROM ROWS FROM (pg_catalog.unnest($1::pg_catalog.oid[]),

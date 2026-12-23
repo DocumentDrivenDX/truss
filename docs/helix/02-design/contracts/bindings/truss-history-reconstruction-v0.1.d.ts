@@ -1,8 +1,7 @@
-/** CONTRACT-002 candidate; evidence authority is established by the host. */
+// CONTRACT-002
 import type {ProfilePin} from './truss-acceptance-input-v0.1';
 import type {HistoricalRecord, TypedIdentity} from './truss-history-v0.1';
 export interface ReconstructionRequest {
-  /** Recorded historical interpretation; no implicit current-catalog reinterpretation. */
   readonly interfaceVersion: 'truss-history-reconstruction/0.1.0';
   readonly sourceEpoch: string;
   readonly historyProfile: ProfilePin;
