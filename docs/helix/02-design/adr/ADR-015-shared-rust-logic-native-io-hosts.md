@@ -33,7 +33,7 @@ ddx:
 
 | Field | Value |
 |-------|-------|
-| Status | **Proposed (draft for owner review)**. The rule in D1 is the owner's answer of 2026-12-23. D2 to D12 and the open questions still need the owner's ruling |
+| Status | **Proposed (draft for owner review)**. The rule in D1 is the owner's answer of 2026-12-23. D2 follows UMF ADR-010 (draft, UMF PR 354). D3 to D12 and the open questions still need the owner's ruling |
 | Date | 2026-12-23 |
 | Decider | Project owner |
 | Drafted by | Claude Code agent |
@@ -79,6 +79,8 @@ Truss through the Python host and never runs Node or a JavaScript engine.
    codecs, row images, parsing, policy evaluation, installation and migration
    steps. Weft supplies generic logical SQL lowering inside that Rust. Truss
    writes no logic of its own in Python, TypeScript, Go, SQL or Rust host code.
+   The one exception is the database enforcement trigger functions of D10. They
+   are SQL by necessity, and they ship with the Rust logic that installs them.
 2. **The logic is consumed through UMF's per-language interfaces**, one per
    language, with no mixing and no second implementation:
 
@@ -104,50 +106,57 @@ implementations and their old Q1, are withdrawn.
 
 ### D2. Logic and I/O: the boundary
 
-UMF is a data interchange and access library: pure data in, data out. Executors
-and loops belong to the host. The UMF design drafts are being re-reviewed
-against that vision, and this ADR follows it. The shared logic is therefore
-**sans-I/O**: it never opens a connection, never waits, and never owns a
-transaction. A multi-step operation is a step function:
+UMF is a data interchange and access library: pure data in, data out. UMF
+ADR-010 (draft, UMF PR 354) decides that UMF has no executor, driver loop or
+state machine. Ordering belongs to the host, and the host makes each decision
+by calling a UMF function. This ADR follows that rule:
 
-```
-step(request, catalog, prior results) -> statements to run | result | refusal
-```
+- **Each operation is a short, fixed list of named pure functions**, written
+  in the contract (CONTRACT-015). For example: `plan`, then `decide`, then
+  `interpret`. The host calls them in that order and runs the returned
+  statements between them. The list is the same for every host. There is no
+  generic step function, no accumulator of prior results, and no loop that
+  runs until the logic says stop. Truss's existing Weft compile/check pairs
+  already have this shape.
+- **One calling convention:** UMF's single dispatch, which takes a named
+  operation with JSON in and returns JSON out, in every interface.
+- **Native failures are classified by the core.** The host passes the SQLSTATE
+  and constraint name to UMF's one native-failure classifier (UMF ADR-010
+  decision 4). It only maps the named error that comes back to a platform
+  exception type.
 
-The host runs the returned statements and passes the rows back until the
-logic returns a result or a refusal.
-
-| The host owns (I/O) | The shared logic owns |
+| The host owns (I/O) | The shared logic owns (pure functions) |
 |---|---|
-| Connecting, pooling (or using the caller's pool), TLS, credentials | Which statements to run, with what parameters, in what order |
+| Connecting, pooling (or using the caller's pool), TLS, credentials | The statements each function returns, with their parameters |
 | Transactions: begin, commit, rollback, and the caller's outer transaction (ADR-008, CONTRACT-007). The logic never commits | Whether to refuse, and with which named error |
-| **Sequencing:** the step loop, savepoints around a step, retry policy where the contract allows one | What a step's rows mean: decoding, row images, exact values |
+| **Sequencing:** calling the operation's fixed functions in contract order, running statements between them, savepoints, retry where the contract allows one | What returned rows mean: decoding, row images, exact values |
 | Cancellation and deadlines | Validation, key tuples, planning, lock order |
-| Driver calls with text results, error classes and SQLSTATE mapping to platform idioms | The canonical outcome and error shapes |
+| Driver calls with text results. Passing SQLSTATE and constraint name to the classifier. Mapping named errors to platform exception types | Classifying native failures. The canonical outcome and error shapes |
 | The platform API: naming, async or sync, types, packaging | Installation and migration statements and their checks |
 
-Places where Truss logic today relies on a loop inside PL/pgSQL (for example
-group apply in `groups.sql` and `operations.sql`, catalog backfill and rebind)
-become step functions. The host then drives the loop. That moves round trips
-from the database to the host. Q6 covers the cost.
+Today, some Truss logic runs a data-dependent loop inside PL/pgSQL (group apply
+in `groups.sql` and `operations.sql`, catalog backfill and rebind). These
+become fixed functions that return set-based statements covering the whole
+batch. They do not become a host-driven loop. Q6 covers the cost.
 
 ### D3. Where the logic lives: UMF, Weft and Truss
 
-- **UMF** owns the logic (D1). That includes the Truss storage protocol: the
-  layout's statements, planning, key and value rules, reads and audits.
+- **UMF** owns the logic (D1), in its own pure Rust crate in UMF's workspace,
+  outside `umf-core`, registered in UMF's one dispatch (Q1). UMF ADR-010
+  decision 5 does the same for the `umf.app` interpreter. This includes the
+  Truss storage protocol (the layout's statements, planning, key and value
+  rules, reads, audits) and the text of the database enforcement triggers
+  (D10), which ship with the logic that installs them.
 - **Weft** owns generic logical SQL lowering, used inside the Rust logic.
   Weft holds **no Truss-specific logic**. The test is: would Weft have this
   operation if Truss did not exist? Generic query lowering passes. Weft's
   `truss_graph` module, the Truss compile/check pairs, Truss group and import
-  planning and the CONTRACT-010 wire codec do not pass, and they move into the
-  UMF-owned Rust logic.
-- **Truss** owns the contracts (the specification of the storage layout and
-  its operations), the shared fixtures, the database enforcement triggers
-  (D10), and the four I/O hosts.
-
-Whether the Truss-specific storage logic lives inside UMF's repository and
-interfaces, or in a Truss-owned Rust crate that is built and shipped through
-UMF's interfaces, is Q1.
+  planning and the CONTRACT-010 wire codec do not pass. They move into the UMF
+  crate first (plan, family L0).
+- **Truss** owns the four I/O hosts, the host contracts (CONTRACT-007,
+  CONTRACT-015) and the database-backed fixture runs. The storage contracts and
+  their pure fixtures move with the code into UMF's workspace. UMF ADR-010
+  decision 7 ties each contract rule to fixtures passing in UMF's CI.
 
 ### D4. Inventory: what is logic, what moves, what stays
 
@@ -159,14 +168,31 @@ stage 0 work in the plan.
 | A. Layout and storage DDL | `layout`, `migrations`, `*-storage` | 5 | 6 | 160 | **Stays** as the contracted layout. The migration logic that applies it moves (D5) |
 | B. Enforcement triggers and guards | `runtime`, `feed-custody`, `feed-receipts`, `definition-source`, `schema-cache` | 31 | 17 | 1.5k | **Stays** in the database (D10) |
 | C. UMF value and key semantics | `keys`, `key-derivation`, `key-read`, `scalars`, `containers`, `temporal-*` | 72 | 0 | 1.4k | **Moves** to UMF's existing operations (key tuples, record evaluation). Deleted from the database |
-| D. Write planning and orchestration | `plan`, `groups`, `operations`, `owned`, `imports`, `import-batches`, `graph-apply-batch`, `graph-replace`, `graph-copy`, `preconditions`, `catalog-rebind`, `catalog-key-backfill`, `evolution`, `lifecycle` | 249 | 31 | 12.4k | **Moves** to the shared logic as step functions. The trigger functions in these files are reviewed under D10 |
+| D. Write planning and orchestration | `plan`, `groups`, `operations`, `owned`, `imports`, `import-batches`, `graph-apply-batch`, `graph-replace`, `graph-copy`, `preconditions`, `catalog-rebind`, `catalog-key-backfill`, `evolution`, `lifecycle` | 249 | 31 | 12.4k | **Moves** to the shared logic as fixed pure functions (D2). The trigger functions in these files are reviewed under D10 |
 | E. Reads and query shaping | `query*`, `read`, `reader`, `graph`, `graph-changes`, `history`, `pages`, `traversal`, `entity-*`, `view`, `lineage`, `feed` | 104 | 9 | 3.7k | **Moves**: queries are generated by the shared logic and lowered by Weft |
 | F. Audits | `group-audit-reader`, `load-audit-*`, `audit-reader-accumulation` | 13 | 0 | 1.6k | **Moves**. Audit queries come from the shared logic; the checks are pure Rust (ADR-014 already uses Weft's `check_storage_facts`) |
-| G. Entry points and privileges | `person-entrypoints`, `managed-grants`, `ownership` | 58 | 0 | 0.6k | **Open (Q3).** They are the `SECURITY DEFINER` wrappers through which the writer role reaches the tables |
+| G. Entry points and privileges | `person-entrypoints`, `managed-grants`, `ownership` | 58 | 0 | 0.6k | **Open (Q3).** The `SECURITY DEFINER` wrappers through which module roles reach the tables. The privilege boundary is not only here: see below |
 
-So about 440 of 532 functions (classes C to F, 18k of 21k lines) are logic that
-moves. What stays in the database is the layout, the enforcement triggers with
-their 21 trigger functions, constraints and privileges.
+So **at most** about 440 of 532 functions (classes C to F, 18k of 21k lines) are
+logic that moves. That is an upper bound: 31 triggers sit in class D files and 9
+in class E files, and the functions they reach stay until stage 0 has the
+trigger call closure. What stays in the database is the layout, the enforcement
+triggers with their trigger functions, constraints, and whatever Q3 decides
+about privileges.
+
+**The privilege boundary runs through the logic.** The installed SQL has **256
+`SECURITY DEFINER` declarations** (a text count over the SQL files, not a
+catalog query): 55 in `person-entrypoints.sql`, and the rest mostly in files
+classed as logic, for example `graph-copy` 16, `operations` 15, `groups` 14,
+`imports` 14, `graph` 12, `feed` 10 and `query` 8. By class: A 3, B 21, C 27,
+D 75, E 67, F 8, G 55. Module roles reach the tables only through these
+functions (ADR-011 D8). Q3 must be decided before stage 3, because every
+family's statements depend on it.
+
+Counting rules differ: a line-start count finds 57 `CREATE TRIGGER`
+statements, other patterns find 62 or 63, and table counts vary in the same
+way. Stage 0 publishes the counting rule (a catalog query on an installed
+database) together with the inventory.
 
 **Python package**, classified by module name (approximate; the
 module-by-module list is stage 0 work):
@@ -194,8 +220,8 @@ The end state of the Python package is the I/O host and the API: roughly 5k to
 | Rust | `truss` crate and CLI (`hosts/rust`) | `tokio-postgres` | The I/O of D2 and the CLI over the crates |
 
 Every host exposes the same operation set (CONTRACT-015) with platform-idiomatic
-names, and the same host CLI. A host passes the step loop's statements and rows
-through unchanged. Code in a host that another host would also need is logic,
+names, and the same host CLI. A host passes statements and rows between the
+operation's fixed functions unchanged. Code in a host that another host would also need is logic,
 and moves.
 
 **Existing TypeScript and Bun code.**
@@ -207,13 +233,25 @@ and moves.
   TypeScript host uses it as its driver adapter. Otherwise deleted.
 - `hosts/typescript`: kept and rebuilt on UMF's WebAssembly interface.
 
+**Order of the hosts, by need.** Python first: it ships. Rust next: it needs no
+binding work, and it is the natural reference for running fixtures. Go when
+UMF's C ABI exists (D11). TypeScript on demand, because neither TypeScript nor
+Rust has a named consumer.
+
 ### D6. Identical behaviour: shared fixtures through every host
 
-- **Contract fixtures.** Truss writes fixtures from the contracts: setup,
-  operation, expected outcome and expected canonical database state, each
-  citing a contract clause. Every host runs every fixture through its public
-  interface, on every PostgreSQL version it claims (ADR-012). This extends
-  CONTRACT-015's parity check from `installation.inspect` to all operations.
+- **One fixture format and runner, from the UMF core.** UMF ADR-010 decision 4
+  defines one fixture format, one data-driven runner and one comparison
+  function in the core. Database cases use the same format and are run by the
+  host. Truss uses these rather than defining its own, including for the
+  canonical dump comparison.
+- **Contract fixtures.** Pure fixtures (no database) live with the storage
+  contracts in UMF's workspace and pass in UMF's CI. Database-backed fixtures
+  hold a setup, an operation, the expected outcome and the expected canonical
+  database state, and cite a contract clause. Each host runs them through its
+  public interface on every PostgreSQL version it claims (ADR-012), using the
+  core's runner and comparison. This extends CONTRACT-015's parity check from
+  `installation.inspect` to all operations.
 - **Upstream fixtures.** UMF's and Weft's own fixtures run through each
   interface (native wheel, WebAssembly, C ABI, crates). This is how an
   interface that differs from the core is caught.
@@ -283,7 +321,7 @@ derivation (Q2). For those, the AGENTS.md enforcement report changes from
 ADR-014's audit checking stored rows afterwards. A wrong key or an invalid value
 written by a faulty host is then caught by the audit, not at write time. The
 unique constraint on `object_key` still refuses duplicate keys. Stage 0 counts
-which functions the 63 triggers reach, and lists the trigger functions in
+which functions the triggers reach, and lists the trigger functions in
 classes D and E that stay.
 
 ### D11. Go
@@ -332,16 +370,21 @@ gated by a differential run of the old path against the new one. The
 Edits made when this ADR is accepted:
 
 - AGENTS.md: "Boundaries" becomes "UMF owns metadata semantics, SQL generation
-  and all logic, in Rust. Weft owns generic logical SQL lowering. Truss owns the
-  contracts, fixtures, enforcement triggers and minimal native I/O hosts." Also
-  "Decisions in force" (ADR-001, ADR-003, ADR-010, ADR-015).
+  and all logic, in Rust, including Truss's storage access logic in its own
+  crate. Weft owns generic logical SQL lowering. Truss owns the host contracts,
+  the database-backed fixture runs and minimal native I/O hosts." The sentence
+  "Truss consumes UMF and never defines UMF semantics" becomes "Truss consumes
+  UMF; Truss storage semantics are specified and implemented in UMF's
+  workspace." Also "Decisions in force" (ADR-001, ADR-003, ADR-010, ADR-015),
+  and the closure-check rule as Q3 decides.
 - ADR-010: superseded. ADR-001: a "Superseded by ADR-015" block. ADR-003: its
   ADR-010 block points here; its 2026-10-17 and 2026-10-15 amendments are marked
-  as amended. ADR-011 (Q3) and ADR-013 (D11).
+  as amended. ADR-011: D8 repealed or kept, as Q3 decides. ADR-013 (D11).
 - `architecture.md`, PRD FR-57 and the language constraint, `hosts/README.md`,
   and CONTRACT-015 (the host table, the thinness check and the parity scope).
 
-ADR-015 relies on two proposed ADRs. It needs ADR-014's audit (Part B gate G1)
+ADR-015 is not accepted until UMF ADR-010 records the Truss storage crate (Q1)
+and the owner has ruled on Q3. It also relies on two proposed ADRs. It needs ADR-014's audit (Part B gate G1)
 accepted before value validation leaves the database, and ADR-013's Go module
 shape, as amended by D11, before Go moves to cgo.
 
@@ -384,6 +427,11 @@ build for Node and Bun.
 - An error in the shared logic reaches every host. The fixtures and UMF's own
   tests are the only check. No independent implementation compares against it.
 - Moving loops out of PL/pgSQL adds round trips between host and database (Q6).
+- UMF's WebAssembly interface has a measured first-load cost of about 6 s, which
+  every TypeScript process pays once.
+- Every Truss logic fix becomes a UMF release, in three interfaces.
+- If Q3 takes the table-privilege option, module roles stop being a database
+  boundary (Q3).
 - UMF's scope grows. Its releases gate every Truss operation family, in three
   interfaces (Python wheel, WebAssembly, C ABI) plus the crates.
 - Value validation and key derivation are enforced by the engine plus the
@@ -398,8 +446,8 @@ build for Node and Bun.
 | ID | Check | Decides |
 |---|---|---|
 | V1 | The CI `python` job runs with no Bun and no Node on `PATH`, and the `quickstart` job's closure check finds no JavaScript engine | D7 |
-| V2 | Every host passes every contract fixture through its public interface, with identical canonical outcomes and dumps | D1, D6 |
-| V3 | A host-thinness check finds no SQL text, planning, validation or decoding in host sources (extends CONTRACT-015-AC7 to every host) | D1, D5 |
+| V2 | Every host passes every database-backed contract fixture through its public interface, using the UMF core's runner and comparison | D1, D6 |
+| V3 | A host-thinness check finds no SQL text, planning, validation, decoding or SQLSTATE classification in host sources. Hosts call each operation's fixed functions in contract order (extends CONTRACT-015-AC7 to every host) | D1, D2, D5 |
 | V4 | UMF's and Weft's fixtures pass through each interface Truss uses | D6 |
 | V5 | A host whose logic reports different contract versions from the marker refuses writes with `LOGIC_CONTRACT_SKEW` | D8, D9 |
 | V6 | Injected faults are refused by the enforcement triggers: a journal edit, a missing transition row, a second writer. A wrong key and an invalid value are caught by the audit, and only by it | D10 |
@@ -408,25 +456,44 @@ build for Node and Bun.
 
 ## Conditions that would reverse or modify this decision
 
-1. UMF declines to own the Truss storage logic. Then Q1(b) applies: a
-   Truss-owned Rust crate shipped through UMF's interfaces.
-2. Host-driven step loops cost more than an agreed budget (Q6). Then the
-   affected operation keeps a set-based statement that the shared logic
-   generates, still with no logic in the host.
+1. UMF declines to own the Truss storage logic. There is then no buildable way
+   to keep one artifact per language (Q1). This ADR needs a new decision.
+2. An operation's fixed functions cost more round trips than the agreed budget
+   (Q6). Then that operation keeps one generated set-based statement, still
+   with no logic in the host.
 
 ## Open questions for the owner
 
-Each question gives a recommendation. Accepting this ADR without answering a
-question accepts the recommendation. **Q1 and Q2 matter most.**
+Each question gives a recommendation, except Q3, which needs the owner's
+threat-model ruling. Accepting this ADR without answering a question accepts
+its recommendation. **Q1, Q2 and Q3 matter most.**
 
 **Q1. Where does the Truss-specific storage logic live? (matters most)** The
-owner's rule is "from UMF via Rust". *Options:* (a) inside UMF, as UMF's
-storage-access profile for the Truss layout, shipped in UMF's interfaces;
-(b) a Truss-owned pure Rust crate built on UMF, linked into the same
-per-language artifacts so that each language still has one interface.
-*Recommendation:* (a), because AGENTS.md already gives SQL generation to UMF and
-"access" is in UMF's vision. Use (b) if UMF's re-review keeps UMF free of a
-specific storage layout. Either way, nothing moves into Weft.
+owner's rule is "from UMF via Rust", and each language gets one artifact.
+*Options:*
+
+- (a) A separate pure Rust crate in UMF's workspace, outside `umf-core`,
+  registered in UMF's one dispatch and built in UMF's release. This is how UMF
+  ADR-010 decision 5 places the `umf.app` interpreter.
+- (b) A Truss-owned crate linked into UMF's per-language artifacts. That is a
+  circular release: UMF's wheel, WebAssembly module and static library would be
+  built from a Truss crate that depends on UMF. If Truss instead ships its own
+  artifacts, one Python process holds two copies of the UMF core, and a Go
+  binary links two Rust static libraries, which D11 rules out.
+
+*Recommendation:* (a). The consequences:
+
+- The storage contracts and their pure fixtures move with the code.
+- Every Truss logic fix becomes a UMF release in three interfaces.
+- The Truss repository becomes the four hosts, the host contracts and the
+  database-backed fixture runs.
+- UMF ADR-010 (draft, PR 354) does not mention Truss storage logic yet. About 440
+  functions and 31k lines of Python is the largest scope item UMF would take on.
+  The proposed one-line addition to UMF ADR-010's decision 5 is: "Truss storage
+  access logic is a separate pure crate in this workspace, outside `umf-core`,
+  registered in the one dispatch, with its contracts and pure fixtures."
+
+ADR-015 is not accepted until UMF ADR-010 records that sentence.
 
 **Q2. Where are ordinary write keys derived? (matters most)** ADR-003
 (2026-10-15) requires PostgreSQL to derive UMFK1 bytes from final values,
@@ -438,14 +505,28 @@ UMF operation, and the unique constraint on `object_key` stays. The alternative,
 UMF-generated PL/pgSQL, keeps write-time enforcement but makes UMF maintain a
 second encoder in SQL.
 
-**Q3. What happens to the entry points and the closure check?** Today the
-writer role reaches the tables only through 58 `SECURITY DEFINER` entry points,
-and ADR-011 pins the routines they reach. If the logic generates plain
-statements, the writer role needs table privileges, and the enforcement
-triggers become the only database-side guard. *Recommendation:* grant the
-writer role table privileges limited to the layout (ADR-008's trusted host). Keep
-the enforcement triggers as the closure that ADR-011's check pins. Re-scope that
-check to the trigger functions.
+**Q3. Does any deployment rely on module roles as a boundary against
+less-trusted code in the same database? (matters most; needs a threat-model
+ruling before stage 3)** Module roles reach the tables only through **256
+`SECURITY DEFINER` functions** spread across the logic files (D4), not only
+through the 55 in `person-entrypoints.sql`. ADR-011 D8 requires that module
+roles hold no direct table privilege, and AGENTS.md requires that closure check
+before a write path is exposed. *Options:*
+
+- (a) **No such deployment.** Grant the writer role table privileges on the
+  layout (ADR-008's trusted host). This **repeals** ADR-011 D8 and the
+  AGENTS.md closure rule; it does not re-scope them. Module roles stop being a
+  database boundary. Any holder of the writer role can write any row that passes
+  the enforcement triggers, including, under Q2, wrong keys and invalid values.
+  A reader with `SELECT` on the tables reads everything, so per-person read
+  disclosure is enforced only in the host.
+- (b) **Some deployment does rely on it.** The `SECURITY DEFINER` entry points
+  stay. Class D and E logic cannot become plain host-issued statements. The
+  shared logic must then generate the definer functions themselves, installed
+  as part of the layout, and the closure check stays.
+
+The draft makes no recommendation here. This is a security ruling for the
+owner, and stage 3 does not start until it is made.
 
 **Q4. Is Go held until UMF's Go interface exists?** *Recommendation:* yes
 (D11). Do not port the copied routines forward.
@@ -455,17 +536,27 @@ migrates?** *Recommendation:* yes. Move one operation family per release,
 behind unchanged public names, with an old-versus-new differential gate, and do
 not mix the two paths on one database (D8).
 
-**Q6. What round-trip cost is acceptable?** Step loops in the host replace loops
-in PL/pgSQL. *Recommendation:* the shared logic emits set-based statements, so
-that one step handles a whole batch rather than one row. Before each family
-switches, measure it against today's path. ADR-014's 0.08 ms-per-document
-small-change budget is the bar.
+**Q6. What round-trip cost is acceptable?** An operation's fixed functions
+replace loops in PL/pgSQL. *Recommendation:* each function returns set-based
+statements that cover the whole batch. Before each family switches, measure it
+against today's path. ADR-014's 0.08 ms-per-document small-change budget is the
+bar.
 
 **Q7. What may use Node and Bun in this repository?** *Recommendation:* the
 TypeScript host, its tests and its packaging only. Never the Python product's
 build, test or release path (V1). The root Bun workspace is removed once the
 TypeScript packages in D5 are deleted.
 
-**Q8. When does Weft's `truss_graph` module leave Weft?** *Recommendation:* when
-the shared logic covers graph writes. Until then, the Python and Go hosts keep
-using it. No new Truss-specific operation is added to Weft.
+**Q8. When does Weft's `truss_graph` module leave Weft?** *Recommendation:*
+first (plan, family L0). It and the Truss compile/check pairs are existing
+sans-I/O Rust, already reachable from Python, WebAssembly and Go. Moving them
+into the Q1 crate proves the crate, the dispatch and all three interfaces
+before any logic is rewritten. No new Truss-specific operation is added to Weft.
+
+**Q9. Are the Truss Python host and UMF's host-side table engine one runner?**
+UMF ADR-010's open question 2 creates a host-side table-engine repository for
+the execution code leaving `umf_access`. That engine and the Truss Python host
+would be two psycopg I/O layers doing the same job: run statement programs under
+the caller's transaction and call the core. *Recommendation:* one runner per
+language, owned on the host side. Truss's Python host becomes that runner, or is
+built on it. This is decided jointly with UMF's open question 2.
