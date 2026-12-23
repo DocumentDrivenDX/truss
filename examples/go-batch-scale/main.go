@@ -1,17 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-// Command go-batch-scale measures the embedded Go host's ApplyBatch import at
-// scale with invented data only (docs/helix/02-design/graph-copy-batch-write.md).
-// It loads -count generated documents in wire-bounded parts, proves the live
-// count from storage after every part, applies 20 small change batches through
-// a feed reader whose position was taken before the load, then stops cleanly
-// and reopens the same store for a first-start reading.
-//
-// go-batch-scale is a measurement tool, not an example that runs by default:
-// it refuses to start unless TRUSS_BATCH_SCALE=1 is set, needs at least 2,500
-// documents so its change phase fits, and CI never invokes it. Server
-// memory is measured from outside this process (see README.md); the program
-// only writes phase markers that the external sampler reads.
 package main
 
 import (
@@ -92,7 +80,6 @@ func run(ctx context.Context, n int, work, catalogPath string, keep bool) error 
 		defer func() { _ = os.RemoveAll(work) }()
 	}
 
-	// Phase: open. A fresh directory installs the copy-store generation.
 	marker("open")
 	opened := time.Now()
 	store, err := local.Open(ctx, local.Options{Dir: storeDir, Cache: cacheDir, Catalog: c})
@@ -101,9 +88,6 @@ func run(ctx context.Context, n int, work, catalogPath string, keep bool) error 
 	}
 	fmt.Printf("open_s=%.2f\n", time.Since(opened).Seconds())
 
-	// Seed one document so a feed position exists, then take the reader
-	// position before the bulk of the load. The resume check later proves
-	// this reader continues from its position instead of starting over.
 	marker("load")
 	loadStart := time.Now()
 	res, _, err := applyPart(ctx, store, truss.Batch{PutNodes: []truss.Node{makeDoc(0).node}})
@@ -122,11 +106,6 @@ func run(ctx context.Context, n int, work, catalogPath string, keep bool) error 
 	}
 	fmt.Printf("seed_ok reader_position_chars=%d\n", len(posSeed))
 
-	// Load docs 1..n-1 in parts that respect the recommended wire bounds.
-	// After every committed part, a second reader streams the feed forward
-	// from its own cursor and proves exactly that part's items became visible:
-	// a per-part count read back through the graph interface, not internal
-	// tables (the graph role deliberately cannot select them).
 	var stats []partStat
 	capBytes := truss.BatchDefaultBytes - 8192
 	posCursor := posSeed
@@ -180,12 +159,8 @@ func run(ctx context.Context, n int, work, catalogPath string, keep bool) error 
 		n, len(stats), loadElapsed.Seconds(), float64(n)/loadElapsed.Seconds(), splitCount)
 	reportParts(stats)
 
-	// Phase: changes. Twenty small batches, each its own transaction: two
-	// value updates, one new node, and two deletes of distinct tail documents.
 	marker("changes")
 	changesStart := time.Now()
-	// Every batch asserts its own counters: two updates of existing documents
-	// plus one new node, minus two deletes, nets -1 live document per batch.
 	finalLive := n - 20
 	for k := range 20 {
 		u1 := 1 + (k*9973)%(n-2000)
@@ -218,9 +193,6 @@ func run(ctx context.Context, n int, work, catalogPath string, keep bool) error 
 	}
 	fmt.Printf("RESULT changes_s=%.2f final_live=%d\n", time.Since(changesStart).Seconds(), finalLive)
 
-	// Resume the pre-load reader from its saved position. It must receive
-	// exactly the transactions since then, never the seed again, and never
-	// raise StartOverError (which would mean it started over).
 	seedSeen := false
 	items, err := func() (int, error) {
 		count := 0
@@ -240,11 +212,6 @@ func run(ctx context.Context, n int, work, catalogPath string, keep bool) error 
 		}
 		return fmt.Errorf("resume: %w", err)
 	}
-	// Feed semantics (CONTRACT-016 graph_changes): each key comes once since
-	// the position, as it is now or as a delete, however often it moved.
-	// The updated and deleted keys below all already exist from the load, so
-	// they fold into their single part-key entry; only the 20 created docs
-	// add new keys.
 	wantItems := (n - 1) + 20
 	if items != wantItems {
 		return fmt.Errorf("resume items %d want %d", items, wantItems)
@@ -263,15 +230,11 @@ func run(ctx context.Context, n int, work, catalogPath string, keep bool) error 
 	if err != nil {
 		return err
 	}
-	// A full copy lists every live row and no deletes: n-20 live documents.
 	if fullItems != finalLive {
 		return fmt.Errorf("full copy items %d want %d live rows", fullItems, finalLive)
 	}
 	fmt.Printf("RESULT resume_items=%d full_live_items=%d resume_continued=true\n", items, fullItems)
 
-	// Phase: stop, then a clean restart of the same store. Store.Close can
-	// return nil while masking errLocked, so prove the old postmaster is gone
-	// through its pid file rather than trusting the error.
 	pidBefore, found, err := postmasterPID(storeDir)
 	if err != nil {
 		return err
@@ -283,7 +246,7 @@ func run(ctx context.Context, n int, work, catalogPath string, keep bool) error 
 	if err := store.Close(); err != nil {
 		return fmt.Errorf("close: %w", err)
 	}
-	for range 50 { // postmaster removes its pid file just before exiting
+	for range 50 { // Shutdown completes when the server removes postmaster.pid: https://www.postgresql.org/docs/current/app-pg-ctl.html
 		_, found, err = postmasterPID(storeDir)
 		if err != nil {
 			return err
@@ -296,7 +259,7 @@ func run(ctx context.Context, n int, work, catalogPath string, keep bool) error 
 	if found {
 		return fmt.Errorf("postmaster pid %d still holds %s after Close returned nil", pidBefore, storeDir)
 	}
-	time.Sleep(500 * time.Millisecond) // let the external sampler see the trough
+	time.Sleep(500 * time.Millisecond)
 	restartStart := time.Now()
 	marker("firststart")
 	openStart := time.Now()
@@ -340,9 +303,6 @@ func run(ctx context.Context, n int, work, catalogPath string, keep bool) error 
 	return nil
 }
 
-// applyPart commits one batch in one short transaction. A too_large refusal on
-// a multi-node part splits it and retries both halves in fresh transactions,
-// as graph-copy-batch-write.md prescribes.
 func applyPart(ctx context.Context, s *local.Store, b truss.Batch) (*truss.BatchResult, time.Duration, error) {
 	start := time.Now()
 	attempt := func(batch truss.Batch) (*truss.BatchResult, error) {
@@ -422,8 +382,6 @@ type doc struct {
 	id          string
 }
 
-// makeDoc invents one deterministic markdown-shaped document of roughly 2-4 KB.
-// Negative indices are never used; callers pass distinct non-negative ids.
 func makeDoc(i int) doc {
 	scope := fmt.Sprintf("scope-%02d", i%16)
 	id := fmt.Sprintf("%06d", i)
@@ -474,9 +432,6 @@ func (r *rng) next() uint64 {
 
 func word(r *rng) string { return words[r.next()%uint64(len(words))] }
 
-// postmasterPID reads the pid from the single postmaster pid file under dir
-// (<dir>/<generation>/data/postmaster.pid). found reports whether one exists;
-// multiple matches are an error because they mean overlapping servers.
 func postmasterPID(dir string) (pid int, found bool, err error) {
 	matches, gerr := filepath.Glob(filepath.Join(dir, "*", "data", "postmaster.pid"))
 	if gerr != nil {
@@ -491,7 +446,7 @@ func postmasterPID(dir string) (pid int, found bool, err error) {
 	}
 	raw, rerr := os.ReadFile(matches[0])
 	if rerr != nil {
-		if errors.Is(rerr, fs.ErrNotExist) { // vanished between glob and read
+		if errors.Is(rerr, fs.ErrNotExist) {
 			return 0, false, nil
 		}
 		return 0, false, rerr
