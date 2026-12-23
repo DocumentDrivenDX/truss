@@ -1,28 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! `truss-bulk-loader`: the loader's command-line entry point (slice T1/H1). Reads a
-//! JSON load request on stdin and writes framed output on stdout: a length-prefixed
-//! sequence of table-grouped `(table, byte chunk)` COPY segments plus one final JSON report frame.
-//! The frame format is defined in `loader/README.md`; the Python driver parses it with
-//! the same layout (`_bulk_load_transport` consumes the segment chunks verbatim).
-//!
-//! Request (one JSON object on stdin):
-//!   {"kind": "load"|"canary", // absent means "load"
-//!    "umf_root": str,            // UMF checkout root for the engine resources
-//!    "context": {...},           // the RecordLoader context schema (lib.rs docs)
-//!    "sources": {doc_id: text},  // stored UMF documents, digest-checked upstream
-//!    "batches": [{"xid": str, "records": [...]}, ...]}   // load requests
-//! Python sets `"render_chunks": true` on its logical batch to render it incrementally.
-//!
-//! A `canary` request derives one type's native key tuple instead of loading:
-//!   {"kind": "canary", "umf_root": str, "context": {...}, "sources": {...},
-//!    "type": {"module": str, "element": str}, "key_values": [carrier, ...]}
-//! It writes one JSON line `{"key_hex": "<hex>"}` on stdout through the same Rust
-//! encoder that writes the rows' key bytes, for host preflights (ADR-014 Part A).
-//!
-//! On refusal the process prints one JSON line {"error": reason, "detail": detail}
-//! on stderr and exits non-zero. Frames from completed batches may already be on
-//! stdout; the host rolls back the load transaction. A refused batch leaves no
-//! loader state (lib.rs), so the whole run is retryable.
+//! `truss-bulk-loader` CLI: reads one JSON load request on stdin and writes length-prefixed
+//! COPY segment frames plus a final JSON report frame on stdout; see `loader/README.md`.
 use serde_json::{json, Map, Value as J};
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
@@ -34,8 +12,6 @@ fn fail(reason: &str, detail: impl Into<String>) -> ! {
     std::process::exit(1);
 }
 
-/// The shared request members: the resource root, the loader context and the stored
-/// sources keyed by document id.
 fn common(request: &J) -> Result<(&str, &J, HashMap<String, String>), (&'static str, String)> {
     let bad = |d: &str| ("LOADER_REQUEST_INVALID", d.to_string());
     let umf_root = request.get("umf_root").and_then(J::as_str).unwrap_or("../umf");
@@ -58,12 +34,6 @@ fn write_frame(out: &mut impl Write, body: &[u8]) -> Result<(), (&'static str, S
         .map_err(|e| ("LOADER_OUTPUT_REFUSED", format!("write stdout: {e}")))
 }
 
-/// Render every batch through one loader run and emit the framed stream: one segment
-/// frame per non-empty table of each batch, then a single report frame carrying
-/// the whole-run row counts, per-table row counts and COPY byte counts, the two
-/// sequence high-water marks, and the dependency this binary compiled (the UMF pin and
-/// the resource digests embedded at build time, for hosts that bind their installation
-/// record to what actually ran).
 fn run(request: &J, out: &mut impl Write) -> Result<(), (&'static str, String)> {
     let bad = |d: &str| ("LOADER_REQUEST_INVALID", d.to_string());
     let (umf_root, context, sources) = common(request)?;
@@ -77,7 +47,6 @@ fn run(request: &J, out: &mut impl Write) -> Result<(), (&'static str, String)> 
     let mut render = |xid: &str, records: &[J], seen_guards: Option<&mut HashSet<String>>| -> Result<(), (&'static str, String)> {
         let mut report = loader.batch_report(xid, records).map_err(|e| (e.reason, e.detail.clone()))?;
         if let Some(seen_guards) = seen_guards {
-            // Internal chunks share the guard set of one logical batch.
             report.rows.retain(|row| match row {
                 Row::Guard(line) => seen_guards.insert(line.clone()),
                 _ => true,
@@ -101,7 +70,6 @@ fn run(request: &J, out: &mut impl Write) -> Result<(), (&'static str, String)> 
         let xid = batch.get("xid").and_then(J::as_str).ok_or_else(|| bad(&format!("batch {index} xid must be a string")))?;
         let records = batch.get("records").and_then(J::as_array).ok_or_else(|| bad(&format!("batch {index} records must be an array")))?;
         if batch.get("render_chunks").and_then(J::as_bool) == Some(true) {
-            // Preserve NUL refusal precedence over evaluation anywhere in the logical batch.
             validate_batch_input(xid, records).map_err(|e| (e.reason, e.detail.clone()))?;
             let mut seen_guards = HashSet::new();
             for chunk in records.chunks(5_000) {
@@ -111,8 +79,6 @@ fn run(request: &J, out: &mut impl Write) -> Result<(), (&'static str, String)> 
             render(xid, records, None)?;
         }
     }
-    // Per-table breakdown as the README's report frame requires: rows and COPY bytes
-    // (LF-terminated lines) per bare table name.
     let mut tables = Map::new();
     for (table, rows) in table_rows {
         tables.insert(table.to_string(), json!({"rows": rows, "bytes": table_bytes[table]}));
@@ -125,9 +91,6 @@ fn run(request: &J, out: &mut impl Write) -> Result<(), (&'static str, String)> 
     Ok(())
 }
 
-/// The canary request: derive one type's key tuple bytes through the loader's own
-/// Rust encoder and answer with one JSON line, for host preflights that compare their
-/// derivation against what the loader would store.
 fn run_canary(request: &J) -> Result<String, (&'static str, String)> {
     let bad = |d: &str| ("LOADER_REQUEST_INVALID", d.to_string());
     let (umf_root, context, sources) = common(request)?;
