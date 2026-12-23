@@ -1,6 +1,6 @@
 # Threat model: Truss's `SECURITY DEFINER` routines
 
-**Status** Draft for the owner's ruling on ADR-015 Q3 (PR 151). Docs only; no code changes.
+**Status** Ruled. The owner decided ADR-015 Q3 on 2026-12-23: keep the boundary and re-scope it per class, as section 8 recommends (see "Owner decision"). Docs only; no code changes.
 It covers ADR-011 D8, the AGENTS.md closure rule (the graph write path is exposed only after a
 closure check scoped to its installed routines passes in CI) and ADR-008. Roles are named by
 function: *installer*, *installation owner*, *registrar*, *module reader*, *module writer*,
@@ -232,13 +232,32 @@ end user. Per-end-user authorization is then the host's job (ADR-008).
 Neither is required. The boundary that matters (module isolation and per-module read disclosure
 against direct SQL) is narrower than "all logic runs as the owner".
 
-## 8. Ruling recommendation, per class
+## Owner decision, 2026-12-23
 
-| Class | Ruling | What it means |
+ADR-015 Q3 is answered **keep and re-scope per class**, as section 8 recommends. Neither option
+(a) nor option (b) of ADR-015 Q3 is taken as written.
+
+- **Kept:** the trigger definers (T), the registrar and administrator entry points (R), feed
+  custody (F), and the security bootstrap routines (B) until they are inventoried.
+- **Re-scoped:** the person wrappers (P) and module routines (M) keep a database boundary for
+  module isolation and per-module read disclosure only. Within-module semantic integrity moves
+  to the host and the V6 audit. The mechanism (for example generic row-level security policies)
+  still needs its design and cost analysis before stage 3 starts.
+- **Flag removed as each family moves:** the owner-only helpers (H).
+- **The closure rule (AGENTS.md, ADR-011 D8) stays**, re-scoped to the surviving definer set and
+  privilege profile, and renamed so that it is distinct from the package closure check.
+- ADR-011 D8 is therefore re-scoped, not repealed. The edits to ADR-011, ADR-008, CONTRACT-016,
+  FEAT-009, AGENTS.md and ADR-015 listed in section 9 item 8 land with ADR-015 stage 0, not in
+  this document.
+
+## 8. Ruling, per class
+
+
+| Class | Ruling (adopted 2026-12-23) | What it means |
 |---|---|---|
 | T (13 trigger definers) | **Keep** | Unconditional. They become more important under any narrowing, because they keep private tables private while other roles write. Keep their pinned path and D8's body check |
-| H (57 owner-only helpers) | **Repeal the flag, as each family moves** | The flag is inert. Each family's logic leaves the database in stage 3 and its helpers are deleted in stage 5. Until then, removing the flag changes nothing and needs no ruling |
-| P (81 wrappers) and M (144 originals) | **Narrow** | Keep a database boundary for **module isolation and read disclosure**, and drop it for **within-module semantic integrity**. A module writer may write wrong keys or values *in its own module* (caught by the V6 audit and by the host). It may not touch another module or read one it is not enrolled in. One way to do it: generic row-level security policies, one per layout table and not one per type (so compatible with ADR-002), keyed from `type_id` and `edge` endpoints through `type_def.module` to `module_access` and `session_user` membership. The roles get table privileges only on the data tables, never on catalog, journal, custody or feed tables, which triggers (class T) write. This needs a measured design and a cost analysis (ADR-008's owner clarification) before stage 3 starts. If the owner states that no deployment gives module-role credentials to anything other than a Truss host, take option (a) instead, and amend ADR-008 with it |
+| H (57 owner-only helpers) | **Remove the flag, as each family moves** | The flag is inert. Each family's logic leaves the database in stage 3 and its helpers are deleted in stage 5. Until then, removing the flag changes nothing and needs no ruling |
+| P (81 wrappers) and M (144 originals) | **Narrow** | Keep a database boundary for **module isolation and read disclosure**, and drop it for **within-module semantic integrity**. A module writer may write wrong keys or values *in its own module* (caught by the V6 audit and by the host). It may not touch another module or read one it is not enrolled in. One way to do it: generic row-level security policies, one per layout table and not one per type (so compatible with ADR-002), keyed from `type_id` and `edge` endpoints through `type_def.module` to `module_access` and `session_user` membership. The roles get table privileges only on the data tables, never on catalog, journal, custody or feed tables, which triggers (class T) write. This needs a measured design and a cost analysis (ADR-008's owner clarification) before stage 3 starts. |
 | R (12 registrar and administrator) | **Keep, as a small fixed set** | Low frequency, writes the catalog, and already checks the actor directly. The shared logic computes the revision; a definer entry point applies it and checks the registrar. Not a hot path, so the round trip cost is acceptable |
 | F (11 feed custody) | **Keep** | Custody is a cross-consumer boundary, and those tables are written only by the owner |
 | B (36 bootstrap) | **Keep until inventoried** | Not in the 256. Stage 0 must list and classify them before any ruling |

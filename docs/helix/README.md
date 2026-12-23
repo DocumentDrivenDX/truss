@@ -5,7 +5,7 @@ The documents that govern the code. Start at the [repository README](../../READM
 - [Product vision](00-discover/product-vision.md) and [PRD](01-frame/prd.md)
 - Features: [FEAT-001 to FEAT-009](01-frame/features/)
 - Architecture: [architecture](02-design/architecture.md)
-- Threat model: [`SECURITY DEFINER` routines](02-design/security-definer-threat-model.md) (draft, for ADR-015 Q3)
+- Threat model: [`SECURITY DEFINER` routines](02-design/security-definer-threat-model.md) (ADR-015 Q3, ruled 2026-12-23)
 - Decisions: [ADR-001 to ADR-013](02-design/adr/) (ADR-009 is withdrawn, ADR-013 is proposed)
 - Contracts: [CONTRACT-001 to CONTRACT-016](02-design/contracts/); the storage, journal, catalog,
   mutation, embedding, Weft handoff, host interface and graph interface boundaries. `contracts/bindings/` is TypeScript source used by
