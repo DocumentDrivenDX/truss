@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-/** Host-local originals; local IDs confer no native issuer, epoch or settlement authority. */
 import {openSync,writeSync,fsyncSync,closeSync,lstatSync,fstatSync,readSync,constants} from 'node:fs';
 import {join} from 'node:path';
 import {randomUUID} from 'node:crypto';
@@ -11,7 +10,6 @@ export interface OriginalQueryJournal {
   finish(outcome:'response_complete'|'server_error'|'uncertain'):void;
  };
 }
-/** Explicit opt-in. Directory must already exist, be private and host-owned. Contains sensitive SQL/data. */
 export function createFileQueryJournal(directory:string):OriginalQueryJournal {
  const stat=lstatSync(directory);
  if(!stat.isDirectory()||(stat.mode&0o077)!==0||stat.uid!==process.getuid?.())throw Error('Private owned journal directory required');
@@ -23,7 +21,6 @@ export function createFileQueryJournal(directory:string):OriginalQueryJournal {
    try{const bytes=Buffer.from(JSON.stringify(record)+'\n');let offset=0;while(offset<bytes.length)offset+=writeSync(fd,bytes,offset,bytes.length-offset);fsyncSync(fd);}finally{closeSync(fd);}
   };
   append({kind:'request',text,values:[...values],custody:{lease:custody.lease,ordinal:custody.ordinal}},true);
-  // Persist directory entry before native admission, including after a machine crash.
   const dir=openSync(directory,'r');try{fsyncSync(dir);}finally{closeSync(dir);}
   let ended=false;
   return {frame(bytes){if(ended)throw Error('Journal ended');append({kind:'frame',hex:Buffer.from(bytes).toString('hex')});},
@@ -38,7 +35,6 @@ export interface OriginalQueryInspection {
  readonly frames?:readonly string[];
  readonly outcome?:'response_complete'|'server_error'|'uncertain';
 }
-/** Bounded offline inspection only. Never returns native settlement/replay authority. */
 export function inspectOriginalQueryFile(path:string,limits:{maxBytes:number}):OriginalQueryInspection {
  if(!Number.isSafeInteger(limits.maxBytes)||limits.maxBytes<1||limits.maxBytes>16777216)throw Error('Journal byte limit required (at most 16 MiB)');
  const fd=openSync(path,constants.O_RDONLY|constants.O_NOFOLLOW);let bytes:Buffer;
