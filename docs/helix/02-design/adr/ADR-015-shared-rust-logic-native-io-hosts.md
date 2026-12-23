@@ -229,9 +229,10 @@ and moves.
   PR 136).
 - **The CI `python` job must run without Bun or Node.** Today it installs Bun
   and runs on a runner image that ships Node, so it does not show that the
-  Python product works without them. The job removes Bun setup and takes Node
-  off `PATH`. Tests that still drive the TypeScript generators skip with a
-  named reason until those generators are ported or deleted (plan, stage 1).
+  Python product works without them. Draft PR 153 removes the Bun setup, removes
+  the JavaScript runtimes from `PATH`, and fails if any remain. In a local run
+  without Bun or Node, the only fast-subset test that needed Bun was the
+  canonical wire tree parity check. Its expected outputs are now fixture data.
 - The TypeScript host has its own tooling (Node, Bun) and is never a
   dependency of the Python product.
 

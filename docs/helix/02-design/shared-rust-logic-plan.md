@@ -41,13 +41,13 @@ TypeScript, Go and Rust hosts**.
 
 PR 136 is merged (`ed22e8dc8`). What remains:
 
-- **Make the CI `python` job a real no-Node gate.** Remove its
-  `oven-sh/setup-bun` step. Before the tests, take Node off `PATH` and fail if
-  `bun`, `node` or `deno` is still found. Tests that drive the TypeScript
-  generators or the action transport through Bun get a skip with a named reason
-  when Bun is absent. They run in the `build-lint` job, which keeps Bun for the
-  TypeScript code. The exact tests are the ones that fail on a run with no Bun
-  (measured in this PR's description).
+- **Make the CI `python` job a real no-Node gate** (draft PR 153). Remove its
+  `oven-sh/setup-bun` step, remove the JavaScript runtimes from the runner, and
+  fail if `node`, `bun` or `deno` is still on `PATH`. A local fast-subset run
+  without Bun or Node had 7 subtest failures, all in one test: the canonical
+  wire tree parity check, which ran a TypeScript tool through Bun. That test now
+  reads the tool's recorded outputs from a fixture. The `build-lint` job keeps
+  Bun for the TypeScript code.
 - Release: bump `packages/python/pyproject.toml` (0.2.0 to 0.3.0, because
   `query_current_*` is now unavailable), add the CHANGELOG section and tag
   `v0.3.0` on main. In the release notes, state the narrower `umf-core` platform
