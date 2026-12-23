@@ -25,11 +25,10 @@ ddx:
 
 ## Proposed for supersession by ADR-015 — 2026-12-23
 
-[ADR-015](ADR-015-clean-room-implementations-over-umf-and-weft.md) (proposed)
-would replace this ADR. It replaces one SQL layer with thin hosts by several
-clean-room database-layer implementations over UMF and Weft, and it removes
-JavaScript from the Python product. This ADR stays in force until the owner
-accepts ADR-015.
+[ADR-015](ADR-015-shared-rust-logic-native-io-hosts.md) (proposed) would
+replace this ADR. Under it, all logic is shared pure Rust from UMF, Weft keeps
+only generic lowering, and each host is minimal native I/O. This ADR stays in
+force until the owner accepts ADR-015.
 
 | Field | Value |
 |-------|-------|
