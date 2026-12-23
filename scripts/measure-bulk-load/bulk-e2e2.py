@@ -1,24 +1,11 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Second-generation prototype of the bulk-load pipeline (docs/helix/02-design/graph-bulk-load.md).
-
-Differences from bulk-e2e.py: two node types plus two link relationships with an association
-record each; documents are read from disk and staged by the Go client (bulk-client); the load
-state is committed in its own transaction and the writer role is held by a session advisory lock
-(not by an open transaction); the item xid is the xid of the publish transaction; indexes, foreign
-keys and triggers come from the installed layout (pg_dump of the real tables) and are rebuilt on
-the shadow tables; publish drops the empty live tables, moves the shadow tables in and recreates
-the dependents, in one transaction with lock_timeout. Runs against a COPY of a loaded store.
-
-usage: bulk-e2e2.py SOCKET_DIR CORPUS_DIR N [--keep-open] [--rss FILE]
-Output: PHASE lines, TOTAL, and checks. Needs an emptied store (empty-store.sql), env BULK_CLIENT.
-"""
 import os, re, shutil, subprocess, sys, threading, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bulk_sql
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-PG_BIN = os.environ.get('TRUSS_PG_BIN') or (os.path.dirname(shutil.which('psql') or 'psql') + '/')   # directory of psql
+PG_BIN = os.environ.get('TRUSS_PG_BIN') or (os.path.dirname(shutil.which('psql') or 'psql') + '/')
 PG_USER = os.environ.get('TRUSS_PG_USER', 'truss_local_admin')
 PG_DB = os.environ.get('TRUSS_PG_DB', 'truss_local')
 PSQL_BIN = PG_BIN
@@ -26,7 +13,6 @@ LOCKKEY = '1953658227,1735549296'
 
 
 class Psql:
-    """A persistent psql session: send SQL, read output up to a sentinel."""
     def __init__(self, sock, user=PG_USER, db=PG_DB):
         self.p = subprocess.Popen([PSQL_BIN + 'psql', '-h', sock, '-U', user, '-d', db, '-X', '-Atq'], stdin=subprocess.PIPE,
                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
@@ -69,7 +55,6 @@ def oneshot(sock, sql, **v):
 
 
 def par(sock, jobs):
-    """jobs: list of (sql, vars). One new session each, concurrently. Returns outputs."""
     sessions = [Psql(sock) for _ in jobs]
     res = [None] * len(jobs)
     err = []
@@ -91,7 +76,6 @@ class Ctx:
 
 
 def capture_layout(sock):
-    """Installed layout of the five live tables, as pg_dump prints it (not timed; the real routine reads the catalog)."""
     out = {}
     for sec in ('pre-data', 'post-data'):
         args = [PSQL_BIN + 'pg_dump', '-h', sock, '-U', PG_USER, '-d', PG_DB, '-s', f'--section={sec}']
@@ -105,7 +89,7 @@ def main():
     sock, corpus, N = sys.argv[1], sys.argv[2], int(sys.argv[3])
     client = os.environ['BULK_CLIENT']
     shadow = 'bulk_shadow'
-    layout = capture_layout(sock)   # untimed
+    layout = capture_layout(sock)
     pre = bulk_sql.statements(bulk_sql.to_shadow(layout['pre-data'], shadow))
     idx, fks, trig = bulk_sql.classify(bulk_sql.statements(bulk_sql.to_shadow(layout['post-data'], shadow)))
     oneshot(sock, "CREATE SCHEMA IF NOT EXISTS bulk_scratch; DROP SCHEMA IF EXISTS %s CASCADE; DROP TABLE IF EXISTS bulk_scratch.stage_node, bulk_scratch.stage_link;"
@@ -119,7 +103,6 @@ def main():
         nonlocal t_last
         now = time.time(); marks.append((name, now - t_last)); print(f'PHASE {name} {now - t_last:.2f}', flush=True); t_last = now
 
-    # BEGIN: leader takes the writer role (session advisory lock), commits the load row and the shadow set.
     L = Psql(sock)
     got = L.run(f"SELECT pg_try_advisory_lock({LOCKKEY})")
     if got != 't':
@@ -136,13 +119,11 @@ def main():
     L.run("COMMIT;")
     phase('begin_commit')
 
-    # Publish transaction opens now: it owns the xid that the items carry.
     L.run("BEGIN;")
     xid = L.run("SELECT pg_current_xact_id()")
     phase('open_publish_txn')
     print(f'load_id={load_id} writer_xid={xid} idbase={base}')
 
-    # STAGE: Go client reads the corpus from disk and COPYs it into the staging tables.
     out = subprocess.run([client, 'stage', '-dir', corpus, '-sock', sock, '-workers', str(N)], env=dict(os.environ, TRUSS_BATCH_SCALE='1'), capture_output=True, text=True)
     if out.returncode:
         sys.exit(out.stderr)
@@ -152,31 +133,26 @@ def main():
     nl = int(oneshot(sock, "SELECT count(*) FROM bulk_scratch.stage_link"))
     phase('stage_go_client')
 
-    # NODES
     jobs = [(bulk_sql.NODE_WORK, dict(lo=nd * i // N + 1, hi=nd * (i + 1) // N, first=1 if i == 0 else 0, idbase=base, rev=rev, shadow=shadow, xid=f"'{xid}'")) for i in range(N)]
     outs = par(sock, [(j[0], {k: (v if k != 'xid' else v) for k, v in j[1].items()}) for j in jobs])
     assert all(o.endswith('invalid=0') for o in outs), outs
     phase('nodes_validate_write')
-    # lookup index for link ends
     ddl = ' '.join(s for s in idx['graph_copy_item'] if 'graph_copy_item_pkey' in s)
     oneshot(sock, ddl + f' ANALYZE {shadow}.graph_copy_item;')
     phase('node_lookup_index')
 
     if os.environ.get('BULK_EXPLAIN_LINKS'):
-        # Diagnostic for the N=4 link-phase anomaly: print the plan the link statement gets for each session's range.
         for n in (4, 8, 12):
             lo, hi = 1, nl // n
             plan = oneshot(sock, 'EXPLAIN ' + bulk_sql.LINK_WORK, lo=lo, hi=hi, idbase=base, rev=rev, shadow=shadow, xid=f"'{xid}'")
             print(f'--- PLAN for a range of {hi} of {nl} links (N={n}) ---')
             print('\n'.join(l for l in plan.split('\n') if re.search(r'Join|Loop|Hash|Scan|Sort|rows=', l))[:3500])
         sys.exit(0)
-    # LINKS
     jobs = [(bulk_sql.LINK_WORK, dict(lo=nl * i // N + 1, hi=nl * (i + 1) // N, idbase=base, rev=rev, shadow=shadow, xid=f"'{xid}'")) for i in range(N)]
     outs = par(sock, jobs)
     assert all(o.endswith('invalid=0') for o in outs), outs
     phase('links_validate_write')
 
-    # BUILD: remaining indexes and key constraints (one session per table), then foreign keys, triggers, ANALYZE.
     pm = "SET maintenance_work_mem='1GB'; SET max_parallel_maintenance_workers=2;"
     jobs = [(pm + st, {}) for t in bulk_sql.TABLES for st in idx[t] if not (t == 'graph_copy_item' and 'graph_copy_item_pkey' in st)]
     par(sock, jobs)
@@ -187,7 +163,6 @@ def main():
     par(sock, [(f"ANALYZE {shadow}.{t};", {}) for t in bulk_sql.TABLES])
     phase('build_triggers_analyze')
 
-    # VERIFY over object-id ranges.
     lo0, hi0 = base + 1, base + 101000 + nl
     jobs = [(bulk_sql.VERIFY, dict(lo=lo0 + (hi0 - lo0 + 1) * i // N, hi=lo0 + (hi0 - lo0 + 1) * (i + 1) // N - 1, rev=rev, shadow=shadow)) for i in range(N)]
     outs = par(sock, jobs)
@@ -221,9 +196,6 @@ LOCK TABLE truss.object, truss.edge, truss.object_key_bucket, truss.key_bucket_g
 
 
 def publish(ctx, lock_timeout='2s', attempts=1, pause=0.5):
-    """The second, short transaction (already open since BEGIN, so it owns the writer xid). The table lock is taken inside a
-    savepoint: a lock timeout rolls back to it and keeps the xid, so a retry writes nothing twice. Returns a dict, or None when
-    every attempt timed out (the load stays staged; the caller may retry, wait or abandon)."""
     waited = 0.0
     for attempt in range(attempts):
         t = time.time()

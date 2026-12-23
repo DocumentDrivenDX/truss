@@ -1,11 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Replay a loaded 400,498-record scratch graph over STDIN, then build its indexes.
-
-Usage: link-storage-floor.py SOCKET_DIR [--runs 3]
-Uses the same TRUSS_PG_* settings as bulk-e3.py. Exports one format at a time
-under TMPDIR. The replay schema and exports are temporary.
-"""
+"""Replay a loaded scratch graph over STDIN, then build its indexes."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import importlib.util

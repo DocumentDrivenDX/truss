@@ -1,11 +1,5 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Behavioural tests of the bulk-load prototype on a COPY of a loaded store (docs/helix/02-design/graph-bulk-load.md):
-  A  readers before and across publish (lock wait, lock_timeout, queued readers, snapshots)
-  B  the writer role across the open load: session lock, crash of the leader, takeover of a stale load
-  C  the change feed: positions taken before and during the load, one xid for the whole load
-  D  catalog parity after the swap (constraints, indexes, triggers, ACLs, functions)
-usage: bulk-tests.py SOCKET_DIR CORPUS_DIR   (needs BULK_CLIENT)"""
 import importlib.util, os, subprocess, sys, threading, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -30,7 +24,6 @@ def load_open(n=4):
 
 
 def feed(session, after):
-    """Answer of graph_changes_answer in one read-only transaction: (item total, parts, position)."""
     a = 'NULL::text' if after is None else "'%s'" % after
     row = session.run(f"BEGIN READ ONLY; SELECT body FROM truss.graph_changes_answer({a}, {GRAPH}) body WHERE body LIKE '{{\"position\"%' OR body LIKE '{{\"outcome\"%'; COMMIT;")
     return row
@@ -55,7 +48,6 @@ def banner(t):
     print('\n== ' + t, flush=True)
 
 
-# ---------------------------------------------------------------- D (parity) is checked inside A.
 banner('A. readers before and across publish')
 empty()
 before_sig = sig()
@@ -63,14 +55,12 @@ before_fn = oneshot(sock, e2e.bulk_sql.DEPENDENT_FUNCTIONS)
 ctx = load_open()
 total = ctx.expected
 print(f'load staged and verified: {total} items, writer xid {ctx.xid}')
-rc_idle = Psql(sock);  rc_idle.run('BEGIN;')                                   # READ COMMITTED, no live table touched yet
-rr_idle = Psql(sock);  rr_idle.run('BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT 1;')   # snapshot taken, no live table touched
-rc_touch = Psql(sock); rc_touch.run('BEGIN;'); n0 = rc_touch.run('SELECT count(*) FROM truss.object')   # touched the live tables
+rc_idle = Psql(sock);  rc_idle.run('BEGIN;')
+rr_idle = Psql(sock);  rr_idle.run('BEGIN ISOLATION LEVEL REPEATABLE READ; SELECT 1;')
+rc_touch = Psql(sock); rc_touch.run('BEGIN;'); n0 = rc_touch.run('SELECT count(*) FROM truss.object')
 print(f'reader that touched live tables sees {n0} objects (before publish)')
-# publish while that reader is open: the table lock cannot be had
 t = time.time(); r = e2e.publish(ctx, lock_timeout='1s', attempts=1); dt = time.time() - t
 print(f'publish with an open reader: result={r} after {dt:.2f} s (lock_timeout 1 s); load stays staged: ' + oneshot(sock, "SELECT state FROM bulk_scratch.bulk_load ORDER BY id DESC LIMIT 1"))
-# a new reader arriving while publish waits queues behind the pending exclusive request
 res = {}
 def pending_publish():
     res['pub'] = e2e.publish(ctx, lock_timeout='3s', attempts=1)
@@ -78,7 +68,7 @@ th = threading.Thread(target=pending_publish); th.start(); time.sleep(0.6)
 newr = Psql(sock); t = time.time(); newr.run('SELECT count(*) FROM truss.object'); queued = time.time() - t
 th.join()
 print(f'new reader started 0.6 s into a pending publish waited {queued:.2f} s (publish lock_timeout 3 s expired: {res["pub"] is None})')
-# the open reader finishes; publish with retries succeeds
+
 rc_touch.run('COMMIT;')
 t = time.time(); r = e2e.publish(ctx, lock_timeout='1s', attempts=3); print(f'publish after the reader committed: {r} wall {time.time() - t:.2f} s')
 print('same-transaction reader that touched tables before, new statement:', rc_touch.run('SELECT count(*) FROM truss.object'))
@@ -102,7 +92,7 @@ other = Psql(sock)
 print('another writer (same advisory key, as graph_apply_batch / graph_replace take it): try-lock while the load is open ->', other.run("SELECT pg_try_advisory_xact_lock(1953658227,1735549296)"), '(f = busy)')
 print('load row and shadow tables visible to other sessions (committed):', other.run("SELECT state FROM bulk_scratch.bulk_load ORDER BY id DESC LIMIT 1"), other.run("SELECT count(*) FROM bulk_shadow.object"), 'objects in the shadow set')
 print('takeover attempt while the leader lives ->', other.run("SELECT pg_try_advisory_lock(1953658227,1735549296)"), '(f = refused)')
-ctx.L.p.kill()   # the leader client dies: its backend ends, the lock and the open transaction go with it
+ctx.L.p.kill()
 time.sleep(1.0)
 print('after the leader died: lock free ->', other.run("SELECT pg_try_advisory_lock(1953658227,1735549296)"), '; load row still', other.run("SELECT state FROM bulk_scratch.bulk_load ORDER BY id DESC LIMIT 1"),
       '; shadow objects still', other.run("SELECT count(*) FROM bulk_shadow.object"), '; live objects', other.run("SELECT count(*) FROM truss.object"))

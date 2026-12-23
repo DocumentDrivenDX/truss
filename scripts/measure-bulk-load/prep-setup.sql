@@ -1,6 +1,3 @@
--- Run as the store superuser inside a COPY of a loaded measurement store (never a real store).
--- Stages the authored documents of the loaded store as a plain table, the way a bulk
--- loader would COPY them in, and creates the empty output table.
 CREATE SCHEMA IF NOT EXISTS bulk_scratch;
 DROP TABLE IF EXISTS bulk_scratch.stage, bulk_scratch.prep;
 CREATE UNLOGGED TABLE bulk_scratch.stage AS

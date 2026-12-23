@@ -1,7 +1,4 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! Back-check of stored rows against the contract (the audit the design proposes to write in Weft). Reads a TSV dump of the
-//! stored rows (kind, type_id, item key hex, object props, item text, bucket key hex, source key hex, target key hex), re-validates
-//! every record with UMF's evaluator, recomputes key tuples and props, and compares. No database access.
 use crate::{engine, get, parse, NoCaps};
 use serde_json::{json, Value as J};
 use std::{collections::HashMap, fs, io::{BufRead, BufReader}, sync::{atomic::{AtomicUsize, Ordering}, Arc}, time::Instant};
@@ -49,7 +46,6 @@ pub fn run(repo: &str, docpath: &str, ctxpath: &str, dump: &str, threads: usize,
                 let (kind, item_key_hex, props, item, bucket_key_hex, sk, tk) = (&f[0], &f[2], &f[3], &f[4], &f[5], &f[6], &f[7]);
                 let it: J = match serde_json::from_str(item) { Ok(v) => v, Err(_) => { *bad.entry("item_unparsable").or_default() += 1; continue } };
                 let body = &it[kind.as_str()];
-                // element and key props from the item's own type triple
                 let (el, key_id, kprops, pmap): (String, String, Vec<i64>, HashMap<String, i64>) = if kind == "node" {
                     let el = body["type"][2].as_str().unwrap_or("").to_string();
                     let Some(t) = ctx["types"].get(&el) else { *bad.entry("unknown_type").or_default() += 1; continue };
@@ -63,7 +59,6 @@ pub fn run(repo: &str, docpath: &str, ctxpath: &str, dump: &str, threads: usize,
                 };
                 let cells = body["key"].as_array().cloned().unwrap_or_default();
                 let texts: Vec<J> = cells.iter().map(|c| json!({"string": c["text"]})).collect();
-                // (A2) value validity by UMF's evaluator
                 let mut fields: Vec<J> = vec![];
                 let kn: &[&str] = if kind == "node" { &["project", "id"] } else { &["id"] };
                 for (k, c) in kn.iter().zip(cells.iter()) { fields.push(json!({"field": {"module": "docs", "element": format!("{el}-{k}")}, "state": "present", "value": carrier(c)})); }
@@ -76,7 +71,6 @@ pub fn run(repo: &str, docpath: &str, ctxpath: &str, dump: &str, threads: usize,
                 }
                 #[cfg(not(feature = "patched"))]
                 { let _ = (&fields, &dv); }
-                // (A3) key tuple recomputed
                 let keyid = json!({"module": "docs", "element": el, "key": key_id});
                 match prepared.encode_hex(&parse(&keyid.to_string()), &parse(&J::Array(texts).to_string()), &e, &r, &mut c, &mut Context::ordinary()) {
                     Ok(Value::String(h)) => {
@@ -86,7 +80,6 @@ pub fn run(repo: &str, docpath: &str, ctxpath: &str, dump: &str, threads: usize,
                     }
                     _ => { *bad.entry("key_refused").or_default() += 1; }
                 }
-                // (A4) props map equals the one recomputed from the item
                 let pj: J = serde_json::from_str(props).unwrap_or(J::Null);
                 let mut want = serde_json::Map::new();
                 if kind == "node" {
@@ -94,7 +87,6 @@ pub fn run(repo: &str, docpath: &str, ctxpath: &str, dump: &str, threads: usize,
                     if let Some(vs) = body["values"].as_object() { for (k, c) in vs { if let Some(id) = pmap.get(k) { want.insert(id.to_string(), c.clone()); } } }
                 } else { want.insert(kprops[0].to_string(), cells[0].clone()); }
                 if pj != J::Object(want) { *bad.entry("props_differ").or_default() += 1; }
-                // (A5) link ends: edge endpoint keys equal the item's source and target keys
                 if kind == "link" {
                     let ends = |side: &J| -> String { let a = side["key"].as_array().cloned().unwrap_or_default(); hex(&[]).to_string() + &a.len().to_string() };
                     let _ = ends;

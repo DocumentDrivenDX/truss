@@ -1,7 +1,4 @@
 #!/usr/bin/env python3
-"""Pure COPY floor: binary COPY of the stored rows of a published store into empty,
-index-free, trigger-free, logged tables (generated columns computed), 1 session vs 10.
-usage: purecopy.py PSQL_CMD_PREFIX...   (e.g. /tmp/tbs/psqlw.sh)"""
 import subprocess, sys, time, os, concurrent.futures as cf
 P = sys.argv[1:]
 D = '/tmp/tbs/pc'; os.makedirs(D, exist_ok=True)

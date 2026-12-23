@@ -1,20 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Measure the COPY floor for a bulk load into the real copy-store tables.
-
-Measurement tool, not shipped. It needs a private PostgreSQL on a Unix socket
-(never TCP) that already has a `floor` database, and four binary COPY files
-exported from a store loaded through ApplyBatch with invented documents
-(see README.md in this directory). It never touches the `truss` schema.
-
-usage: floor.py SOCKET_DIR DATA_DIR SCENARIO [SCENARIO ...]
-scenarios: copy_only idx_first idx_after_logged idx_after_unlogged parallel4
-Output: one `STEP name seconds` line per step, and `TOTAL seconds`.
-"""
 import shutil, subprocess, sys, time, os, textwrap
 
 sock, data = (sys.argv[1], sys.argv[2]) if len(sys.argv) > 2 else ('', '')
-PG_BIN = os.environ.get('TRUSS_PG_BIN') or (os.path.dirname(shutil.which('psql') or 'psql') + '/')   # directory of psql
+PG_BIN = os.environ.get('TRUSS_PG_BIN') or (os.path.dirname(shutil.which('psql') or 'psql') + '/')
 PG_USER = os.environ.get('TRUSS_PG_USER', 'truss_local_admin')
 PG_DB = os.environ.get('TRUSS_PG_DB', 'truss_local')
 PSQL = [PG_BIN + 'psql', '-h', sock, '-U', PG_USER, '-d', 'floor', '-X', '-Atq', '-v', 'ON_ERROR_STOP=1']
@@ -38,7 +27,6 @@ COPY = {
  'bucket': ("{s}.object_key_bucket(storage_row_id,type_id,key_num,object_id,namespace_bytes,key_bytes,original_context_bytes)", 'bucket.bin'),
  'item': ("{s}.graph_copy_item(kind,type_id,key_bytes,live,object_id,edge_id,version,xid,item)", 'item.bin'),
 }
-# The twelve indexes and unique constraints of the real tables, plus the CHECKs.
 INDEXES = {
  'object': ["ALTER TABLE {s}.object ADD CONSTRAINT object_pkey PRIMARY KEY (id, type_id)",
             "CREATE INDEX object_type_id ON {s}.object (type_id, id)",
@@ -98,7 +86,6 @@ def run_sql(sql):
     return p.stdout, time.time() - t
 
 def parallel4(s):
-    """Four sessions, one per table, each its own transaction (not one atomic unit)."""
     t0 = time.time()
     run_sql(f"DROP SCHEMA IF EXISTS {s} CASCADE; CREATE SCHEMA {s};")
     procs = []
@@ -116,9 +103,6 @@ def parallel4(s):
     print(f"TOTAL_parallel_wall {time.time()-t0:.2f}")
 
 def parallel_split(s, parts=4):
-    """Each big table loaded by `parts` sessions (own files), small tables by one session each; indexes
-    built afterwards with parallel workers. Each session commits on its own: the tables are shadow
-    tables nobody reads until a publish step, so this is not one atomic unit."""
     t0 = time.time()
     run_sql(f"DROP SCHEMA IF EXISTS {s} CASCADE; CREATE SCHEMA {s};" + ";".join(TABLES[k].format(u='', s=s) for k in TABLES) + ";")
     jobs = []
@@ -137,7 +121,6 @@ def parallel_split(s, parts=4):
     t1 = time.time()
     print(f"copy_wall {t1-t0:.2f}")
     idx = [d.format(s=s) for k in TABLES for d in INDEXES[k]] + [d.format(s=s) for d in FKS]
-    # one session per table builds that table's indexes; FKs after.
     procs = []
     for k in ['object', 'guard', 'bucket', 'item']:
         procs.append(subprocess.Popen(PSQL, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True))

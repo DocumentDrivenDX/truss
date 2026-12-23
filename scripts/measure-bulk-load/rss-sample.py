@@ -1,10 +1,5 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Sample resident set size every 0.2 s: the postmaster's process tree plus any psql, python3 and
-bulk-client processes started by the measurement (the first-start gate counts the program plus the
-PostgreSQL tree). RSS counts shared pages once per process that touched them, so with a large
-shared_buffers and many sessions the sum overstates real memory. Prints PEAK lines at SIGTERM.
-usage: rss-sample.py PGDATA_DIR OUT_CSV"""
 import os, signal, subprocess, sys, time
 
 pgdata, out = sys.argv[1], sys.argv[2]

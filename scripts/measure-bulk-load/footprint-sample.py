@@ -1,11 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""macOS memory sampler for the first-start gate. PSS (ADR-013's metric) exists only on Linux (/proc/PID/smaps_rollup);
-macOS has none, so this reports two bounds every second for the postmaster tree plus the loader, psql and Python driver:
-  footprint: sum of `footprint` (private dirty memory per process; shared_buffers is not counted by it), and
-  rss: sum of resident set sizes (counts shared pages once per process, so it overstates).
-A PSS-like estimate is footprint_sum + shared_buffers (the shared segment counted once, fully touched: an upper bound).
-Prints PEAK lines at SIGTERM. usage: footprint-sample.py PGDATA_DIR OUT_CSV"""
+"""Memory sampler for the first-start gate on macOS, which has no PSS (ADR-013)."""
 import os, re, signal, subprocess, sys, time
 pgdata, out = sys.argv[1], sys.argv[2]
 stop = False
