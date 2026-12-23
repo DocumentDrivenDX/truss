@@ -19,7 +19,7 @@ live catalog query. Stage 0 must still publish the catalog-query version.
 | Measure | Value | Note |
 |---|---|---|
 | `SECURITY DEFINER` text matches in `_catalog_runtime/*.sql` | 256 | ADR-015 D4's figure |
-| Routines in the release baseline | 530 | ADR-015 says 532 by text count |
+| Routines in the release baseline | 530 | 532 is a text count over the SQL files |
 | Baseline routines with `SECURITY DEFINER` in the function header | **252** | The other text matches are in comments, for example `runtime_person`'s comment about "a nested SECURITY DEFINER wrapper" |
 | Baseline routines with `SET search_path TO 'pg_catalog', 'pg_temp'` | 530 of 530 | Every routine, definer or not |
 | Definer routines with `SET row_security TO 'off'` | 240 | The layout has 0 row-level security policies, so this pins behaviour without bypassing anything today |
@@ -64,8 +64,10 @@ goes through an owner-owned `SECURITY DEFINER` routine.
 
 ## 3. The routine classes
 
-Classes are by privilege role, not by ADR-015 D4's file classes. One D4 class (for example D)
-spreads over several of these classes.
+Classes are by privilege role, not by ADR-015 D4's file classes. One file class (for example
+write planning and orchestration) spreads over several of these classes. The letters below are
+this document's privilege classes and the same letters ADR-015 D13 uses; they are not D4's
+file classes.
 
 | # | Class | Count (by name) | Runs as | Callable by | Gate inside |
 |---|---|---|---|---|---|
@@ -76,6 +78,7 @@ spreads over several of these classes.
 | T | Trigger functions | 13 definer of 19 | owner | fired by any write to the table | none needed: they fire on writes, which only the owner can make today |
 | H | Internal helpers (`*_at_profile`, `runtime_*`, high-water, bulk surface) | 57 | owner | owner only (no grant) | none needed: callers are already the owner |
 | B | Security bootstrap (preparation permits, catalog and graph cuts, action store) | 36 | owner | a configured executor role | per-routine checks |
+| I | Isolation predicates (new with the re-scoped P and M boundary; none exist today) | a small fixed set | owner | called by the row-level security policies | the predicate itself: `session_user` membership in the module's reader or writer role |
 
 ### Why each class is a definer
 
@@ -96,6 +99,10 @@ spreads over several of these classes.
 - **H.** The flag has no effect: the only callers already run as the owner, and nobody else has
   `EXECUTE`. The `SET` clauses (`row_security`, `TimeZone`, `bytea_output`, planner settings) do
   matter, and they are separate from the definer flag.
+- **I.** PostgreSQL evaluates a policy expression with the privileges of the user running the
+  query. A policy that reaches `type_def.module`, then `module_access`, then role membership would
+  otherwise need `SELECT` on `module_access`, which discloses every module's roles. A definer
+  predicate answers "may this session read or write this module" without that disclosure.
 
 ### What `runtime_person` refuses
 
@@ -177,8 +184,8 @@ end user. Per-end-user authorization is then the host's job (ADR-008).
    installer's ACL verification and the migration profile check cover their ACLs, but no CI test
    compares their bodies and dependencies the way D8 does.
 3. **`row_security = off` on 240 definers.** It is inert while the layout has no policies. If a
-   later change brings row-level security in as the boundary (option N below), every one of
-   these routines will skip it while it still runs.
+   later change brings row-level security in as the boundary (the re-scoped P and M boundary,
+   section 8), every one of these routines will skip it while it still runs.
 4. **Membership walks ignore `inherit_option`.** That is deliberate (a `NOINHERIT` member is
    still a member), but it means the module boundary is "is a member", not "can act as". This
    should be written down in CONTRACT-016 rather than left implicit.
@@ -194,7 +201,7 @@ end user. Per-end-user authorization is then the host's job (ADR-008).
 | Threat | Today | If D8 and the closure rule are repealed (Q3 option (a)) |
 |---|---|---|
 | A module writer, using a direct SQL client, writes another module's rows | Stopped (M gate per document and module) | **Open**: table privileges are not scoped to a module, and ADR-002 forbids per-type tables |
-| A module writer writes a wrong key, an invalid value, or an object row without its journal row | Stopped: only the routines write | Only what class B triggers and constraints check. Under Q2 the key is no longer derived in the database, so a wrong key is caught only by the later audit (V6) |
+| A module writer writes a wrong key, an invalid value, or an object row without its journal row | Stopped: only the routines write | Only what the D10 enforcement triggers and constraints check. Under Q2 the key is no longer derived in the database, so a wrong key is caught only by the later audit (V6) |
 | A reader reads modules it is not enrolled in, or reads `retained` data, history or journal for them | Stopped | **Open**: `SELECT` on the tables shows every module. Disclosure is enforced only in the host |
 | A reader writes | Stopped: it has no `EXECUTE` on writer routines | Depends on which grants are made. A separate read-only role still works |
 | A caller shadows a function or table through `search_path` | Stopped (pinned path, qualified names) | Moves to the host: every host statement must qualify its names or pin the path. Today four hosts would each have to get this right |
@@ -212,7 +219,7 @@ end user. Per-end-user authorization is then the host's job (ADR-008).
   profile, `inspect_graph_closure` and its CI tests, and the native tests that check the denials
   (`test_person_invocation_native`, `test_installation_privileges_native`,
   `test_managed_platform_grants_native`, `test_graph_closure_native`, and others). These have to be
-  rewritten, not deleted, because the denials they check become host obligations.
+  rewritten, not deleted, because the denials they check would have to be enforced elsewhere.
 - *Loses:* module isolation in the database, both for writes and for reads.
 - *Amends more than ADR-011.* ADR-008 says "Native procedures still verify actual
   transaction/session identity, effective privileges, current authorization". ADR-015 Q3(a)
@@ -237,18 +244,23 @@ against direct SQL) is narrower than "all logic runs as the owner".
 ADR-015 Q3 is answered **keep and re-scope per class**, as section 8 recommends. Neither option
 (a) nor option (b) of ADR-015 Q3 is taken as written.
 
-- **Kept:** the trigger definers (T), the registrar and administrator entry points (R), feed
-  custody (F), and the security bootstrap routines (B) until they are inventoried.
+- **Kept:** the trigger definers (T), the registrar and administrator entry points (R) and feed
+  custody (F).
+- **Kept until stage 0 classifies them:** the security bootstrap routines (B). Each is then ruled
+  as T, R, F or H.
 - **Re-scoped:** the person wrappers (P) and module routines (M) keep a database boundary for
   module isolation and per-module read disclosure only. Within-module semantic integrity moves
-  to the host and the V6 audit. The mechanism (for example generic row-level security policies)
-  still needs its design and cost analysis before stage 3 starts.
-- **Flag removed as each family moves:** the owner-only helpers (H).
-- **The closure rule (AGENTS.md, ADR-011 D8) stays**, re-scoped to the surviving definer set and
-  privilege profile, and renamed so that it is distinct from the package closure check.
-- ADR-011 D8 is therefore re-scoped, not repealed. The edits to ADR-011, ADR-008, CONTRACT-016,
-  FEAT-009, AGENTS.md and ADR-015 listed in section 9 item 8 land with ADR-015 stage 0, not in
-  this document.
+  to the shared logic and the V6 audit. The mechanism (for example generic row-level security
+  policies) needs its design and cost analysis before L2 (plan family LP).
+- **New, kept:** the isolation predicates (I) that the policies call.
+- **No change:** the owner-only helpers (H). They are deleted with their family (stage 5).
+- **The closure rule (AGENTS.md, ADR-011 D8) stays**, re-scoped to every surviving definer (T, R,
+  F, B, I), not only the graph interface's, and to the surviving privilege profile. It is renamed
+  so that it is distinct from the package closure check.
+- ADR-011 D8 is therefore re-scoped, not repealed. **ADR-008 is not amended**: its native checks
+  of session identity, effective privileges and current authorization stay, in the kept routines
+  and the policies. The document edits are listed in ADR-015 D12 and the plan's stage 3
+  prerequisites; they land with ADR-015, not in this document.
 
 ## 8. Ruling, per class
 
@@ -256,45 +268,18 @@ ADR-015 Q3 is answered **keep and re-scope per class**, as section 8 recommends.
 | Class | Ruling (adopted 2026-12-23) | What it means |
 |---|---|---|
 | T (13 trigger definers) | **Keep** | Unconditional. They become more important under any narrowing, because they keep private tables private while other roles write. Keep their pinned path and D8's body check |
-| H (57 owner-only helpers) | **Remove the flag, as each family moves** | The flag is inert. Each family's logic leaves the database in stage 3 and its helpers are deleted in stage 5. Until then, removing the flag changes nothing and needs no ruling |
-| P (81 wrappers) and M (144 originals) | **Narrow** | Keep a database boundary for **module isolation and read disclosure**, and drop it for **within-module semantic integrity**. A module writer may write wrong keys or values *in its own module* (caught by the V6 audit and by the host). It may not touch another module or read one it is not enrolled in. One way to do it: generic row-level security policies, one per layout table and not one per type (so compatible with ADR-002), keyed from `type_id` and `edge` endpoints through `type_def.module` to `module_access` and `session_user` membership. The roles get table privileges only on the data tables, never on catalog, journal, custody or feed tables, which triggers (class T) write. This needs a measured design and a cost analysis (ADR-008's owner clarification) before stage 3 starts. |
+| H (57 owner-only helpers) | **No change** | The flag is inert: only the owner calls them. They are deleted with their family (stage 5). Removing the flag first would churn the baseline and the closure check for no security gain |
+| P (81 wrappers) and M (144 originals) | **Re-scope** | Keep a database boundary for **module isolation and read disclosure**, and drop it for **within-module semantic integrity**. A module writer may write wrong keys or values *in its own module* (caught by the shared logic and the V6 audit). It may not touch another module or read one it is not enrolled in. One way to do it: generic row-level security policies, one per layout table and not one per type (so compatible with ADR-002), keyed from `type_id` and `edge` endpoints through `type_def.module` to `module_access` and `session_user` membership. Module roles get no `UPDATE`, `DELETE` or `TRUNCATE` on catalog, journal, custody or feed tables. A writer may `INSERT` journal and transition rows under the module policy (`WITH CHECK`); the D10 triggers keep them append-only. Today the writer routines write the journal (`groups.sql`, `operations.sql`, `owned.sql`, `catalog-rebind.sql`), not the T triggers; afterwards the shared logic generates the journal rows and the host writes them, with no new triggers. A reader may `SELECT` catalog, journal and transition rows under the module policy, because host-issued history, change and lineage reads need them. Custody and feed tables stay owner-only, behind F and T. The policies call the I predicates. This needs a measured design and a cost analysis (ADR-008's owner clarification) before L2 (plan family LP) |
 | R (12 registrar and administrator) | **Keep, as a small fixed set** | Low frequency, writes the catalog, and already checks the actor directly. The shared logic computes the revision; a definer entry point applies it and checks the registrar. Not a hot path, so the round trip cost is acceptable |
 | F (11 feed custody) | **Keep** | Custody is a cross-consumer boundary, and those tables are written only by the owner |
-| B (36 bootstrap) | **Keep until inventoried** | Not in the 256. Stage 0 must list and classify them before any ruling |
-| The closure rule (AGENTS.md, ADR-011 D8) | **Keep, re-scoped** | It applies to whatever definer set and privilege profile survives (T, R, F, B, and the policies and grants of the narrowed P and M boundary). It is cheap at about 70 routines. Rename it so it cannot be confused with the package closure check |
+| B (36 bootstrap) | **Keep until stage 0 classifies them** | Not in the 256. Each one is then ruled as T, R, F or H |
+| I (isolation predicates, new) | **Keep** | A small fixed set of owner-owned definer functions that the P and M policies call, so that the policies do not disclose `module_access`. Pinned path, and covered by the routine closure check |
+| The closure rule (AGENTS.md, ADR-011 D8) | **Keep, re-scoped** | It covers every surviving definer (T, R, F, B, I), not only the graph interface's, and the policies and grants of the re-scoped P and M boundary. That is about 72 routines plus the I predicates (T 13, R 12, F 11, B up to 36), so it stays cheap. Rename it so it cannot be confused with the package closure check |
 
-## 9. What ADR-015 stage 3 must do
+## 9. Stage 3 obligations
 
-1. **Settle Q3 per class before L2, not in L6.** The plan puts classes F and G in family L6, last.
-   But L2 (reads) moves queries into host statements, and those need either table privileges or a
-   policy boundary for the reader role. Under today's `runtime_person`, that refuses every person
-   call. The privilege change is the *first* change in stage 3, or it ships with L2.
-2. **Change the refusals in the same release as the grants.** `runtime_person`,
-   `require_person_invocation`, `configure_module_access`'s `unsafe_role` check, the installer's
-   ACL verification, the managed grants profile and the migration privilege profile must all
-   accept the new grants together. Otherwise the Python host fails with `P1403` on every call.
-3. **Inventory from the catalog.** Use `pg_proc.prosecdef`, `proconfig`, `proacl` and `proowner`
-   on an installed database, including the `_security_bootstrap` routines and the triggers' call
-   closure. Record each routine's class from section 3. The 256 and 532 text counts go.
-4. **Add denial fixtures to the differential.** Old-versus-new runs (V8) must include: a write to
-   another module, a read of an unenrolled module, a reader trying to write, an unenrolled
-   `PUBLIC` caller, `SET ROLE`, a superuser person, a person holding a table privilege, and a
-   direct `INSERT` into journal, feed and custody tables. Success outcomes alone do not show that
-   the boundary survived.
-5. **Keep the trigger closure in the database, and under D8.** D10 keeps the enforcement triggers;
-   the closure check must keep comparing their bodies, owner, definer flag and path. Name
-   `truss.graph_bulk_load` (the stored DDL that `runtime_bulk_restore_surface` runs) as part of
-   that closure, and keep the table owner only.
-6. **Make host statements as path-safe as today's routines.** Every statement the shared logic
-   generates must use qualified names, and the hosts must not depend on the caller's
-   `search_path`. Add a fixture that runs with a hostile `search_path` and temporary tables that
-   shadow layout names.
-7. **Decide on `row_security = off`** for the routines that remain, if policies become the
-   boundary.
-8. **Update the documents in the same change as the ruling.** ADR-011 D8 (re-scoped, or repealed),
-   ADR-008 (its native authorization sentence), CONTRACT-016 and FEAT-009 (module role
-   semantics, including the membership rule in section 4), and AGENTS.md (the closure rule's new
-   scope and name).
-9. **Remove the person wrappers only together with their gate.** If P goes, its admission check
-   (enrolment, owner identity, release digest) moves to the policy layer or the host. The original
-   must not become callable by `PUBLIC`.
+The stage 3 obligations from this analysis are maintained in the plan
+([shared-rust-logic-plan.md](shared-rust-logic-plan.md), "Stage 3 prerequisites"). Sections 3 to
+6 are their reasoning: the refusals in section 3 explain why the grants and the refusals change in
+one release, section 5 why the closure check names `truss.graph_bulk_load` and widens beyond the
+graph interface, and section 6 which denials the old-versus-new fixtures must exercise.
