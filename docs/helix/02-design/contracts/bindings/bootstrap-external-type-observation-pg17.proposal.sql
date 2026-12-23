@@ -1,7 +1,3 @@
--- Unexecuted PostgreSQL 17 exact external-frontier lookup.
--- $1 is admitted nonnull one-dimensional unique oid[] of <=256 actual objects.
--- Input class and subobject=0 are checked against original frontier before this call.
--- No namespace filter; original external ownership remains explicit.
 SELECT t.tableoid::pg_catalog.oid::pg_catalog.text AS catalog_class_oid,
        t.oid::pg_catalog.text AS object_oid,
        t.typnamespace::pg_catalog.text AS namespace_oid,

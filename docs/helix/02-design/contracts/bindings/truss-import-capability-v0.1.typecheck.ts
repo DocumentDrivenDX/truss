@@ -1,4 +1,3 @@
-/** Public consumer witnesses only; no import/native durability claim. */
 import type {ReferenceAssembly} from './truss-reference-assembly-v0.1';
 import type {CapabilitySelection} from './truss-capability-readiness-v0.1';
 import type {ImportInput} from './truss-import-input-v0.1';

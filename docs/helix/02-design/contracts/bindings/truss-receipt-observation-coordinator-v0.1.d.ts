@@ -1,4 +1,3 @@
-/** Original host/native lease candidate; metadata never grants authority. */
 import type {CapturedDataCaller} from './truss-authority-coordinator-v0.1';
 import type {RequestNamespaceGrant} from './truss-request-namespace-v0.1';
 import type {QualifiedOwner} from './truss-history-v0.1';
@@ -27,11 +26,9 @@ export type ReceiptObservationAdmission={readonly outcome:'admitted';readonly le
 export interface HostReceiptObservationCoordinator {
  readonly profile:ProfilePin;
  admit(request:ReceiptObservationAdmissionRequest):Promise<ReceiptObservationAdmission>;
- /** Original issuer recognition plus fresh native/context/proof validation. */
  validateDisclosure(lease:ReceiptObservationLease,originalObservedState:ExactArtifact):Promise<
  {readonly outcome:'valid';readonly evidence:ExactArtifact} |
  {readonly outcome:'unavailable';readonly evidence?:never}>;
- /** Service exclusion only; never end data caller work or close host service. */
  release(lease:ReceiptObservationLease):Promise<{readonly outcome:'released'} |
  {readonly outcome:'unresolved';readonly recoveryReferences:readonly [string,...string[]]}>;
 }
@@ -42,6 +39,5 @@ export interface ReceiptObservationCoordinatorRegistration {
 }
 export type ReceiptCoordinatorRegistrationResult={readonly status:'ok';readonly registration:ReceiptObservationCoordinatorRegistration} |
  {readonly status:'error';readonly code:'disposed'|'unsupported_profile'|'incompatible_selection';readonly registration?:never};
-/** Inert original-object registration; no native validation/support claim. */
 export declare function registerReceiptObservationCoordinator(assembly:ReferenceAssembly,
  profile:ProfilePin,originalComposition:ExactArtifact,service:HostReceiptObservationCoordinator):ReceiptCoordinatorRegistrationResult;

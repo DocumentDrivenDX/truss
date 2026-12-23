@@ -1,10 +1,9 @@
-/** CONTRACT-006 candidate extension; v0.1 manifests remain unchanged. */
+// CONTRACT-006
 import type {ExactArtifact,ProfilePin} from './truss-acceptance-input-v0.1';
 import type {KeyMigrationAttempt,KeyMigrationBasis} from './truss-key-profile-migration-v0.1';
 import type {SelectedMutationConfiguration} from './truss-mutation-configuration-v0.1';
 import type {FeedContext} from './truss-feed-observation-v0.1';
 import type {FeedRecordKey,FeedManifestMember,FeedTransactionManifest} from './truss-feed-transaction-v0.1';
-/** Constructed before receipt/manifest; never references its later containing artifacts. */
 export interface FeedKeyTransitionBasis {
  readonly interfaceVersion:'truss-feed-key-transition-basis/0.2.0';
  readonly transitionProfile:ProfilePin;readonly context:FeedContext;
@@ -17,9 +16,7 @@ export interface FeedKeyTransitionBasis {
 }
 export interface FeedKeyTransitionFact {
  readonly interfaceVersion:'truss-feed-key-transition/0.2.0';
- /** Exact original FeedKeyTransitionBasis bytes, also named by the receipt. */
  readonly transition:ExactArtifact;
- /** Exact original receipt bytes; independently established producing commit remains external. */
  readonly receipt:ExactArtifact;
 }
 export type FeedRecordKeyV02=FeedRecordKey | {
@@ -81,7 +78,6 @@ export type FeedProgressBoundaryV02=FeedTransactionBoundaryV02|FeedCoverageBound
 export type ConsumerAppliedBoundaryV02={
  readonly state:'seed';readonly context:FeedContext;readonly seedId:string;
  readonly activationEvidenceSha256:string;
- /** Required original versioned baseline/binding closure; not a readiness flag. */
  readonly seedProfile:ProfilePin;
 } | {readonly state:'transaction';readonly boundary:FeedTransactionBoundaryV02} |
  {readonly state:'coverage';readonly boundary:FeedCoverageBoundaryV02};
@@ -167,7 +163,6 @@ export interface SeedBaselineV02 extends Omit<
   readonly configuration:SelectedMutationConfiguration;
   readonly origin:{readonly kind:'bootstrap';readonly originalInitialization:ExactArtifact} |
    {readonly kind:'migration';readonly migrationAttemptId:string};
-  /** Original admitted bootstrap or retained-cut anchor, never mutable current state. */
   readonly chainAnchor:ExactArtifact;
  };
  readonly keyTransitions:readonly {
@@ -228,14 +223,12 @@ export interface FeedCapabilityV02 {
 }
 export type FeedCapabilityConstructionV02={readonly status:'ok';readonly value:FeedCapabilityV02} |
  {readonly status:'error';readonly code:'disposed'|'unsupported_profile'|'incompatible_selection'|'verifier_registration'};
-/** Host setup only, inert; supplied registration is independently admitted at runtime. */
 export declare function createFeedCapabilityV02(
  assembly:import('./truss-reference-assembly-v0.1').ReferenceAssembly,
  selection:import('./truss-capability-readiness-v0.1').CapabilitySelection & {readonly family:'feed'},
  verifierRegistration:FeedProofVerifierRegistrationV02
 ):FeedCapabilityConstructionV02;
 
-/** Qualified procedure tuple for reuse of existing artifact-based seed protocol envelopes. */
 export interface SeedProfileCompositionV02 {
  readonly interfaceVersion:'truss-seed-profile-composition/0.2.0';
  readonly compositionProfile:ProfilePin;

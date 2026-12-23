@@ -1,4 +1,5 @@
-/** CONTRACT-003/007 candidate explicit postcommit jobs; no constructor-started worker. */
+// CONTRACT-003
+// CONTRACT-007
 import type {ExactArtifact,ProfilePin} from './truss-acceptance-input-v0.1';
 import type {Outcome,TransactionHandle} from './truss-execution-v0.1';
 import type {ReferenceAssembly} from './truss-reference-assembly-v0.1';
@@ -28,7 +29,6 @@ export interface PhysicalJobTooling {
  observeStatistics(transaction:TransactionHandle,job:StatisticsJobIdentity):Promise<Outcome<JobObservation<StatisticsReadiness>>>;
 }
 export type PhysicalJobConstructionResult={readonly status:'ok';readonly value:PhysicalJobTooling}|{readonly status:'error';readonly code:'disposed'|'unsupported_profile'|'incompatible_selection'|'missing_service'};
-/** Inert projection of original assembly administrative/native job services. */
 export declare function createPhysicalJobTooling(assembly:ReferenceAssembly,
  selection:CapabilitySelection & {readonly family:'physical_optimization'},jobProfile:ProfilePin):PhysicalJobConstructionResult;
 
@@ -39,7 +39,6 @@ export interface PhysicalJobServiceConfiguration {
  readonly nativeExecutionProfile:ProfilePin;readonly resourceProfile:ProfilePin;
  readonly recoveryProfile:ProfilePin;
 }
-/** Original administrative/native adapter; no assembly construction side effects. */
 export interface HostPhysicalJobService extends PhysicalJobTooling {
  readonly configuration:PhysicalJobServiceConfiguration;
 }

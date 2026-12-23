@@ -1,4 +1,3 @@
-/** Public tooling witnesses; native protection/commit observation remains open. */
 import type {FeedConsumerRegistration,FeedRegistrationRequest,FeedConsumerState,FeedRegistrationResult,FeedRegistrationObservation} from './truss-feed-registration-v0.1';
 import type {ConsumerAppliedBoundary} from './truss-feed-worker-v0.1';
 import type {TransactionHandle} from './truss-execution-v0.1';

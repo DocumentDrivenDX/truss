@@ -1,7 +1,3 @@
--- Raw pg_depend frontier proposal, not full native dependency qualification.
--- $1 oid[] catalog classes; $2 oid[] objects; $3 int4[] exact subobjects.
--- Admit nonnull equal-length one-dimensional arrays with no null elements first.
--- Every aligned tuple is an exact address; subobject zero is NOT a wildcard.
 WITH frontier AS (
   SELECT f.classid, f.objid, f.objsubid
   FROM ROWS FROM (pg_catalog.unnest($1::pg_catalog.oid[]),
@@ -27,5 +23,3 @@ WHERE EXISTS (
 )
 ORDER BY d.classid, d.objid, d.objsubid,
          d.refclassid, d.refobjid, d.refobjsubid, d.deptype;
--- Preserve each returned row; EXISTS avoids multiplication by duplicate roots.
--- No namespace restriction, LIMIT or dependency-type filtering hides closure.

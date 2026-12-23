@@ -1,4 +1,4 @@
-/** CONTRACT-009 draft provenance; selection does not prove actual native admission. */
+// CONTRACT-009
 import type {ProfilePin} from './truss-acceptance-input-v0.1';
 export interface SelectedMutationConfiguration {
   readonly sourceEpoch: string;

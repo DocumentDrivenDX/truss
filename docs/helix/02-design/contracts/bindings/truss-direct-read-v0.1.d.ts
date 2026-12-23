@@ -1,4 +1,4 @@
-/** CONTRACT-004 candidate direct reads; not a compiler or authorization token. */
+// CONTRACT-004
 import type {ProfilePin} from './truss-acceptance-input-v0.1';
 import type {HistoricalRecord, TypedIdentity, QualifiedOwner, ExactValue} from './truss-history-v0.1';
 export interface ReadTypeReference {
@@ -16,7 +16,6 @@ export interface DirectReadContext {
     readonly kind: 'held_snapshot'; readonly snapshotIdentity: string;
   };
 }
-/** Carrier shape reused; a live read does not certify retained history. */
 export interface DirectRecord {
   readonly view: 'current';
   readonly readCatalogRevision: string;
@@ -52,7 +51,7 @@ export interface DirectPage {
   readonly records: readonly DirectRecord[];
   readonly continuation: {readonly state: 'end'} | {readonly state: 'more'; readonly cursor: DirectContinuation};
 }
-/** Read admission result; executor transport failures remain CONTRACT-007 outcomes. */
+// CONTRACT-007
 export type DirectPageResult = {
   readonly outcome: 'page'; readonly page: DirectPage;
 } | {

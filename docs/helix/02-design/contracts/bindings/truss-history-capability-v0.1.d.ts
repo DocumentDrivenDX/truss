@@ -1,4 +1,6 @@
-/** CONTRACT-002/004/007 draft retained reconstruction/source facade. */
+// CONTRACT-002
+// CONTRACT-004
+// CONTRACT-007
 import type {CapabilitySelection} from './truss-capability-readiness-v0.1';
 import type {Outcome, TransactionHandle} from './truss-execution-v0.1';
 import type {ReconstructionRequest, ReconstructionResult} from './truss-history-reconstruction-v0.1';

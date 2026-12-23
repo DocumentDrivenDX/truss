@@ -1,4 +1,4 @@
-/** Proposed CONTRACT-007 TypeScript binding; no implementation/support claim. */
+// CONTRACT-007
 export type Isolation = 'read_committed' | 'repeatable_read' | 'serializable';
 export type Ownership = 'engine' | 'caller';
 export type AccessMode = 'read_only' | 'read_write';
@@ -12,7 +12,6 @@ export type Parameter = {
   readonly text: string;
 });
 
-/** Runtime validates one-based contiguous positions and exact carrier domains. */
 export interface Statement {
   readonly sql: string;
   readonly parameters: readonly Parameter[];
@@ -20,7 +19,6 @@ export interface Statement {
 export interface StatementResult {
   readonly columns: readonly string[];
   readonly rows: readonly (readonly RawCell[])[];
-  /** Exact nonnegative decimal text, never a JavaScript number. */
   readonly affectedRows: string;
   readonly command: string;
 }
@@ -42,7 +40,6 @@ export interface Cancellation {
 export interface Adoption<HostTransaction> {
   readonly hostTransaction: HostTransaction;
   readonly isolation: Isolation;
-  /** Expected mode, verified against the actual host transaction; never SET implicitly. */
   readonly accessMode: AccessMode;
   readonly cancellation?: Cancellation;
 }
@@ -69,7 +66,6 @@ export type ExecutionFailure = {
 export type Outcome<T> = { readonly status: 'ok'; readonly value: T } |
   { readonly status: 'error'; readonly error: ExecutionFailure };
 
-/** HostTransaction is adapter-owned; portable core imports no driver type. */
 export interface Executor<HostTransaction> {
   withTransaction<T>(options: TransactionOptions,
     callback: (transaction: TransactionHandle) => Promise<T>):

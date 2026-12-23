@@ -1,4 +1,4 @@
-/** CONTRACT-006 explicit tooling boundary; generation claims do not start workers. */
+// CONTRACT-006
 import type {ExactArtifact,ProfilePin} from './truss-acceptance-input-v0.1';
 import type {Outcome,TransactionHandle} from './truss-execution-v0.1';
 import type {ConsumerWorkerIdentity,WorkerClaim} from './truss-feed-worker-v0.1';
@@ -19,6 +19,5 @@ export type WorkerClaimObservation = {
 } | {readonly outcome:'unavailable';readonly reason:'authorization'|'context'|'superseded'|'uncommitted'|'profile'|'observation';readonly claim?:never};
 export interface FeedWorkerAdministration {
  acquireInTransaction(transaction:TransactionHandle,request:WorkerClaimRequest):Promise<Outcome<PendingWorkerClaimResult>>;
- /** Fresh qualified source observation; does not commit an original pending claim. */
  observeClaim(transaction:TransactionHandle,claim:WorkerClaim):Promise<Outcome<WorkerClaimObservation>>;
 }

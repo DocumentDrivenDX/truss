@@ -1,4 +1,5 @@
-/** CONTRACT-003/007 draft bound catalog facade; no runtime implementation. */
+// CONTRACT-003
+// CONTRACT-007
 import type {AcceptanceInput, AcceptanceAttemptContext} from './truss-acceptance-input-v0.1';
 import type {AcceptanceReport, AcceptanceSemanticResult} from './truss-acceptance-report-v0.1';
 import type {Outcome, TransactionHandle} from './truss-execution-v0.1';
@@ -18,7 +19,6 @@ export type AcceptanceReportResult = {
 };
 export interface CatalogCapability {
   readonly selection:CapabilitySelection & {readonly family:'catalog'};
-  /** Produces no committed claim; caller/outer executor owns transaction outcome. */
   acceptInTransaction(transaction:TransactionHandle,input:AcceptanceInput,
     assertedOrigin:AcceptanceAttemptContext['assertedOrigin']):Promise<Outcome<AcceptanceSemanticResult>>;
   report(transaction:TransactionHandle,request:AcceptanceReportRequest):Promise<Outcome<AcceptanceReportResult>>;

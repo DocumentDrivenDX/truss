@@ -1,6 +1,5 @@
-/** Private producer design under CONTRACT-003; no callable public acceptance API. */
+// CONTRACT-003
 import type {AcceptanceInput,ExactArtifact,ProfilePin} from './truss-acceptance-input-v0.1';
-/** Representation is selected by original installed registration, never guessed. */
 export type OriginalAcceptanceInputSource = {
  readonly representation:'raw-json-transport';
  readonly artifact:ExactArtifact;
@@ -17,11 +16,9 @@ export type OriginalAcceptanceInputSource = {
 };
 declare const originalInputCustody:unique symbol;
 declare const originalInputAccount:unique symbol;
-/** Issued only by the trusted original operation/custody resolver; labels are not proof. */
 export interface OriginalAcceptanceInputCustody {
  readonly [originalInputCustody]:true;
 }
-/** Precharged original operation account, not caller-provided remaining counters. */
 export interface OriginalAcceptanceInputAccount {
  readonly [originalInputAccount]:true;
 }
@@ -31,7 +28,6 @@ export interface AcceptanceInputProducerRequest {
  readonly account:OriginalAcceptanceInputAccount;
  readonly installedInputProfile:ProfilePin;
 }
-/** Private, immutable original output. Brands require issuer/liveness verification. */
 declare const admittedOriginalInput:unique symbol;
 export interface AdmittedOriginalAcceptanceInput {
  readonly [admittedOriginalInput]:true;
@@ -49,7 +45,6 @@ export type AcceptanceInputProducerResult = {
  readonly status:'refused';
  readonly reason:'invalid_source'|'invalid_input'|'artifact_integrity'|'unsupported_representation'|'unsupported_profile'|'custody'|'resource';
 };
-/** Complete bounded interpretation only; no catalog effects, report/head or commit. */
 export interface RegisteredAcceptanceInputProducer {
  produce(request:AcceptanceInputProducerRequest):AcceptanceInputProducerResult;
 }

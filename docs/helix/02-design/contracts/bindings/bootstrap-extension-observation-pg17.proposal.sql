@@ -1,4 +1,3 @@
--- Unexecuted extension seed/lookup; $1 namespace oid, $2 admitted extension oid[] <=256.
 SELECT e.tableoid::pg_catalog.oid::pg_catalog.text AS catalog_class_oid,
        e.oid::pg_catalog.text AS object_oid,
        e.extconfig::pg_catalog.text AS extconfig_native_text,

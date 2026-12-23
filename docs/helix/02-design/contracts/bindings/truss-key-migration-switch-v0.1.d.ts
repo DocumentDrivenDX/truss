@@ -1,4 +1,3 @@
-/** Precommit evidence grammar, never a commit observation or activation permit. */
 import type {ExactArtifact,ProfilePin} from './truss-acceptance-input-v0.1';
 import type {KeyMigrationAttempt} from './truss-key-profile-migration-v0.1';
 export interface MigrationGuardEffects {

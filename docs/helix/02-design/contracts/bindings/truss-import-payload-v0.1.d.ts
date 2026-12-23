@@ -1,4 +1,4 @@
-/** CONTRACT-004 candidate decoded payload; only eligible creates reach this boundary. */
+// CONTRACT-004
 import type {AuthoredValue, OrderKey} from './truss-group-input-v0.1';
 import type {ExactValue} from './truss-history-v0.1';
 import type {SingleMutationOperation} from './truss-mutation-capability-v0.1';

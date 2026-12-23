@@ -1,11 +1,3 @@
-"""Private Python3.11 operation-control design; not an implemented adapter.
-
-These structural types confer no authority. The original admitted physical
-producer must recognize every token by its private object-identity registry.
-No token constructor, counter reset, SQL signature or public factory is defined.
-This synchronous Python profile blocks through original native observation;
-an asynchronous adapter needs a separately selected interface/profile.
-"""
 from typing import Literal, Protocol, TypeVar, TypedDict
 
 
@@ -87,20 +79,13 @@ SavepointControlResult = Confirmed | RefusedBeforeSubmission | ConfirmedFailure 
 
 class OperationControlProducer(Protocol):
     def reserve_operation_control(self) -> ControlReservationResult:
-        """Reserve forward/containment bounds before ordinal issuance; no SQL on refusal."""
         ...
 
     def bind_issued_operation(self, reservation: OperationControlReservation,
                              issued: IssuedOperationOrdinal) -> OperationBindingResult:
-        """Consume original reservation/token once; every issued ordinal remains burnt."""
         ...
 
     def submit_operation_savepoint(self, control: BoundOperationControl) -> SavepointControlResult:
-        """Consume before submission. Never retry; retain recovery on escaped failure.
-
-        Only original correlated native observation can confirm. Command tags,
-        ReadyForQuery T and a normal function return do not independently prove it.
-        """
         ...
 
 
@@ -111,11 +96,4 @@ Result = TypeVar('Result', covariant=True)
 class ConfirmedOperationAdmission(Protocol[Input, Result]):
     def admit_confirmed_operation(self, control: ConfirmedOperationControl,
                                  original_input: Input) -> Result:
-        """Recheck original issuer/epoch/account/cycle/cancellation under arbitration.
-
-        Consume permission before native invocation. Verify complete actor,
-        installation/configuration and native issuer authority before effects.
-        Refuse copied/foreign/expired/repeated tokens without invocation. Failure
-        or rollback never restores permission. An ordinal string is not proof.
-        """
         ...

@@ -1,4 +1,5 @@
-/** Proposed ADR-004/007 binding; not installed layout or event qualification. */
+// ADR-004
+// ADR-007
 export type ExactValue =
   {readonly kind: 'null'} |
   {readonly kind: 'boolean'; readonly value: boolean} |
@@ -45,7 +46,6 @@ export type HistoricalRecord = CommonRecord & ({
 export interface DeleteEvidence {
   readonly kind: 'delete';
   readonly eventVersion: string;
-  /** Prior record version is distinct from the deletion event version. */
   readonly before: HistoricalRecord;
 }
 
@@ -68,7 +68,6 @@ export interface EventContext {
     readonly databaseRole: string;
   };
 }
-/** Proposed representation; old journal rows do not inherit this profile. */
 export type HistoricalEvent = EventContext & (
   {readonly operation: 'create'; readonly after: HistoricalRecord} |
   {readonly operation: 'delete'; readonly before: HistoricalRecord} |

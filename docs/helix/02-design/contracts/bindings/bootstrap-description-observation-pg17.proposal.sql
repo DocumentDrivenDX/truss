@@ -1,6 +1,3 @@
--- Unexecuted object-scoped comment lookup; equal-length original class/object oid[] <=256.
--- Inputs are unique nonnull one-dimensional pairs; includes all subobject comments.
--- This object scope is distinct from exact subobject dependency-frontier matching.
 WITH objects AS (
  SELECT f.classid, f.objid
  FROM ROWS FROM (pg_catalog.unnest($1::pg_catalog.oid[]),

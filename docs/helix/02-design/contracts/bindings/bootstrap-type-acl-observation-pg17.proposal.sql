@@ -1,5 +1,3 @@
--- Unexecuted PG17 original admitted object OIDs; unique nonnull 1D <=256.
--- Complete default/explicit ACL expansion; not effective rights or runtime admission.
 SELECT p.tableoid::pg_catalog.oid::pg_catalog.text AS catalog_class_oid,
        p.oid::pg_catalog.text AS object_oid,
        p.typnamespace::pg_catalog.text AS namespace_oid,

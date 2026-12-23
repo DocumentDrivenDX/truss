@@ -1,4 +1,3 @@
-/** Private decoded proposal bodies only. These types grant no native authority. */
 import type {ExactArtifact,ProfilePin} from './truss-acceptance-input-v0.1';
 import type {HistoricalRecord,TypedIdentity} from './truss-history-v0.1';
 import type {ProposedEventContext,ProposedHistoricalEvent} from './truss-history-v0.2.proposal';
@@ -36,7 +35,6 @@ export interface JournalStartCaptureProposal {
   readonly start:CapturedRecordStateProposal;
  }[];
 }
-/** Forbid full event custody fields while preserving each operation-specific payload. */
 type Payload<E extends ProposedHistoricalEvent> = E extends unknown ?
  Omit<E,keyof ProposedEventContext> & {readonly [K in keyof ProposedEventContext]?:never}:never;
 export type PreparedSiblingPayloadProposal = Payload<ProposedHistoricalEvent>;

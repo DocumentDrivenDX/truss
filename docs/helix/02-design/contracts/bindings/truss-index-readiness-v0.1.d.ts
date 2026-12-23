@@ -1,4 +1,4 @@
-/** CONTRACT-003 candidate; acceptance report is never rewritten by a job. */
+// CONTRACT-003
 import type {ExactArtifact, ProfilePin} from './truss-acceptance-input-v0.1';
 export interface IndexJobIdentity {
   readonly interfaceVersion: 'truss-index-job/0.1.0';

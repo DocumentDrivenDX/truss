@@ -1,6 +1,3 @@
--- Unexecuted PG17 original admitted reference batch; unique nonnull 1D oid[] <=256.
--- Range/enum input is actual pg_type identity; collation input actual pg_collation.
--- No namespace restriction; complete scope/cut/transport/resource admission required.
 SELECT x.tableoid::pg_catalog.oid::pg_catalog.text AS catalog_class_oid,
        x.oid::pg_catalog.text AS object_oid,
        x.collnamespace::pg_catalog.text AS namespace_oid,

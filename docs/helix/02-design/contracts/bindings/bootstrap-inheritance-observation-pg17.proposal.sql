@@ -1,5 +1,3 @@
--- Unexecuted PostgreSQL 17 direct hierarchy observation; $1 is original namespace OID.
--- Include links with either endpoint in scope, including index inheritance.
 SELECT i.tableoid::pg_catalog.oid::pg_catalog.text AS catalog_class_oid,
        i.inhrelid::pg_catalog.text AS child_relation_oid,
        i.inhparent::pg_catalog.text AS parent_relation_oid,

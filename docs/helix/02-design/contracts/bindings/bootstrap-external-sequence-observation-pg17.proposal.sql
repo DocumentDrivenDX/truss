@@ -1,6 +1,3 @@
--- Unexecuted PG17 original pg_class OID batch; unique nonnull 1D array <=256.
--- Columns/indexes are complete parent-scoped fanout; retain system/dropped/status rows.
--- Exact parent/address/cut/grammar/resource admission is independent of source parsing.
 SELECT c.tableoid::pg_catalog.oid::pg_catalog.text AS relation_catalog_class_oid,
        c.oid::text AS sequence_oid, n.nspname AS sequence_schema,
        c.relname AS sequence_name, c.relpersistence::text AS persistence,

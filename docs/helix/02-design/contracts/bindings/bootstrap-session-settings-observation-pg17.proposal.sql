@@ -1,5 +1,3 @@
--- Unexecuted PG17 fixed allowlist only; no credential/general setting enumeration.
--- Observation does not SET or restore settings, admit writer role or prove whole cut.
 SELECT s.name AS setting_name,
        pg_catalog.current_setting(s.name,false) AS observed_value
 FROM (VALUES ('transaction_isolation'),('transaction_read_only'),

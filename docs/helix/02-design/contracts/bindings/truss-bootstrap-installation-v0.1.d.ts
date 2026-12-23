@@ -1,4 +1,4 @@
-/** CONTRACT-008 host-authorized installation; no fresh install from runtime catalog calls. */
+// CONTRACT-008
 import type {ExactArtifact,ProfilePin} from './truss-acceptance-input-v0.1';
 import type {BootstrapGenerationResult} from './truss-bootstrap-generation-v0.1';
 import type {RecoveryTargetContext} from './truss-recovery-registry-v0.1';
@@ -51,7 +51,6 @@ export type BootstrapInstallationResult = {
  readonly originalAttempt:BootstrapAttemptContext;
  readonly originalAttemptEvidence:ExactArtifact;readonly marker?:never;
 } | {
- /** Commit is confirmed; complete current installation readiness is not. */
  readonly outcome:'committed_unverified';readonly recoveryReference:string;
  readonly originalAttempt:BootstrapAttemptContext;
  readonly commitObservation:ExactArtifact;readonly originalAttemptEvidence:ExactArtifact;
@@ -65,9 +64,7 @@ export type BootstrapReconciliationResult = Exclude<BootstrapInstallationResult,
 };
 export interface BootstrapInstallationTooling {
  readonly installationProfile:ProfilePin;
- /** Explicit owns-and-commits administrative transaction; never adopts a runtime transaction. */
  installFresh(request:BootstrapInstallationRequest):Promise<BootstrapInstallationResult>;
- /** Read-only original-attempt recovery; absence without termination remains unknown. */
  reconcileInstallation(recoveryReference:string):Promise<BootstrapReconciliationResult>;
 }
 
@@ -76,7 +73,6 @@ export type BootstrapToolingConstructionResult = {
 } | {readonly status:'error';
  readonly code:'disposed'|'unsupported_profile'|'incompatible_selection';
 };
-/** Inert tooling projection; no namespace inspection or original-attempt issuance. */
 export declare function createBootstrapInstallationTooling(
  assembly:import('./truss-reference-assembly-v0.1').ReferenceAssembly,
  selection:import('./truss-capability-readiness-v0.1').CapabilitySelection & {readonly family:'bootstrap'}

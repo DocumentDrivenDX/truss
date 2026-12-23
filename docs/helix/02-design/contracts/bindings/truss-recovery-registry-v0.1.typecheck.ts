@@ -1,4 +1,3 @@
-/** Design-only consumer witnesses; no registry/native behavior claim. */
 import type {RecoveryTargetContext, HostRecoveryRegistry} from './truss-recovery-registry-v0.1';
 import type {Executor} from './truss-execution-v0.1';
 import {createReferenceAssembly} from './truss-reference-assembly-v0.1';

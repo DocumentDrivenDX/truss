@@ -1,4 +1,3 @@
--- Unexecuted aggregate adjunct lookup; admitted unique original pg_proc oid[] <=256.
 SELECT a.tableoid::pg_catalog.oid::pg_catalog.text AS catalog_class_oid,
        a.aggfnoid::pg_catalog.oid::pg_catalog.text AS aggfnoid_oid,
        a.aggtransfn::pg_catalog.oid::pg_catalog.text AS aggtransfn_oid,

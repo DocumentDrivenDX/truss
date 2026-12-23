@@ -1,6 +1,3 @@
--- Unexecuted PG17 original admitted address scopes, each unique nonnull 1D oid[].
--- Constraint: $1 pg_constraint IDs, $2 pg_class parents/endpoints, $3 pg_type domains; total <=256.
--- No namespace/name/state filters; full original cut/fanout/resources require admission.
 SELECT k.tableoid::pg_catalog.oid::pg_catalog.text AS catalog_class_oid,
        k.oid::text AS constraint_oid,
        kn.nspname AS constraint_schema,

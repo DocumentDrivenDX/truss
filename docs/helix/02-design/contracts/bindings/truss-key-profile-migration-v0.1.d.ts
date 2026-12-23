@@ -1,4 +1,4 @@
-/** CONTRACT-001 candidate administrative migration; no native implementation. */
+// CONTRACT-001
 import type {ExactArtifact,ProfilePin} from './truss-acceptance-input-v0.1';
 import type {RecoveryTargetContext} from './truss-recovery-registry-v0.1';
 export interface KeyMigrationBasis {
@@ -23,7 +23,6 @@ export type KeyMigrationAttempt = Extract<RecoveryTargetContext,{readonly kind:'
  readonly migrationAttemptId:string;readonly procedure:ProfilePin;
  readonly originalRequest:ExactArtifact;
 };
-/** Complete assessments remain captured observations, never reusable activation permits. */
 export type KeyMigrationAssessment = {
  readonly state:'complete';readonly observation:ExactArtifact;
  readonly sourceInventory:ExactArtifact;readonly targetCorrespondence:ExactArtifact;
@@ -85,9 +84,7 @@ export type KeyMigrationReconciliationResult = Exclude<KeyProfileMigrationResult
  readonly commit?:never;readonly originalAttempt?:never;
 };
 export interface KeyProfileMigrationTooling {
- /** Owns the administrative transaction; no host transaction or assessment permit accepted. */
  migrate(request:KeyProfileMigrationRequest):Promise<KeyProfileMigrationResult>;
- /** Reconcile original custody/attempt; never initiate replacement conversion. */
  reconcile(recoveryReference:string):Promise<KeyMigrationReconciliationResult>;
 }
 
@@ -101,13 +98,11 @@ export type KeyMigrationToolingConstructionResult = {
 } | {readonly status:'error';
  readonly code:'disposed'|'unsupported_profile'|'incompatible_selection';
 };
-/** Inert source/target bootstrap transition binding; no inspection, migration or handle issuance. */
 export declare function createKeyProfileMigrationTooling(
  assembly:import('./truss-reference-assembly-v0.1').ReferenceAssembly,
  selection:KeyMigrationToolingSelection
 ):KeyMigrationToolingConstructionResult;
 
-/** Immutable row contents written atomically with the selected binding; not commit proof. */
 export interface KeyMigrationReceipt {
  readonly interfaceVersion:'truss-key-migration-receipt/0.1.0';
  readonly receiptProfile:ProfilePin;readonly originalAttempt:KeyMigrationAttempt;
@@ -115,7 +110,6 @@ export interface KeyMigrationReceipt {
  readonly sourceInventory:ExactArtifact;readonly targetCorrespondence:ExactArtifact;
  readonly priorSelectedBinding:ExactArtifact;readonly resultingSelectedBinding:ExactArtifact;
  readonly installedInventory:ExactArtifact;
- /** Original transition input/output basis; no later feed manifest or commit observation. */
  readonly transition:ExactArtifact;
  readonly nativeSwitchEvidence:ExactArtifact;
 }

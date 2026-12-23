@@ -1,11 +1,11 @@
-/** CONTRACT-004/011 draft observation; not a native enforcement certificate. */
+// CONTRACT-004
+// CONTRACT-011
 import type {ExactArtifact, ProfilePin} from './truss-acceptance-input-v0.1';
 export type PolicyPrincipal = {readonly kind: 'public'} | {readonly kind: 'role'; readonly name: string};
 export interface QualifiedRelation {readonly schema: string; readonly name: string;}
 export interface QualifiedRoutine {
   readonly schema: string;
   readonly name: string;
-  /** Native identity arguments, never name-only overload matching. */
   readonly identityArguments: string;
 }
 export interface EffectiveRole {
@@ -16,7 +16,6 @@ export interface EffectiveRole {
   readonly canLogin: boolean;
   readonly memberships: readonly {
     readonly role: string;
-    /** Exact resolved grantor identity; distinct grants must remain distinct. */
     readonly grantor: string;
     readonly inheritOption: boolean;
     readonly setOption: boolean;
@@ -56,7 +55,6 @@ export interface SequencePolicyInventory {
 }
 export type RowSecurityPolicyInventory = {
   readonly name: string;
-  /** Complete admitted resolved definition; deparsed strings are separate observations. */
   readonly definition: ExactArtifact;
   readonly permissive: boolean;
   readonly roles: readonly PolicyPrincipal[];
@@ -81,7 +79,6 @@ export interface RelationPolicyInventory {
   readonly rowSecurity: boolean;
   readonly forceRowSecurity: boolean;
   readonly grants: readonly RelationGrant[];
-  /** Resolved effective rights include PUBLIC, inherited and SET ROLE paths. */
   readonly effectivePrivileges: readonly RelationEffectivePrivilege[];
   readonly policies: readonly RowSecurityPolicyInventory[];
   readonly triggers: readonly {
@@ -100,9 +97,7 @@ export interface RoutinePolicyInventory {
   readonly securityDefiner: boolean;
   readonly language: string;
   readonly definition: ExactArtifact;
-  /** Include all proconfig settings; missing search_path is meaningful. */
   readonly settings: readonly {readonly name: string; readonly value: string}[];
-  /** Explicit/default-expanded ACL facts; independent of effective execution. */
   readonly grants: readonly {
     readonly grantor: string;
     readonly grantee: PolicyPrincipal;
@@ -111,7 +106,6 @@ export interface RoutinePolicyInventory {
   }[];
   readonly executableBy: readonly string[];
 }
-/** Resolved namespace meaning; raw native OIDs/ACL representation stay in extraction. */
 export interface NamespacePolicyInventory {
   readonly schema: string;
   readonly owner: string;
@@ -121,14 +115,12 @@ export interface NamespacePolicyInventory {
     readonly privilege: 'CREATE' | 'USAGE';
     readonly grantOption: boolean;
   }[];
-  /** Evaluated for every admitted actual role/path, independently of ACL rows. */
   readonly effectivePrivileges: readonly {
     readonly role: string;
     readonly privilege: 'CREATE' | 'USAGE';
     readonly grantOption: boolean;
   }[];
 }
-/** Reached type/domain or language grant provenance, distinct from routine EXECUTE. */
 export interface UsagePolicyFacts {
  readonly owner:string;
  readonly grants:readonly {readonly grantor:string;readonly grantee:PolicyPrincipal;readonly privilege:'USAGE';readonly grantOption:boolean}[];
@@ -149,14 +141,12 @@ export interface InstalledPolicyInventory {
   readonly writer: {readonly sessionRole: string; readonly currentRole: string};
   readonly observer: {readonly sessionRole: string; readonly currentRole: string};
   readonly roles: readonly EffectiveRole[];
-  /** Deployment schema plus complete reached definition/lookup namespace closure. */
   readonly namespaces: readonly [NamespacePolicyInventory, ...NamespacePolicyInventory[]];
   readonly relations: readonly RelationPolicyInventory[];
   readonly routines: readonly RoutinePolicyInventory[];
   readonly sequences: readonly SequencePolicyInventory[];
  readonly types:readonly TypePolicyInventory[];
  readonly languages:readonly LanguagePolicyInventory[];
-  /** Schema CREATE/ownership, guard alteration, SET ROLE/replication paths. */
   readonly administrativeCapabilities: readonly {
     readonly role: string;
     readonly capability: string;

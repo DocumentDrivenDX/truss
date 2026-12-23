@@ -1,4 +1,5 @@
-/** CONTRACT-009/007 candidate in-transaction group facade. */
+// CONTRACT-009
+// CONTRACT-007
 import type {GroupSemanticInput, RequestIdentity, GroupPrecondition} from './truss-group-input-v0.1';
 import type {GroupResponse, GroupSemanticResult} from './truss-group-result-v0.1';
 import type {ProfilePin, ExactArtifact} from './truss-acceptance-input-v0.1';
@@ -32,7 +33,6 @@ export type GroupApplicationResult = {
   readonly reason:'profile' | 'receipt' | 'receipt_expired' | 'observation' | 'resource';
   readonly response?:never;
 };
-/** Request-none cannot observe replay/receipt outcomes; native failures remain in Outcome. */
 type GroupFailure = Extract<GroupApplicationResult,{readonly outcome:'failed'}>['failure'];
 export type RequestFreeGroupApplicationResult = {
   readonly outcome:'success';
@@ -54,7 +54,6 @@ export interface GroupCapability {
     request:Extract<GroupRequestSelection,{readonly state:'none'}>):Promise<Outcome<RequestFreeGroupApplicationResult>>;
   applyInTransaction(transaction:TransactionHandle,input:GroupSemanticInput,
     request:Extract<GroupRequestSelection,{readonly state:'present'}>):Promise<Outcome<GroupApplicationResult>>;
-  /** An unresolved caller branch retains the full result union until narrowed. */
   applyInTransaction(transaction:TransactionHandle,input:GroupSemanticInput,
     request:GroupRequestSelection):Promise<Outcome<GroupApplicationResult>>;
 }

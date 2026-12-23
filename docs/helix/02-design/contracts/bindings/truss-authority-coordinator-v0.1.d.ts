@@ -1,4 +1,4 @@
-/** CONTRACT-005 read-only authority candidate; host trust/native profile required. */
+// CONTRACT-005
 import type {ProfilePin} from './truss-acceptance-input-v0.1';
 import type {QualifiedOwner} from './truss-history-v0.1';
 declare const dataCallerBrand: unique symbol;
@@ -32,7 +32,6 @@ export interface AuthorityCoordinator {
   admit(caller: CapturedDataCaller, owners: readonly [QualifiedOwner, ...QualifiedOwner[]]): Promise<AuthorityAdmission>;
   validateDisclosure(lease: AuthorityLease, ownerContextSha256: string): Promise<
     {readonly outcome: 'valid'} | {readonly outcome: 'unavailable'}>;
-  /** Releases only coordinator exclusion; never commits/rolls back data work. */
   release(lease: AuthorityLease): Promise<
     {readonly outcome: 'released'} | {readonly outcome: 'unresolved'}>;
 }

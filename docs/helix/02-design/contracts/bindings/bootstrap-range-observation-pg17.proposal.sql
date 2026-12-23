@@ -1,5 +1,3 @@
--- Unexecuted PostgreSQL 17 raw observation; $1 is original admitted namespace OID.
--- No expected-name/kind filter; complete native cut/transport/resource qualification required.
 SELECT r.tableoid::pg_catalog.oid::pg_catalog.text AS catalog_class_oid,
        r.rngtypid::pg_catalog.text AS range_type_oid,
        r.rngmultitypid::pg_catalog.text AS multirange_type_oid,

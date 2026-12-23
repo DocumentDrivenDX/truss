@@ -1,15 +1,13 @@
-/** Proposed CONTRACT-006 observation binding; no complete-feed wire/support claim. */
+// CONTRACT-006
 export interface FeedContext {
   readonly sourceEpoch: string;
   readonly feedProfile: string;
   readonly scopeIdentity: string;
 }
-/** Text is runtime-validated nonnegative integer syntax; never host numbers. */
 export interface JournalPosition {
   readonly xid: string;
   readonly seq: string;
 }
-/** Full revision/side-record checkpoint remains a distinct future profile. */
 export interface JournalCheckpoint {
   readonly domain: 'journal-only';
   readonly context: FeedContext;
@@ -36,11 +34,9 @@ export interface JournalFreshness {
   readonly observedAt: string;
   readonly safeWatermarkXid: string;
   readonly publishable: Backlog;
-  /** Committed visible rows only, never inferred uncommitted changes. */
   readonly held: Backlog;
   readonly limitations: readonly string[];
 }
-/** No mutation API here: authorized durable-application proof/fencing is gated. */
 export type CheckpointAssessment = {
   readonly outcome: 'advanced' | 'equal';
   readonly checkpoint: JournalCheckpoint;
