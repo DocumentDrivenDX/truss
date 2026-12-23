@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-/** Bounded original PostgreSQL response-frame subset; not a socket/authority producer. */
 export interface WireLimits {readonly maxFrameBytes:number;readonly maxFields:number}
 export function decodeResponseFrame(frame:Uint8Array,limits:WireLimits): {
  readonly kind:string;readonly originalHex:string;readonly fields:readonly Readonly<Record<string,string|null>>[];
@@ -31,7 +30,6 @@ export function decodeResponseFrame(frame:Uint8Array,limits:WireLimits): {
  }else if(kind==='C'){
    const command=text();const match=/^(SELECT|UPDATE|DELETE|MOVE|FETCH|COPY) (0|[1-9][0-9]*)$/.exec(command)||/^INSERT (?:0|[1-9][0-9]*) (0|[1-9][0-9]*)$/.exec(command);
    fields.push(Object.freeze({command,affectedRows:match?match[2]??match[1]:null}));
-   // INSERT's capture differs from other command tags; preserve exact original tag regardless.
    if(command.startsWith('INSERT ')){const parts=command.split(' ');if(parts.length!==3||!parts.every((p,i)=>i===0||/^(0|[1-9][0-9]*)$/.test(p)))fail();fields[0]=Object.freeze({command,affectedRows:parts[2]});}
  }else if(kind==='1'||kind==='2'||kind==='n'){
    if(offset!==frame.length)fail();
@@ -54,7 +52,6 @@ export function decodeResponseFrame(frame:Uint8Array,limits:WireLimits): {
  return Object.freeze({kind,originalHex:hex(frame),fields:Object.freeze(fields)});
 }
 
-/** Complete-frame admission before forwarding; delivered socket chunks already exist. */
 export class ResponseIngress {
  #header=new Uint8Array(5);#headerUsed=0;#frame:Uint8Array|undefined;#used=0;
  #bytes=0;#frames=0;#failed=false;#columns:number|undefined;#phase:'start'|'rows'|'command'|'error'|'ended'='start';#rowCount=0n;#parsed=false;#bound=false;
@@ -107,8 +104,6 @@ export class ResponseIngress {
            if(this.#phase!=='start'&&this.#phase!=='rows')throw Error('pg-ingress:response-order');
            this.#phase='error';
          }else if(decoded.kind==='S'){
-           // ParameterStatus preserves original context reports without advancing
-           // command/row completion. It cannot replace CommandComplete or Ready.
            if(this.#phase==='ended')throw Error('pg-ingress:response-order');
          }else if(decoded.kind==='N'){
            if(this.#phase==='ended')throw Error('pg-ingress:response-order');

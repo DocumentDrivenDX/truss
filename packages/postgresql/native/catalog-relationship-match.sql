@@ -1,4 +1,3 @@
--- Private authored identity classifier, not full definition/lifecycle validation.
 CREATE FUNCTION truss.runtime_match_relationship_identity(revision int,document_id text,module_id text,element_id text)
 RETURNS TABLE(match_state text,storage_id text,creation_revision text,retirement_revision text)
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$

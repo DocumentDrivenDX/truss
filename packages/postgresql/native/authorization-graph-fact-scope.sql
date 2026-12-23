@@ -1,5 +1,3 @@
--- Private selected-association projection. Ordinary grants/installed authority
--- and complete required association membership are separate admission premises.
 CREATE FUNCTION truss.runtime_guard_graph_fact_scope_row() RETURNS trigger
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 BEGIN
@@ -107,7 +105,6 @@ $$;
 REVOKE ALL ON FUNCTION truss.runtime_guard_graph_fact_scope_row(),
  truss.runtime_guard_graph_fact_scope_mutation(),truss.runtime_register_graph_fact_scope(integer[],bytea),
  truss.runtime_fence_selected_graph_fact_row() FROM PUBLIC;
--- Installation/profile adoption must independently verify these exact guards.
 CREATE TRIGGER selected_graph_fact_row BEFORE INSERT OR UPDATE OR DELETE ON truss.edge
  FOR EACH ROW EXECUTE FUNCTION truss.runtime_fence_selected_graph_fact_row();
 ALTER TABLE truss.edge ENABLE ALWAYS TRIGGER selected_graph_fact_row;

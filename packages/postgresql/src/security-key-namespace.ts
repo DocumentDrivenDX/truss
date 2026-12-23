@@ -14,8 +14,6 @@ function keys(v:unknown,expected:string[]):void{
  if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).sort().join(',')!==[...expected].sort().join(','))return refuse();
 }
 function namespaceHex(v:unknown):string{if(typeof v!=='string'||!v.length||v.length>131072||v.length%2||! /^[0-9a-f]+$/.test(v))return refuse();return v;}
-/** Opaque producer is independently registered, never supplied by an operation.
- * Both supplied selection and native bytes are captured before awaiting it. */
 export async function securityKeyNamespaceCorresponds(selection:SecurityKeyNamespaceSelection,stored: string,
  canonicalStringArrayHex:(values:readonly string[])=>Promise<string>|string):Promise<boolean>{
  try{
@@ -30,14 +28,10 @@ export async function securityKeyNamespaceCorresponds(selection:SecurityKeyNames
   const bytes=new Uint8Array(original.length/2);for(let i=0;i<bytes.length;i++)bytes[i]=parseInt(original.slice(i*2,i*2+2),16);
   const parsed:unknown=JSON.parse(new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes));
   if(!Array.isArray(parsed)||parsed.length!==8||parsed.some((value,i)=>typeof value!=='string'||value!==values[i]))return false;
-  // Native canonical spelling is supplied by its owner, not JSON.stringify.
-  // Equivalent whitespace/escape spellings must not silently replace originals.
   return namespaceHex(await canonicalStringArrayHex(Object.freeze([...values])))===original;
  }catch{return false;}
 }
 
-/** Host registration convenience. Operation inputs cannot replace the retained
- * selection or canonical producer after this private verifier is constructed. */
 export function createSecurityKeyNamespaceVerifier(selection:SecurityKeyNamespaceSelection,
  canonicalStringArrayHex:(values:readonly string[])=>Promise<string>|string){
  if(typeof canonicalStringArrayHex!=='function')return refuse();

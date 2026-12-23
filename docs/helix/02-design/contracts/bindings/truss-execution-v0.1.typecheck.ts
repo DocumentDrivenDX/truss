@@ -1,4 +1,3 @@
-/** Compile-time boundary examples only; no native/runtime qualification. */
 import type { Parameter, RawCell, TransactionHandle, ExecutionFailure,
   StatementResult } from './truss-execution-v0.1';
 const decimal: Parameter = {position: 1, carrier: 'decimal', text: '1.00'};

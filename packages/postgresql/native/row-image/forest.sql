@@ -1,4 +1,3 @@
--- Private bounded physical forest validation; no complete-scope or seal authority.
 CREATE FUNCTION truss.row_image_forest_original(original_scope bytea) RETURNS void
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE scope jsonb; item jsonb; state truss.row_home_state; node truss.row_home_node;

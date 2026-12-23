@@ -1,5 +1,3 @@
--- Unexecuted PG17 column rights; original role/relation/attribute arrays <=256.
--- Equal nonnull one-dimensional unique tuples; original native class/kind admitted.
 WITH scope AS (
  SELECT f.role_oid,f.relation_oid,f.attribute_number
  FROM ROWS FROM (pg_catalog.unnest($1::pg_catalog.oid[]),

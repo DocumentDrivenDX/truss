@@ -1,4 +1,3 @@
-/** Independent tooling consumer witnesses; native claim observation remains open. */
 import type {FeedWorkerAdministration,WorkerClaimRequest,PendingWorkerClaimResult,WorkerClaimObservation} from './truss-feed-worker-administration-v0.1';
 import type {WorkerClaim} from './truss-feed-worker-v0.1';
 import type {TransactionHandle} from './truss-execution-v0.1';

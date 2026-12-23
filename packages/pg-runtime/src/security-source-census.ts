@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-/** Private PostgreSQL17.9 census transport. No source/issuer or held-cut authority. */
 import {createHash,randomUUID} from 'node:crypto';
 import type {PoolClient} from 'pg';
 import {originalQuery,requireOriginalCompletion} from './native-query';
@@ -22,7 +21,6 @@ function rows(frames:readonly Frame[],status:'I'|'T',command:string,names:readon
   return f.fields.map(text);
  });
 }
-/** Synthetic callers can supply frames: this assembler never confers original ingress custody. */
 export class CensusChunkAssembly {
  #image:Buffer|undefined;#next=0;#ended=false;#failed=false;#offset=0;
  accept(frames:readonly Frame[]):void {
@@ -56,13 +54,6 @@ export class CensusChunkAssembly {
  get chunks():number{return this.#next;}
 }
 
-/** Requires host-exclusive use of one idle client for the entire call.
- * Idle status cannot establish exclusive ownership; uncoordinated client users
- * must be excluded by the host. This function does not implement a pool lease.
- * Owns its new transaction. Expected SQL is source-pinned, not authenticated.
- * Journals contain sensitive private source/configuration. Caller supplies a private journal.
- * Repeatable read stabilizes this materialized observation, not the authority execution cut.
- */
 export async function captureSourceCensus(client:PoolClient,sourceSql:string,journal:OriginalQueryJournal):Promise<Readonly<{originalText:string;wireBytes:number;responses:number;chunks:number}>> {
  if(!journal||typeof journal.begin!=='function')throw Error('Private original journal required');
  if(createHash('sha256').update(sourceSql).digest('hex')!==SOURCE_SHA256)throw Error('Reviewed census source required');
@@ -77,11 +68,9 @@ export async function captureSourceCensus(client:PoolClient,sourceSql:string,jou
   const frames=await query(sql);requireOriginalCompletion(frames,status,command);
   if(frames.map(f=>f.kind).join('')!=='CZ')throw Error('Census control inventory');
  };
- // Do not assume ownership or roll back a transaction supplied by the caller.
  const context=rows(await query("SELECT pg_catalog.current_setting('server_version_num')::pg_catalog.text AS version,pg_catalog.current_setting('client_encoding')::pg_catalog.text AS encoding"),'I','SELECT 1',['version','encoding']);
  if(context.length!==1||context[0][0]!=='170009'||context[0][1]!=='UTF8')throw Error('Qualified census context required');
  try{
-  // Mark ownership before dispatch: an uncertain BEGIN must not release a reusable connection.
   begun=true;await control('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY','T','BEGIN');
   const sql=sourceSql.trim().replace(/;$/,'');
   const chunkSql=`WITH image AS MATERIALIZED (SELECT pg_catalog.convert_to(census,'UTF8') AS body FROM (${sql}) AS source_census)

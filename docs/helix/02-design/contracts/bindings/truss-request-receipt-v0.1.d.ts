@@ -1,4 +1,4 @@
-/** ADR-005 persistence candidate; no accepted table or wire compatibility claim. */
+// ADR-005
 import type {ProfilePin,ExactArtifact} from './truss-acceptance-input-v0.1';
 import type {GroupSemanticInput} from './truss-group-input-v0.1';
 import type {GroupSemanticResult} from './truss-group-result-v0.1';
@@ -7,7 +7,6 @@ import type {QualifiedOwner} from './truss-history-v0.1';
 import type {SelectedMutationConfiguration} from './truss-mutation-configuration-v0.1';
 export interface ReplayAuthorizationContext {
   readonly policyProfile: ProfilePin;
-  /** Union of all before/after declaring and endpoint ownership contexts. */
   readonly requiredOwners: readonly [QualifiedOwner, ...QualifiedOwner[]];
   readonly retainedDefinitionPins: readonly [string, ...string[]];
 }
@@ -28,7 +27,6 @@ export interface RequestReceipt {
   readonly retainUntil: string;
 }
 
-/** Separate administrative lifecycle, never a rewritten semantic result. */
 export interface ReceiptProtection {
   readonly interfaceVersion: 'truss-receipt-protection/0.1.0';
   readonly authorizedScopeIdentity: string;
@@ -47,7 +45,6 @@ export interface ExpiredRequestIdentity {
   readonly semanticDomain: 'truss-group-input/0.1.0';
   readonly inputSha256: string;
   readonly clockProfile:ProfilePin;readonly retentionProfile:ProfilePin;readonly expiryProcedureProfile:ProfilePin;
-  /** Original registered minimal expiry evidence custody; never input/result payload. */
   readonly expiryEvidenceIdentity:string;
   readonly expiredAt: string;
   readonly expiryEvidenceSha256: string;
@@ -58,7 +55,6 @@ export type RetainedRequestState = {
   readonly state: 'complete'; readonly receipt: RequestReceipt;
 } | {readonly state: 'expired'; readonly identity: ExpiredRequestIdentity};
 
-/** Administrative assessment, not a transferable authorization to purge. */
 export type ReceiptPurgeAssessment = {
   readonly outcome: 'protected';
   readonly reason: 'minimum_window' | 'declared_window' | 'original_event_retained';
@@ -75,7 +71,6 @@ export type ReceiptPurgeAssessment = {
   readonly protectionEvidenceSha256: string;
   readonly eventInventory: {
     readonly kind: 'event_bearing';
-    /** Exact distinct union of every operation result's event references. */
     readonly originalEvents: readonly [JournalEventReference, ...JournalEventReference[]];
     readonly absenceEvidenceSha256: string;
   } | {

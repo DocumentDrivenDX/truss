@@ -20,7 +20,6 @@ function quote(v:unknown):string{if(typeof v!=='string'||!v||new TextEncoder().e
   if(d.scalarType==='integer'&&Object.hasOwn(d.facets??{},'integerWidth')){const f=object(object(d.facets,['integerWidth']).integerWidth,['bits','signed']);if(!Number.isSafeInteger(f.bits)||f.bits<1||f.bits>4096||typeof f.signed!=='boolean')return fail();return 'integer:'+f.bits+':'+f.signed;}
   object(d.facets,[]);return d.scalarType;
  }
- /** Exact coefficient conversion. Metadata counts use numbers; values never do. */
  function candidateNumeric(token:unknown,d:string):string{
   if(typeof token!=='string'||token.length>65536)return fail();const m=/^(-?)(0|[1-9][0-9]*)(?:\.([0-9]+))?(?:[eE]([+-]?[0-9]+))?$/.exec(token);if(!m||m[0]!==token)return fail();
   const parts=d.split(':'),scale=d.startsWith('decimal:')?Number(parts[2]):0,precision=d.startsWith('decimal:')?Number(parts[1]):65536;
@@ -32,15 +31,12 @@ function quote(v:unknown):string{if(typeof v!=='string'||!v||new TextEncoder().e
   if(!scale)return coefficient.toString();const negative=coefficient<0n,body=(negative?-coefficient:coefficient).toString().padStart(scale+1,'0');return (negative?'-':'')+body.slice(0,-scale)+'.'+body.slice(-scale);
  }
 
-/** Snapshot plain data without invoking source getters; bounded before traversal. */
 function snapshot(v:unknown):unknown{
  let nodes=4096,text=4_000_000;const active=new WeakSet<object>();
  function copy(x:unknown,depth:number):unknown{
   if(--nodes<0||depth>32)return fail();if(typeof x==='string'){text-=x.length;if(text<0)return fail();return x;}
   if(x===null||typeof x==='boolean'||(typeof x==='number'&&Number.isFinite(x)))return x;
   if(!x||typeof x!=='object'||active.has(x))return fail();
-  // Preserve immutable local issuance through repeated fold/disclosure snapshots.
-  // A copied SQL packet follows ordinary validation and cannot regain issuance.
   if(isCandidateGraphSource(x)){text-=x.sql.length+x.validitySql.length;if(text<0)return fail();return x;}
   active.add(x);
   const ds=Object.getOwnPropertyDescriptors(x);let result:unknown;
@@ -50,7 +46,6 @@ function snapshot(v:unknown):unknown{
  }
  return copy(v,0);
 }
-/** Intrinsic Key values are numbered native parameters, never supplied SQL. */
 export function lowerCandidateSecurityCondition(input:{condition:unknown;scans:readonly CandidateConditionScan[];subject?:CandidateConditionIdentity;resource?:CandidateConditionIdentity;values?:readonly CandidateConditionValue[]}):string{
  input=snapshot(input) as typeof input;object(input,['condition','scans',...(['subject','resource','values'] as const).filter(k=>Object.hasOwn(input,k))]);
  if(!Array.isArray(input.scans)||input.scans.length>64)return fail();const scans=new Map(input.scans.map(s=>[assoc(s.association),s]));if(scans.size!==input.scans.length)return fail();
@@ -126,26 +121,17 @@ export function lowerCandidateSecurityCondition(input:{condition:unknown;scans:r
   return '('+checks.join(' AND ')+')';
  }
  const guards:string[]=[...new Set(sources.values())].map(source=>'((SELECT valid FROM ('+source.validitySql+') candidate_source_validity)::pg_catalog.bool) IS TRUE');
- // Intrinsic Key bindings are required even if an authored branch skips them.
- // Native parameter domains remain the registered host/backend's obligation.
  for(const name of ['subject','resource'] as const){const intrinsic=input[name];if(intrinsic)for(const parameter of intrinsic.parameters)guards.push('($'+parameter+' IS NOT NULL)');}
  for(const value of values.values()){const d=candidateDomain(value.domain),carrier=d==='string'?'text':d==='boolean'?'bool':d==='binary'?'bytea':'numeric';guards.push(valid('$'+value.parameter+'::pg_catalog.'+carrier,d));}
- // Required original Key/incidence carriers must remain visible before filters.
- // This is local supplied-source validity, not authenticated population coverage.
  let keyIndex=0;for(const scan of scans.values()){
   const columns=[...new Set([...(scan.record?.columns??[]),...scan.endpoints.flatMap((endpoint:CandidateEndpointColumns)=>endpoint.columns)])];
   if(columns.length){const alias='candidate_key_admission_'+keyIndex++;guards.push('(NOT EXISTS(SELECT 1 FROM '+relation(scan)+' AS '+quote(alias)+' WHERE '+selected(scan,alias)+'('+columns.map(column=>quote(alias)+'.'+quote(column)+' IS NOT NULL').join(' AND ')+') IS NOT TRUE))');}
  }
  let index=0;for(const scan of scans.values())if(scan.fields?.length){const alias='candidate_admission_'+index++,fields=scan.fields.map((f:CandidateConditionField)=>valid(quote(alias)+'.'+quote(f.column),candidateDomain(f.domain)));guards.push('(NOT EXISTS(SELECT 1 FROM '+relation(scan)+' AS '+quote(alias)+' WHERE '+selected(scan,alias)+'('+fields.join(' AND ')+') IS NOT TRUE))');}
- // The guard is outside authored NOT/OR/EXISTS: invalid mappings cannot become
- // True through negation or disappear behind a successful sibling expression.
- // NULL is a diagnostic indeterminate result, not an admission permit.
  return guards.length?bounded('(CASE WHEN ('+guards.join(' AND ')+') IS TRUE THEN '+condition+' ELSE NULL::pg_catalog.bool END)'):condition;
 
 }
 
-/** Intermediate rule-truth fold only. Empty disclosure profile; no data release,
- * source authentication, native authority or authorization capability. */
 export function lowerCandidateSecurityRuleFold(input:Omit<Parameters<typeof lowerCandidateSecurityCondition>[0],'condition'>&{rules:readonly unknown[];target:Ref;action:string}):{sql:string;ruleIds:readonly string[];truthCte:string;decisionSql:string}{
  input=snapshot(input) as typeof input;object(input,['rules','target','action','scans',...(['subject','resource','values'] as const).filter(k=>Object.hasOwn(input,k))]);
  const target=ref(input.target);ref({documentId:'metadata',moduleId:'metadata',elementId:input.action});
@@ -171,8 +157,6 @@ export function lowerCandidateSecurityRuleFold(input:Omit<Parameters<typeof lowe
 }
 
 export interface CandidateDisclosureField{owner:Ref;field:Ref;domain:unknown;protection:'protected'|'unprotected'}
-/** Diagnostic disposition SQL. Returns metadata only, never native field values
- * or an authorization capability. Supplied ontology inventory is not authenticated. */
 export function lowerCandidateSecurityDisclosure(input:Parameters<typeof lowerCandidateSecurityRuleFold>[0]&{fields:readonly CandidateDisclosureField[];outputFields:readonly Ref[]}):{sql:string;ruleIds:readonly string[]}{
  input=snapshot(input) as typeof input;object(input,['rules','target','action','scans','fields','outputFields',...(['subject','resource','values'] as const).filter(k=>Object.hasOwn(input,k))]);
  if(!Array.isArray(input.fields)||input.fields.length>256||!Array.isArray(input.outputFields)||input.outputFields.length>256||!Array.isArray(input.rules)||input.rules.length>64)return fail();

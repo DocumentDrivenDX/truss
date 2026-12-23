@@ -1,4 +1,3 @@
-/** Minimal metadata basis; actual native effect/commit verified separately. */
 import type {ProfilePin} from './truss-acceptance-input-v0.1';
 export interface ExpiryMetadataReference {readonly identity:string;readonly sha256:string;}
 export interface ExpiryEvidence {

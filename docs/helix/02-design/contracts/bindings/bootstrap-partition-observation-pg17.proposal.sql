@@ -1,4 +1,3 @@
--- Unexecuted PostgreSQL 17 partition-definition observation; $1 is namespace OID.
 SELECT p.tableoid::pg_catalog.oid::pg_catalog.text AS catalog_class_oid,
        p.partrelid::pg_catalog.text AS relation_oid,
        p.partattrs::pg_catalog.text AS partattrs_native_vector_text,

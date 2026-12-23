@@ -26,7 +26,6 @@ func (c *Catalog) operation(ctx context.Context, tx pgx.Tx, name string, input o
 	return c.weft.run(ctx, tx, Protocol, name, input, each)
 }
 
-// install bootstraps a fresh private cluster in the caller's transaction.
 func (c *Catalog) install(ctx context.Context, tx pgx.Tx, keyReuse string) error {
 	files := map[string]string{}
 	entries, err := release.ReadDir(strings.TrimSuffix(runtimeDir, "/"))
@@ -72,7 +71,6 @@ func (c *Catalog) install(ctx context.Context, tx pgx.Tx, keyReuse string) error
 		if out.Outcome != "ok" {
 			return out
 		}
-		// Run the deferred acceptance check while the registrar is still the session user.
 		if _, err := tx.Exec(ctx, "SET CONSTRAINTS truss.catalog_completion IMMEDIATE; SET CONSTRAINTS truss.catalog_completion DEFERRED"); err != nil {
 			return databaseError(err)
 		}

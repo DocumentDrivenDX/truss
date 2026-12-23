@@ -1,4 +1,3 @@
--- Raw PG17 proposal. $1 admitted namespace. No expected-ID/status filtering.
 SELECT c.oid::text AS index_oid, n.nspname AS index_schema,
        c.relname AS index_name, c.relkind::text AS relation_kind,
        i.indrelid::text AS table_oid, tn.nspname AS table_schema,
@@ -31,5 +30,3 @@ LEFT JOIN pg_catalog.pg_class AS t ON t.oid = i.indrelid
 LEFT JOIN pg_catalog.pg_namespace AS tn ON tn.oid = t.relnamespace
 WHERE n.nspname = $1::pg_catalog.text OR tn.nspname = $1::pg_catalog.text
 ORDER BY i.indexrelid;
--- Compare against full relation enumeration; missing pg_index rows cannot vanish.
--- Arrays, trees and OIDs require selected decoders/resolvers; no native proof here.

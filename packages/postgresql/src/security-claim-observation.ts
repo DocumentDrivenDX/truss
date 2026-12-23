@@ -16,9 +16,6 @@ function array(value:unknown,length:number):unknown[]{
 function hex(value:unknown):string{if(typeof value!=='string'||!value.length||value.length>65536||value.length%2||/[^0-9a-f]/.test(value))return fail();return value;}
 
 function generation(value:unknown):string{if(typeof value!=='string'||value.length>19||!/^[1-9][0-9]*$/.test(value)||BigInt(value)>9223372036854775807n)return fail();return value;}
-/** Original five TEXT/OID25 descriptors, zero or one row. Absence means only
- * not observed, never known abort/noncommit. Expected bytes are assertions.
- * Bounds: operation2KiB, installation/profile32KiB each. */
 export function decodeCandidatePublicationClaim(input:unknown):CandidateClaimObservation{
  const p=data(input,['columns','rows','expected']),e=data(p.expected,['operationIdentityHex','installationIdentityHex','policyProfileHex','generation']);
  const operationIdentityHex=hex(e.operationIdentityHex);if(operationIdentityHex.length>4096)return fail();

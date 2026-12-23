@@ -1,5 +1,3 @@
--- Pre-effect retained source syntax; original producer meaning and installed
--- authority are separate requirements. Never accepts native-owned report fields.
 CREATE FUNCTION truss.runtime_require_unique_source_json(original json) RETURNS void
 LANGUAGE plpgsql IMMUTABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE pending json[]:=ARRAY[original]; depths int[]:=ARRAY[0];
@@ -82,10 +80,8 @@ BEGIN
     WHERE m->>'keyUtf8Hex'=encode(convert_to(f,'UTF8'),'hex'))) THEN
   RAISE EXCEPTION 'native-owned or unknown source field' USING ERRCODE='22023';
  END IF;
- -- Codec validates all tagged metadata, scalar bytes and duplicate logical keys.
  encoded:=truss.runtime_canonical_tree_bytes(tree);
  evidence:=decode(envelope->>'reportEvidenceUtf8Hex','hex');
- -- Exact bytes are retained; no lossy jsonb interpretation of logical evidence.
  RETURN QUERY SELECT tree,evidence,envelope->'preparationProvenance';
 END;
 $$;

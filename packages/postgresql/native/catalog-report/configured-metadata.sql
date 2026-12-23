@@ -1,5 +1,3 @@
--- Private pre-effect metadata correspondence, not installed-source authority.
--- Full original rows are retained locally; fixture identities are never promoted.
 CREATE FUNCTION truss.runtime_capture_catalog_metadata_cut(expected_writer text,expected_ordinal text,expected_generation text)
 RETURNS bytea LANGUAGE plpgsql VOLATILE SECURITY INVOKER
 SET search_path=pg_catalog,pg_temp SET bytea_output='hex' SET TimeZone='UTC' AS $$
@@ -31,13 +29,10 @@ BEGIN
   OR (SELECT count(*) FROM truss.operation_configuration)<>1 THEN
   RAISE EXCEPTION 'fresh original metadata identity correspondence required' USING ERRCODE='55000';
  END IF;
- -- Recheck exact unique release membership under the retained archive table lock.
  PERFORM * FROM truss.runtime_select_catalog_report_release(expected_writer,expected_ordinal,
   expected_generation,(SELECT encode(c.admission_profile_bytes,'hex')
    FROM truss.operation_configuration c WHERE c.original_writer_xid=pg_current_xact_id_if_assigned()
     AND c.operation_ordinal::text=expected_ordinal));
- -- Revalidate after acquiring all native locks. This retains exact current rows,
- -- including opaque inventory bytes; no invented inventory interpretation.
  PERFORM truss.runtime_require_operation_configuration_current(expected_writer,expected_ordinal,expected_generation);
  SELECT jsonb_build_object('interfaceVersion','truss-catalog-metadata-cut/0.1',
   'marker',(SELECT to_jsonb(m) FROM truss.installation_marker m),

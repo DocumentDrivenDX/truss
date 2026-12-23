@@ -1,4 +1,5 @@
-/** CONTRACT-004/007 candidate host store boundary; no graph expansion or SQL compiler. */
+// CONTRACT-004
+// CONTRACT-007
 import type {ExactArtifact,ProfilePin} from './truss-acceptance-input-v0.1';
 import type {CapabilitySelection} from './truss-capability-readiness-v0.1';
 import type {ReferenceAssembly} from './truss-reference-assembly-v0.1';
@@ -57,7 +58,6 @@ export interface TraversalWorkCompletion {
 export type TraversalWorkSettlement={readonly outcome:'accounted';readonly accountingVersion:string;
  readonly counters:TraversalStageCounters;readonly evidence:ExactArtifact}|
  {readonly outcome:'unresolved';readonly recoveryReferences:readonly [string,...string[]]};
-/** Private host state storage, reservation and issuer custody; engine owns expansion semantics. */
 export interface HostTraversalStageService {
  readonly configuration:TraversalStageConfiguration;
  reserveWork(lease:TraversalStageLease,reservation:TraversalWorkReservation):Promise<TraversalWorkAdmission>;
@@ -69,7 +69,6 @@ export interface HostTraversalStageService {
  {readonly outcome:'valid';readonly evidence:ExactArtifact}|{readonly outcome:'unavailable'}>;
  closeLease(lease:TraversalStageLease):Promise<{readonly outcome:'closed'}|
  {readonly outcome:'unresolved';readonly recoveryReferences:readonly [string,...string[]]}>;
- /** Invalidate before containment/deletion; does not need a live data transaction. */
  release(request:TraversalReleaseRequest):Promise<TraversalReleaseResult>;
 }
 declare const traversalRegistrationBrand:unique symbol;
@@ -78,6 +77,5 @@ export interface TraversalStageRegistration {
 }
 export type TraversalStageRegistrationResult={readonly status:'ok';readonly registration:TraversalStageRegistration}|
  {readonly status:'error';readonly code:'disposed'|'unsupported_profile'|'incompatible_selection'|'already_registered';readonly registration?:never};
-/** Inert exact original-object registration; never invokes the service or establishes readiness. */
 export declare function registerTraversalStageService(assembly:ReferenceAssembly,
  configuration:TraversalStageConfiguration,service:HostTraversalStageService):TraversalStageRegistrationResult;

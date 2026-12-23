@@ -1,5 +1,3 @@
--- Candidate complete retained operation/touch parity; not installed authority.
--- All protected writers must enter original head/ledger exclusion before effects.
 CREATE FUNCTION truss.capacity_verify_inventory_original(layout_bytes bytea, resource_bytes bytea)
 RETURNS TABLE(observed_rows bigint, observed_custody_bytes bigint)
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER
@@ -16,8 +14,6 @@ BEGIN
   IF layout_bytes IS NULL OR resource_bytes IS NULL THEN
     RAISE EXCEPTION 'original installation profiles required' USING ERRCODE='22023';
   END IF;
-  -- Do not let owner bypass or FORCE RLS make a filtered inventory look complete.
-  -- Physical identity, dependencies, triggers and write privileges remain external.
   IF EXISTS (SELECT 1 FROM pg_class c WHERE c.oid=ANY(targets)
       AND (c.relrowsecurity OR c.relforcerowsecurity OR c.relkind<>'r'))
     OR EXISTS (SELECT 1 FROM pg_inherits i WHERE i.inhrelid=ANY(targets) OR i.inhparent=ANY(targets)) THEN
@@ -32,7 +28,6 @@ BEGIN
     RAISE EXCEPTION 'original ledger profile correspondence required' USING ERRCODE='55000';
   END IF;
   observed_rows:=0; observed_custody_bytes:=0;
-  -- No current-xid, phase, ordinal or caller-selected member filter.
   FOR operation IN SELECT o.* FROM truss.row_home_operation o LOOP
     member_size:=truss.custody_operation_size_original(operation);
     IF observed_rows>=65536 OR member_size>536870912-observed_custody_bytes THEN

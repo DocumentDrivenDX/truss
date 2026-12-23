@@ -42,7 +42,6 @@ def expect(value, kind):
 
 @contextmanager
 def transaction(connection, *, read_only=False):
-    """The caller begins and settles the transaction; Truss only adopts it."""
     connection.execute('BEGIN READ ONLY' if read_only else 'BEGIN')
     host = adopt_psycopg_host(connection, statement_timeout_ms=10000, operation_timeout_ms=30000)
     try:
@@ -71,7 +70,6 @@ def run(directory):
         params = psycopg.conninfo.conninfo_to_dict(runtime.info.connection_uri)
         options = '-c statement_timeout=10000'
         with psycopg.connect(**params, autocommit=True, options=options) as admin:
-            # 1. Install the Truss schema (administrator).
             with transaction(admin) as (assembly, tx):
                 installed = success(assembly.install_in_transaction(tx))
             admin.execute('CREATE ROLE demo_person LOGIN')
@@ -80,7 +78,6 @@ def run(directory):
             admin.execute(psycopg.sql.SQL('GRANT {} TO demo_person WITH SET FALSE').format(
                 psycopg.sql.Identifier(installed.registrar_role)))
             with psycopg.connect(**dict(params, user='demo_person'), autocommit=True, options=options) as person:
-                # 2. Register the UMF document (a catalog registrar).
                 with transaction(person) as (assembly, tx):
                     prepared = assembly.prepare_catalog(documents)
                     success(assembly.accept_in_transaction(tx, prepared, request_key='register-notes',
@@ -88,7 +85,6 @@ def run(directory):
                     view = success(assembly.catalog_view_in_transaction(tx, assembly.catalog_view_request())).view
                     note = next(d.reference for d in view.definitions
                                 if d.reference.kind == 'type' and d.reference.authored_identity == 'Note')
-                # 3. Grant module access and register a feed consumer (administrator).
                 with transaction(admin) as (assembly, tx):
                     success(assembly.configure_module_access_in_transaction(tx, (
                         ModuleAccessGrant('notes', 'notes', 'demo_reader', 'demo_writer'),)))
@@ -104,7 +100,6 @@ def run(directory):
                         values=(AuthoredValue(name='title', value=TextValue(kind='string', text=title)),),
                         ownership=RootlessOwnership(), alias=title)
 
-                # 4. Create two notes and an edge in one atomic group.
                 with transaction(person) as (assembly, tx):
                     relation = success(assembly.get_relationship_reference_in_transaction(
                         tx, document_id='notes', module_id='notes', relationship_id='references'))
@@ -115,7 +110,6 @@ def run(directory):
                         values=(), order_key=NullOrderKey(), alias='link')), MapValue(entries=()))
                     expect(success(assembly.apply_in_transaction(
                         tx, group, context.request('create-two-notes'), documents=documents)), GroupSuccess)
-                # 5. Look one up by key, then run a relationship query.
                 with transaction(person, read_only=True) as (assembly, tx):
                     expect(success(assembly.lookup_key_in_transaction(
                         tx, document_id='notes', module_id='notes', record_id='Note', key_id='title-key',
@@ -127,7 +121,6 @@ def run(directory):
                         document_ids=('notes',), parameters={'title': 'second'})), QueryRows)
                     if rows.rows != (('first', QueryRelatedKeys(items=(('second',),), truncated=False)),):
                         raise RuntimeError(f'Unexpected query result: {rows!r}')
-                # 6. Read the committed change feed and acknowledge each page.
                 delivered = 0
                 for _ in range(32):
                     with transaction(person, read_only=True) as (assembly, tx):

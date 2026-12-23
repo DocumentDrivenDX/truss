@@ -56,7 +56,7 @@ type processSignal struct {
 type child struct {
 	pid  int
 	done chan struct{}
-	err  error // published by closing done
+	err  error
 }
 
 func startChild(program string, args []string, lock, log *os.File) (*child, error) {
@@ -81,7 +81,6 @@ func peerAuth() (map[string]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	// pg_ident.conf uses double quotes for whitespace, and reserves a leading slash for regex.
 	if strings.ContainsAny(account.Username, "\"\r\n\\") || strings.HasPrefix(account.Username, "/") {
 		return nil, errors.New("truss local: OS account name cannot be represented in a peer map")
 	}
@@ -129,8 +128,6 @@ func runInitdb(ctx context.Context, g generation, server string, lock *os.File, 
 		}
 		return nil
 	case <-ctx.Done():
-		// Initdb has no socket. Its inherited lock guards the temporary
-		// directory until the child exits and is reaped.
 		return ctx.Err()
 	}
 }
@@ -169,8 +166,6 @@ func spawn(g generation, server, boot string, lock *os.File) (launchRecord, *chi
 	if err := os.Mkdir(run, 0700); err != nil {
 		return l, nil, err
 	}
-	// pgx must parse a service when PGSERVICE is set, so supply our own
-	// empty service instead of consulting the caller's configuration.
 	if err := os.WriteFile(filepath.Join(run, "pg_service.conf"), []byte("[truss_local]\n"), 0600); err != nil {
 		return l, nil, err
 	}
@@ -221,7 +216,7 @@ func spawn(g generation, server, boot string, lock *os.File) (launchRecord, *chi
 func loadLaunch(g generation) (launchRecord, error) {
 	var saved struct {
 		launchRecord
-		Data string // The canonical data path in version 1.
+		Data string
 	}
 	path := filepath.Join(g.path, "launch.json")
 	if err := readRecord(path, &saved); err != nil {
@@ -252,7 +247,6 @@ func readPID(l launchRecord) (int, error) {
 		return 0, err
 	}
 	lines := strings.Split(string(raw), "\n")
-	// PostgreSQL fills the PID file in stages during startup.
 	if len(lines) < 7 || lines[4] == "" {
 		return 0, errNotReady
 	}
@@ -275,8 +269,6 @@ func connect(ctx context.Context, l launchRecord, db, role string, pid int, pinS
 }
 
 func connectionConfig(l launchRecord, db, role string, pid int, pinSettings bool) (*pgxpool.Config, error) {
-	// pgx requires ParseConfig. Override service and routing environment settings,
-	// then replace its runtime parameters and provide the only allowed dial path.
 	run := filepath.Join(l.Dir, "runs", l.Nonce)
 	for _, path := range []string{filepath.Dir(run), run} {
 		if err := privateDir(path, false); err != nil {
@@ -390,7 +382,6 @@ func prove(ctx context.Context, l launchRecord, boot string, expectedPID int) (_
 			return serverProof{}, refuse("unclear_state", l.socket())
 		case errors.Is(err, os.ErrNotExist), errors.Is(err, unix.ECONNREFUSED),
 			errors.Is(err, unix.ECONNRESET), errors.Is(err, unix.EPIPE), errors.Is(err, io.EOF),
-			// pgx reports a socket closed during the startup read as unexpected EOF.
 			errors.Is(err, io.ErrUnexpectedEOF),
 			errors.As(err, &pg) && postmasterStopping(pg):
 			return serverProof{}, errNotReady
@@ -468,6 +459,6 @@ func waitReady(ctx context.Context, l launchRecord, boot string, p *child) (_ se
 
 func removeSocket(l launchRecord) {
 	if privateDir(l.socket(), false) == nil {
-		_ = os.Remove(l.socket()) // succeeds only for an empty directory
+		_ = os.Remove(l.socket())
 	}
 }

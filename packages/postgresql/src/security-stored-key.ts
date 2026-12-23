@@ -13,8 +13,6 @@ export async function createSecurityStoredKeyVerifier(producer:SecurityKeyTupleP
  if(!await namespace.matches(original.namespaceHex))throw Error('TRUSS_SECURITY_STORED_KEY_UNSUPPORTED');
  return Object.freeze({encode:transport.encode,matches:async(values:unknown,stored:{namespaceHex:string;keyHex:string})=>{
   try {
-   // Decide tuple correspondence synchronously at entry; caller objects cannot
-   // substitute values or bytes while canonical namespace verification waits.
    const captured=structuredClone(stored);
    const tupleMatches=transport.matches(values,captured);
    return tupleMatches && await namespace.matches(captured.namespaceHex);

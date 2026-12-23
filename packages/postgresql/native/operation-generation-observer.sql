@@ -1,5 +1,3 @@
--- Internal canonical-event generation producer, not the complete row-touch observer.
--- Full scope/capacity/touch and journal producers must precede public write readiness.
 CREATE FUNCTION truss.runtime_observe_operation_generation() RETURNS trigger
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER
 SET search_path = pg_catalog, pg_temp

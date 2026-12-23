@@ -1,10 +1,9 @@
-/** CONTRACT-008 internal overlap proposal; no native/runtime admission implied. */
+// CONTRACT-008
 import type {ExactArtifact, ProfilePin} from './truss-acceptance-input-v0.1';
 import type {BootstrapCompleteCollection} from './truss-bootstrap-collection-result-v0.1';
 export interface DependencyQueryObservation {
  readonly queryIdentity:string;
  readonly collection:BootstrapCompleteCollection;
- /** Actual fixed predicate selection; never reconstructed from returned rows. */
  readonly selectorProfile:ProfilePin;
  readonly originalSelector:ExactArtifact;
  readonly originalTermination:ExactArtifact;
@@ -13,7 +12,6 @@ export interface DependencyQueryObservation {
 export interface DependencyTupleQueryCount {
  readonly originalQueryIdentity:string;
  readonly applicabilityEvidence:ExactArtifact;
- /** Exact canonical nonnegative count, including an applicable zero. */
  readonly nativeCount:string;
  readonly originalRowOrdinals:readonly string[];
 }
@@ -29,9 +27,7 @@ interface ReconciliationCustody {
 }
 export type BootstrapDependencyReconciliation = ReconciliationCustody & (
  {readonly outcome:'complete';
-  /** All same-cut complete applicable selectors, not only positive observations. */
   readonly applicableCounts:readonly [DependencyTupleQueryCount,...DependencyTupleQueryCount[]];
-  /** Exact positive canonical count after all applicable counts agree. */
   readonly nativeMultiplicity:string;
   readonly agreementEvidence:ExactArtifact;
   readonly resolvedSemanticEdge:ExactArtifact;
@@ -43,6 +39,3 @@ export type BootstrapDependencyReconciliation = ReconciliationCustody & (
   readonly nativeMultiplicity?:never;
   readonly agreementEvidence?:never;
   readonly resolvedSemanticEdge?:never});
-/** Runtime must verify counts/ordinal membership, original row bytes, exact selector
- * applicability, complete query-set membership, identical cut and full resolution.
- * This wire does not identify physical rows across duplicate observations. */

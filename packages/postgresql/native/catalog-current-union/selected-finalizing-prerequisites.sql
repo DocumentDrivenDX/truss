@@ -1,5 +1,3 @@
--- Private custody-based prerequisite registration; original report and clock stay exact.
--- Historical report-producing entry points remain unchanged.
 CREATE FUNCTION truss.runtime_register_current_union_catalog_prerequisites_candidate(
  w text,o text,g text)
 RETURNS TABLE(writer_xid text,operation_ordinal text,effect_generation text,report_utf8_hex text,
@@ -46,7 +44,6 @@ BEGIN
  PERFORM truss.runtime_require_catalog_input(op.original_input_bytes);
  IF jsonb_array_length(original_input->'documents') NOT BETWEEN 1 AND 512 THEN RAISE EXCEPTION 'bounded original document inventory required' USING ERRCODE='54000'; END IF;
  configuration_profile:=truss.runtime_canonical_tree_bytes(truss.runtime_catalog_report_native_tree(recipe->'configurationProfile'));
- -- The sole registrar validates and copies already retained originals.
  SELECT * INTO STRICT report FROM truss.runtime_register_current_union_revision_custody_candidate(w,o,g);
  IF report.writer_xid IS DISTINCT FROM w OR report.operation_ordinal IS DISTINCT FROM o
   OR report.effect_generation IS DISTINCT FROM g OR report.feed_qualified IS DISTINCT FROM false
@@ -71,7 +68,6 @@ BEGIN
  SELECT c.* INTO STRICT cfg FROM truss.operation_configuration c WHERE c.original_writer_xid=op.original_writer_xid AND c.operation_ordinal=op.operation_ordinal;
  before_state:=truss.runtime_capture_current_union_completion_state_candidate(w,o,report.effect_generation);
  IF (SELECT count(*) FROM truss.schema_doc d WHERE d.rev=revision) NOT BETWEEN 1 AND 512 THEN RAISE EXCEPTION 'complete bounded document prerequisites required' USING ERRCODE='54000'; END IF;
- -- Generation content excludes operation xid/ordinal/context digest and clocks.
  artifact:=truss.runtime_canonical_tree_bytes(truss.runtime_catalog_report_native_tree(jsonb_build_object(
   'installation',cfg.installation_id,'sourceEpoch',cfg.source_epoch,'targetIncarnation',cfg.target_incarnation,
   'generation',cfg.configuration_generation::text,'keyReuse',cfg.key_reuse,'journalMode',cfg.journal_mode,

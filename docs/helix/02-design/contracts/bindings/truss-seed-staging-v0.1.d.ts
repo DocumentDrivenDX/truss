@@ -1,4 +1,4 @@
-/** CONTRACT-006 explicit host staging; stage does not activate a copy. */
+// CONTRACT-006
 import type {ExactArtifact,ProfilePin} from './truss-acceptance-input-v0.1';
 import type {SeedExtractionResult} from './truss-seed-extraction-v0.1';
 import type {SeedActivationState} from './truss-seed-activation-v0.1';

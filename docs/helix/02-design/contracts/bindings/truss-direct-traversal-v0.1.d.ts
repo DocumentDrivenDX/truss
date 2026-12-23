@@ -1,4 +1,4 @@
-/** CONTRACT-004 candidate node traversal, distinct from Weft relational bags. */
+// CONTRACT-004
 import type {DirectReadContext, DirectRecord, ReadRelationshipReference} from './truss-direct-read-v0.1';
 import type {TypedIdentity} from './truss-history-v0.1';
 export interface TraversalHop {
@@ -31,7 +31,6 @@ export interface TraversalResultCursor {
 export interface TraversalResumeRequest {
   readonly handle: TraversalStageHandle;
   readonly expectedWorkVersion: string;
-  /** Cumulative counters survive resume; new bounds require host admission. */
   readonly workLimits: TraversalRequest['workLimits'];
   readonly resultLimit: string;
 }
@@ -62,7 +61,6 @@ export type TraversalResult = {
   readonly records?: never;
 };
 
-/** Cleanup uses original stage registry custody even after the data snapshot ends. */
 export interface TraversalReleaseRequest { readonly handle: TraversalStageHandle; }
 export type TraversalReleaseResult = {
   readonly outcome: 'released';

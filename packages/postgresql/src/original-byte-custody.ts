@@ -9,9 +9,6 @@ const set=Uint8Array.prototype.set;
 export class OriginalByteCustodyError extends Error{
  constructor(readonly reason:'carrier'|'resource'){super(reason)}
 }
-/** Never reads caller properties, iterator or species. Shared storage may be
- * copied for structural source scanning, but is not an atomic concurrent snapshot.
- * Ordinary wire handoffs require actual ArrayBuffer storage, including cross-realm buffers. */
 export function copyOriginalByteCustody(original:Uint8Array,ordinaryOnly=false,maxBytes=1048576):Uint8Array{
  if(typeof ordinaryOnly!=='boolean'||!Number.isSafeInteger(maxBytes)||maxBytes<0||maxBytes>16777216)throw new OriginalByteCustodyError('resource');
  if(brand.call(original)!=='Uint8Array')throw new OriginalByteCustodyError('carrier');

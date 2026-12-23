@@ -1,7 +1,3 @@
--- Raw PG17 outgoing shared dependencies for admitted exact dependent addresses.
--- $1 database oid[], $2 catalog oid[], $3 object oid[], $4 subobject int4[].
--- Validate aligned nonnull one-dimensional arrays/no nulls before execution.
--- Admit only observed current database addresses or explicit shared-object dbid 0.
 WITH frontier AS (
   SELECT f.dbid, f.classid, f.objid, f.objsubid
   FROM ROWS FROM (pg_catalog.unnest($1::pg_catalog.oid[]),
@@ -26,5 +22,3 @@ WHERE EXISTS (
 )
 ORDER BY d.dbid, d.classid, d.objid, d.objsubid,
          d.refclassid, d.refobjid, d.deptype;
--- Shared referenced identities have no fabricated referenced column ordinal.
--- No incoming all-database role-use scan or policy inference from missing edges.

@@ -13,8 +13,6 @@ import (
 	"slices"
 )
 
-// If the abandoned generation may still have a server, prove that no other
-// generation of the same key can already be serving.
 func checkReplacement(ctx context.Context, dir string, abandoned generation, r storeRecord) error {
 	lock, err := serverLock(ctx, abandoned, r)
 	if !errors.Is(err, errLocked) {

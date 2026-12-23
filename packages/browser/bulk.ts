@@ -76,7 +76,6 @@ export function createBulk(db:PGlite,info:StoreInfo,sealer:ReturnType<typeof cre
   const resultUtf8=JSON.stringify(result);
   await tx.query('INSERT INTO truss.setting(key,value) VALUES($1,$2::jsonb)',[key,JSON.stringify({profile,inputUtf8,inputSha256:await hash(inputUtf8),resultUtf8,resultSha256:await hash(resultUtf8)})]);
  }
- // Hydrated strings are transient for0.2; the original seal owns complete bytes.
  const persistedJob=(record:any)=>{if(record.profile!=='truss-browser-bulk-job/0.2')return record;const {sourceUtf8:_source,intentUtf8:_intent,...stored}=record;return stored;};
  const writeJob=async(tx:Pick<PGlite,'query'>,job:JobRef,record:any)=>{await tx.query('UPDATE truss.setting SET value=$2::jsonb WHERE key=$1',[jobKey(job),JSON.stringify(persistedJob(record))]);};
  async function readJob(tx:Pick<PGlite,'query'>,job:JobRef){
@@ -142,7 +141,6 @@ export function createBulk(db:PGlite,info:StoreInfo,sealer:ReturnType<typeof cre
  async function liveClaim(tx:Pick<PGlite,'query'>,record:any,input:ExecuteInput,admitted:boolean){
   const state=record.state,claim=record.claim;
   if(state.nextBatch!==input.batch||state.committedBatches!==input.batch||claim?.batch!==input.batch||claim?.fence!==input.fence||record.lastFence!==input.fence||claim?.job?.namespace!==input.job.namespace||claim?.job?.id!==input.job.id||state.status!==(admitted?'reconciling':'running')||state.unresolvedBatch!==(admitted?input.batch:null))return false;
-  // Lease expiry cannot interrupt the already-admitted serialized transaction.
   return admitted||(await tx.query<{live:boolean}>('SELECT $1::timestamptz>clock_timestamp() AS live',[claim.leaseUntil])).rows[0]!.live;
  }
  return {
@@ -182,7 +180,6 @@ export function createBulk(db:PGlite,info:StoreInfo,sealer:ReturnType<typeof cre
     await db.syncToFs();if(!isOpen()){fence();return unknown(input.control);}return result;
    }catch(error){
     if(recovery||callbackFailure!==error||inputUtf8===undefined||error instanceof SealCustodyUnavailable){fence();return unknown(input.control);}
-    // Confirmed rollback is distinct from the original failure-observation commit.
     const result:SubmitResult={status:'control-failure',operation:'submit',control:copy(input.control),code:'CONTROL_NONCOMMIT',settlement:'current_attempt_rolled_back'};
     const retainedInput=inputUtf8;
     try{await db.transaction(async tx=>{const prior=await storedControl(tx,key,retainedInput);if(prior)throw Error('Unexpected concurrent original control');await saveControl(tx,key,retainedInput,result);});await db.syncToFs();if(!isOpen())throw Error('Current local owner required');return result;}catch{fence();return unknown(input.control);}
@@ -298,7 +295,6 @@ export function createBulk(db:PGlite,info:StoreInfo,sealer:ReturnType<typeof cre
      await writeJob(tx,input.job,record);
      return {dispatch:{id,sourceUtf8}};
     });
-    // No business callback is invoked until original admission commit AND flush.
     await db.syncToFs();if(!isOpen()){fence();return indeterminate(input);}
     if(!('dispatch' in admission))return admission;dispatch=admission.dispatch;
    }catch{fence();return indeterminate(input);}
@@ -318,7 +314,6 @@ export function createBulk(db:PGlite,info:StoreInfo,sealer:ReturnType<typeof cre
     await db.syncToFs();if(!isOpen()){fence();return indeterminate(input);}return result;
    }catch(error){
     if(callbackFailure!==error||error instanceof SealCustodyUnavailable){fence();return indeterminate(input);}
-    // This exact callback error is observed only after the original rollback ACK.
     const result:BatchOutcome=error instanceof BatchRefusal?{status:error.status,job:copy(input.job),batch:input.batch,code:error.code,item:error.item}:{status:'failed',job:copy(input.job),batch:input.batch,code:'BATCH_ROLLED_BACK'};
     try{
      await db.transaction(async tx=>{

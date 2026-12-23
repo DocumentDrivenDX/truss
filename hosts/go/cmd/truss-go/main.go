@@ -1,12 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-// Command truss-go is the Go host's CONTRACT-015 command-line program:
-//
-//	truss-go <operation> [--database-url URL] [--input JSON]
-//
-// It runs one operation in its own transaction, commits on ok and rolls back
-// otherwise, and prints the outcome envelope as one JSON line. Exit codes: 0
-// ok, 1 error, 2 refused, 3 configuration or usage error.
 package main
 
 import (

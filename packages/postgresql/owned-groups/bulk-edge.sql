@@ -1,6 +1,4 @@
 -- SPDX-License-Identifier: MIT OR Apache-2.0
--- Independent edges between stored endpoints do not read earlier operations.
--- Keep ownership-changing/alias/mixed groups on the ordered graph path.
 CREATE FUNCTION truss.runtime_owned_edge_create_batch(selected_attempt uuid) RETURNS void
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp SET TimeZone='UTC' SET bytea_output=hex AS $$
 DECLARE attempt truss.runtime_object_attempt%ROWTYPE;installation truss.catalog_runtime_installation%ROWTYPE;
@@ -26,7 +24,6 @@ BEGIN
    RAISE EXCEPTION 'selected independent relationship required' USING ERRCODE='0A000';END IF;
   PERFORM truss.runtime_module_writer_qualified(owner.document_id,owner.module,actor);
  END LOOP;
- -- Resolve each distinct stored endpoint/root context once before edge writes.
  WITH endpoint_refs AS MATERIALIZED (
   SELECT p.operation_index,p.plan,v.reference FROM truss.runtime_owned_operation p
    CROSS JOIN LATERAL (VALUES(p.plan->'afterEdges'->(p.plan->>'primary')->>'source'),

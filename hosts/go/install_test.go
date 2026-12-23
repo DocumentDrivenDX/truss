@@ -15,8 +15,6 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// testCatalogBundle prepares the checked catalog the Go tests install and
-// returns its source document for the reference comparison.
 func testCatalogBundle(t *testing.T) (*Catalog, string) {
 	t.Helper()
 	ctx := t.Context()

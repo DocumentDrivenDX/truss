@@ -92,8 +92,6 @@ export async function lowerSecurityOriginalUseProgram(input:{handoff:any;expecte
  const groups=plan.groups.map((e:any)=>field(e,'group'));
  const orders=plan.order.map((e:any)=>field(e,'order'));
  if(consumed.size!==uses.size)return fail();
- // Original-value permissions in this first consumer must be independent of a
- // resource/witness. Otherwise an empty query cannot establish their authority.
  const actions=[...new Set([...uses.values()].map(u=>u.originalAction).filter(a=>a!==null))] as string[];
  let work=4096;
  const independent=(e:any,depth=0):boolean=>{
@@ -115,8 +113,6 @@ export async function lowerSecurityOriginalUseProgram(input:{handoff:any;expecte
 }
 
 
-/** Issued lowering only. These checks must precede application SQL, including empty queries.
- * Native authority-cut and publication guards remain the installer's obligation. */
 export function lowerOriginalUsePreExecutionChecks(program:Awaited<ReturnType<typeof lowerSecurityOriginalUseProgram>>):string{
  if(!issuedPrograms.has(program))return fail();
  return program.admission.map(guard=>"IF ("+guard+") IS NOT TRUE THEN RAISE EXCEPTION 'Original query use unavailable' USING ERRCODE='42501'; END IF; ").join('')+
@@ -124,9 +120,6 @@ export function lowerOriginalUsePreExecutionChecks(program:Awaited<ReturnType<ty
   "IF ("+program.collectionReady+") IS NOT TRUE THEN RAISE EXCEPTION 'Original source unavailable' USING ERRCODE='42501'; END IF; ";
 }
 
-/** One issued PL/pgSQL return fragment: authorization and completeness precede
- * the captured application query. Results use exact native text carriers.
- * The installer still owns the enclosing authority/publication guards. */
 export function lowerOriginalUseTextRowsReturn(program:Awaited<ReturnType<typeof lowerSecurityOriginalUseProgram>>):string{
  if(!issuedPrograms.has(program))return fail();
  const fields=program.outputColumns.map((column:string)=>'q.'+ident(column)+'::pg_catalog.text').join(',');

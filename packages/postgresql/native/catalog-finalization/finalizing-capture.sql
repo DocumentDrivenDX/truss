@@ -1,4 +1,3 @@
--- Draft private capture; compose and qualify before installation.
 CREATE FUNCTION truss.runtime_capture_catalog_finalizing_custody_candidate(
  w text,o text,g text,registration_identity text,original_registration bytea,
  lifecycle_policy bytea,index_policy bytea)
@@ -30,7 +29,6 @@ BEGIN
  SELECT * INTO STRICT produced FROM truss.runtime_collect_custody_catalog_graph_candidate();
  before_state:=truss.runtime_capture_finalizing_completion_state_candidate(w,o,g);
  original_configuration:=record_send(configuration);
- -- Closure admission selects these originals from retained installation inventory.
  SELECT a.artifact_bytes INTO STRICT profile FROM truss.installation_archive a
   WHERE a.installation_id=context->>'installationId' AND a.artifact_role='input'
    AND a.artifact_identity='packages/python/src/truss/_profiles/catalog-prerequisite-custody-capture-candidate.json';

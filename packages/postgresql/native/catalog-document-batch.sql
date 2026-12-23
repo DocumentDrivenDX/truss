@@ -1,4 +1,3 @@
--- Internal complete ordered document-set persistence. No acceptance/head publication.
 CREATE FUNCTION truss.runtime_stage_catalog_documents(documents jsonb,original_origin jsonb)
 RETURNS TABLE(provisional_revision text,document_count text)
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER

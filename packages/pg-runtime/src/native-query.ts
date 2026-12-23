@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-/** Experimental pg 8.23.1 private listener composition; not full producer/transport qualification. */
 import type {PoolClient} from 'pg';
 import type {Socket} from 'node:net';
 import {ResponseIngress,decodeResponseFrame} from './wire';
@@ -17,7 +16,6 @@ export async function originalQuery(client:PoolClient,text:string,values?:readon
  const ingress=new ResponseIngress(limits);const frames:ReturnType<typeof decodeResponseFrame>[]=[];
  let resolveReady:()=>void=()=>{};let rejectReady:(e:Error)=>void=()=>{};
  const ready=new Promise<void>((resolve,reject)=>{resolveReady=resolve;rejectReady=reject;});
- // Attach rejection handling before driver admission so original failure cannot escape the await.
  const observedReady=ready.then(()=>({ok:true as const}),error=>({ok:false as const,error}));
  const timeout=setTimeout(()=>{const error=Error('Original response deadline');rejectReady(error);stream.destroy(error);},responseTimeoutMs);
  const guarded=(chunk:Buffer)=>{
@@ -50,7 +48,6 @@ export async function originalQuery(client:PoolClient,text:string,values?:readon
  }
 }
 
-/** Original frame correspondence, not independent transaction/issuer authority. */
 export function requireOriginalCompletion(frames:readonly ReturnType<typeof decodeResponseFrame>[],status:'I'|'T',command?:string):void {
  const ready=frames.filter(frame=>frame.kind==='Z'),commands=frames.filter(frame=>frame.kind==='C');
  if(ready.length!==1||ready[0].fields[0].status!==status||commands.length!==1||command&&commands[0].fields[0].command!==command)

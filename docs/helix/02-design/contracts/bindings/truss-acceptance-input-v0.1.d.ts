@@ -1,4 +1,4 @@
-/** Proposed complete-input binding for CONTRACT-003; not runtime validation. */
+// CONTRACT-003
 export interface ProfilePin {
   readonly identity: string;
   readonly version: string;
@@ -6,11 +6,9 @@ export interface ProfilePin {
 }
 export interface ExactArtifact {
   readonly identity: string;
-  /** Canonical RFC 4648 base64 of exact received bytes; runtime verified. */
   readonly bytesBase64: string;
   readonly sha256: string;
 }
-/** Canonical trees exclude host numbers, preserving tagged numeric text. */
 export type CanonicalTree = null | boolean | string |
   readonly CanonicalTree[] | {readonly [member: string]: CanonicalTree};
 export interface AcceptanceDocument {
@@ -36,7 +34,7 @@ export interface AcceptanceInput {
   readonly acceptanceProfile: ProfilePin;
   readonly validatorProfile: ProfilePin;
   readonly supportProfile: ProfilePin;
-  /** Verified CONTRACT-003 dependency order; duplicate identities refuse. */
+  // CONTRACT-003
   readonly documents: readonly [AcceptanceDocument, ...AcceptanceDocument[]];
   readonly binding: {readonly state: 'absent'} | {
     readonly state: 'present';
@@ -50,9 +48,7 @@ export interface AcceptanceInput {
   };
   readonly transforms: readonly TransformDeclaration[];
 }
-/** Origin belongs to an acceptance attempt; repeat never rewrites old origin. */
 export interface AcceptanceAttemptContext {
   readonly assertedOrigin: CanonicalTree;
-  /** Trusted host/database context, never caller-selected scope authority. */
   readonly authorizationContextIdentity: string;
 }

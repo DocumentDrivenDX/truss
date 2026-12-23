@@ -1,4 +1,3 @@
--- Private bounded scalar component; not the complete report encoder/resource ledger.
 CREATE FUNCTION truss.runtime_canonical_string_bytes(original bytea) RETURNS bytea
 LANGUAGE plpgsql IMMUTABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE validated bytea:=original; chunk bytea:=decode('22','hex'); chunks bytea[]:=ARRAY[]::bytea[];
@@ -9,8 +8,6 @@ BEGIN
  END IF;
  IF octet_length(original)>65536 THEN RAISE EXCEPTION 'string source capacity' USING ERRCODE='54000'; END IF;
  n:=octet_length(original);
- -- PostgreSQL text excludes NUL. Replace only NUL in a validation copy; output
- -- below consumes original bytes and escapes every control, including NUL.
  IF n>0 THEN
   FOR i IN 0..n-1 LOOP
    b:=get_byte(original,i);

@@ -75,7 +75,6 @@ func TestLocal(t *testing.T) {
 		wantRefusal(t, "root", err)
 		t.Skip("starting PostgreSQL requires an unprivileged user")
 	}
-	// The cluster, bundle, caches and Go tool outputs stay off /tmp.
 	cacheRoot, err := filepath.Abs("../../../.cache")
 	must(t, err)
 	must(t, os.MkdirAll(cacheRoot, 0700))
@@ -124,7 +123,6 @@ func TestLocal(t *testing.T) {
 		bad.Dir, bad.Cache = filepath.Join(root, "empty"), filepath.Join(root, "public")
 		_, err = Open(ctx, bad)
 		wantRefusal(t, "owner", err)
-		// procfs has no safe store semantics even when the mount is local.
 		if _, err := os.Stat("/proc"); err == nil {
 			wantRefusal(t, "storage", localStorage("/proc"))
 		}
@@ -234,7 +232,6 @@ func TestLocal(t *testing.T) {
 	must(t, err)
 	t.Logf("later start: %s", time.Since(start))
 	after := snapshot(t, ctx, reopened)
-	// Owner decision: keep the change position across a clean restart of the same store.
 	if err := reopened.Read(ctx, func(tx pgx.Tx) error {
 		count := 0
 		_, err := reopened.Graph().Changes(ctx, tx, position, func(truss.Change) error {
@@ -313,8 +310,6 @@ func TestLocal(t *testing.T) {
 	_, err = takeFlock(ctx, replacedLock, s.rec.Use, unix.LOCK_SH, false, false)
 	wantRefusal(t, "unclear_state", err)
 	must(t, os.Rename(replacedLock+".original", replacedLock))
-	// An ended launch with an empty or copied PID file cannot authorize its
-	// removal. Give the next legitimate start a PID with a different birth.
 	l := reopened.launch
 	pidFile := filepath.Join(l.data(), "postmaster.pid")
 	must(t, os.WriteFile(pidFile, []byte("foreign\n"), 0600))
@@ -332,8 +327,6 @@ func TestLocal(t *testing.T) {
 	t.Run("restart with old handle", func(t *testing.T) { restartWithOldHandle(t, ctx, o, bundle) })
 	t.Run("stop several", func(t *testing.T) { stopSeveral(t, ctx, o, bundle, boot) })
 
-	// Drafts and deletion checkpoints run next to a completed fixture so
-	// recovery can exercise the real cleanup path without reinstalling it.
 	crashes := []struct {
 		point       string
 		fresh, live bool
@@ -388,8 +381,6 @@ func TestLocal(t *testing.T) {
 				}
 			}
 			if tc.point == "initdb" || tc.point == "sync data" {
-				// A killed Go parent leaves initdb running under the inherited
-				// server lock. Let it exit before testing draft removal.
 				wait, cancel := context.WithTimeout(ctx, testStartupTimeout)
 				defer cancel()
 				all, err := generations(opts.Dir)
@@ -519,8 +510,6 @@ func TestCrashHelper(t *testing.T) {
 		if got == point {
 			fmt.Println("checkpoint " + point)
 			_ = syscall.Kill(os.Getpid(), syscall.SIGSTOP)
-			// Delivery can stop another Go thread first. Keep this thread
-			// from advancing to the next lifecycle step.
 			time.Sleep(time.Hour)
 		}
 	}
@@ -564,8 +553,6 @@ func crashDraft(t *testing.T, ctx context.Context, o Options, point string) {
 	g.path = filepath.Join(o.Dir, fmt.Sprintf("%s.%d", key, g.number))
 	switch point {
 	case "renamed for deletion", "deleted data", "unlinked use.lock", "unlinked server.lock":
-		// The deletion state machine uses only the directory and lock
-		// identities once the generation is stopped.
 		r, err := loadStore(all[0])
 		must(t, err)
 		must(t, os.Mkdir(g.path, 0700))
@@ -601,8 +588,6 @@ func checkProofRefusal(t *testing.T, ctx context.Context, o Options, g generatio
 	must(t, record(path, other))
 	wantRefusal(t, "unclear_state", Stop(ctx, filepath.Dir(g.path)))
 
-	// A second same-key generation prevents building beside this unproved
-	// live launch. Exercise a held lock and then an unestablishable one.
 	guard := g
 	guard.number++
 	guard = guard.temporary()
@@ -636,8 +621,6 @@ func checkProofRefusal(t *testing.T, ctx context.Context, o Options, g generatio
 	wantRefusal(t, "unclear_state", err)
 }
 
-// Always run for fixtures with a possible live server, using the same process
-// proof as normal shutdown and touching only generations in this test's root.
 func cleanTestServers(t *testing.T, dir, boot string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

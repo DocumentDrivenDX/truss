@@ -1,4 +1,3 @@
--- Administrative complete non-feed row/metadata cut; no acceptance authority.
 CREATE FUNCTION truss.runtime_capture_configured_prerequisite_state_candidate(w text,o text,g text)
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE result jsonb; stores jsonb:='{}'; rows jsonb; name text; metadata bytea; resources jsonb; profile_hex text;

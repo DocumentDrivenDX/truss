@@ -7,8 +7,6 @@ export interface SecurityKeyTupleProducer {
 }
 const fail=():never=>{throw Error('TRUSS_SECURITY_KEY_TRANSPORT_UNSUPPORTED');};
 function hex(v:unknown,max:number):string{if(typeof v!=='string'||!v.length||v.length>max*2||v.length%2||! /^[0-9a-f]+$/.test(v))return fail();return v;}
-/** Namespace must already be tied to original installation/catalog/key/codec
- * authority. Captured methods and source selection cannot change after creation. */
 export function createSecurityKeyTransportVerifier(producer:SecurityKeyTupleProducer,selection:{
   source:unknown;identity:{module:string;element:string;key:string};namespaceHex:string;
 }){

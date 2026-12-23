@@ -1,9 +1,3 @@
--- Private PostgreSQL18.6 routine-DDL generation spike, not a production installer.
--- Original installation owner must own this function. A native superuser installs
--- both event triggers. Selected CREATE/ALTER/DROP FUNCTION commands only; not all
--- routine/procedure/extension/role/source routes. Administrators can disable/drop
--- hooks and remain excluded. Do not compose with the existing exactly-one manual
--- authority CAS: each selected DDL already advances the generation.
 CREATE FUNCTION truss.security_routine_ddl_guard() RETURNS event_trigger
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE observed_generation bigint; observed_source_generation bigint;
@@ -24,7 +18,6 @@ BEGIN
     OR observed_source_generation OPERATOR(pg_catalog.<) 0
     OR observed_source_generation OPERATOR(pg_catalog.>=) 9223372036854775807
  THEN RAISE EXCEPTION 'Original routine DDL generation refused' USING ERRCODE='42501'; END IF;
- -- Separate fresh VOLATILE SPI statement after the original guard wait.
  IF EXISTS(SELECT 1 FROM truss.policy_publication_claim WHERE NOT settled)
  THEN RAISE EXCEPTION 'Outstanding publication blocks routine DDL' USING ERRCODE='42501'; END IF;
  IF TG_EVENT OPERATOR(pg_catalog.=) 'ddl_command_end' THEN

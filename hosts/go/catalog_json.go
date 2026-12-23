@@ -9,8 +9,6 @@ import (
 	"unicode/utf8"
 )
 
-// encoding/json otherwise accepts duplicate members and replaces malformed
-// Unicode. Keep number tokens exact in source documents and owner evidence.
 func catalogObject(raw []byte, members, nodes int) object {
 	if !utf8.Valid(raw) || !json.Valid(raw) {
 		return nil
@@ -58,7 +56,6 @@ func catalogObject(raw []byte, members, nodes int) object {
 			return a, err == nil
 		}
 		if s, ok := token.(string); ok && strings.ContainsRune(s, utf8.RuneError) {
-			// An unmatched surrogate escape also decodes to U+FFFD.
 			encoded := bytes.ReplaceAll(raw[start:d.InputOffset()], []byte(`\\`), nil)
 			legitimate := bytes.Count(encoded, []byte("�")) + bytes.Count(bytes.ToLower(encoded), []byte(`\ufffd`))
 			if strings.Count(s, "�") != legitimate {

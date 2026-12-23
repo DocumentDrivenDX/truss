@@ -1,4 +1,3 @@
-/** Public seed adapter/tooling witnesses, not native activation proof. */
 import type {HostSeedDownstreamAdapter,SeedActivationRequest,SeedDownstreamActivationResult} from './truss-seed-downstream-adapter-v0.1';
 import type {SeedSourceConfirmation,SeedConfirmationRequest,SeedConfirmationResult} from './truss-seed-confirmation-v0.1';
 import type {SeedActivationState} from './truss-seed-activation-v0.1';

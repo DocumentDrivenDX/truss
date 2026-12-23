@@ -1,4 +1,5 @@
-/** CONTRACT-006/007 draft; no implicit worker, verifier or downstream runtime. */
+// CONTRACT-006
+// CONTRACT-007
 import type {CapabilitySelection} from './truss-capability-readiness-v0.1';
 import type {Outcome, TransactionHandle} from './truss-execution-v0.1';
 import type {FeedFragmentRequest, FeedFragmentPage} from './truss-feed-transaction-v0.1';
@@ -8,11 +9,9 @@ import type {CompleteFeedFreshnessRequest,CompleteFeedFreshnessResult} from './t
 export type FeedAcknowledgmentResult = {
  readonly outcome:'advanced'|'equal';
  readonly applied:ConsumerAppliedBoundary;
- /** Source checkpoint effects remain subject to the supplied transaction. */
  readonly durability:'pending';
 } | {
  readonly outcome:'conflict';
- /** Returned only when current consumer-state disclosure is authorized. */
  readonly current:ConsumerAppliedBoundary;
 } | {
  readonly outcome:'unavailable';

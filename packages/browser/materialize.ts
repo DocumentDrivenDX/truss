@@ -170,7 +170,6 @@ export function createSealer(db:PGlite,info:StoreInfo,issuer:ReturnType<typeof c
    if(reference.storeId!==info.storeId||reference.incarnation!==info.incarnation||reference.modelSha256!==original.model.sha256)throw new SealAdmissionRefusal('Original local seal scope required');
    let found;try{found=await readOriginal(tx,reference);}catch(error){throw new SealCustodyUnavailable(String(error));}
    if(!found||!matches(found.outcome.reference,reference)||found.input.cut!==original.cut||JSON.stringify(found.input.actionPin)!==JSON.stringify(original.actionPin))throw new SealAdmissionRefusal('Exact retained original seal required');
-   // readOriginal just parsed these private values; no retained object is shared.
    return {input:found.input,outcome:found.outcome};
   },
   async seal(action:LocalAction,grant:SelectionReadGrant,work:FrozenWork,request:Readonly<SealRequest>):Promise<SealOutcome>{
@@ -179,7 +178,6 @@ export function createSealer(db:PGlite,info:StoreInfo,issuer:ReturnType<typeof c
    try{catalog=await readCatalog(db);}catch(error){fence();return {outcome:'failure',code:'admission_failed',control:copy(request),reason:String(error),settlement:'not_dispatched'};}
    try{original=issuer.requireGrant(catalog,action,grant);frozen=materializer.original(catalog,action,grant,work);}catch(error){return {outcome:'refused',code:'admission_refused',control:copy(request),reason:String(error)};}
    const reference:SealReference={profile:'truss-browser-seal-reference/0.1',storeId:info.storeId,incarnation:info.incarnation,requestKey:request.requestKey,attempt:request.attempt,manifestSha256:frozen.manifest.sha256,planSha256:frozen.plan.sha256,modelSha256:original.model.sha256};
-   // Capture the complete original control input before dispatch; keep strings intact in JSONB.
    const input={profile:'truss-browser-seal/0.2',keyReceiptEncoding:KEY_RECEIPT_ENCODING,reference,cut:original.cut,model:original.model,modelPin:original.modelPin,actionPin:original.actionPin,preparation:original.preparation,plan:frozen.plan,manifest:frozen.manifest,keyReceipts:compactKeyReceipts(frozen.keyReceipts,JSON.parse(original.model.utf8)),rows:frozen.rows};
    const inputUtf8=JSON.stringify(input),inputSha256=await hash(inputUtf8);
    if(bytes(inputUtf8).length>33554432)return {outcome:'refused',code:'input_limit',control:copy(request),reason:'Original seal input byte limit'};
@@ -203,7 +201,6 @@ export function createSealer(db:PGlite,info:StoreInfo,issuer:ReturnType<typeof c
     });
     await db.syncToFs();open();return outcome;
    }catch(error){
-    // PGlite rethrows this exact callback error only after awaited ROLLBACK succeeds.
     if(callbackFailure===error)return {outcome:'failure',code:'seal_transaction_failed',control:copy(request),reference,sqlState:typeof (error as any)?.code==='string'?(error as any).code:undefined,reason:String(error),settlement:'current_attempt_rolled_back'};
     fence();return {outcome:'unknown',code:'storage_outcome_unknown',reference};
    }

@@ -1,5 +1,3 @@
--- Unexecuted PG17 original admitted pg_class batch; unique nonnull 1D oid[] <=256.
--- No namespace/name/state filters; full original cut/fanout/resources require admission.
 SELECT p.tableoid::pg_catalog.oid::pg_catalog.text AS catalog_class_oid,
        p.partrelid::pg_catalog.text AS relation_oid,
        p.partattrs::pg_catalog.text AS partattrs_native_vector_text,

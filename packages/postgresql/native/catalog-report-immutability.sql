@@ -1,5 +1,3 @@
--- Private immutable byte-home component. Insert/publication/retention authority
--- and complete report semantics remain separate protected producer obligations.
 CREATE FUNCTION truss.runtime_immutable_catalog_report() RETURNS trigger
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 BEGIN

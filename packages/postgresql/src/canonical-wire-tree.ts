@@ -8,7 +8,6 @@ const hex=(bytes:Uint8Array)=>Array.from(bytes,b=>b.toString(16).padStart(2,'0')
 export function prepareCanonicalWireTree(original:Uint8Array){
  let owned:Uint8Array;try{owned=copyOriginalByteCustody(original,true)}catch(error){if(error instanceof OriginalByteCustodyError)throw Error(error.reason==='resource'?'Canonical wire source capacity exceeded':'Original ordinary wire byte custody required');throw error}
  const value=decodeAcceptanceJson(owned);let steps=0,carrierLength=0;
- // Preflight exact native tasks and compact ASCII length before tagged construction.
  const pending:AcceptanceJson[]=[value];
  while(pending.length){const node=pending.pop()!;steps++;
   if(node===null)carrierLength+='{"kind":"null"}'.length;

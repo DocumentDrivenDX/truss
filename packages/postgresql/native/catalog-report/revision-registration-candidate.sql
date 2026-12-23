@@ -1,4 +1,3 @@
--- Original byte custody uses bounded consecutive chunks, never a digest substitute.
 CREATE FUNCTION truss.runtime_registration_original_hex_chunks(original bytea)
 RETURNS jsonb LANGUAGE plpgsql IMMUTABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE n int; pos int:=1; chunks jsonb:='[]'::jsonb;
@@ -15,8 +14,6 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_registration_original_hex_chunks(bytea) FROM PUBLIC;
 
--- Private single-original-operation fresh catalog registration algorithm.
--- No public acceptance, prerequisite closure, finalization or commit authority.
 CREATE FUNCTION truss.runtime_write_catalog_report_and_register_revision_candidate(
  expected_writer text,expected_ordinal text,expected_generation text,
  registration_identity text,original_registration bytea,lifecycle_policy bytea,index_policy bytea)
@@ -46,7 +43,6 @@ BEGIN
  IF (SELECT count(*) FROM truss.row_home_operation)<>1 THEN
   RAISE EXCEPTION 'single original fresh catalog operation required' USING ERRCODE='55000'; END IF;
  context:=convert_from(op.original_context_bytes,'UTF8')::jsonb;
- -- Establish complete first-use absence before the report's first effect.
  SELECT * INTO STRICT before_graph FROM truss.runtime_collect_configured_catalog_graph();
  LOCK TABLE truss.installation_archive IN SHARE MODE NOWAIT;
  PERFORM truss.runtime_require_selected_archive_write_fence();
@@ -82,12 +78,10 @@ BEGIN
  identities:=array_append(identities,identity);
  SELECT jsonb_agg(to_jsonb(a) ORDER BY a.archive_row_id) INTO archive_before FROM truss.installation_archive a
   WHERE a.installation_id=context->>'installationId' AND a.artifact_role='input' AND a.artifact_identity=ANY(identities);
- -- Preserve the admission capsule before the report producer, not a later cut.
  PERFORM truss.runtime_require_operation_configuration_current(expected_writer,expected_ordinal,expected_generation);
  SELECT c.* INTO STRICT original_configuration FROM truss.operation_configuration c
   WHERE c.original_writer_xid=op.original_writer_xid AND c.operation_ordinal=op.operation_ordinal;
  original_configuration_record:=record_send(original_configuration);
- -- The payload is obtained only by this direct native producer call.
  SELECT * INTO STRICT report_result FROM truss.runtime_write_catalog_report_candidate(
   expected_writer,expected_ordinal,expected_generation,registration_identity,original_registration,lifecycle_policy,index_policy);
  IF report_result.writer_xid IS DISTINCT FROM expected_writer OR report_result.operation_ordinal IS DISTINCT FROM expected_ordinal
@@ -117,7 +111,6 @@ BEGIN
  END LOOP;
  revision:=(convert_from(payload,'UTF8')::jsonb->>'revision')::int;
  SELECT r.* INTO STRICT revision_row FROM truss.schema_rev r WHERE r.rev=revision;
- -- Capture required originals once; aggregate accounting precedes any hex expansion.
  original_op_record:=record_send(op);original_revision_record:=record_send(revision_row);
  SELECT array_agg(record_send(d) ORDER BY d.ord) INTO original_document_records FROM truss.schema_doc d WHERE d.rev=revision;
  IF original_op_record IS NULL OR op.original_context_bytes IS NULL OR original_revision_record IS NULL
@@ -172,7 +165,6 @@ BEGIN
  planned_member.original_fact_key_profile_bytes:=key_profile;planned_member.original_payload_bytes:=payload;
  planned_member.original_payload_profile_bytes:=payload_profile;planned_member.original_payload_sha256:=sha256(payload);
  planned_member.original_owner_context_bytes:=owner_bytes;
- -- All source interpretation precedes the one original insertion clock capture.
  original_write_at:=clock_timestamp();
  IF NOT isfinite(original_write_at) OR extract(year FROM original_write_at AT TIME ZONE 'UTC') NOT BETWEEN 1 AND 9999 THEN
   RAISE EXCEPTION 'finite native member write clock required' USING ERRCODE='55000'; END IF;
@@ -190,7 +182,6 @@ BEGIN
   'original_write_at',original_write_at::text,'original_fact_clock_bytes_hex',encode(clock_bytes,'hex'),'delivery_ordinal',NULL);
  IF to_jsonb(returned) IS DISTINCT FROM expected_snapshot THEN
   RAISE EXCEPTION 'original revision member returned snapshot required' USING ERRCODE='55000'; END IF;
- -- Independent final observations, preserving all original non-feed cuts.
  resources_after:=truss.runtime_select_catalog_report_resources(expected_writer,expected_ordinal,report_result.effect_generation,
   (SELECT encode(c.admission_profile_bytes,'hex') FROM truss.operation_configuration c WHERE c.original_writer_xid=op.original_writer_xid AND c.operation_ordinal=op.operation_ordinal));
  metadata_after:=truss.runtime_capture_catalog_metadata_cut(expected_writer,expected_ordinal,report_result.effect_generation);

@@ -1,4 +1,5 @@
-/** CONTRACT-004/007 candidate standalone mutation facade; shared group semantics. */
+// CONTRACT-004
+// CONTRACT-007
 import type {GroupOperation, GroupSemanticInput, ObjectReference} from './truss-group-input-v0.1';
 import type {OperationResult} from './truss-group-result-v0.1';
 import type {ProfilePin, ExactArtifact} from './truss-acceptance-input-v0.1';

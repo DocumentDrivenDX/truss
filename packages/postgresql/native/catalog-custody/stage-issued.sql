@@ -24,7 +24,6 @@ BEGIN
  IF total_bytes>4194304 THEN
   RAISE EXCEPTION 'original declaration plan correspondence required' USING ERRCODE='22023';
  END IF;
- -- Reuse one actual admitted root; no admission or identity factory in this core.
  IF current_user::text IS DISTINCT FROM (CASE WHEN current_setting('role')='none'
   THEN session_user::text ELSE current_setting('role') END) THEN
   RAISE EXCEPTION 'original invoker actor boundary required' USING ERRCODE='55000';

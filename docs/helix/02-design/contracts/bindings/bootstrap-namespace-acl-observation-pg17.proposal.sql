@@ -1,7 +1,3 @@
--- Unexecuted PostgreSQL 17 namespace ACL expansion proposal.
--- $1: independently admitted unique one-dimensional nonnull pg_namespace OIDs,
--- at most 256, with original class/subobject=0 custody. No namespace filter.
--- LEFT JOIN retains namespaces whose explicit ACL expands to no grants.
 SELECT n.tableoid::pg_catalog.oid::pg_catalog.text AS catalog_class_oid,
        n.oid::pg_catalog.text AS object_oid,
        n.nspowner::pg_catalog.text AS owner_oid,

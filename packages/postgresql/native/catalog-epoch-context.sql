@@ -1,7 +1,3 @@
--- Context0.4 native epoch/actor/cut correspondence; trusted installation admission remains separate.
--- Versioned context0.3 collector: captured bytes, not complete installed-profile authority.
--- Private original native actor/context observation. Does not produce asserted
--- origin, installation epoch, profile authority or full originalExecution.
 CREATE FUNCTION truss.runtime_collect_catalog_epoch_context(
  expected_writer text,expected_ordinal text,expected_generation text)
 RETURNS TABLE(context_hex text,database_role text,login_role text,database_name text,backend_pid text,actor_role_oid text,login_role_oid text)

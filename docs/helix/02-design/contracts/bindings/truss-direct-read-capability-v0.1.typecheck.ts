@@ -1,4 +1,3 @@
-/** Independent design-only public consumer; no runtime/native evidence. */
 import type {ReferenceAssembly} from './truss-reference-assembly-v0.1';
 import type {CapabilitySelection} from './truss-capability-readiness-v0.1';
 import type {TransactionHandle} from './truss-execution-v0.1';

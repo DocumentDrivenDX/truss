@@ -1,4 +1,5 @@
-/** CONTRACT-007/011 candidate; readiness is an observation, never an authority token. */
+// CONTRACT-007
+// CONTRACT-011
 import type {ProfilePin} from './truss-acceptance-input-v0.1';
 export type CapabilityFamily = 'catalog' | 'mutation' | 'group' | 'import' |
   'direct_read' | 'history' | 'feed' | 'weft_execution' | 'bootstrap' |

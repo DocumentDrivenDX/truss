@@ -15,7 +15,6 @@ BEGIN
   RAISE EXCEPTION 'configured catalog artifact aggregate capacity exceeded' USING ERRCODE='54000';
  END IF;
  PERFORM truss.runtime_require_selected_archive_write_fence();
- -- Select and acquire the archive cut before any catalog business effect.
  SELECT * INTO STRICT before_release FROM truss.runtime_select_catalog_report_release(
   pg_current_xact_id()::text,issued_ordinal::text,'0',encode(configuration_profile,'hex'));
  before_resources:=truss.runtime_select_catalog_report_resources(
@@ -35,8 +34,6 @@ BEGIN
  IF after_resources IS DISTINCT FROM before_resources THEN
   RAISE EXCEPTION 'same original report resource inputs through catalog effects required' USING ERRCODE='55000';
  END IF;
- -- The extra release/resource collectors must not extend use beyond the core's checked
- -- cut. Recollect the complete metadata/graph and original operation afterward.
  SELECT * INTO STRICT final_graph FROM truss.runtime_collect_custody_catalog_graph_candidate();
  IF to_jsonb(final_graph) IS DISTINCT FROM result->'reportSources'->'end'
   OR NOT EXISTS(SELECT 1 FROM truss.row_home_operation o

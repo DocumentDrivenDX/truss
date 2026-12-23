@@ -44,7 +44,6 @@ BEGIN
    RAISE EXCEPTION 'complete empty original lifecycle inventory required' USING ERRCODE='0A000';
   END IF;
  END LOOP;
- -- Original inventory producer independently matches all source/identity families.
  PERFORM * FROM truss.runtime_collect_new_catalog_inventory(revision);
  PERFORM truss.runtime_verify_new_catalog_prestate(revision);
  IF convert_from(op.original_context_bytes,'UTF8')::jsonb->>'interfaceVersion'='truss-native-operation-context/0.4' THEN

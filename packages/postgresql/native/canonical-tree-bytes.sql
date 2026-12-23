@@ -1,5 +1,3 @@
--- Private inert-tree codec component; not an admitted AcceptanceReport producer.
--- Strings/keys carry original UTF-8 as lowercase hex. Numbers are unsupported.
 CREATE FUNCTION truss.runtime_canonical_tree_bytes(tree jsonb) RETURNS bytea
 LANGUAGE plpgsql IMMUTABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE tasks jsonb[]:=ARRAY[jsonb_build_object('node',tree,'depth','0')]; task jsonb;

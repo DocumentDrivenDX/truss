@@ -12,8 +12,6 @@ DECLARE w text; o text; g text; op truss.row_home_operation%ROWTYPE; cfg truss.o
  actual_docs bytea[]; cfg_capsule jsonb; cfg_artifact bytea; address bigint:=0; finalized boolean;
  expected_return jsonb; clear_return jsonb; original_custody bytea; original_operation bytea; original_configuration bytea; recipe_bytes bytea;
 BEGIN
- -- This composition guard must be independently selected with the new complete
- -- roster/definition before parent creation. Old rosters are not reinterpreted.
  IF pg_current_xact_id_if_assigned() IS NULL OR (SELECT count(*) FROM truss.row_home_operation t WHERE t.original_writer_xid=pg_current_xact_id_if_assigned())<>1 THEN
   RAISE EXCEPTION 'one actual native current catalog scope required' USING ERRCODE='55000'; END IF;
  SELECT t.original_writer_xid::text,t.operation_ordinal::text,t.effect_generation::text INTO STRICT w,o,g FROM truss.row_home_operation t WHERE t.original_writer_xid=pg_current_xact_id_if_assigned();
@@ -39,7 +37,6 @@ BEGIN
  SELECT a.artifact_bytes INTO STRICT recipe_bytes FROM truss.installation_archive a
   WHERE a.installation_id=cfg.installation_id AND a.artifact_role='input' AND a.artifact_identity=identity
   AND a.artifact_sha256=sha256(a.artifact_bytes) AND a.artifact_identity_sha256=sha256(convert_to(a.artifact_identity,'UTF8'));
- -- The entry guard pins this exact recipe and all dependency bytes independently.
  recipe:=convert_from(recipe_bytes,'UTF8')::jsonb;
  definition:=decode(recipe->>'manifestDefinitionHex','hex');
  cfg_profile:=decode(recipe->>'configurationProfileHex','hex');
@@ -76,7 +73,6 @@ BEGIN
  expected_member.original_payload_sha256:=sha256(custody.original_payload_bytes);
  expected_member.original_owner_context_bytes:=custody.original_owner_context_bytes;
  expected_member.original_write_at:=custody.original_write_at;expected_member.original_fact_clock_bytes:=custody.original_fact_clock_bytes;
- -- Independently reconstruct every document prerequisite in original registration order.
  input:=convert_from(op.original_input_bytes,'UTF8')::jsonb;
  FOR document IN SELECT value FROM jsonb_array_elements(input->'documents') LOOP
   doc_identity:=document->'artifact'->>'identity';

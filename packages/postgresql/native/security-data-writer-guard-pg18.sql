@@ -1,14 +1,3 @@
--- Private physical statement-coordination spike, PostgreSQL18.6 only.
--- Install under the original installation owner, revoke PUBLIC execute, bind
--- original identity/profile bytes and actual relation OID in immutable TG_ARGV.
--- Attach BEFORE and AFTER STATEMENT for INSERT/UPDATE/DELETE/TRUNCATE, ENABLE ALWAYS.
--- Advance once per AFTER trigger event, including zero-row events; UPSERT/MERGE
--- may fire multiple events per command. This does not authorize logical writes
--- or establish complete source/role routes. BEFORE does not refresh the outer
--- DML snapshot: authorization-dependent DML requires an original coordinator
--- guard acquired in a separate statement before issuing the fresh DML.
--- Private coordinated writer v0.2 also pins a distinct routine-source epoch.
--- The selected routine-DDL spike advances it; data event counts cannot absorb it.
 ALTER TABLE truss.policy_generation_guard ADD COLUMN routine_source_generation bigint
  NOT NULL DEFAULT 0 CHECK (routine_source_generation >= 0);
 CREATE FUNCTION truss.security_data_writer_guard() RETURNS trigger
@@ -36,7 +25,6 @@ BEGIN
     OR original_profile IS DISTINCT FROM expected_profile
     OR observed_generation OPERATOR(pg_catalog.>=) 9223372036854775807
  THEN RAISE EXCEPTION 'Original data writer guard refused' USING ERRCODE='42501'; END IF;
- -- Fresh VOLATILE SPI statement AFTER the original exclusive guard drains SHARE registrants.
  IF EXISTS(SELECT 1 FROM truss.policy_publication_claim WHERE NOT settled)
  THEN RAISE EXCEPTION 'Outstanding publication blocks data writer' USING ERRCODE='42501'; END IF;
  IF TG_WHEN OPERATOR(pg_catalog.=) 'AFTER' THEN

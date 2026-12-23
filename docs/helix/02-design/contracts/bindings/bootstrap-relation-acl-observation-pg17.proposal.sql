@@ -1,6 +1,3 @@
--- Unexecuted PG17 relation/sequence ACL expansion; original pg_class oid[] <=256.
--- Unique nonnull one-dimensional original object/subobject-zero batch required.
--- Unsupported kinds retained explicitly, never interpreted as empty privileges.
 SELECT c.tableoid::pg_catalog.oid::pg_catalog.text AS catalog_class_oid,
        c.oid::pg_catalog.text AS object_oid,
        c.relnamespace::pg_catalog.text AS namespace_oid,

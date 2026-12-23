@@ -14,7 +14,6 @@ import (
 	"testing"
 )
 
-// umfFlipHex changes the first hex digit so a pin or digest never matches.
 func umfFlipHex(digest string) string {
 	flip := byte('0')
 	if digest[0] == '0' {
@@ -23,12 +22,9 @@ func umfFlipHex(digest string) string {
 	return string(flip) + digest[1:]
 }
 
-// The prepared evaluator guest is pinned out of tree: point UMF_PREPARED_WASM
-// at a umf-prepared-wasm artifact built from a G1a-or-later umf checkout.
 func umfTestArtifact(t *testing.T) []byte {
 	t.Helper()
 	path := os.Getenv("UMF_PREPARED_WASM")
-	// CI jobs without the out-of-tree artifact skip these integration tests.
 	if path == "" {
 		t.Skip("UMF_PREPARED_WASM not set; skipping UMF prepared evaluator tests")
 	}
@@ -138,7 +134,6 @@ func TestUMFPreparedFixture(t *testing.T) {
 	t.Logf("fixture admission result: %s", result)
 	t.Logf("fixture refusal: %v", refused)
 
-	// A wrong caller-supplied digest is refused by the guest itself.
 	_, err = host.Prepared(ctx, UMFPrepareInput{Source: source, SourceDigest: umfFlipHex(umfHexSHA256(source)), Resources: resources})
 	if !errors.As(err, &refused) || refused.Status != umfStatusDigestMismatch || refused.Code != "PREPARED_ABI_DIGEST" {
 		t.Fatalf("wrong digest was not refused with DIGEST_MISMATCH: %v", err)
@@ -193,7 +188,6 @@ func TestUMFPreparedCloseAndCancel(t *testing.T) {
 	if _, err := prepared.Evaluate(ctx, []byte(`{"module":"docs","element":"Document"}`), []byte(`[]`)); !errors.Is(err, errUMFClosed) {
 		t.Fatalf("evaluate after Close reported %v, want errUMFClosed", err)
 	}
-	// A recycled host still serves fresh scopes after a clean Close.
 	reused, err := host.Prepared(ctx, in)
 	if err != nil {
 		t.Fatalf("Prepared after Close: %v", err)
@@ -234,7 +228,6 @@ func TestUMFPreparedScratchReuse(t *testing.T) {
 		}
 	}
 
-	// A larger input needs more scratch space and forces guest heap growth.
 	larger := append(bytes.Repeat([]byte(" "), 2<<20), values...)
 	if result, err := prepared.Evaluate(ctx, identity, larger); err != nil || !bytes.Equal(result, want) {
 		t.Fatalf("larger Evaluate: result %s, error %v", result, err)
@@ -305,7 +298,6 @@ func TestUMFPreparedMemoryLimitDiscardsInstance(t *testing.T) {
 }
 
 func TestUMFPreparedInstantiationError(t *testing.T) {
-	// A minimal Wasm module importing the global env.x without a host module.
 	wasm := []byte("\x00asm\x01\x00\x00\x00" + "\x02\x0a\x01\x03env\x01x\x03\x7f\x00")
 	host, err := NewUMFHost(wasm, "", UMFOptions{})
 	if err != nil {

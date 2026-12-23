@@ -1,4 +1,6 @@
-/** CONTRACT-002/005/006 candidate complete retained per-record archive. */
+// CONTRACT-002
+// CONTRACT-005
+// CONTRACT-006
 import type {ExactArtifact,ProfilePin} from './truss-acceptance-input-v0.1';
 import type {HistoricalRecord,HistoricalEvent,TypedIdentity} from './truss-history-v0.1';
 export interface RetainedHistoryArchive {

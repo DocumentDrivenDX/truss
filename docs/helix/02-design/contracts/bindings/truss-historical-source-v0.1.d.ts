@@ -1,4 +1,5 @@
-/** CONTRACT-004/005 draft; exact original creation and current authority need evidence. */
+// CONTRACT-004
+// CONTRACT-005
 import type {ProfilePin} from './truss-acceptance-input-v0.1';
 import type {TypedIdentity} from './truss-history-v0.1';
 import type {FeedSourceFact} from './truss-feed-side-record-v0.1';

@@ -1,4 +1,3 @@
-/** Restart consumer witnesses; committed native admission remains profile-qualified. */
 import type {SeedRestartTooling,SeedRestartRequest,SeedRestartResult,SeedRestartObservation} from './truss-seed-restart-v0.1';
 import type {SeedExtractionTooling,RestartedSeedExtractionRequest} from './truss-seed-extraction-v0.1';
 import type {TransactionHandle} from './truss-execution-v0.1';

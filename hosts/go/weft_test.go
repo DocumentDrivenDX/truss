@@ -25,7 +25,6 @@ func checkInspect(t *testing.T, w *weftModule) {
 
 func TestWeftCancel(t *testing.T) {
 	checkInspect(t, defaultWeft)
-	// Many small values keep the guest busy well beyond the cancellation.
 	input := append([]byte(`{"program":{},"results":[`), bytes.Repeat([]byte(`"x",`), 1<<20)...)
 	input = append(input[:len(input)-1], ']', '}')
 	ctx, cancel := context.WithCancel(t.Context())
@@ -64,7 +63,6 @@ func TestWeftConcurrent(t *testing.T) {
 
 const checkCall = "check_truss_graph_apply_json"
 
-// Weft parses both members before validating the program.
 func graphCheck(size int) []byte {
 	input := append([]byte(`{"program":{},"results":["`), bytes.Repeat([]byte("x"), size)...)
 	return append(input, `"]}`...)

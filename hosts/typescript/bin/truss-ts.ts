@@ -1,12 +1,6 @@
 #!/usr/bin/env bun
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // truss-ts: the TypeScript host's CONTRACT-015 command-line program.
-//
-//   truss-ts <operation> [--database-url URL] [--input JSON]
-//
-// Runs one operation in its own transaction, commits on ok and rolls back
-// otherwise, and prints the outcome envelope as one JSON line. Exit codes: 0
-// ok, 1 error, 2 refused, 3 configuration or usage error.
 import pg from "pg";
 import { runOperation, type Outcome } from "../src/index.ts";
 import { pgAdapter } from "../src/pg.ts";

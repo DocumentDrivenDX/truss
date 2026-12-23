@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-/** Private lossless seal encoding; public UMF receipts retain their full source. */
 export const KEY_RECEIPT_ENCODING='model-source-once/1';
 const members=['bytesHex','identity','keyPath','operation','profile','values','version'];
 const object=(value:any)=>value!==null&&typeof value==='object'&&!Array.isArray(value);
@@ -28,7 +27,6 @@ export function expandKeyReceipts(source:any):any[]{
  return source.keyReceipts.map((receipt:any)=>({operation:receipt.operation,version:receipt.version,profile:receipt.profile,source:model,
   identity:receipt.identity,values:receipt.values,keyPath:receipt.keyPath,bytesHex:receipt.bytesHex}));
 }
-/** Old jobs retain exact full-receipt intent; new jobs use the equivalent compact form. */
 export function sealIntentUtf8(source:any,compact:boolean):string{
  checkSealEncoding(source);
  const {reference:_reference,profile:_profile,keyReceiptEncoding:_encoding,...intent}=source;

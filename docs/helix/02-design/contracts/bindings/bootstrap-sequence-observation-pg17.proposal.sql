@@ -1,5 +1,3 @@
--- Raw PG17 sequence configuration, not live counter/reset/commit evidence.
--- $1 exact admitted namespace; retain missing configuration through LEFT JOIN.
 SELECT c.oid::text AS sequence_oid, n.nspname AS sequence_schema,
        c.relname AS sequence_name, c.relpersistence::text AS persistence,
        s.seqrelid::text AS configuration_oid,
@@ -14,5 +12,3 @@ JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
 LEFT JOIN pg_catalog.pg_sequence AS s ON s.seqrelid = c.oid
 WHERE n.nspname = $1::pg_catalog.text AND c.relkind = 'S'
 ORDER BY c.oid;
--- Independent raw relation enumeration retains every other/unknown relation kind.
--- Resolve type/owner/ACL/dependencies separately; never call nextval for collection.

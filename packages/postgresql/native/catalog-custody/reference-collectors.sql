@@ -102,7 +102,6 @@ END;
 $$; REVOKE ALL ON FUNCTION truss.runtime_collect_catalog_custody_schema_candidate() FROM public; CREATE FUNCTION truss.runtime_collect_catalog_custody_target_descriptor_candidate() RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path TO pg_catalog, pg_temp SET timezone TO "UTC" SET datestyle TO "ISO, YMD" SET intervalstyle TO iso_8601 SET extra_float_digits TO 3 SET bytea_output TO hex SET standard_conforming_strings TO ON SET quote_all_identifiers TO OFF AS $$
 DECLARE relation_oid oid; result jsonb;
 BEGIN
- -- The normalized observation establishes bounded topology and native exclusion.
  PERFORM truss.runtime_collect_catalog_custody_schema_candidate();
  relation_oid:='truss.catalog_revision_custody'::regclass;
  SELECT jsonb_build_object('relation',to_jsonb(c),

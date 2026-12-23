@@ -40,7 +40,6 @@ func retention(t *testing.T, ctx context.Context, o Options, old *Store) {
 
 	foreign := generationAt(14)
 	fixture(foreign)
-	// The store record names this path, but the launch belongs to a different data directory.
 	must(t, record(filepath.Join(foreign.path, "launch.json"), &old.launch))
 	busy := generationAt(3)
 	r := fixture(busy)
@@ -156,7 +155,6 @@ func replacement(t *testing.T, ctx context.Context, o Options, root, bundle stri
 	must(t, err)
 	defer old.Close()
 
-	// Each build input contributes to generation identity independently.
 	for _, change := range []struct {
 		name string
 		set  func(*digests)
@@ -228,8 +226,6 @@ func replacement(t *testing.T, ctx context.Context, o Options, root, bundle stri
 			t.Fatalf("unproved server lost its lock: %v", err)
 		}
 	})
-	// Stop visits the now-provable older server even while next is in use and
-	// the retention fixtures in this Dir can produce unrelated refusals.
 	_ = Stop(ctx, o.Dir)
 	lock, err := serverLock(ctx, old.gen, old.rec)
 	must(t, err)

@@ -1,5 +1,3 @@
--- One original issued call: source preflight, epoch before head, configuration
--- admission and provisional effects. No report publication or installed authority.
 CREATE FUNCTION truss.runtime_stage_catalog_configured(
  issued_ordinal bigint,definition_bytes bytea,input_bytes bytea,candidate_bytes bytea,
  obligation_bytes bytea,group_bytes bytea,documents_bytes bytea,declarations_bytes bytea,
@@ -20,8 +18,6 @@ BEGIN
   OR octet_length(capture_profile_bytes)>65536 OR octet_length(configuration_profile_bytes)>65536 THEN
   RAISE EXCEPTION 'selected configured catalog artifact capacity' USING ERRCODE='54000';
  END IF;
- -- Custody validation requires the actual admitted root and occurs in the
- -- admitted core. Before admission this is syntax/duplicate preflight only.
  PERFORM truss.runtime_require_unique_source_json(convert_from(input_bytes,'UTF8')::json);
  IF json_typeof(convert_from(input_bytes,'UTF8')::json) IS DISTINCT FROM 'object' THEN
   RAISE EXCEPTION 'original catalog input object required' USING ERRCODE='22023';
@@ -31,7 +27,6 @@ BEGIN
  IF json_typeof(convert_from(origin_bytes,'UTF8')::json) IS DISTINCT FROM 'object' THEN
   RAISE EXCEPTION 'selected original origin object required' USING ERRCODE='22023';
  END IF;
- -- This lock precedes prestate capture's head exclusion. No second admission.
  PERFORM * FROM truss.runtime_lock_source_epoch(expected_installation,expected_epoch,expected_incarnation);
  prestate:=decode(truss.runtime_capture_catalog_prestate(),'hex');
  SELECT * INTO STRICT admitted FROM truss.runtime_admit_operation_with_configuration_context(

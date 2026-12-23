@@ -1,5 +1,4 @@
--- CONTRACT-008 raw PostgreSQL 17 constraint proposal; $1 exact admitted schema.
--- Include mismatched namespace ownership for independent admission; no name filter.
+-- CONTRACT-008
 SELECT k.oid::text AS constraint_oid,
        kn.nspname AS constraint_schema,
        k.conname AS constraint_name,
@@ -49,5 +48,3 @@ WHERE kn.nspname = $1::pg_catalog.text
    OR rn.nspname = $1::pg_catalog.text
    OR tn.nspname = $1::pg_catalog.text
 ORDER BY k.oid;
--- OID addresses and array display forms are original evidence, not resolved meaning.
--- Referenced/parent/index/operator/domain closure follows separately; no inner joins.
