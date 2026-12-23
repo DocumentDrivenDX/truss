@@ -1,6 +1,4 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! App-side row builder: validates, derives key tuples with UMF's native library and writes the five
-//! tables' rows as COPY text files, ready for N concurrent COPY sessions. No database access.
 use crate::{engine, get, parse, NoCaps};
 use serde_json::{json, Value as J};
 use sha2::{Digest, Sha256};
@@ -10,7 +8,6 @@ use umf_core::{core_key_tuple::prepare_core_key_tuples, registry::Registry, Cont
 fn hex(b: &[u8]) -> String { b.iter().map(|x| format!("{x:02x}")).collect() }
 fn unhex(s: &str) -> Vec<u8> { (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect() }
 fn sha(b: &[u8]) -> String { hex(&Sha256::digest(b)) }
-/// PostgreSQL jsonb::text: object keys ordered by (length, bytes); ", " and ": " separators.
 pub fn jb(v: &J) -> String {
     match v {
         J::Object(m) => {
@@ -32,7 +29,7 @@ fn validate(e: &umf_core::Engine, src: &Value, id: &Value, vals: &Value, dv: &um
     let _ = (e, src, id, vals, dv);
     #[cfg(feature = "patched")]
     {
-        let body = umf_core::record_values::evaluate_core_record_values_body(e, src, id, vals, dv, &mut Context::ordinary(), false);  // compact=false: the body the public API wraps (no sourceRef)
+        let body = umf_core::record_values::evaluate_core_record_values_body(e, src, id, vals, dv, &mut Context::ordinary(), false);
         if std::env::var("UMF_DEBUG").is_ok() { match &body { Ok(b) => eprintln!("body: {}", umf_core::serialization::write_json_value(b, umf_core::serialization::Format::Json, &mut Context::ordinary()).map(|t| t.to_utf8().unwrap_or_default()).unwrap_or_default()), Err(er) => eprintln!("err {} {}", er.code, er.message.to_utf8().unwrap_or_default()) } }
         return match body { Ok(b) => get(&b, "validation").and_then(|v| get(v, "valid")) == Some(&Value::Bool(true)), Err(_) => false };
     }
@@ -51,13 +48,11 @@ pub fn run(repo: &str, docpath: &str, dir: &str, threads: usize, ctxpath: &str, 
     let types: HashMap<String, Typ> = ctx["types"].as_object().unwrap().iter().map(|(k, v)| (k.clone(), mk(v))).collect();
     let rels: HashMap<String, Rel> = ctx["rels"].as_object().unwrap().iter().map(|(k, v)| (k.clone(), Rel { rel_type: v["rel_type"].as_i64().unwrap(), assoc: v["assoc"].as_i64().unwrap(), key_num: v["key_num"].as_i64().unwrap(), doc: v["doc"].as_str().unwrap().into(), module: v["module"].as_str().unwrap().into(), id: k.clone(), ns: v["ns"].as_str().unwrap().into(), key_prop: v["key_prop"].as_i64().unwrap(), src: v["src"].as_str().unwrap().into(), tgt: v["tgt"].as_str().unwrap().into() })).collect();
     fs::create_dir_all(out).unwrap();
-    // read every shard (file-parallel), then node map
     let mut files: Vec<String> = fs::read_dir(dir).unwrap().map(|e| e.unwrap().path().to_str().unwrap().to_string()).filter(|p| p.contains("/docs.") || p.contains("/folders.") || p.contains("/links.")).collect();
     files.sort();
     let files = Arc::new(files);
     let next = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let source = fs::read_to_string(docpath).unwrap();
-    // Refuse NUL before any other work: UMF accepts U+0000 in a string, PostgreSQL jsonb and text cannot store it.
     for f in files.iter() {
         for (n, l) in std::io::BufReader::new(fs::File::open(f).unwrap()).lines().enumerate() {
             let l = l.unwrap();
@@ -67,7 +62,6 @@ pub fn run(repo: &str, docpath: &str, dir: &str, threads: usize, ctxpath: &str, 
             }
         }
     }
-    // Pass 1: nodes -> id map (project,id,kind) -> (type element, oid)
     let mut node_ids: HashMap<(String, String, bool), (String, i64)> = HashMap::new();
     for f in files.iter().filter(|f| f.contains("/docs.") || f.contains("/folders.")) {
         for l in std::io::BufReader::new(fs::File::open(f).unwrap()).lines() {

@@ -1,8 +1,4 @@
 #!/bin/bash
-# Defect-injection suite for the audit on a SCRATCH store that holds a clean bulk load (never a real store).
-# For each defect: BEGIN, inject (session_replication_role=replica bypasses the guards and foreign keys), run audit-checks.sql, dump the
-# rows for the Rust audit, ROLLBACK, run the Rust audit. Prints, per defect, the SQL checks that fired and the Rust audit findings.
-# usage: audit-inject.sh PSQL_CMD UMF_REPO UMF_DOC LOADER CONTEXT_JSON RECEIPT_ITEMS WORKDIR
 set -e
 P=$1; REPO=$2; DOC=$3; LOADER=$4; CTX=$5; RECEIPT=$6; W=$7
 HERE="$(cd "$(dirname "$0")" && pwd)"

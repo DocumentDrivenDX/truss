@@ -1,7 +1,4 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! Throughput probe: validate a corpus with UMF's native dataset-value validator
-//! (record values, key tuples) on T threads; no database involved.
-//! usage: umf-loader UMF_REPO DOC.json CORPUS_DIR THREADS BATCH [compact]
 use std::{fs, io::BufRead, sync::Arc, time::Instant};
 use umf_core::{
     core_key_tuple::prepare_core_key_tuples,
@@ -68,7 +65,6 @@ fn main() {
     let mode = a.get(6).cloned().unwrap_or_default();
     #[cfg(feature = "patched")]
     if mode == "values" {
-        // usage: umf-loader UMF_REPO DOC.json CASES.jsonl 1 1 values   (each line: {"field": "Document-title", "value": <UMF value carrier>})
         let e = engine(repo);
         let r = Registry::new();
         let mut c = NoCaps;
@@ -89,11 +85,9 @@ fn main() {
         return;
     }
     if mode == "audit" {
-        // usage: umf-loader UMF_REPO DOC.json _ THREADS _ audit CONTEXT.json DUMP.tsv SAMPLE_EVERY
         return audit::run(repo, doc, &a[7], &a[8], threads, a[9].parse().unwrap());
     }
     if mode == "rows" {
-        // usage: umf-loader UMF_REPO DOC.json CORPUS_DIR THREADS BATCH rows CONTEXT.json OUT_DIR XID [novalidate]
         return rows::run(repo, doc, dir, threads, &a[7], &a[8], &a[9], a.get(10).map(|s| s == "novalidate").unwrap_or(false));
     }
     let compact = mode == "compact";
@@ -116,7 +110,6 @@ fn main() {
     }
     #[cfg(feature = "patched")]
     if mode == "prepared" {
-        // Source validated once; per-record evaluation through the (locally exposed) record-value evaluator.
         let e = engine(repo);
         let r = Registry::new();
         let mut c = NoCaps;
