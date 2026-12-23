@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Original native claim transitions; no full E06/resource qualification."""
 import unittest
 from unittest.mock import patch
 from truss.execution import Ok, Error
@@ -104,7 +103,6 @@ class NativeAdoptionTests(NativeBoundaryFixture, unittest.TestCase):
             def __setitem__(self, key, value):
                 if self.after: super().__setitem__(key, value)
                 raise MemoryError('Injected executor insertion publication failure')
-        # Independent original generation for each publication window.
         for after in (False, True):
             if self.t._state.generation.adoption is not None:
                 self.boundary.release_operation(self.token)

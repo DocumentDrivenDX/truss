@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Original native identity anchor only; no program/authority/permit admission."""
 from importlib.resources import files
 import time
 import uuid
@@ -17,7 +16,6 @@ class PreparationAttemptAnchorNativeTests(base.PublicCreateGroupTests):
         locals()[name] = None
 
     def _await_backend_exit(self, pid, timeout=10.0):
-        """Wait until the closed backend has exited and released its locks."""
         with psycopg.connect(self.info.connection_uri, autocommit=True) as observer:
             deadline = time.monotonic() + timeout
             while observer.execute('SELECT 1 FROM pg_catalog.pg_stat_activity WHERE pid=%s', (pid,)).fetchone():
@@ -49,9 +47,6 @@ class PreparationAttemptAnchorNativeTests(base.PublicCreateGroupTests):
             'check_preparation_attempt_coordinator(int4,uuid)','check_preparation_attempt_data(int4,uuid)')
         for signature in signatures:
             self.admin.execute(sql.SQL('ALTER FUNCTION truss.'+signature+' OWNER TO {}').format(sql.Identifier(owner)))
-        # These wrappers are fixture-only diagnostics. They return predicates or
-        # mint unchecked markers to retain the weakened remint counterexample.
-        # They are never installed by a production installer or exposed as data.
         probes=(
             ('anchor_coordinator_probe','a int4,n uuid','boolean','SELECT truss.check_preparation_attempt_coordinator(a,n)'),
             ('anchor_identity_probe','a int4,n uuid','boolean','SELECT truss.check_preparation_attempt_data(a,n)'),
@@ -65,8 +60,6 @@ class PreparationAttemptAnchorNativeTests(base.PublicCreateGroupTests):
             self.admin.execute(sql.SQL('ALTER FUNCTION truss.'+name+'('+types+') OWNER TO {}').format(sql.Identifier(owner)))
             self.admin.execute('REVOKE ALL ON FUNCTION truss.'+name+'('+types+') FROM PUBLIC')
             self.admin.execute('GRANT EXECUTE ON FUNCTION truss.'+name+'('+types+') TO consumer')
-        # Dedicated-database mint namespace premise is checked separately. This
-        # fixture closes the PUBLIC two-int routes before creating any markers.
         for name in ('pg_advisory_lock','pg_advisory_lock_shared','pg_try_advisory_lock','pg_try_advisory_lock_shared',
                      'pg_advisory_xact_lock','pg_advisory_xact_lock_shared','pg_try_advisory_xact_lock','pg_try_advisory_xact_lock_shared'):
             self.admin.execute(sql.SQL('REVOKE ALL ON FUNCTION pg_catalog.{}(int4,int4) FROM PUBLIC').format(sql.Identifier(name)))
@@ -109,7 +102,7 @@ class PreparationAttemptAnchorNativeTests(base.PublicCreateGroupTests):
         def mint():coordinator.execute('SELECT truss.anchor_mint_probe(%s,%s,%s::xid8)',(anchor,data.info.backend_pid,data_xid))
         def check(nonce_value=nonce):return data.execute('SELECT truss.anchor_data_probe(%s,%s,%s)',(anchor,nonce_value,coordinator_pid)).fetchone()[0]
         self.assertTrue(data.execute('SELECT truss.anchor_identity_probe(%s,%s)',(anchor,nonce)).fetchone()[0])
-        self.assertFalse(check())  # Native identity alone does not supply markers.
+        self.assertFalse(check())
         mint();self.assertTrue(check());self.assertFalse(check(uuid.uuid4()))
         foreign=psycopg.connect(**dict(params,user='consumer'),autocommit=True)
         self.addCleanup(foreign.close);foreign.execute('BEGIN ISOLATION LEVEL REPEATABLE READ')
@@ -121,21 +114,19 @@ class PreparationAttemptAnchorNativeTests(base.PublicCreateGroupTests):
         self.assertNotEqual(replacement_xid,original_xid)
         self.assertFalse(coordinator.execute('SELECT truss.anchor_coordinator_probe(%s,%s)',(anchor,nonce)).fetchone()[0])
         mint()
-        # Bare tuple still matches, but immutable original transaction identity
-        # refuses the exact retained same-PID/new-TX remint counterexample.
         self.assertTrue(data.execute('SELECT truss.anchor_bare_probe(%s,%s)',(anchor,coordinator_pid)).fetchone()[0])
         self.assertFalse(check())
         self.assertEqual(data.execute('SELECT pg_current_snapshot()::text').fetchone(),snapshot)
         coordinator.execute('ROLLBACK');data.execute('ROLLBACK')
         coordinator.execute('BEGIN')
         original_xid=coordinator.execute('SELECT pg_current_xact_id()::text').fetchone()[0]
-        anchor,nonce=issue(original_xid)  # Original C autocommit acknowledgement.
+        anchor,nonce=issue(original_xid)
         data.execute('BEGIN ISOLATION LEVEL REPEATABLE READ')
         data_xid=data.execute('SELECT pg_current_xact_id()::text').fetchone()[0]
         mint();self.assertTrue(check(nonce))
         snapshot=data.execute('SELECT pg_current_snapshot()::text').fetchone()
         coordinator.close()
-        self._await_backend_exit(coordinator_pid)  # close() does not wait for the server backend to exit.
+        self._await_backend_exit(coordinator_pid)
         self.assertFalse(check(nonce))
         self.assertEqual(data.execute('SELECT pg_current_snapshot()::text').fetchone(),snapshot)
         data.execute('ROLLBACK')

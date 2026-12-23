@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Basic public registration → writes → Weft queries on real PostgreSQL18."""
 from truss import Ok,QueryRows,QueryRefused,adopt_psycopg_host,create_reference_assembly,CatalogRuntimeConfiguration
 from truss.capabilities import CapabilityAvailable
 from truss.groups import GroupSuccess
@@ -94,9 +93,6 @@ class CompiledQueryTests(mutation_tests.ObjectMutationTests):
             self.assertEqual(values['A-label'],'one');self.assertEqual(values['_version'],1)
             self.assertEqual(values['_created_by'],'consumer');self.assertEqual(values['_updated_by'],'consumer')
             for index in range(3):
-                # The time/load helpers each retain their own original
-                # attribution proof: one direct + two nested calls, not eight
-                # repeated projection evaluations in the old emitted SQL.
                 expected=3 if index==0 else 1
                 self.assertEqual(self.admin.execute(f'SELECT last_value,is_called FROM public.facts_calls_{index}').fetchone(),(expected,True),helpers[index])
         finally:

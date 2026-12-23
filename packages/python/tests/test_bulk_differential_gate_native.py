@@ -1,29 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""S1b acceptance gate (ADR-014 Part A): UMF's record-value evaluator against the
-installed PL/pgSQL (``truss.runtime_graph_batch_values``) on every S1a corpus case.
-
-Both evaluators receive the same complete record: the case's probed cell plus
-deterministic filler cells for every required member the case does not probe (empty
-string, empty sequence, empty map), so each implementation measures the probed value
-family instead of short-circuiting on absent required members. PL/pgSQL is invoked with
-an empty key-props array: this gate compares value validity only; key derivation itself
-belongs to ApplyBatch (ADR-014) and is outside this slice. Cells the Truss wire parser
-refuses (duplicate map keys) never reach either evaluator and are recorded as
-wire-level refusals on both paths, per the corpus README.
-
-Measured divergences between the two implementations are recorded below, not guessed;
-a new divergence fails the gate until its cause is understood and documented here. Every
-recorded divergence additionally pins the measured verdict *and* error carrier of both
-sides (``PINNED_DIVERGENCE_OUTCOMES``), so a flipped verdict or a changed error fails the
-gate even while the two sides still disagree; keyed negative tests prove that drift is
-caught. The gate requires cargo and a UMF checkout (``TRUSS_BULK_DIFF_UMF_REPO``,
-defaulting to the sibling ``umf``): the evaluator compiles from the pinned git revision,
-while the checkout supplies the runtime spec resources. Missing prerequisites fail the
-gate instead of skipping silently -- a skipped gate on CI leaves ADR-014 Part A
-unqualified -- unless ``TRUSS_ALLOW_SKIP_DIFFERENTIAL=1`` opts out deliberately; the CI
-``bulk-differential`` job runs both differential gates against cargo's checkout of the
-pinned revision.
-"""
 import hashlib
 import json
 import os
@@ -48,9 +23,6 @@ RECORD = 'CellSample'
 MODULE = next(m['id'] for m in CATALOG['modules']
               if any(el.get('id') == RECORD for el in m['elements']))
 
-# Divergences measured by this gate, with their measured cause (corpus README probe
-# semantics: measure both sides and record, do not guess). An entry that stops
-# diverging also fails the gate, so stale records cannot accumulate.
 RECORDED_DIVERGENCES = {
     'str_nul': 'PostgreSQL text cannot carry U+0000 (the jsonb conversion refuses the '
                'cell), while UMF\'s string family accepts it; the loader refuses such rows '
@@ -65,15 +37,10 @@ RECORDED_DIVERGENCES = {
 
 
 def _temporal_refusal(element):
-    """The measured UMF refusal shared by every temporal-domain case."""
     return ('refused', (f'CORE_SCHEMA_PROPERTIES@/members/bdiff/CellSample-{element} '
                         'Value/default semantics for float/temporal domain are not defined',))
 
 
-# Verdict and error carrier pinned per side for every recorded divergence, measured against
-# the pinned evaluator build and the installed PL/pgSQL. Drift on either side (a flipped
-# verdict or a changed error, disagreement remaining) fails the gate through
-# ``outcome_problems``; the keyed negative test below proves exactly that.
 PINNED_DIVERGENCE_OUTCOMES = {
     'str_nul': {'umf': ('valid', ()),
                 'plpgsql': ('refused', ('storage-error: unsupported Unicode escape sequence',))},
@@ -89,12 +56,6 @@ MEMBERS = [mem['element'] for m in CATALOG['modules'] for el in m['elements']
 
 
 def differential_prerequisites(label):
-    """Shared S1b prerequisite check for the differential gates (value and record path).
-
-    Returns ``(umf_repo, script_dir)``. Missing cargo or checkout fails the gate rather
-    than skipping silently: the gates back an acceptance claim, so a deliberate opt-out
-    requires ``TRUSS_ALLOW_SKIP_DIFFERENTIAL=1`` (CI sets neither and runs them fully).
-    """
     repo_root = Path(__file__).resolve().parents[3]
     umf_repo = Path(os.environ.get('TRUSS_BULK_DIFF_UMF_REPO', repo_root.parents[1] / 'umf'))
     missing = []
@@ -111,7 +72,6 @@ def differential_prerequisites(label):
 
 
 def filler(member_id):
-    """Deterministic cell for a required member the case does not probe."""
     el = FIELDS[member_id]
     if el.get('nullability') != 'required':
         return None
@@ -127,7 +87,6 @@ def filler(member_id):
 
 
 def wire_refusal(line):
-    """True when the Truss wire parser refuses the case before any evaluator runs."""
     flagged = []
 
     def pairs(items):
@@ -233,20 +192,12 @@ def plpgsql_verdicts(umf_verdicts):
 
 
 def outcome_problems(umf_verdicts, plpgsql_verdicts, cases, recorded, pinned):
-    """Pure gate check: every drift problem as a human-readable string (empty = agree).
-
-    A recorded divergence must still diverge with the pinned verdict and error carrier on
-    both sides; an unrecorded divergence, a stale record, or a measured verdict contradicting
-    the corpus expectation is drift too. Split out from the test body so the keyed negative
-    test can feed deliberately wrong verdicts through the exact production path.
-    """
     problems = []
     divergences = {}
     for case in cases:
         cid = case['id']
         umf, pg = umf_verdicts[cid], plpgsql_verdicts[cid]
         if pg.get('wire'):
-            # Refused by the wire parser on both paths before any evaluator runs.
             if umf['verdict'] != 'refused':
                 problems.append(f'{cid}: wire-refused case but UMF measured {umf["verdict"]}')
             continue
@@ -276,20 +227,16 @@ def test_umf_evaluator_and_plpgsql_agree_on_every_corpus_case(umf_verdicts, plpg
 
 
 def test_pinned_divergence_outcomes_fail_on_drift(umf_verdicts, plpgsql_verdicts):
-    """Keyed negatives: a deliberately wrong verdict or error on either side of every
-    recorded divergence must fail the gate, naming that case id."""
     for cid, pin in PINNED_DIVERGENCE_OUTCOMES.items():
         for side, other in (('umf', 'plpgsql'), ('plpgsql', 'umf')):
             tampered = {'umf': {k: dict(v) for k, v in umf_verdicts.items()},
                         'plpgsql': {k: dict(v) for k, v in plpgsql_verdicts.items()}}
             entry = tampered[side][cid]
             pinned_side = pin[side]
-            # Flip the verdict alone (errors untouched): still drift.
             entry['verdict'] = 'valid' if pinned_side[0] == 'refused' else 'refused'
             problems = outcome_problems(tampered['umf'], tampered['plpgsql'], CASES,
                                         RECORDED_DIVERGENCES, PINNED_DIVERGENCE_OUTCOMES)
             assert any(cid in p for p in problems), (cid, side, 'verdict flip undetected')
-            # Keep the pinned verdict but perturb the error carrier: still drift.
             entry['verdict'] = pinned_side[0]
             if side == 'umf':
                 entry['codes'] = ['DRIFTED_CODE']

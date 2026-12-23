@@ -1,15 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Bulk-load slice D2: the process adapter end-to-end on a private native cluster.
-
-Builds ``truss-bulk-loader`` from the repository's loader crate, loads an invented
-corpus into an installed copy store through :func:`load_single_transaction`, and
-verifies the framed stdout round-trips through the COPY transport, the report's
-row counts match the committed rows, and both allocation sequences were reserved
-past their high-water marks -- so a subsequent ApplyBatch draws non-colliding ids
-even though the corpus deliberately started where the sequences currently sit. A
-truncated frame or a non-zero loader exit is a named refusal that rolls the
-transaction back to the empty graph.
-"""
 import io
 import json
 import os
@@ -39,7 +28,6 @@ WRITTEN = ('object', 'edge', 'key_bucket_guard', 'object_key_bucket', 'graph_cop
 
 @pytest.fixture(scope='module')
 def loader_binary():
-    """The release binary built from this checkout, plus the runtime UMF root."""
     if shutil.which('cargo') is None:
         pytest.skip('cargo is not installed; truss-bulk-loader cannot be built here')
     match = PINNED_REV.search((REPO_ROOT / 'loader' / 'Cargo.toml').read_text(encoding='utf-8'))
@@ -54,9 +42,6 @@ def loader_binary():
 
 
 def catalog_context(database, commit):
-    """The loader context read from the installed catalog: every live record type
-    with its primary key and namespace bytes, every relationship with its admitted
-    endpoint pairs, and the installation marker pinning the compiled UMF revision."""
     def end(type_id):
         module, element = database.execute('SELECT module, element FROM truss.type_def WHERE type_id=%s',
                                            (type_id,)).fetchone()
@@ -91,13 +76,11 @@ def catalog_context(database, commit):
                                                        (rel_type_id,)).fetchall()]})
     rev = database.execute('SELECT rev FROM truss.schema_head').fetchone()[0]
     return {'rev': rev, 'timestamp': '2026-02-14T09:00:00+00:00',
-            'bucket_id_base': None, 'edge_id_base': None,  # filled by the caller with probed bases
+            'bucket_id_base': None, 'edge_id_base': None,
             'types': types, 'rels': rels, 'umf_marker': {'commit': commit}}
 
 
 def corpus(record_id, edge_base):
-    """Two documents and a link between them, with ids starting exactly where the
-    sequences' next draws land so any missed reservation collides downstream."""
     def present(element, text):
         return {'field': {'module': 'docs', 'element': element}, 'state': 'present', 'value': {'string': text}}
 
@@ -172,8 +155,6 @@ def test_stream_load_drains_loader_after_copy_error_to_preserve_refusal(monkeypa
 def test_bulk_load_round_trips_a_corpus_and_reserves_sequences(database, loader_binary):
     binary, umf_root, commit = loader_binary
     store.install_copy_store(database)
-    # Start both domains exactly where their next draws land: without a reservation
-    # the following ApplyBatch redraws loaded ids and collides instead of succeeding.
     id_base = database.execute("SELECT nextval('truss.id_seq')").fetchone()[0]
     bucket_base = database.execute("SELECT nextval('truss.key_storage_row_seq')").fetchone()[0]
     records, edge_base = corpus(id_base + 1, id_base + 4)
@@ -215,12 +196,6 @@ def test_bulk_load_round_trips_a_corpus_and_reserves_sequences(database, loader_
 
 
 class _ScriptedLoader:
-    """Stands in for the spawned binary: canned stdout/stderr, fixed exit code.
-
-    The preflight's canary spawn shares this fake, so a canary request is answered by
-    the real binary instead -- the scripted framing stays the only synthetic part of
-    the run and the canary leg keeps checking real agreement.
-    """
 
     def __init__(self, argv, *, stdout, stderr, code, canary_binary):
         self.stdin, self.stdout, self.stderr = io.BytesIO(), io.BytesIO(stdout), io.BytesIO(stderr)
@@ -247,7 +222,7 @@ class _ScriptedLoader:
 
 def test_truncated_frame_is_named_and_rolls_back(database, monkeypatch, loader_binary):
     store.install_copy_store(database)
-    truncated = struct.pack('>I', 80) + b'S\x06object\ncut-mid-frame'  # declares 80, carries 21
+    truncated = struct.pack('>I', 80) + b'S\x06object\ncut-mid-frame'
     monkeypatch.setattr(_bulk_load_process, 'Popen',
                         lambda argv, **kw: _ScriptedLoader(argv, stdout=truncated, stderr=b'', code=0,
                                                            canary_binary=loader_binary[0]))

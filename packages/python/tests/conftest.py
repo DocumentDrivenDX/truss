@@ -1,14 +1,12 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Test selection: `slow` is nightly-only; a few modules skip with a stated reason when an optional dependency is missing."""
 import os
 from pathlib import Path
 
 import pytest
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'scripts'))  # native_fixture
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'scripts'))
 
-# Native tests start their own PostgreSQL clusters from these binaries (Unix sockets only).
 if not os.environ.get('TRUSS_CENSUS_POSTGRES_BIN'):
     try:
         import pgserver
@@ -16,14 +14,12 @@ if not os.environ.get('TRUSS_CENSUS_POSTGRES_BIN'):
     except ImportError:
         pass
 
-# Modules too slow for the pull-request job (add from `--durations` output); nightly runs `-m slow`.
 SLOW_MODULES: set[str] = {
     'test_stress_registration_native',
     'test_catalog_view_capacity_native',
     'test_bulk_create_sql_native',
 }
 
-# Timing-sensitive tests that flake on a shared 4-vCPU runner under xdist; nightly runs them.
 SLOW_TESTS: set[str] = {
     'test_group_preview_native.py::GroupPreviewNativeTests::test_preview_accepts_3072_conditions',
     'test_group_preconditions_native.py::GroupPreconditionTests::test_owned_3072_mixed_preconditions_succeed',
@@ -39,7 +35,6 @@ TEMPORAL_OWNER_MODULES = {
     'test_temporal_prepared_writer_native', 'test_temporal_source_guard_native',
     'test_temporal_source_security_native', 'test_temporal_target_release_native',
 }
-# Needs umf-access 0.10.11 (the typed-sdk extra), which is not published yet.
 UMF_ACCESS_MODULES = {'test_temporal_engine_native'}
 
 
@@ -60,7 +55,6 @@ def _has_umf_access():
         return False
 
 
-# Modules that expect an owned, socket-only worker cluster (TRUSS_NATIVE_WORKER): one per pytest process.
 NEEDS_WORKER = {'test_managed_platform_grants_native', 'test_initialization_custody_native',
                 'test_initialization_custody_derivation_native'}
 _worker = None

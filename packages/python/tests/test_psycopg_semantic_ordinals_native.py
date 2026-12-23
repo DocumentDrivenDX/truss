@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Actual guarded semantic ordinals; no catalog acceptance qualification."""
 from pathlib import Path
 import os
 import shutil
@@ -113,7 +112,6 @@ class SemanticOrdinalTests(unittest.TestCase):
         self.assertEqual(self.run_semantic(), Ok('0'))
         issuer = next(iter(self.host._custody.semantic_issuers.values()))[1]
         self.assertEqual(issuer._maximum,255)
-        # Set the counter at its production boundary, without 255 irrelevant SQL calls.
         issuer._state = (256, issuer._state[1])
         with patch.object(host_module._GuardedCursor,'execute',side_effect=AssertionError('No SQL expected')):
             result = self.host._run_semantic_operation(self.tx,lambda *args:self.fail('No callback expected'))

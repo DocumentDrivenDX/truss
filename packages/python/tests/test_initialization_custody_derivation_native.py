@@ -1,10 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""JH parameter-derivation controls, NOT simulated future-install qualification.
-
-Expected endpoints/bounds below are authored literals. PostgreSQL is the calendar
-and timezone authority; no Python datetime/calendar codec or server clock override
-is used. Execution requires the already-owned campaign worker, never a new cluster.
-"""
 from contextlib import contextmanager
 import os
 from pathlib import Path
@@ -19,7 +13,6 @@ from truss import _initialization_custody as custody
 
 
 class _TransactionOnlyConnection:
-    """Expose savepoint contexts, never direct connection SQL/cursor access."""
     __slots__ = ('__transaction',)
 
     def __init__(self, connection):
@@ -27,14 +20,11 @@ class _TransactionOnlyConnection:
 
     @contextmanager
     def transaction(self, *args, **kwargs):
-        # Do not expose the native Transaction through the context's as-value;
-        # its connection would otherwise provide an unobserved SQL route.
         with self.__transaction(*args, **kwargs):
             yield None
 
 
 class _NoClockCursor:
-    """Record SQL and refuse native time observations before forwarding them."""
     forbidden = re.compile(
         r'\b(clock_timestamp|statement_timestamp|transaction_timestamp|timeofday|now|'
         r'current_timestamp|current_date|current_time|localtimestamp|localtime)\b', re.I)
@@ -116,17 +106,15 @@ class InitializationCustodyDerivationNativeTests(unittest.TestCase):
         with self.connection.transaction(), self.connection.cursor() as cursor:
             actual = custody.derive(cursor, before, after, zone)
             self._assert_result(actual, [{'lowerUtc': lower, 'upperUtc': upper}], [bound])
-            self.assertEqual(self._zone(), retained)  # before savepoint exit, not rollback repair
+            self.assertEqual(self._zone(), retained)
         self._outer_usable()
 
     def _refuse(self, before, after, zone):
         retained = self._zone()
-        # Nested psycopg transaction is an actual savepoint in caller transaction.
         with self.assertRaises((ValueError, psycopg.Error)) as caught:
             with self.connection.transaction(), self.connection.cursor() as cursor:
                 custody.derive(cursor, before, after, zone)
         if isinstance(caught.exception, psycopg.Error):
-            # InFailedSqlTransaction (25P02) would mask the original native error.
             self.assertIn(caught.exception.sqlstate, ('22007', '22008', '22023'))
         self.assertEqual(self._zone(), retained)
         self._outer_usable()
@@ -145,11 +133,9 @@ class InitializationCustodyDerivationNativeTests(unittest.TestCase):
             ('UTC', '2024-03-15T12:00:00.000000Z', '2024-03-15T12:05:00.000000Z',
              '2024-02-01T00:00:00.000000Z', '2025-04-01T00:00:00.000000Z',
              "FOR VALUES FROM ('2024-02-01 00:00:00+00') TO ('2025-04-01 00:00:00+00')"),
-            # Spring transition: February lower is EST, April upper is EDT.
             ('America/New_York', '2024-03-10T06:59:59.000000Z', '2024-03-10T07:00:01.000000Z',
              '2024-02-01T05:00:00.000000Z', '2025-04-01T04:00:00.000000Z',
              "FOR VALUES FROM ('2024-02-01 05:00:00+00') TO ('2025-04-01 04:00:00+00')"),
-            # Fall transition: October lower is EDT, December upper is EST.
             ('America/New_York', '2024-11-03T05:59:59.000000Z', '2024-11-03T06:00:01.000000Z',
              '2024-10-01T04:00:00.000000Z', '2025-12-01T05:00:00.000000Z',
              "FOR VALUES FROM ('2024-10-01 04:00:00+00') TO ('2025-12-01 05:00:00+00')"),
@@ -181,7 +167,7 @@ class InitializationCustodyDerivationNativeTests(unittest.TestCase):
             with self.subTest(zone=zone):
                 with self.connection.transaction(), self.connection.cursor() as cursor:
                     actual = custody.derive(cursor, before, after, zone)
-                self._assert_result(actual, expected, bounds)  # exact order/completeness, not membership
+                self._assert_result(actual, expected, bounds)
                 self.assertEqual(len(actual[0]), 3)
                 self.assertNotIn(forbidden, actual[0])
                 self._outer_usable()
@@ -202,7 +188,7 @@ class InitializationCustodyDerivationNativeTests(unittest.TestCase):
                     self._refuse(before, after, 'UTC')
         for before, after in [
             ('2026-11-15T12:00:00.000001Z', valid),
-            (valid, '2026-11-15T12:05:00.000001Z'),  # max + exactly one microsecond
+            (valid, '2026-11-15T12:05:00.000001Z'),
             ('2026-11-30T23:57:30.000000Z', '2026-12-01T00:02:30.000001Z'),
             ('2026-11-01T00:00:00.000000Z', '2027-01-01T00:00:00.000000Z'),
         ]:
@@ -214,7 +200,6 @@ class InitializationCustodyDerivationNativeTests(unittest.TestCase):
         for zone in ('Europe/London', 'US/Eastern', 'Etc/UTC', '+00:00', '', None):
             with self.subTest(zone=zone):
                 self._refuse(before, before, zone)
-        # Finite accepted input range still cannot produce BC or >9999 endpoints.
         for instant in ('0001-01-15T12:00:00.000000Z', '9999-12-15T12:00:00.000000Z'):
             with self.subTest(endpoint_overflow=instant):
                 self._refuse(instant, instant, 'UTC')
@@ -226,30 +211,22 @@ class InitializationCustodyDerivationNativeTests(unittest.TestCase):
                 self._one('2026-11-15T12:00:00.000000Z', '2026-11-15T12:00:00.000001Z', 'UTC',
                           '2026-10-01T00:00:00.000000Z', '2027-12-01T00:00:00.000000Z',
                           "FOR VALUES FROM ('2026-10-01 00:00:00+00') TO ('2027-12-01 00:00:00+00')")
-                # A no-row refusal must restore zone while transaction is usable,
-                # without relying on savepoint rollback to repair the setting.
                 with self.connection.transaction(), self.connection.cursor() as cursor:
                     with self.assertRaises(ValueError):
                         custody.derive(cursor, '2026-11-15T12:00:00.000001Z',
                                        '2026-11-15T12:00:00.000000Z', 'UTC')
                     self.assertEqual(self._zone(), retained)
-                # Actual native invalid date. Original SQLSTATE22008 must survive
-                # cleanup; 25P02 from a restore in an aborted transaction is wrong.
                 with self.connection.transaction(), self.connection.cursor() as cursor:
                     with self.assertRaises(psycopg.errors.DatetimeFieldOverflow) as caught:
                         custody.derive(cursor, '2024-02-30T12:00:00.000000Z',
                                        '2024-02-30T12:00:00.000000Z', 'UTC')
-                    # All assertions precede enclosing savepoint exit: derive
-                    # must recover itself, not leave rollback repair to caller.
                     self.assertEqual(caught.exception.sqlstate, '22008')
                     self.assertEqual(self._zone(), retained)
-                    self._outer_usable()  # same outer xid and preserved caller work
+                    self._outer_usable()
 
     def test_parameter_derivation_never_observes_current_clock(self):
         with self.connection.transaction(), self.connection.cursor() as cursor:
             guard = _NoClockCursor(cursor)
-            # The only connection surface is transaction(); neither direct SQL
-            # nor a raw cursor can bypass the clock detector.
             for target, attribute in [(guard.connection, 'execute'),
                                       (guard.connection, 'cursor'),
                                       (guard.connection, 'connection'), (guard, 'cursor')]:
@@ -258,7 +235,6 @@ class InitializationCustodyDerivationNativeTests(unittest.TestCase):
                         getattr(target, attribute)
             with guard.connection.transaction() as transaction_value:
                 self.assertIsNone(transaction_value)
-            # Sensitivity: guard blocks this statement before it reaches PostgreSQL.
             with self.assertRaises(AssertionError):
                 guard.execute('SELECT pg_catalog.clock_timestamp()')
             self.assertEqual(guard.statements, [])

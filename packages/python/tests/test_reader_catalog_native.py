@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Consumer reader catalog/source workflows on actual protected PostgreSQL."""
 import hashlib
 import psycopg
 from truss import Ok, ReaderCatalog, AcceptedDocument, CatalogRefused, CatalogInvalid, CatalogUnavailable
@@ -78,7 +77,6 @@ class ReaderCatalogTests(group_tests.PublicCreateGroupTests):
         self.assertNotIn('A-label',str(catalog.modules))
 
     def test_dependency_revoked_after_host_admission_filters_retained_catalog_baseline(self):
-        """Concurrent revocation precedes the native query; no mid-SQL hook is claimed."""
         import concurrent.futures
         import threading
         from unittest.mock import patch
@@ -104,11 +102,6 @@ class ReaderCatalogTests(group_tests.PublicCreateGroupTests):
         baseline=assembly.reader_catalog_in_transaction(tx).value
         self.assertEqual(len(baseline.modules[0]['properties']),4)
         connection.execute("CREATE TEMP TABLE reader_prior(value text);INSERT INTO reader_prior VALUES('kept')")
-        # Pause the actual public operation after host admission and immediately
-        # before its native SELECT. Replacing an installed authorization routine
-        # invalidates installation identity and cannot exercise its native loop.
-        # This boundary test covers a retained baseline and live permissions;
-        # revocation after an in-SQL projection has buffered fields is separate.
         entered=threading.Event();release=threading.Event()
         original_pin=runtime._pin_cursor
         def admitted_query(cursor):

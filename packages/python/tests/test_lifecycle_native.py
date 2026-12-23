@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Lifecycle status and administrator recovery on a real native installation."""
 import psycopg
 
 from truss import (AdminInstallRecovery, LifecycleRefused, Ok, PersonRuntimeStatus,
@@ -40,7 +39,6 @@ class LifecycleNativeTests(group_tests.PublicCreateGroupTests):
         admin_host.detach()
         self.admin.rollback()
 
-        # A role name is never included in the ordinary person's refusal.
         self.admin.execute(psycopg.sql.SQL('REVOKE group_writer FROM consumer'))
         denied = assembly.person_runtime_status_in_transaction(tx)
         self.assertEqual(denied, Ok(LifecycleRefused(reason='unauthorized')))

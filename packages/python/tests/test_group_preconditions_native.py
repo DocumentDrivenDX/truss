@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Basic public precondition and typed-refusal adopter workflows."""
 from dataclasses import replace
 import json
 import psycopg
@@ -62,7 +61,6 @@ class GroupPreconditionTests(mutation_tests.ObjectMutationTests):
         result,input,request=self.condition_group(assembly,tx,a,conditions,'conditional-update')
         self.assertIsInstance(result,GroupSuccess);self.assertEqual(dict(self.read(assembly,tx,a).object.values)['A-label'],'new')
         host.detach();connection.commit();connection,host,assembly,tx=self.consumer()
-        # Receipt recovery must not recompile original key conditions.
         replay=assembly.apply_in_transaction(tx,input,request,documents=self.documents,bun_executable='/no-owner-producer-needed-for-replay')
         self.assertIsInstance(replay,Ok);self.assertIsInstance(replay.value.response,CommittedReceiptReplay)
         self.assertEqual(replay.value.response.semantic,result.response.semantic)
@@ -74,7 +72,7 @@ class GroupPreconditionTests(mutation_tests.ObjectMutationTests):
         host.detach();connection.rollback()
 
     def test_owned_153_preconditions_accept_51_objects_times_three(self):
-        """@covers US-040-AC1 / @covers US-040-AC2: bounded condition batches commit atomically."""
+        """@covers US-040-AC1"""
         connection,host,assembly,tx,a,b,pin=self.initialized()
         context=assembly.group_context_in_transaction(tx).value
         creations=tuple(self.create(label=f'condition-target-{index:02d}',value='before',alias=f'target-{index:02d}')
@@ -104,7 +102,7 @@ class GroupPreconditionTests(mutation_tests.ObjectMutationTests):
         host.detach();connection.commit()
 
     def test_owned_precondition_ceiling_plus_one_refuses_in_native(self):
-        """@covers US-040-AC2: over-ceiling input refuses without group effects."""
+        """@covers US-040-AC2"""
         connection,host,assembly,tx,a,b,pin=self.initialized()
         context=assembly.group_context_in_transaction(tx).value
         conditions=tuple(ObjectExists(id=f'ceiling-{index:04d}',reason='bounded native condition',target=a)
@@ -126,8 +124,6 @@ class GroupPreconditionTests(mutation_tests.ObjectMutationTests):
         unstamped=json.loads(bytes(connection.execute('SELECT truss.apply_group(%s,%s,%s,%s,%s)',
             (original_input,original_documents,original_request,manifest['releaseId'],digest)).fetchone()[0]))
         self.assertEqual((unstamped['outcome'],unstamped['reason']),('unavailable','profile'))
-        # Adopt a latest host transaction, then bypass host input validation to
-        # exercise the native resource guard under the required cohort stamp.
         connection,host,assembly,tx=self.consumer()
         native=json.loads(bytes(connection.execute('SELECT truss.apply_group(%s,%s,%s,%s,%s)',
             (original_input,original_documents,original_request,manifest['releaseId'],digest)).fetchone()[0]))
@@ -169,7 +165,7 @@ class GroupPreconditionTests(mutation_tests.ObjectMutationTests):
         self.assertEqual(self.admin.execute('SELECT (SELECT count(*) FROM truss.runtime_object_attempt),(SELECT count(*) FROM truss.request_receipt),(SELECT count(*) FROM truss.journal)').fetchone(),before)
 
     def test_owned_3072_preconditions_succeed(self):
-        """@covers US-040-AC1: the full owned condition ceiling is accepted."""
+        """@covers US-040-AC1"""
         connection,host,assembly,tx,a,b,pin=self.initialized()
         context=assembly.group_context_in_transaction(tx).value
         conditions=tuple(ObjectExists(id=f'c{index:04d}',reason='r',target=a) for index in range(3072))
@@ -183,7 +179,7 @@ class GroupPreconditionTests(mutation_tests.ObjectMutationTests):
         host.detach();connection.commit()
 
     def test_owned_3072_mixed_preconditions_succeed(self):
-        """@covers US-040-AC1: mixed predicates cover the full owned condition ceiling."""
+        """@covers US-040-AC1"""
         connection,host,assembly,tx,a,b,pin=self.initialized()
         context=assembly.group_context_in_transaction(tx).value
         conditions=[]
@@ -216,7 +212,7 @@ class GroupPreconditionTests(mutation_tests.ObjectMutationTests):
         host.detach();connection.commit()
 
     def test_middle_false_condition_and_duplicate_ids_leave_prestate_unchanged(self):
-        """@covers US-040-AC2: condition failure and invalid IDs preserve pre-state."""
+        """@covers US-040-AC2"""
         connection,host,assembly,tx,a,b,pin=self.initialized()
         counts='SELECT (SELECT count(*) FROM truss.runtime_object_attempt),(SELECT count(*) FROM truss.request_receipt),(SELECT count(*) FROM truss.journal)'
         before=self.admin.execute(counts).fetchone()
@@ -243,7 +239,7 @@ class GroupPreconditionTests(mutation_tests.ObjectMutationTests):
         host.detach();connection.commit();self.assertEqual(self.admin.execute(counts).fetchone(),before)
 
     def test_legacy_precondition_128_accepts_and_129_refuses(self):
-        """@covers US-040-AC1 / @covers US-040-AC2: legacy inventory retains its 128 limit."""
+        """@covers US-040-AC1"""
         connection,host,assembly,tx,a,b,pin=self.initialized()
         context=assembly.group_context_in_transaction(tx).value
         legacy=ProfilePin(identity='truss-rootless-scalar-graph',version='0.4',
@@ -254,8 +250,6 @@ class GroupPreconditionTests(mutation_tests.ObjectMutationTests):
                 set=(AuthoredValue(name='A-label',value=TextValue(kind='string',text=f'legacy-{count}')),),
                 unset=(),expected_version=version)
             return replace(context.input((operation,),MapValue(entries=()),preconditions=conditions),mutation_profile=legacy)
-        # This retired profile is intentionally not admitted for group execution.
-        # Use a synthetic test-only component under the original caller; this does not readmit legacy execution.
         from truss._group_runtime import _wire
         accepted_input=json.dumps(_wire(candidate(128,'1')))
         refused_input=json.dumps(_wire(candidate(129,'1')))

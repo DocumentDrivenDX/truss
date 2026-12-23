@@ -1,10 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Exact public history and ordinary caller isolation for trusted engine writes.
-
-ADR-008 excludes administrator-installed callbacks forging engine-private rows.
-The old four transition-rewrite oracle tests are superseded by caller ACL checks;
-late SQL faults, affected-row suppression and exact readback remain covered.
-"""
+"""ADR-008"""
 import base64
 import json
 import re
@@ -49,16 +44,12 @@ class BulkUpdateTransitionGuardTests(test_bulk_create_sql_native.BulkUpdateSqlTe
         identity = created.value.response.semantic.results[0].identity
         host.detach(); connection.commit()
 
-        # Consume the create transaction so the next feed page qualifies the update.
         connection, host, assembly, tx = self.consumer()
         first_page = assembly.read_feed_in_transaction(tx, consumer_id='compact-update')
         self.assertIsInstance(first_page, Ok, repr(first_page))
         self.assertIsInstance(first_page.value, FeedPage)
         first_changes = json.loads(first_page.value.content)['changes']
         if not first_changes:
-            # Feed enrollment itself can be the first complete committed
-            # transaction in the source interval. Acknowledge that empty
-            # change page before reading the later object create.
             self.assertEqual(first_page.value.outcome, 'transaction')
             acknowledged = assembly.acknowledge_feed_in_transaction(tx, first_page.value)
             self.assertIsInstance(acknowledged, Ok, repr(acknowledged))

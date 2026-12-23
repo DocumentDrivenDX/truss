@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Native component tests: owned lifecycle, refusal custody, retained commit."""
 from pathlib import Path
 import importlib.metadata
 import subprocess
@@ -132,7 +131,6 @@ class LocalRuntimeTests(unittest.TestCase):
                     self.assertEqual(cleanup.call_count, 1)
                     with self.assertRaisesRegex(LocalRuntimeError, 'already in use'):
                         LocalPostgres(directory).__enter__()
-                # Explicit host recovery, after removing the injected failure.
                 runtime.close()
                 self.assertFalse((directory / 'postmaster.pid').exists())
                 with LocalPostgres(directory) as restarted:
@@ -141,7 +139,6 @@ class LocalRuntimeTests(unittest.TestCase):
                 runtime.close()
 
     def test_constructor_failure_with_postmaster_marker_retains_custody(self):
-        # Synthetic constructor fault; this creates no native server/process.
         with tempfile.TemporaryDirectory(prefix='truss-python-startup-fault-') as parent:
             directory = Path(parent) / 'data'
             runtime = LocalPostgres(directory)
@@ -161,8 +158,6 @@ class LocalRuntimeTests(unittest.TestCase):
                     LocalPostgres(directory).__enter__()
                 with self.assertRaisesRegex(LocalRuntimeError, 'startup stop unconfirmed'):
                     runtime.close()
-                # Model explicit host recovery of the synthetic marker, not a
-                # production rule to delete a live postmaster's custody file.
                 (directory / 'postmaster.pid').unlink()
                 runtime.close()
                 shutil.rmtree(directory)

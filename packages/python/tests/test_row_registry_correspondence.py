@@ -64,7 +64,6 @@ class RegistryCorrespondenceTests(unittest.TestCase):
         body,rows=fixture()
         with self.assertRaisesRegex(ValueError,'ambiguous'):
             resolve_unfinished_operation(check(body,rows))
-        # A finalized later ordinal must never replace the unfinished ordinal7.
         rows[2][3]='application_finalized'
         rows[2][5:8]=['0','0','0'];rows[2][15]='ff'
         result=check(body,rows)

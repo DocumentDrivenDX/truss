@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Native parity/forgery controls; this private verifier enables no mutation API."""
 from pathlib import Path
 import unittest
 import psycopg
@@ -9,7 +8,6 @@ from truss._umf_key_tuples import KeyTupleRequest
 
 
 class NativeUmfStringKeyVerifierTests(catalog_tests.PublicCatalogRuntimeTests):
-    # Reuse the owned local runtime fixture, not the public catalog test methods.
     def setUp(self):
         super().setUp()
         self.admin.execute('CREATE SCHEMA truss')
@@ -83,8 +81,6 @@ class NativeUmfStringKeyVerifierTests(catalog_tests.PublicCatalogRuntimeTests):
                 else:
                     with self.assertRaisesRegex(ValueError,'UMF key tuple refused'):
                         encode_string_key_tuples(json.dumps(source).encode(),(request,),bun_executable=__import__('bun_path').BUN)
-                    # Canonical UMFK1 with a 1025-component count and empty strings.
-                    # The current producer refuses this count before emitting bytes.
                     original=b'UMFK1'+b'\x81\x08'+b'\x04\x00'*1025
                     self.assertFalse(self.matches(original,list(values)))
                     self.assertFalse(self.matches(original,list(values[:-1])))
@@ -100,7 +96,6 @@ class NativeUmfStringKeyVerifierTests(catalog_tests.PublicCatalogRuntimeTests):
             with self.subTest(bytes=total):self.assertEqual(self.matches(original,[value]),total==1048576)
 
 
-# Parent test cases are deliberately not inherited as tests for this private body.
 for _name in tuple(vars(catalog_tests.PublicCatalogRuntimeTests)):
     if _name.startswith('test_'):setattr(NativeUmfStringKeyVerifierTests,_name,None)
 

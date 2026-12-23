@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Runtime routine recipes follow ordered SQL fragments and native overloads."""
 import json
 import unittest
 from unittest.mock import patch

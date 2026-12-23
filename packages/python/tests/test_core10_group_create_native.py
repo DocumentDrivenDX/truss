@@ -1,8 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Original core0.10 create/commit/read/key/replay prerequisite; no security admission.
-@covers US-056-AC2
-@covers US-056-AC9
-"""
+"""@covers US-056-AC2 @covers US-056-AC9"""
 import test_group_create_native as groups
 class Core10GroupCreateTests(groups.PublicCreateGroupTests):
  for name in tuple(n for n in dir(groups.PublicCreateGroupTests) if n.startswith('test_')):locals()[name]=None

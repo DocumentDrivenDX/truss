@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Public exact mixed scalar values without float or timestamp projection."""
 from dataclasses import replace
 from truss import Ok,Error,ObjectFound,adopt_psycopg_host,create_reference_assembly,CatalogRuntimeConfiguration
 from truss.contracts import TextValue,BooleanValue
@@ -61,7 +60,6 @@ class ExactScalarTests(group_tests.PublicCreateGroupTests):
             self.assertIsInstance(refused.value.failure,InvalidGroupInput)
             import base64,json
             diagnostic=json.loads(base64.b64decode(refused.value.failure.diagnostic.bytes_base64))
-            # Attribution to operation 0 is optional: a token refused before operation planning has no index.
             self.assertIn(diagnostic.pop('operationIndex','0'),('0',),msg=repr((name,value)))
             self.assertEqual(diagnostic,{'code':'invalid_input','nativeState':'22023','outcome':'failed'},msg=repr((name,value)))
         self.assertEqual(connection.execute('SELECT count(*) FROM scalar_prior').fetchone(),(1,))

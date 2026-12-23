@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Host dispatch and response custody controls; no Rust qualification claim."""
 import json
 from types import SimpleNamespace
 import unittest

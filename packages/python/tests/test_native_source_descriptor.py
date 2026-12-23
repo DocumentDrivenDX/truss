@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Independently authored supplied data; no native observation or authority."""
 import unittest,json,copy
 from hashlib import sha256
 from truss._native_source_descriptor import prepare_native_source_descriptor
@@ -26,8 +25,6 @@ class NativeSourceDescriptorTests(unittest.TestCase):
  def test_changed_native_identity_changes_descriptor_but_cannot_grant(self):
   first=self.prepare();other=copy.deepcopy(self.inventory);other['relations'][0]['oid']='99';second=self.prepare(other)
   self.assertNotEqual(first.json,second.json)
-  # Identical supplied IDs after hypothetical recreation are indistinguishable
-  # here. The pure descriptor still cannot authenticate continuity or permit.
   clone=self.prepare(copy.deepcopy(self.inventory));self.assertEqual(first.json,clone.json);self.assertFalse(json.loads(clone.json)['authority'])
  def test_relation_and_column_duplicates_refuse(self):
   for mutate in (lambda i:i['relations'].append(copy.deepcopy(i['relations'][0])),lambda i:i['relations'][0]['columns'].append(copy.deepcopy(i['relations'][0]['columns'][0]))):

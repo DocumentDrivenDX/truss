@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Basic public registration-owned retained scalar/container rebinding."""
 import json, os
 from dataclasses import replace
 from truss import Ok, Error, CatalogDocument, CatalogRegistration, CatalogAcceptanceRefused, ObjectFound, HistoryEntity, HistoricalRecord, QueryRows, FeedPage, ModuleAccessGrant, adopt_psycopg_host, create_reference_assembly, CatalogRuntimeConfiguration
@@ -42,7 +41,6 @@ class CatalogRebindTests(base.PublicCreateGroupTests):
         self.assertEqual(report['interfaceVersion'],'truss-catalog-registration-report/0.6')
         self.assertEqual(report['effects']['reboundObjects'],1)
         self.assertNotIn('rebinds',report)
-        # Full history has one owner; the receipt references its effect count.
         self.assertEqual(report['effects']['keyBackfills'],0)
         read=a.get_object_in_transaction(t,document_id='adoc',module_id='m',record_id='A',object_id=int(identity.id))
         self.assertIsInstance(read.value,ObjectFound,repr(read));self.assertEqual(read.value.object.version,2)
@@ -64,12 +62,10 @@ class CatalogRebindTests(base.PublicCreateGroupTests):
         self.assertIsInstance(retry,Ok,repr(retry));self.assertTrue(retry.value.replayed)
         self.assertEqual(retry.value.report_bytes,accepted.value.report_bytes)
         self.assertEqual(a.report_in_transaction(t,accepted.value.revision).value.original_bytes,accepted.value.report_bytes)
-        # Historical reports retain their original bytes/format.
         self.assertNotIn('rebinds',json.loads(a.report_in_transaction(t,1).value.original_bytes))
         h.detach();c.commit()
         self.assertEqual(self.admin.execute('SELECT ver FROM truss.object WHERE id=%s',(int(identity.id),)).fetchone(),(2,))
         self.assertEqual(self.admin.execute('SELECT count(*) FROM truss.runtime_catalog_rebind_transition').fetchone(),(1,))
-        # Rebinding is one committed feed transaction with its catalog revision.
         self.admin.execute('BEGIN');admin_host=adopt_psycopg_host(self.admin)
         admin_assembly=create_reference_assembly(CatalogRuntimeConfiguration(),admin_host).value;admin_tx=admin_host.adopt_transaction().value
         self.assertIsInstance(admin_assembly.configure_module_access_in_transaction(admin_tx,(ModuleAccessGrant('zdoc','m','group_reader','group_writer'),)),Ok)
@@ -87,7 +83,6 @@ class CatalogRebindTests(base.PublicCreateGroupTests):
             h.detach();c.commit()
             if found_rebind:break
         self.assertTrue(found_rebind)
-        # Metadata can still be read by a registrar; data-bearing reports cannot.
         self.admin.execute('REVOKE group_writer,group_reader FROM consumer')
         c,h,a,t=self.consumer()
         denied=a.report_in_transaction(t,accepted.value.revision)
@@ -159,7 +154,6 @@ class CatalogRebindTests(base.PublicCreateGroupTests):
             request_key='compact-after-update-rebind')
         self.assertIsInstance(accepted,Ok,repr(accepted)+' '+str(h._custody.last_attempt.error))
         self.assertIsInstance(accepted.value,CatalogRegistration)
-        # This commit forces the older compact plans through historical settlement.
         h.detach();c.commit()
         self.assertEqual(self.admin.execute("""SELECT count(*),bool_and(
             NOT ((plan->'beforeNodes'->(plan->>'primary')->'image') ?| ARRAY['props','retained'])

@@ -1,8 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Real PV1 cold/warm preparation and supplied-packet refusal controls.
-
-Requires actual enrolled owner artifacts. No native execution from collection.
-"""
 import base64
 import copy
 from hashlib import sha256
@@ -38,9 +34,6 @@ class TemporalPreparedWriterNativeTests(local_fixture.LocalTimestampQueryTests):
         import truss._record_schema as schemas
         c,h,a,tx=self.ready_temporal();selected=a.temporal_values();commands=self.track(h)
         value=LocalTimestampValue(text='2000-02-29T12:34:56.000001')
-        # ready_temporal() genuinely seeds six prepared objects and can warm
-        # the process-wide cache. Isolate this test's real native selection,
-        # clearing both its connection hint and the bounded schema cache.
         from collections import OrderedDict
         from truss import _schema_memory as memory
         a._record_schema_state.clear()
@@ -132,8 +125,6 @@ class TemporalPreparedWriterNativeTests(local_fixture.LocalTimestampQueryTests):
         from truss import CatalogDocument
         import psycopg
         c,h,a,tx=self.ready_temporal();identity=self.identities[0]
-        # Genuine new accepted revision with retained source/owner custody,
-        # while the public object still has its earlier stored revision.
         self.admin.execute(psycopg.sql.SQL('GRANT {} TO consumer WITH SET FALSE').format(psycopg.sql.Identifier(self.installation.registrar_role)))
         next_document=CatalogDocument('adoc','r2',self.document.content+b'\n')
         try:

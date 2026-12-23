@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Installation admission refuses known preconditions before publishing DDL."""
 import json
 from copy import deepcopy
 from unittest.mock import patch
@@ -126,8 +125,6 @@ class InstallPreflightNativeTests(catalog_tests.PublicCatalogRuntimeTests):
         self.admin.execute('DROP SCHEMA truss CASCADE')
 
     def test_foreign_table_marker_is_refused_before_read(self):
-        # A handlerless test FDW allows foreign-table DDL but cannot execute a
-        # scan. The installer must reject by relkind before attempting one.
         self.admin.execute('CREATE FOREIGN DATA WRAPPER truss_marker_fdw')
         self.admin.execute('CREATE SERVER truss_marker_server FOREIGN DATA WRAPPER truss_marker_fdw')
         self.addCleanup(self.admin.execute,'DROP SERVER IF EXISTS truss_marker_server CASCADE')
@@ -220,8 +217,6 @@ class InstallPreflightNativeTests(catalog_tests.PublicCatalogRuntimeTests):
         before = self.admin.execute(
             'SELECT installation_id,owner_oid,registrar_oid,release_id,release_sha256 '
             'FROM truss.catalog_runtime_installation WHERE singleton').fetchone()
-        # Invented receipt: a release this build does not run moved the
-        # database forward.
         self.admin.execute("""
             INSERT INTO truss.runtime_migration_receipt(
                 attempt_id,request_bytes,request_sha256,source_sha256,target_sha256,
@@ -323,8 +318,6 @@ class InstallPreflightNativeTests(catalog_tests.PublicCatalogRuntimeTests):
         self.admin.commit()
         manifest, digest, _ = _release()
 
-        # Simulate an older immutable genesis row followed by an intermediate
-        # receipt and a latest receipt matching the running release.
         self.admin.execute('ALTER TABLE truss.catalog_runtime_installation DISABLE TRIGGER ALL')
         self.admin.execute(
             'UPDATE truss.catalog_runtime_installation SET release_id=%s, release_sha256=%s',

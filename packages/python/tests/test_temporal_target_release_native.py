@@ -1,9 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""TN11 actual buffering/revocation and native-lock timeout containment.
-
-Uses genuine owner generation/capture/compilation from the temporal engine
-fixture. No fake owner enrollment or synthetic successful native response.
-"""
 import json
 from threading import Event,Thread
 from time import monotonic

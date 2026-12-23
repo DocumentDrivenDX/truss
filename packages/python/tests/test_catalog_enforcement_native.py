@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Registration reports distinguish physical constraints from engine checks."""
 import hashlib
 import json
 import os
@@ -45,8 +44,6 @@ class CatalogEnforcementTests(base.PublicCreateGroupTests):
                FROM truss.rel_def r JOIN truss.rel_endpoint e USING(rel_type_id)
                WHERE r.rel_id = 'products.supplier_id' AND r.retired_rev IS NULL""").fetchone()
         other = self.admin.execute("SELECT type_id FROM truss.type_def WHERE element = 'customers' AND retired_rev IS NULL").fetchone()[0]
-        # These rolled-back writes isolate table constraints; they do not invoke
-        # or qualify a privileged alternative to the supported engine write API.
         with self.admin.transaction(force_rollback=True):
             source_id = self.admin.execute('INSERT INTO truss.object(type_id,rev) VALUES(%s,%s) RETURNING id', (relation[1], relation[3])).fetchone()[0]
             target_id = self.admin.execute('INSERT INTO truss.object(type_id,rev) VALUES(%s,%s) RETURNING id', (relation[2], relation[3])).fetchone()[0]

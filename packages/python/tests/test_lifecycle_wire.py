@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Runtime status carriers keep person disclosure minimal."""
 import unittest
 
 from truss import InstallRefused

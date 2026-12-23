@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Real public live ID-keyset pages with bounded exact object values."""
 import concurrent.futures
 import time
 from dataclasses import replace
@@ -57,7 +56,6 @@ class ObjectPageTests(group_tests.PublicCreateGroupTests):
         bad=self.page(assembly,tx,cursor=replace(cursor,source_epoch='different')).value
         self.assertIsInstance(bad,ObjectReadUnavailable);self.assertEqual(bad.reason,'context')
         self.assertIsInstance(self.page(assembly,tx,cursor=replace(cursor,after_id=True)).value,ObjectReadInvalid)
-        # The position is editable routing, not a signed provenance statement.
         skipped=self.page(assembly,tx,cursor=replace(cursor,after_id=self.identities[-1])).value
         self.assertIsInstance(skipped,ObjectPage);self.assertEqual(skipped.objects,())
         self.admin.execute(psycopg.sql.SQL('GRANT {} TO consumer WITH SET FALSE').format(psycopg.sql.Identifier(self.installation.registrar_role)))

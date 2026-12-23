@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Actual multi-attempt imports do not rescan other attempts at commit."""
 import json,time
 from truss import Ok
 import test_import_runtime_native as base

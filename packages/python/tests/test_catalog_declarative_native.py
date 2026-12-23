@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Current UMF 0.10 source retention and explicit native storage refusal."""
 import json
 import unittest
 

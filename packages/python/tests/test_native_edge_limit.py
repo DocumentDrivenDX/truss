@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Actual EL multiset body under administrative test custody, not public admission."""
 import json
 from pathlib import Path
 import unittest
@@ -35,8 +34,6 @@ class NativeEdgeLimitTests(NativeBoundaryFixture,unittest.TestCase):
            'native-test','native-test','native-test','native-test','native-test','native-test','native-test')""",ordinal=ordinal,kind=kind)
     def verify(self):self.connection.run('SELECT truss.edge_limit_verify_current_scope()')
     def seed(self,definitions,edges,markers):
-        # Administrative corruption/fixture setup only: no protected/accepted IDs
-        # or owner authority is inferred from these synthetic native rows.
         self.connection.run("SET LOCAL session_replication_role='replica'")
         for d in definitions:
             self.connection.run("""INSERT INTO truss.rel_def(document_id,rel_type_id,module,rel_id,name,
@@ -65,8 +62,6 @@ class NativeEdgeLimitTests(NativeBoundaryFixture,unittest.TestCase):
             with self.subTest(vector=vector['name']):
                 self.connection.run('SAVEPOINT vector')
                 if vector['name']=='duplicated raw marker occurrence is not deduplicated':
-                    # Explicit administrative corruption probe: isolate multiset
-                    # validation after removing the PK that normally prevents it.
                     self.connection.run('ALTER TABLE truss.edge_limit DROP CONSTRAINT edge_limit_pkey')
                 self.seed(vector['definitions'],vector['edges'],vector['actualMarkers'])
                 outcome=vector['expectedOutcome']
@@ -127,7 +122,6 @@ class NativeEdgeLimitTests(NativeBoundaryFixture,unittest.TestCase):
     def test_invalid_bounds(self):
         self.seed([{'relationshipId':'1','sourceMax':'*','targetMax':'-1'}],[],[]);self.refused('0A000')
     def test_ambiguous_operation_refuses(self):
-        # Explicit index-corruption probe, not an admitted installed profile.
         self.connection.run('DROP INDEX truss.row_home_operation_unfinished_xid')
         self.admit(ordinal=1);self.refused('P0003')
     def test_unknown_phase_refuses(self):
@@ -135,7 +129,6 @@ class NativeEdgeLimitTests(NativeBoundaryFixture,unittest.TestCase):
         self.connection.run("UPDATE truss.row_home_operation SET phase='unknown'")
         self.refused('55000')
     def test_duplicate_native_definition_identity_refuses(self):
-        # Drop referential dependents only in an isolated corruption probe.
         self.connection.run('ALTER TABLE truss.rel_def DROP CONSTRAINT rel_def_pkey CASCADE')
         definitions=[{'relationshipId':'1','sourceMax':'*','targetMax':'*'}]
         self.seed(definitions,[],[])

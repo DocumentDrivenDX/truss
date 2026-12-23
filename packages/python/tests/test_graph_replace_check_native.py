@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Native replace validation against a real PostgreSQL copy store."""
 import json
 from random import Random
 from string import ascii_letters, digits, punctuation
@@ -10,7 +9,7 @@ import pytest
 from psycopg import sql
 
 import test_graph_copy_store_native as copy_store
-from test_graph_copy_store_native import database, postgres  # pytest fixtures
+from test_graph_copy_store_native import database, postgres
 
 NODE = ['docs', 'docs', 'Document']
 LINK = ['docs', 'docs', 'links']
@@ -114,7 +113,6 @@ def test_refusal_order_and_exact_lists(store):
     unknown = {**a, 'type': ['docs', 'docs', 'Unknown']}
     bad_values = node('alpha', 'invalid', title={'kind': 'integer', 'text': '12'}, extra=string('x'),
                       id=string('property already in key'))
-    # Framing for ['a', value] uses 13 tuple bytes before value and is hex stored.
     transport_cap = (1048576 - len('umf-key-tuple-v1:hex:')) // 2
     huge = node('a', 'x' * (transport_cap - 13 + 1))
     with checker(store) as check:
@@ -354,7 +352,6 @@ def test_equal_keys(database):
     with checker(store) as check:
         assert_first_spelling(check(candidate), 'created')
 
-    # Preserve the generated hash while modifying the tuple in this disposable database.
     with database.transaction():
         database.execute('ALTER TABLE truss.graph_copy_item ALTER COLUMN key_sha256 DROP EXPRESSION')
         database.execute(copy_store.START_REPLACE)

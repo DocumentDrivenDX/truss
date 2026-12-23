@@ -47,7 +47,6 @@ class TouchOperationCorrespondenceTests(unittest.TestCase):
         self.assertEqual(len(check(body,rows,touches,maximum_touches=1).touches),1)
         for limit in (0,True,1.0,-1):
             with self.subTest(limit=limit),self.assertRaises(ValueError):check(body,rows,touches,maximum_touches=limit)
-        # Two unfinished operations and an older seal remain structural data.
         result=check(body,rows,touches)
         self.assertEqual(result.touches[0][0].cells[7],'1')
         self.assertEqual(len([o for o in result.cohort if o.cells[3]!='application_finalized']),2)

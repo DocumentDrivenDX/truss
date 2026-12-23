@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Native audit pages disclose complete edge endpoint and owned-cascade scopes."""
 from copy import deepcopy
 from dataclasses import replace
 

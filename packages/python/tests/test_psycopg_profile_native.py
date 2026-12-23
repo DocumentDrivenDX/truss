@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Current PG18.6 profile and timeout behavior on the ordinary native fixture."""
 from unittest import mock
 import psycopg
 from truss import PsycopgProfile, adopt_psycopg_host, Ok, Error
@@ -22,8 +21,6 @@ class CurrentPsycopgProfileTests(base.PsycopgHostNativeTests):
         self.host=adopt_psycopg_host(self.connection,profile=self.selected_profile)
 
     def _reported(self, number):
-        # Report a different server_version for the same live 18.6 connection; the
-        # tuple check reads only connection.info.server_version.
         info = mock.Mock(wraps=self.connection.info)
         info.server_version = number
         return mock.patch.object(psycopg.Connection, 'info', new_callable=mock.PropertyMock, return_value=info)

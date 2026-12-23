@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Source identity only; native inventory/initializer qualification is separate."""
 from hashlib import sha256
 from importlib.resources import files
 import json
@@ -25,8 +24,6 @@ class TemporalCandidateSourceTests(unittest.TestCase):
             raw = root.joinpath(name).read_bytes()
             self.assertEqual(manifest['files'][name], sha256(raw).hexdigest())
             self.assertIn(raw.decode(), sources)
-        # Exact helper bytes qualified by F7 Linux41550448558; new enrollment
-        # still requires independent installed proof for its actual owner/ACL.
         self.assertEqual(manifest['files']['query-temporal.sql'],
                          '6b3154ba72ae0445e6c1d3d27ae0e526393ea91138782a52fc229b5af0044b90')
 

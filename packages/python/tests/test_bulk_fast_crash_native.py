@@ -1,24 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Native tests for bulk load slice F4c: death recovery of bounded parallel loads.
-
-A controlling session or a worker connection can die at every phase of
-``load_parallel`` -- before the begin commit lands, right after it, with a worker
-COPY transaction still outstanding behind a lock barrier, after another COPY has
-committed, while the publication rebuilds the write surface, before the publication
-COMMIT lands, and after it lands but before the caller receives its receipt. Each
-death leaves the generation recoverable exactly as the F2r controls promise: the
-durable loading state fences every writer by name, a takeover abort drains the
-worker barrier, truncates whatever committed and restores the byte-exact prior
-surface, and the recovered store accepts the next generation. A publication whose
-COMMIT landed is never undone by the lost reply: the loaded generation, its feed
-boundary and its audited contents survive the caller's death.
-
-Deaths are real backend terminations driven by barriers (statement parking on the
-controlling connection, a blocked worker COPY, a shared-lock blocker behind the
-rebuild DDL), never timing guesses; every wait carries a deadline so a leaked lock
-fails the test instead of hanging it. One test restarts a private PostgreSQL
-instance over committed loading state. Every database is created from a private
-server or a scratch data directory and filled with invented rows only."""
 
 import threading
 from time import monotonic, sleep
@@ -49,8 +29,7 @@ BLOCKER_APP = 'f4c-blocker'
 
 
 class ClientDeath(Exception):
-    """Stands in for the controlling process vanishing before it can deliver a
-    receipt or clean up; it travels like any other first failure out of the driver."""
+    pass
 
 
 def _wait_until(predicate, timeout=60, what='condition'):
@@ -71,12 +50,7 @@ def _backend_pid(source, app):
 
 
 def _terminate(source, app):
-    """Real connection death: another backend terminates the named connection, and
-    the termination is confirmed gone from pg_stat_activity before returning. A slow
-    terminate must never let a released park resume on a still-live backend and abort
-    or close the load out from under the fault."""
     pid = _backend_pid(source, app)
-    # The target can already be gone when the signal is sent.
     source.execute('SELECT pg_catalog.pg_terminate_backend(%s)', (pid,))
     deadline = monotonic() + 30
     while monotonic() < deadline:
@@ -112,8 +86,6 @@ def _open_worker(source):
 
 
 def _open_blocker(source):
-    """A third session holding ACCESS EXCLUSIVE on truss.object: worker COPYs queue
-    behind it mid-transaction, and the rebuild DDL queues behind it at publication."""
     blocker = psycopg.connect(source.info.dsn, application_name=BLOCKER_APP,
                               options='-c statement_timeout=60000')
     blocker.execute('LOCK TABLE truss.object IN ACCESS EXCLUSIVE MODE')
@@ -129,8 +101,6 @@ def _close(conns):
 
 
 def _non_idle_f4c_backends(source):
-    """Backends of this test's applications sitting in anything but plain idle: the
-    proof that no stale worker keeps a transaction or lease open after recovery."""
     return source.execute(
         "SELECT count(*) FROM pg_catalog.pg_stat_activity "
         "WHERE application_name LIKE 'f4c-%' AND state IS DISTINCT FROM 'idle'"
@@ -145,43 +115,32 @@ def _copy_blocked_workers(source):
 
 
 class FaultyController:
-    """Wraps the psycopg connection driving ``load_parallel``, parking it at a named
-    SQL boundary. Main thread observes the parked state, terminates the backend, then
-    releases the park; the controller dies where the phase says it should."""
 
     def __init__(self, connection, phase):
         self._inner = connection
         self._phase = phase
-        self._txns = 0                  # transaction() entries: preflight, begin, publish
-        self.arrived = threading.Event()   # the park point was reached
-        self.hold = threading.Event()      # main released the park
-        self.landed = threading.Event()    # the publication COMMIT landed
-        self.death_gate = threading.Event()  # main finished observing; die now
+        self._txns = 0
+        self.arrived = threading.Event()
+        self.hold = threading.Event()
+        self.landed = threading.Event()
+        self.death_gate = threading.Event()
 
     def execute(self, query, *args, **kwargs):
         text = str(query)
         if self._phase == 'after-begin-commit' and 'runtime_bulk_reserve_publishing' in text:
-            # Begin committed and is visible; the reservation never starts.
             self.arrived.set()
             self._await_death()
         if self._phase == 'during-rebuild' and 'runtime_graph_bulk_end' in text:
-            # Park before the rebuild DDL: main places its lock blocker first, so
-            # the rebuild queues behind it deterministically instead of racing it.
             self.arrived.set()
             self.hold.wait(timeout=120)
         cursor = self._inner.execute(query, *args, **kwargs)
         if self._phase == 'before-begin-commit' and 'runtime_graph_bulk_begin' in text:
-            # The begin ran but its transaction never commits: nothing is durable.
             self.arrived.set()
             self._await_death()
         if self._phase == 'mid-copy-outstanding' and 'runtime_bulk_reserve_publishing' in text:
-            # Resume only once main has placed its lock blocker: worker COPYs then
-            # stall mid-transaction behind it while the generation stays loading.
             self.arrived.set()
             self.hold.wait(timeout=120)
         if self._phase == 'before-publication' and 'runtime_graph_bulk_end' in text:
-            # The rebuild DDL ran inside the open publication transaction; the COMMIT
-            # itself never reaches the server.
             self.arrived.set()
             self._await_death()
         return cursor
@@ -199,11 +158,6 @@ class FaultyController:
 
 
 class _PublishGuard:
-    """Fires once on the publication transaction's successful exit -- the third
-    ``transaction()`` block load_parallel opens (preflight, begin, publish): the
-    COMMIT lands, then the controlling process dies before the receipt can reach
-    the caller. Counting blocks keeps the hook off the earlier transactions whose
-    commits main may already have observed."""
 
     def __init__(self, inner, controller, index):
         self._inner = inner
@@ -236,9 +190,6 @@ def _corpus(database, objects=6):
 
 
 def _park_after_first_unit(database, park, objects=8):
-    """Yield the first object unit, then hold the queue open: the worker's COPY for
-    that unit commits while the coordinator waits, proving one COPY landed before
-    the death."""
     def segments_of(xid):
         segments = fast_corpus(database, xid, objects=objects)
         yield segments[0]
@@ -252,15 +203,11 @@ def _loading_row(source):
 
 
 def _assert_orphaned(source, generation, controller_pid):
-    """The durable loading state survives the death and fences everything by name."""
     row = bulk_row(source)
     assert row[0] == 'loading' and row[1] == generation
-    assert row[2] == controller_pid  # ownership recorded against the dead backend
+    assert row[2] == controller_pid
     with other_connection(source) as observer:
-        # No advisory lock leaked with the dead backend: the state row, not a lock,
-        # carries the fence across the death.
         assert_locks_available(observer, True)
-        # A retry while the orphan stands is refused by name before any COPY renders.
         retry_worker = _open_worker(source)
         try:
             with pytest.raises(psycopg.Error, match='BULK_LOAD_ORPHAN'):
@@ -274,8 +221,6 @@ def _assert_orphaned(source, generation, controller_pid):
 
 
 def _takeover_and_recover(source, before_surface, journal_before, generation):
-    """A fresh session aborts the orphan: the worker barrier drains, whatever
-    committed is truncated, and the exact prior surface is restored."""
     with other_connection(source) as observer:
         observer.execute('SELECT truss.runtime_graph_bulk_abort(%s)', (generation,))
     row = bulk_row(source)
@@ -284,7 +229,6 @@ def _takeover_and_recover(source, before_surface, journal_before, generation):
                                        ('object', 'edge', 'key_bucket_guard',
                                         'object_key_bucket', 'graph_copy_item')}
     assert catalog_counts_empty(source)
-    # Byte-exact restoration: every constraint, trigger and index back in place.
     assert surface(source) == before_surface
     assert source.execute('SELECT last_replace_xid, writing '
                           'FROM truss.graph_copy_state').fetchone() == (None, False)
@@ -292,8 +236,6 @@ def _takeover_and_recover(source, before_surface, journal_before, generation):
 
 
 def _assert_stale_workers_refuse(source, workers, generation):
-    """Recovered store: the dead generation's workers hold no admission and their
-    writes stay guarded; no stale worker transaction remains open."""
     for worker in workers:
         worker.rollback()
         with pytest.raises(psycopg.Error, match='BULK_NOT_LOADING'):
@@ -306,7 +248,6 @@ def _assert_stale_workers_refuse(source, workers, generation):
 
 
 def _fresh_parallel_load(source, *, expected_generation, objects=6):
-    """The recovered store accepts the next generation end to end."""
     workers = [_open_worker(source) for _ in range(2)]
     try:
         report = load_parallel(source, workers, _corpus(source, objects),
@@ -319,8 +260,6 @@ def _fresh_parallel_load(source, *, expected_generation, objects=6):
                                        'graph_copy_item': 1}
     row = bulk_row(source)
     assert row[0] == 'loaded' and row[1] == expected_generation
-    # Typed feed behavior: one item generation, its xid is the feed boundary, and the
-    # boundary agrees with the single stored copy-item xid.
     boundary = source.execute(
         'SELECT s.last_replace_xid, s.writing, '
         '(SELECT DISTINCT xid FROM truss.graph_copy_item) FROM truss.graph_copy_state s'
@@ -361,16 +300,14 @@ def test_fast_kill_at_phase(database, loader_binary, phase):
         if phase == 'before-begin-commit':
             _wait_until(proxy.arrived.is_set, what='the begin park')
             controller_pid = _backend_pid(database, CONTROLLER_APP)
-            # Nothing durable yet: the begin transaction is still open.
             assert bulk_row(database) is None
             assert database.execute('SELECT generation FROM truss.runtime_bulk_guard()').fetchone() is None
             with other_connection(database) as observer:
-                assert_locks_available(observer, False)  # locks held by the live controller
+                assert_locks_available(observer, False)
             _terminate(database, CONTROLLER_APP)
             proxy.hold.set()
             thread.join(timeout=90)
             assert not thread.is_alive() and 'report' not in results
-            # Inert death: no state row, empty tables, intact surface, released locks.
             assert bulk_row(database) is None
             assert initial_table_counts(database) == (0, 0, 0, 0, 0)
             assert surface(database) == before_surface
@@ -385,15 +322,15 @@ def test_fast_kill_at_phase(database, loader_binary, phase):
             assert surface(database) == before_surface
             return
 
-        expected_committed = None  # rows durable at death, per phase
+        expected_committed = None
         if phase == 'after-begin-commit':
             _wait_until(proxy.arrived.is_set, what='the reserve park')
             controller_pid = _backend_pid(database, CONTROLLER_APP)
             row = _loading_row(database)
             assert row[0] == 'loading' and row[1] == 1 and row[2] == controller_pid
-            assert row[3] is None  # the publishing reservation never started
+            assert row[3] is None
             dismantled = surface(database)
-            assert dismantled != before_surface  # the write surface is down while loading
+            assert dismantled != before_surface
             _terminate(database, CONTROLLER_APP)
             proxy.hold.set()
         elif phase == 'mid-copy-outstanding':
@@ -402,13 +339,9 @@ def test_fast_kill_at_phase(database, loader_binary, phase):
             assert _loading_row(database)[0] == 'loading'
             dismantled = surface(database)
             blocker = _open_blocker(database)
-            proxy.hold.set()  # workers start; their COPYs stall behind the blocker
+            proxy.hold.set()
             _wait_until(lambda: _copy_blocked_workers(database) >= 1,
                         what='a worker COPY blocked mid-transaction')
-            # The COPY transaction is outstanding: active and lock-waiting, with its
-            # delivered rows uncommitted. Reading truss.object here would queue behind
-            # the blocked COPY itself, so pg_stat_activity carries the evidence; the
-            # uncommitted rows surface in the takeover truncation below.
             _terminate(database, CONTROLLER_APP)
             blocker.close()
             blocker = None
@@ -419,7 +352,7 @@ def test_fast_kill_at_phase(database, loader_binary, phase):
             assert _loading_row(database)[0] == 'loading'
             dismantled = surface(database)
             _terminate(database, CONTROLLER_APP)
-            park.set()  # the remaining units flow; they commit before the death lands
+            park.set()
         elif phase == 'during-rebuild':
             _wait_until(lambda: (_loading_row(database) or ('',))[0] == 'loading',
                         what='the loading state')
@@ -431,9 +364,8 @@ def test_fast_kill_at_phase(database, loader_binary, phase):
                                       options='-c statement_timeout=60000')
             blocker.execute('LOCK TABLE truss.object IN ACCESS SHARE MODE')
             blocker_pid = _backend_pid(database, BLOCKER_APP)
-            proxy.hold.set()  # the controller enters end(); its rebuild DDL queues
+            proxy.hold.set()
             with other_connection(database) as observer:
-                # The controller sits in the rebuild DDL, blocked behind the blocker.
                 wait_until_blocked(observer, controller_pid, blocker_pid)
             _terminate(database, CONTROLLER_APP)
             blocker.close()
@@ -443,29 +375,25 @@ def test_fast_kill_at_phase(database, loader_binary, phase):
             controller_pid = _backend_pid(database, CONTROLLER_APP)
             row = _loading_row(database)
             assert row[0] == 'loading' and row[1] == 1
-            # The rebuild ran inside the open publication transaction: its locks are
-            # held but invisible to everyone else until the COMMIT that never comes.
             _wait_until(lambda: database.execute(
                 "SELECT count(*) FROM pg_catalog.pg_locks WHERE locktype='relation' "
                 "AND granted AND mode='AccessExclusiveLock' "
                 "AND relation='truss.object'::regclass AND pid=%s",
                 (controller_pid,)).fetchone()[0] == 1, what='the publication locks')
             dismantled = surface(database)
-            assert row[3] is None  # the reserved xid is invisible outside the dead txn
+            assert row[3] is None
             assert database.execute('SELECT last_replace_xid, writing '
                                     'FROM truss.graph_copy_state').fetchone() == (None, False)
             _terminate(database, CONTROLLER_APP)
             proxy.hold.set()
         thread.join(timeout=90)
         assert not thread.is_alive() and 'report' not in results
-        # Rows every worker committed before its death stay durable until the takeover.
         expected_committed = counts_by_table(database)
 
         _assert_orphaned(database, 1, controller_pid)
-        # Whatever committed before the death survives until the takeover truncates it.
         assert counts_by_table(database) == expected_committed
         if dismantled is not None:
-            assert surface(database) == dismantled  # the rebuild never completed
+            assert surface(database) == dismantled
         _takeover_and_recover(database, before_surface, journal_before, 1)
         _assert_stale_workers_refuse(database, workers, 1)
         _fresh_parallel_load(database, expected_generation=2)
@@ -496,10 +424,8 @@ def _assert_lost_commit_reply_preserves_loaded(database, segments_of, expected_c
         _wait_until(lambda: (_loading_row(database) or ('',))[0] == 'loading',
                     what='the loading state')
         _wait_until(proxy.landed.is_set, what='the publication COMMIT landing')
-        # The generation published even though the caller never received its receipt.
         row = bulk_row(database)
         assert row[0] == 'loaded' and row[1] == 1
-        # end records the published xid in the state row; only a later begin clears it.
         assert row[3] is not None
         assert surface(database) == before_surface
         assert counts_by_table(database) == expected_counts
@@ -510,20 +436,15 @@ def _assert_lost_commit_reply_preserves_loaded(database, segments_of, expected_c
         ).fetchone()
         assert boundary[1] is False and boundary[0] == boundary[2]
 
-        # Now the process really dies, before the reply could be delivered.
         _terminate(database, CONTROLLER_APP)
         proxy.death_gate.set()
         thread.join(timeout=90)
         assert not thread.is_alive() and 'report' not in results and 'error' in results
 
-        # The loaded generation survives the death untouched: nobody re-opens it.
         assert bulk_row(database)[:2] == ('loaded', 1)
         assert surface(database) == before_surface
         _assert_stale_workers_refuse(database, workers, 1)
 
-        # The survivor holds the graph: the fence refuses a new generation over
-        # published data rather than silently overwriting it, and the store keeps
-        # reading exactly as published.
         with pytest.raises(psycopg.Error, match='BULK_GRAPH_NOT_EMPTY'):
             database.execute('SELECT truss.runtime_graph_bulk_begin(1)')
         assert bulk_row(database)[:2] == ('loaded', 1)
@@ -548,7 +469,6 @@ def test_fast_lost_commit_reply_preserves_loaded(database, loader_binary):
                                 'object_key_bucket': count, 'graph_copy_item': count},
         loader=binding)
 
-    # Audit the entire surviving node load on the pinned bridge (ADR-014).
     audit = audit_bulk_load(database, release_input=release_input_from_installed_catalog(),
                             umf_root=umf_root)
     assert audit.clean
@@ -580,8 +500,6 @@ def test_fast_restart_recovers_loading(tmp_path_factory, loader_binary):
                              options='-c statement_timeout=10000') as conn:
             before_surface = surface(conn)
             journal_before = conn.execute('SELECT count(*) FROM truss.journal').fetchone()[0]
-        # An owner begins generation one, reserves the publishing xid, writes one
-        # committed item, then dies without ever reaching the publication.
         with psycopg.connect(uri, dbname='f4c_restart', autocommit=True,
                              options='-c statement_timeout=10000') as owner:
             generation = owner.execute('SELECT truss.runtime_graph_bulk_begin(0)').fetchone()[0]
@@ -596,16 +514,12 @@ def test_fast_restart_recovers_loading(tmp_path_factory, loader_binary):
         assert loading[0] == 'loading' and loading[1] == 1
         assert loading[2] == owner_pid and loading[3] is not None
 
-    # The server stops with that committed loading state on disk; restart into it.
     with LocalPostgres(data_dir) as restarted:
         uri = restarted.info.connection_uri
         with psycopg.connect(uri, dbname='f4c_restart', autocommit=True,
                              options='-c statement_timeout=10000') as conn:
-            # The loading state survived the restart verbatim: same generation, same
-            # recorded owner, same committed reservation. The liveness check sees a
-            # dead backend and reports the orphan instead of resurrecting ownership.
             assert bulk_row(conn) == loading
-            assert surface(conn) != before_surface  # the dismantled surface persisted
+            assert surface(conn) != before_surface
             assert counts_by_table(conn)['graph_copy_item'] == 1
             assert conn.execute('SELECT count(*) FROM truss.journal').fetchone()[0] == journal_before
             with pytest.raises(psycopg.Error, match='BULK_LOAD_ORPHAN'):
@@ -615,8 +529,7 @@ def test_fast_restart_recovers_loading(tmp_path_factory, loader_binary):
                 with pytest.raises(psycopg.Error, match='BULK_LOAD_FENCED'):
                     apply(writer, batch(puts=[node('alpha', 'f4c-restart.md')]))
             with other_connection(conn) as observer:
-                assert_locks_available(observer, True)  # no locks leaked across the stop
-            # Takeover recovers exactly, and the restarted server takes the next load.
+                assert_locks_available(observer, True)
             conn.execute('SELECT truss.runtime_graph_bulk_abort(1)')
             assert bulk_row(conn)[:2] == ('failed', 1)
             assert counts_by_table(conn) == {table: 0 for table in

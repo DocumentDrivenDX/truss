@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Native regression and paired client-submission measurement for install DDL."""
 
 import hashlib
 import json
@@ -54,7 +53,6 @@ class _CountingCursor:
 
 
 class InstallationBatchingNativeTests(unittest.TestCase):
-    """Run only under the existing owned PostgreSQL 18.6 fixture runner."""
 
     run_pg = classmethod(test_psycopg_host_native.PsycopgHostNativeTests.run_pg.__func__)
     setUpClass = classmethod(test_psycopg_host_native.PsycopgHostNativeTests.setUpClass.__func__)
@@ -200,7 +198,6 @@ class InstallationBatchingNativeTests(unittest.TestCase):
         return result, measurement
 
     def _unbatched_reference(self, cursor, units):
-        """Reference the prior per-source-unit execute shape; not a server count."""
         for unit in units:
             cursor.execute(unit, prepare=False, binary=False)
             saw_rows = cursor.description is not None

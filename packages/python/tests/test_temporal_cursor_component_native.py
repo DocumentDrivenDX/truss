@@ -1,11 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Real native cursor custody over an authentic installed ABI1.3 capture.
-
-The catalog is accepted through the existing ordinary public provider; no
-compiled temporal inspector/compiler is simulated. Authored continuation
-inputs qualify native seal/person/context custody only, never EngineRead/PV1
-composition, temporal catalog acceptance or owner semantic compilation.
-"""
 import json
 from uuid import uuid4
 import psycopg
@@ -27,8 +20,6 @@ class TemporalCursorComponentNativeTests(fixture.TemporalNativeFixture):
         self.assertEqual(json.loads(request['target']['bindingJson'])['queryAbi']['version'],'1.3')
         self.binding=request['target']['bindingJson'];binding=json.loads(self.binding)
         self.record=next(r for r in binding['records'] if r['identity']['element']=='A')
-        # Select the actual authored composite primary Key, never first-key
-        # inference. All source/field coordinates come from native capture.
         self.key=next(k for k in self.record['keys'] if k['keyId']=='a-primary')
         self.selected={'module':self.record['identity']['module'],'record':'A','key':self.key['keyId']}
         self.context=b'authored native cursor component context; no compiled owner program'
@@ -71,9 +62,6 @@ class TemporalCursorComponentNativeTests(fixture.TemporalNativeFixture):
                 row=self.admin.execute("SELECT proowner,provolatile,prosecdef,pg_get_functiondef(oid),"
                     "EXISTS(SELECT 1 FROM aclexplode(coalesce(proacl,acldefault('f',proowner))) a WHERE grantee=0 AND privilege_type='EXECUTE') "
                     "FROM pg_proc WHERE oid=%s::regprocedure",(signature,)).fetchone()
-                # Installer exposes person shims to PUBLIC; the native
-                # invocation guard checks each actor's underlying privilege.
-                # Underlying functions themselves must remain non-PUBLIC.
                 self.assertEqual((row[0],row[1],row[2],row[4]),(owner,'v',True,prefix=='person_'))
                 inventory.append({'signature':signature,'ownerOid':owner,'definition':row[3],'publicExecute':row[4]})
         print('temporal-cursor-component-inventory '+json.dumps({'release':_release()[0]['releaseId'],
@@ -116,8 +104,6 @@ class TemporalCursorComponentNativeTests(fixture.TemporalNativeFixture):
 
     def test_native_decoded_complete_tuple_cannot_be_replaced_or_shortened(self):
         c,h,a,tx=self.ready_cursor();token,after=self.encode(c)
-        # Closed consumer metadata uses genuine captured field identities.
-        # It is not a fabricated compiled program and confers no execution permit.
         outputs=[]
         for index,property_id in enumerate(self.key['propertyIds']):
             source=next(f['identity'] for f in self.record['fields'] if f['propertyId']==property_id)

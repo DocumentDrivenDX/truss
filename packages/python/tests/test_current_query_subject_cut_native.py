@@ -1,8 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Actual ordinary Subject transaction retains source/data cuts after helper return.
-
-No graph activation, role-catalog issuer or full guarded-release qualification.
-"""
 import json,os
 from pathlib import Path
 import psycopg
@@ -26,7 +22,6 @@ class CurrentQuerySubjectCutNativeTests(base.CurrentQuerySubjectsNativeTests):
         self.assertEqual(caller.execute('SELECT session_user,current_user').fetchone(),('consumer','consumer'))
         rows=self.admin.execute("SELECT c.relname,l.mode FROM pg_catalog.pg_locks l JOIN pg_catalog.pg_class c ON c.oid=l.relation JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE l.pid=%s AND l.locktype='relation' AND l.granted AND n.nspname='truss' AND l.mode='ShareLock' ORDER BY c.relname",(caller.info.backend_pid,)).fetchall()
         self.assertEqual([name for name,mode in rows],sorted(homes))
-        # Empty edge populations still require the physical relation cut.
         self.assertEqual(self.admin.execute('SELECT count(*) FROM truss.edge').fetchone(),(0,))
         blocked=[]
         with psycopg.connect(**psycopg.conninfo.conninfo_to_dict(self.info.connection_uri),autocommit=True) as writer:
@@ -43,8 +38,6 @@ class CurrentQuerySubjectCutNativeTests(base.CurrentQuerySubjectsNativeTests):
                     with self.assertRaises(psycopg.errors.LockNotAvailable):
                         writer.execute(sql.SQL('DELETE FROM ONLY {} WHERE false').format(sql.Identifier('truss',home)))
                 finally:writer.rollback()
-            # Releasing the actual ordinary transaction must release its locks;
-            # private-host or Python lease identity is not a substitute.
             for connection,host in self.consumer_connections:
                 host.detach()
                 if not connection.closed:connection.rollback()
@@ -52,8 +45,6 @@ class CurrentQuerySubjectCutNativeTests(base.CurrentQuerySubjectsNativeTests):
             for home in homes:
                 writer.execute(sql.SQL('LOCK TABLE ONLY {} IN ROW EXCLUSIVE MODE NOWAIT').format(sql.Identifier('truss',home)))
             writer.rollback()
-            # A pre-existing edge writer must refuse observation before the
-            # original Key encoder runs, with no partial Subject or retained cut.
             writer.execute('BEGIN');writer.execute('LOCK TABLE ONLY truss.edge IN ROW EXCLUSIVE MODE NOWAIT')
             blocked_connection,blocked_host,_,blocked_tx=self.consumer()
             bun='/unused/embedded-only'

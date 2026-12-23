@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Canonical object/cursor integer wire controls; no native fixture is started."""
 import base64
 import copy
 import json
@@ -23,7 +22,6 @@ class TemporalNativeIntegerTransportTests(unittest.TestCase):
 
     def sealed(self,value):
         value=copy.deepcopy(value);value.pop('originalCursorBase64',None)
-        # Pure transport fixture only; digest is not a native issuance claim.
         raw=json.dumps({'payload':{'metadata':value},'digest':'component-only'}).encode()
         value['originalCursorBase64']=base64.b64encode(raw).decode()
         return value

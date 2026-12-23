@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""A separate module-audit role discloses complete mutation metadata only."""
 import json
 from datetime import timedelta
 import psycopg
@@ -28,8 +27,6 @@ class MutationGroupAuditNativeTests(mutation_tests.ObjectMutationTests):
         identity = applied.value.response.semantic.results[0].identity
         create_writer_xid = connection.execute('SELECT pg_current_xact_id()::text').fetchone()[0]
         host.detach(); connection.commit()
-        # Read the private native attempt inventory only from the admin test
-        # connection after commit; the consumer facade has no table privilege.
         create_attempt = self.admin.execute(
             'SELECT id::text FROM truss.runtime_object_attempt WHERE writer_xid=%s::xid8 AND complete ORDER BY id DESC LIMIT 1',
             (create_writer_xid,)).fetchone()[0]
@@ -52,7 +49,6 @@ class MutationGroupAuditNativeTests(mutation_tests.ObjectMutationTests):
         wrong_key = dict(entity_key, values=[dict(entity_key['values'][0], text='missing-key')])
 
         connection, host, assembly, tx = self.consumer()
-        # Same values produce a retained successful no-op operation.
         noop = UpdateObject(target=StoredObjectReference(identity=identity),
             set=(AuthoredValue(name='A-label', value=TextValue(kind='string', text='audit-secret')),
                  AuthoredValue(name='A-value', value=TextValue(kind='string', text='payload-secret'))), unset=())
@@ -87,8 +83,6 @@ class MutationGroupAuditNativeTests(mutation_tests.ObjectMutationTests):
         self.admin.execute(psycopg.sql.SQL('CREATE ROLE {} NOLOGIN NOINHERIT').format(psycopg.sql.Identifier(auditor)))
         connection, host, assembly, tx = self.consumer()
         try:
-            # Give the caller only the public page selector to prove the native
-            # membership gate refuses a writer without a distinct audit grant.
             self.admin.execute('GRANT EXECUTE ON FUNCTION truss.page_mutation_group_audit(jsonb,int,bytea,text,text) TO consumer')
             scope = {'documentId': 'adoc', 'moduleId': 'm'}
             denied = assembly.page_mutation_group_audit_in_transaction(tx, filters={**scope, 'attemptId': create_attempt})

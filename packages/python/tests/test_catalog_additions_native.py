@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Append-only registrations preserve old identities and real public operations."""
 import json
 import concurrent.futures
 import time
@@ -171,7 +170,6 @@ class CatalogAdditionTests(group_tests.PublicCreateGroupTests):
         connection.execute('BEGIN');tx=host.adopt_transaction().value
         reference=assembly.get_type_reference_in_transaction(tx,document_id='cache',module_id='m',record_id='A')
         self.assertIsInstance(reference,Ok);self.types[('cache','A')]=reference.value
-        # Preparing an unrelated source must not erase accepted convenience data.
         self.added(assembly,'not-accepted')
         input,request=self.input(assembly,tx,operations=(self.create(document='cache'),))
         result=assembly.apply_in_transaction(tx,input,request,bun_executable=__import__('bun_path').BUN)

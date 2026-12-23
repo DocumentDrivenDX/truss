@@ -1,13 +1,10 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Public footprint inspection: no installed or readiness claim."""
 import unittest
 from test_native_pg8000 import NativeBoundaryFixture
 from truss import connect_pg8000_host,inspect_installation,Ok,Error
 from truss.host import HostConnection
 from truss.installation import _weft
 
-# Weft owns the statement and decoding (ADR-010); without a binding exporting the
-# truss-host pair the observation is an explicit Error, never a guess.
 WEFT_TRUSS_HOST=_weft() is not None
 
 class InstallationObservationTests(unittest.TestCase):

@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Original buffered order and raw-stream visit accounting."""
 import io
 import unittest
 from truss._native_result_custody import _BufferedIngress

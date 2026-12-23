@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Current UMF 0.10 relational source preparation; no owner transcript claims."""
 import copy
 import json
 import unittest

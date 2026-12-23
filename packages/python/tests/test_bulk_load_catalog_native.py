@@ -1,6 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Slice L1: the generic installed-catalog reader, stored-document digest check
-and canary key derivation check against an installed copy store."""
 from dataclasses import replace
 from hashlib import sha256
 import json
@@ -12,7 +10,7 @@ from truss._bulk_load_catalog import (_canary_cell, _cell_carrier, BulkLoadRefus
                                       verified_document, verify_canary_keys)
 from truss._bulk_load_process import (_default_umf_root, default_loader_binding, pinned_umf_revision,
                                       run_loader_canary)
-from test_graph_copy_store_native import copy_model, database, install_copy_store, postgres  # pytest fixtures
+from test_graph_copy_store_native import copy_model, database, install_copy_store, postgres
 from test_bulk_load_process_native import loader_binary  # noqa: F401 -- builds the crate, yields its path
 
 
@@ -36,8 +34,6 @@ def test_reader_reads_the_installed_catalog_not_a_hard_coded_shape(database):
     relationship = catalog.relationships[0]
     assert (relationship.rel_id, relationship.directed, relationship.assoc_type_id) == ('links', True, link.type_id)
     assert relationship.endpoints == ((document.type_id, document.type_id),)
-    # The reader mirrors whatever was installed: every record and relationship
-    # of the source document appears exactly once.
     records = [element['id'] for module in model['modules'] for element in module['elements'] if element['kind'] == 'record']
     assert sorted(item.element for item in catalog.types) == sorted(records)
     assert len(catalog.relationships) == sum(len(module.get('relationships', [])) for module in model['modules'])

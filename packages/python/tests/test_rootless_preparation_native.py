@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Buffered independent creates preserve the general planner and final rules."""
 import base64
 import json
 
@@ -15,11 +14,6 @@ class RootlessPreparationTests(base.PublicCreateGroupTests):
 
     def test_singleton_and_batch_plans_equal_the_general_path(self):
         connection, host, assembly, tx = self.ready(document_ids=('adoc',))
-        # Run the retained general branch as a test-only reference, under the
-        # same original caller and catalog, before any canonical object effects.
-        # The two-argument entrypoint delegates to the application-aware planner.
-        # Clone the implementation so this remains a differential behavior check
-        # after that delegation, rather than asserting the wrapper's source text.
         definition = self.admin.execute("SELECT pg_get_functiondef('truss.runtime_owned_prepare_application(jsonb,jsonb,jsonb)'::regprocedure)").fetchone()[0]
         self.assertEqual(definition.count('rootless_creates:=coalesce('), 1)
         reference = definition.replace('truss.runtime_owned_prepare_application(', 'public.reference_rootless_prepare(', 1)

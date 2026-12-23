@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Explicit named revisions of frozen embedder samples: list, open and modify."""
 import gzip, hashlib, json
 from pathlib import Path
 import psycopg
@@ -85,10 +84,8 @@ def workflow(fixture):
                 field = next((elements[m['element']] for m in record['members'] if elements[m['element']]['scalarType']=='string' and elements[m['element']]['id']!=key_field['id']), key_field)
                 changed = AuthoredValue(name=field.get('name', field['id']), value=TextValue(kind='string', text='modified-'+record['id']))
                 apply((UpdateObject(target=StoredObjectReference(identity=identity), set=(changed,), unset=()),))
-                # Updated attribution must also survive complete entity projection.
                 selected = a.query_in_transaction(t, sql=sql, document_ids=(document,), maximum_rows=100, read_profile='complete-entity')
                 self.assertIsInstance(selected, Ok, repr(selected)+' '+str(h._custody.last_attempt.error)); self.assertIsInstance(selected.value, QueryRows, repr(selected.value))
-        # The host's repeated whole-entity relationship aliases are explicit refusals.
         relation = module.get('relationships', [None])[0]
         if relation:
             record = elements[relation['source'][0]['element']]

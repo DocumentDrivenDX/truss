@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Current UMF 0.10 preparation and selected storage-support outcomes."""
 import copy
 import json
 import unittest
@@ -68,5 +67,4 @@ class CatalogSupportTests(unittest.TestCase):
         self.assertEqual(evaluate_catalog_support(prepared),{'state':'unavailable','reason':'unregistered_support_policy'})
 
 
-# Preserve the shared constructor imported by other current-format tests.
 __all__=['selected','CatalogSupportTests']

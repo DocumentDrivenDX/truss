@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Unnamed original refuses; named revision retains exact numeric workflows."""
 from decimal import Decimal
 from hashlib import sha256
 import json

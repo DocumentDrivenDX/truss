@@ -1,16 +1,3 @@
-"""Native coverage for bulk load slice F4: bounded parallel bulk COPY behind F2r.
-
-The coordinator runs outside the load fence on the caller's pool connection while
-each supplied dedicated worker connection streams its own chunk under its own
-admitted COPY transaction: one publishing xid for the whole run, queued bytes and
-worker count bounded by the host, the first failure propagated after every worker
-joined, and the failed generation aborted before any receipt surfaces. A refused
-begin leaves the inert store untouched and never renders a segment.
-
-Every database here is created from the module's private server, filled with
-invented rows only, and dropped with the fixture; loader receipts, normalized row
-comparisons and the restoration surface are checked rather than timing.
-"""
 
 import threading
 from contextlib import contextmanager
@@ -42,7 +29,6 @@ POISON_ROW = 'nul\u0000line\n'
 
 @contextmanager
 def sibling_database(postgres):
-    """A second freshly created database on the module's private server."""
     name = 'fast_' + uuid4().hex[:16]
     with psycopg.connect(postgres, autocommit=True) as control:
         control.execute(sql.SQL('CREATE DATABASE {}').format(sql.Identifier(name)))
@@ -55,11 +41,6 @@ def sibling_database(postgres):
 
 
 def fast_corpus(database, xid, *, objects=6):
-    """Invented multi-segment corpus: every object gets its own unit.
-
-    Segment granularity changes unit counts and receipts accounting, never payload
-    content, so the same corpus must land identical rows through either path.
-    """
     type_id = database.execute(
         "SELECT type_id FROM truss.type_def WHERE element='Document'").fetchone()[0]
     rev = database.execute('SELECT min(rev) FROM truss.schema_rev').fetchone()[0]
@@ -85,12 +66,6 @@ def fast_corpus(database, xid, *, objects=6):
 
 
 def normalized_rows(connection, table):
-    """Whole-table row tuples with generated identities and timestamps normalized.
-
-    COPY text lands literal columns verbatim; the xid column differs per run and the
-    high-water id sequences differ per database, so comparisons normalize the xid
-    marker, bytea hex, and temporal strings into stable forms.
-    """
     order = {'object': 'id', 'edge': 'id', 'key_bucket_guard': 'namespace_sha256',
              'object_key_bucket': 'storage_row_id', 'graph_copy_item': 'kind'}[table]
     with connection.cursor() as cursor:
@@ -132,7 +107,6 @@ def counts_by_table(database):
 
 
 def test_fast_copy_matches_single_transaction(database, postgres, loader_binary):
-    """F4 copies land exactly what H1's single transaction lands, receipts included."""
     install_copy_store(database)
     with sibling_database(postgres) as twin:
         install_copy_store(twin)
@@ -148,14 +122,11 @@ def test_fast_copy_matches_single_transaction(database, postgres, loader_binary)
         assert isinstance(parallel, ParallelLoadReport)
         assert parallel.generation == 1
         assert parallel.units == len(fast_corpus(twin, '0'))
-        # Whole invented row sets match table by table across the two paths ...
         for table in WRITTEN_TABLES:
             assert normalized_rows(database, table) == normalized_rows(twin, table), table
-        # ... including per-table COPY receipts: same rows, same framed byte counts.
         assert receipt_totals(single) == receipt_totals(parallel)
         assert counts_by_table(twin) == {table: single.receipts[table].rows
                                          for table in WRITTEN_TABLES}
-        # Restoration ran on both sides: writing back off, guard loaded at gen 1.
         assert surface_shape(twin) == before
         assert surface_shape(database) == before
         assert twin.execute('SELECT writing FROM truss.graph_copy_state').fetchone() == (False,)
@@ -170,7 +141,6 @@ def test_fast_copy_matches_single_transaction(database, postgres, loader_binary)
 
 
 def test_fast_respects_worker_bound_and_backpressure(database, loader_binary):
-    """Bad bounds refuse before touching the store; tiny queues hold the producer down."""
     install_copy_store(database)
     rival = psycopg.connect(database.info.dsn)
     try:
@@ -180,7 +150,6 @@ def test_fast_respects_worker_bound_and_backpressure(database, loader_binary):
             load_parallel(database, [rival], lambda xid: [], max_queue_bytes=0)
         with pytest.raises(BulkLoadRefused, match='BULK_PARALLEL_BOUNDS'):
             load_parallel(database, [], lambda xid: [])
-        # Nothing rendered and nothing recorded: refusals happen before the fence opens.
         assert catalog_counts_empty(database)
         assert database.execute('SELECT * FROM truss.runtime_bulk_guard()').fetchone() is None
         corpus_units = 34
@@ -201,7 +170,6 @@ def catalog_counts_empty(database):
 
 
 def test_fast_failure_aborts(database, loader_binary):
-    """First worker failure cancels peers, joins them, aborts, and still refuses closed."""
     install_copy_store(database)
     before = surface_shape(database)
     workers = open_workers(database, 2)
@@ -214,7 +182,6 @@ def test_fast_failure_aborts(database, loader_binary):
         with pytest.raises(BulkLoadRefused) as caught:
             load_parallel(database, workers, doomed, max_workers=2, max_queue_bytes=1024)
         assert caught.value.reason == 'LOADER_NUL_REFUSED'
-        # Everything this generation landed is truncated away: five tables empty again.
         assert catalog_counts_empty(database)
         state = database.execute(
             'SELECT state, generation FROM truss.graph_bulk_load WHERE singleton_id=1'
@@ -222,11 +189,9 @@ def test_fast_failure_aborts(database, loader_binary):
         assert state == ('failed', 1)
         assert database.execute('SELECT writing FROM truss.graph_copy_state').fetchone() == (False,)
         assert surface_shape(database) == before
-        # Worker connections stay alive and usable: the driver never closes what the host gave it.
         for worker in workers:
             assert worker.closed is False
             assert worker.execute('SELECT 1').fetchone() == (1,)
-        # The coordinator session returned to idle without holding any transaction.
         assert database.info.transaction_status is not psycopg.pq.TransactionStatus.INTRANS
     finally:
         for worker in workers:
@@ -234,7 +199,6 @@ def test_fast_failure_aborts(database, loader_binary):
 
 
 def test_fast_multiplicity_refusal_is_orientation_asymmetric(database, loader_binary):
-    """The parallel path refuses fan-out under target max 1, as H1 does."""
     install_copy_store(database, _docs_model_with_target_multiplicity({'min': 0, 'max': 1}))
     workers = open_workers(database, 2)
     try:
@@ -253,8 +217,6 @@ def test_fast_multiplicity_refusal_is_orientation_asymmetric(database, loader_bi
 def test_fast_second_worker_start_failure_joins_first(database, monkeypatch):
     install_copy_store(database)
     before = surface_shape(database)
-    # The failure occurs before rendering any segments. Skip the loader preflight,
-    # but run the generation begin, reservation and abort on PostgreSQL.
     monkeypatch.setattr(_bulk_load_parallel, 'preflight_installed_store', lambda *_: None)
     queue = _UnitQueue(1024)
     monkeypatch.setattr(_bulk_load_parallel, '_UnitQueue', lambda _: queue)
@@ -292,7 +254,6 @@ def test_fast_second_worker_start_failure_joins_first(database, monkeypatch):
 
 
 def test_fast_refuses_nonempty_or_reserved_store(database, loader_binary):
-    """Non-empty and orphan-reserved stores refuse before a single segment renders."""
     install_copy_store(database)
     workers = open_workers(database, 1)
     try:
@@ -306,13 +267,11 @@ def test_fast_refuses_nonempty_or_reserved_store(database, loader_binary):
             rendered.append(xid)
             raise AssertionError('segments must not render on a refused begin')
 
-        # Non-empty store: the guard is already loaded at another generation.
         with pytest.raises(psycopg.Error, match='BULK_GRAPH_NOT_EMPTY'):
             load_parallel(database, workers, spy)
         assert not rendered
         assert database.execute('SELECT count(*) FROM truss.object').fetchone() == (2,)
 
-        # Reserved store: stand in a loading generation whose owner holds no lock.
         database.execute(
             "UPDATE truss.graph_bulk_load SET state='loading', generation=7,"
             " owner_pid=424242, publishing_xid=NULL, finished_at=NULL"
@@ -331,14 +290,6 @@ def test_fast_refuses_nonempty_or_reserved_store(database, loader_binary):
 
 
 def test_fast_non_autocommit_controller_commits_begin(database, loader_binary):
-    """A psycopg-default controller commits begin itself; workers see the loading row.
-
-    psycopg defaults to explicit transactions, so a bare execute opens an implicit
-    transaction unless the module commits its own probe blocks. Without that,
-    `begin` becomes a savepoint inside the controller's still-open transaction:
-    workers refuse with BULK_NOT_LOADING and the session holds its locks until the
-    caller rolls back.
-    """
     install_copy_store(database)
     before = surface_shape(database)
     controller = psycopg.connect(database.info.dsn, options='-c statement_timeout=30000')
@@ -350,7 +301,6 @@ def test_fast_non_autocommit_controller_commits_begin(database, loader_binary):
                                    lambda xid: fast_corpus(controller, xid, objects=2))
             assert report.generation == 1
             assert report.units == 6
-            # The session returned to idle holding no transaction or table locks.
             assert controller.info.transaction_status is psycopg.pq.TransactionStatus.IDLE
             observer = psycopg.connect(database.info.dsn, autocommit=True,
                                        options='-c statement_timeout=5000 -c lock_timeout=2000')
@@ -373,18 +323,6 @@ def test_fast_non_autocommit_controller_commits_begin(database, loader_binary):
 
 
 def test_fast_failed_publication_commit_aborts(database, loader_binary, monkeypatch):
-    """A publication COMMIT that never lands still aborts, never stays loading.
-
-    The review's scenario injects an OperationalError at the point the publication
-    COMMIT would be sent: the command never reaches the server, so none of the
-    publish transaction's work becomes durable and the server-side transaction stays
-    open until settled. The owning session must still settle the dead transaction and
-    abort the generation -- truncated tables, restored surface, inert store -- rather
-    than mark the generation published before its commit landed and skip the abort,
-    leaving it loading with the indexes dropped. A deferrable constraint trigger
-    cannot model this: its event queues inside runtime_graph_bulk_end and surfaces
-    during that statement, before the driver marks the publication landed.
-    """
     install_copy_store(database)
     before = surface_shape(database)
     flags = {'armed': False, 'failures': 0}
@@ -395,8 +333,6 @@ def test_fast_failed_publication_commit_aborts(database, loader_binary, monkeypa
     def fake_execute(self, query, params=None, **kwargs):
         result = real_execute(self, query, params, **kwargs)
         if 'runtime_graph_bulk_end' in str(query):
-            # bulk_end has landed inside the open publish transaction; the
-            # enclosing COMMIT is the next commit command and must fail.
             flags['armed'] = True
         return result
 
@@ -404,7 +340,6 @@ def test_fast_failed_publication_commit_aborts(database, loader_binary, monkeypa
         if flags['armed'] and command == b'COMMIT':
             flags['armed'] = False
             flags['failures'] += 1
-            # Fail before the COMMIT is sent, exactly like the review's injection.
             raise psycopg.OperationalError('injected publication commit failure')
         return real_exec_command(self, command, *args, **kwargs)
 
@@ -417,8 +352,6 @@ def test_fast_failed_publication_commit_aborts(database, loader_binary, monkeypa
             load_parallel(database, workers,
                           lambda xid: fast_corpus(database, xid, objects=2))
         assert flags['failures'] == 1
-        # The owning session settled the dead commit and aborted the generation in
-        # its own committed transaction.
         state = database.execute(
             'SELECT state, generation FROM truss.graph_bulk_load WHERE singleton_id=1'
         ).fetchone()
@@ -427,7 +360,6 @@ def test_fast_failed_publication_commit_aborts(database, loader_binary, monkeypa
         assert database.execute('SELECT writing FROM truss.graph_copy_state').fetchone() == (False,)
         assert surface_shape(database) == before
         assert database.info.transaction_status is psycopg.pq.TransactionStatus.IDLE
-        # No lingering locks: another session reads the store freely.
         observer = psycopg.connect(database.info.dsn, autocommit=True,
                                    options='-c statement_timeout=5000 -c lock_timeout=2000')
         try:
@@ -445,7 +377,6 @@ def test_fast_failed_publication_commit_aborts(database, loader_binary, monkeypa
 
 
 def test_queue_empty_units_charge_against_bound():
-    """Zero-length units still consume bound bytes; empty chunks cannot grow memory."""
     queue = _UnitQueue(max_bytes=4)
     for _ in range(4):
         assert queue.put(('object', [], 0)) is True
@@ -453,13 +384,12 @@ def test_queue_empty_units_charge_against_bound():
     blocked.start()
     blocked.join(timeout=0.5)
     assert blocked.is_alive(), 'an empty unit must hold the producer at the byte bound'
-    assert queue.get()[0] == 'object'  # freeing one slot wakes the producer
+    assert queue.get()[0] == 'object'
     blocked.join(timeout=2.0)
     assert not blocked.is_alive()
 
 
 def test_queue_strands_workers_after_failure():
-    """A recorded failure strands waiting workers instead of handing them queued work."""
     queue = _UnitQueue(max_bytes=1024)
     assert queue.put(('object', [b'a'], 1)) is True
     assert queue.put(('edge', [b'b'], 1)) is True
@@ -469,8 +399,6 @@ def test_queue_strands_workers_after_failure():
 
 
 def test_queue_failure_races_a_blocked_consumer():
-    """A consumer parked in ``get`` on an empty queue must not take a unit enqueued
-    moments before the failure: no worker may start a COPY after cancellation."""
     queue = _UnitQueue(max_bytes=1024)
     entering = threading.Event()
     handed: list = []
@@ -482,7 +410,7 @@ def test_queue_failure_races_a_blocked_consumer():
     worker = threading.Thread(target=consume)
     worker.start()
     assert entering.wait(timeout=5)
-    sleep(0.05)  # let the consumer park inside get's condition wait
+    sleep(0.05)
     assert queue.put(('object', [b'x'], 1)) is True
     queue.fail()
     worker.join(timeout=5)

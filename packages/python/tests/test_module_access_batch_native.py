@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Original indexed grant errors leave the complete accepted batch unchanged."""
 from truss import (Ok, ModuleAccessGrant, ModuleAccessBatchRefused, CatalogRuntimeConfiguration,
     adopt_psycopg_host, create_reference_assembly)
 import test_group_create_native as base

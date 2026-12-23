@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Basic public scalar array/map workflows using original UMF item Fields."""
 import json,os
 from decimal import Decimal
 from truss import (Ok,ObjectFound,ObjectNotFound,ModuleAccessGrant,HistoryEntity,HistoricalRecord,

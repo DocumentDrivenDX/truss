@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""CONTRACT-016 feed positions across a PostgreSQL crash, which can reissue writer numbers."""
+"""CONTRACT-016"""
 import os
 import signal
 import time
@@ -21,10 +21,9 @@ class GraphFeedCrashTests(graph_tests.GraphInterfaceTests):
 
     def setUp(self):
         super().setUp()
-        self.addCleanup(lambda: self.admin.close())  # registered first, so it closes after the role cleanups
+        self.addCleanup(lambda: self.admin.close())
 
     def addCleanup(self, function, /, *args, **kwargs):
-        # Fixture cleanups bind the admin connection that the crash ends; bind the current one instead.
         if getattr(function, '__name__', '') == 'execute':
             function = lambda *values: self.admin.execute(*values)
         super().addCleanup(function, *args, **kwargs)
@@ -75,10 +74,8 @@ class GraphFeedCrashTests(graph_tests.GraphInterfaceTests):
         return page, [[c.key[0].text for c in t.changes] for t in page.transactions]
 
     def test_a_read_only_feed_position_survives_a_crash(self):
-        """@covers CONTRACT-016-AC8"""
         connection, host, _, _ = self.ready(graph_tests.add_node, document_ids=('adoc',))
         host.detach(); connection.rollback()
-        # Leave the WAL writer idle, so numbers that commit nothing stay in memory until the crash.
         self.admin.execute("ALTER SYSTEM SET wal_writer_delay='10s'")
         self.admin.execute('SELECT pg_reload_conf()')
         self.write('before')
@@ -89,6 +86,6 @@ class GraphFeedCrashTests(graph_tests.GraphInterfaceTests):
         self.crash()
         reissued = self.write('after')
         self.assertLess(reissued, spent, 'the crash did not reissue a number; the test proves nothing')
-        while self.next_number() <= spent:  # the position is no longer ahead of the server
+        while self.next_number() <= spent:
             pass
         self.assertEqual(self.poll(page.next)[1], [['after']])

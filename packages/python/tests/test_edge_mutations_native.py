@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Basic adopter workflows for native relationship groups."""
 from dataclasses import replace
 import base64
 import json
