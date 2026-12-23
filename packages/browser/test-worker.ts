@@ -124,8 +124,6 @@ self.onmessage=event=>{
         });
         self.postMessage({outcome:'custody_fault_written',original});
       }else if(event.data.command==='compactSealFixture'){
-        // Test-only transport fixture: preserve an actual old provider's source,
-        // replacing only its private encoding/control. This does not issue authority.
         const info=event.data.info;let reference:any;
         await navigator.locks.request(info.namespace,async()=>{
           const db=new PGlite('idb://'+info.namespace,{relaxedDurability:false});
@@ -167,7 +165,6 @@ self.onmessage=event=>{
         self.postMessage({outcome:'legacy_job_retained',profileBefore});
       }else if(event.data.command==='cacheBoundary'){
         const info=event.data.info,job=event.data.job;
-        // Read the actual retained source after the public owner has closed.
         const sourceUtf8=await navigator.locks.request(info.namespace,async()=>{
           const db=new PGlite('idb://'+info.namespace,{relaxedDurability:false});
           try{
@@ -208,7 +205,6 @@ self.onmessage=event=>{
         });
         self.postMessage(report);
       }else if(event.data.command==='inspectStorage'){
-        // Read-only physical evidence after the public owner releases its lock.
         await navigator.locks.request('truss-browser:lifecycle-basic',async()=>{
           const db=new PGlite('idb://truss-browser:lifecycle-basic',{relaxedDurability:false});
           try{self.postMessage((await db.query(`SELECT (SELECT count(*)::text FROM truss.object) AS objects,(SELECT count(*)::text FROM truss.object_key_bucket) AS keys,(SELECT count(*)::text FROM truss.object_key_reservation_bucket) AS reservations,(SELECT count(*)::text FROM truss.journal) AS journal,(SELECT min(generation)::text FROM truss.key_bucket_guard) AS generation,(SELECT bool_and(new_value->>'interfaceVersion'='truss-browser-journal-exact-bytes/0.1' AND new_value->>'bytesSha256'=encode(sha256(decode(new_value->>'bytesBase64','base64')),'hex') AND origin->>'interfaceVersion'='truss-browser-journal-exact-bytes/0.1') FROM truss.journal) AS exact`)).rows[0]);}finally{await db.close();}
@@ -217,7 +213,6 @@ self.onmessage=event=>{
         if(current?.outcome!=='available')throw Error('Available store required');
         const id=event.data.id;if(typeof id!=='string'||!/^[1-9][0-9]{0,18}$/.test(id))throw Error('Exact fixture identity required');
         const info=current.store.info(current.owner);await current.store.close(current.owner);
-        // Test-only fault injection; all business objects still use public loading.
         await navigator.locks.request(info.namespace,async()=>{
           const db=new PGlite('idb://'+info.namespace,{relaxedDurability:false});
           try{

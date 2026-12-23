@@ -42,7 +42,6 @@ export interface BrowserStore {
 }
 export type StoreOpen={outcome:'available';store:BrowserStore;owner:LocalOwner}|{outcome:'unavailable';reason:'store_in_use'};
 
-/** Worker-local capability. No SQL connection or action/read authority is exported. */
 export async function openBrowserStore(input:{name:string;layoutSql:string}):Promise<StoreOpen>{
   const WorkerScope=(globalThis as any).WorkerGlobalScope;
   if(!WorkerScope||!(globalThis instanceof WorkerScope)||!navigator.locks||!globalThis.indexedDB)
@@ -162,9 +161,6 @@ export async function openBrowserStore(input:{name:string;layoutSql:string}):Pro
       await held;
     }catch(error){
       fail(error);
-      // PGlite close may hide shutdown errors. An initialization/flush failure
-      // fences this worker; do not release its lock on an inferred cleanup.
-      // The caller sees rejection immediately and can terminate the worker.
       if(db)await held;
     }
   });

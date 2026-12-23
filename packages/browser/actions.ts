@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// Original public UMF ESM is emitted unchanged by the owned asset builder.
 import * as owner from '@truss/umf-local-actions';
 import {prepareDocument,type CatalogSnapshot,CATALOG_PROFILE} from './catalog';
 import type {StoreInfo} from './store';
@@ -21,7 +20,6 @@ export function captureAction(input:ActionIdentity):Readonly<ActionIdentity>{
  return Object.freeze({module,action});
 }
 interface RetainedAction {cut:string;model:Artifact;modelPin:Record<string,string>;actionPin:Record<string,unknown>;preparation:Artifact;context:any;target:any;fields:any[]}
-/** Per-open worker custody. A serialized declaration never issues a capability. */
 export function createActionIssuer(info:StoreInfo,isOpen:()=>boolean){
  const actions=new WeakMap<LocalAction,RetainedAction>(),grants=new WeakMap<SelectionReadGrant,{action:LocalAction;cut:string;declaration:Record<string,unknown>}>();
  const open=()=>{if(!isOpen())throw Error('Current open store required');};
@@ -39,7 +37,6 @@ export function createActionIssuer(info:StoreInfo,isOpen:()=>boolean){
    open();const originalCut=cut(catalog),doc=catalog!.document;
    const documentId=doc.documentId,documentRevision=doc.documentRevision,sourceUtf8=doc.sourceUtf8,sha256=doc.sourceSha256;
    if([documentId,documentRevision,sourceUtf8,sha256].some(v=>typeof v!=='string'))throw Error('Original catalog document required');
-   // Reuse the existing closed, unprotected browser catalog subset before issuing reads.
    const admitted=await prepareDocument({documentId:documentId as string,documentRevision:documentRevision as string,sourceUtf8:sourceUtf8 as string});
    const model=frozen({mediaType:'application/json',utf8:sourceUtf8 as string,sha256:sha256 as string});
    const modelPin=frozen({documentId:documentId as string,revision:documentRevision as string,umfVersion:'0.10.0',sha256:sha256 as string});
@@ -54,7 +51,7 @@ export function createActionIssuer(info:StoreInfo,isOpen:()=>boolean){
    const references=targets[0]!.fields.map(field=>field.reference);
    if(references.some(reference=>Object.keys(reference).sort().join(',')!=='element,module'))throw Error('Supported qualified target members required');
    const target=frozen(copy(prepared.target)),fields=frozen(copy(references));
-   open(); // An admitted async request cannot issue a handle after close starts.
+   open();
    const action=Object.freeze(Object.create(null)) as LocalAction;
    actions.set(action,{cut:originalCut,model,modelPin,actionPin,preparation,context,target,fields});
    return {action,model:copy(model),modelPin:copy(modelPin),actionPin:copy(actionPin),preparation:copy(preparation)};

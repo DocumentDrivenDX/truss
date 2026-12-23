@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-/** Real Chromium worker/IndexedDB test. Supply a package.json resolving playwright. */
 import {createRequire} from 'node:module';
 import {join} from 'node:path';
 import {mkdtemp,rm} from 'node:fs/promises';
@@ -189,8 +188,6 @@ try{
   await call(a,{command:'open',name:'lifecycle-basic'});await call(a,{command:'action'});
   const legacyRecovered=await call(a,{command:'recoverBatch',input:legacyInput});if(JSON.stringify(legacyRecovered)!==JSON.stringify(legacyExecuted))throw Error('Legacy job/admission recovery changed original outcome');
   await call(a,{command:'close'});
-  // Fault is installed before opening/warming the new per-open cache. It changes
-  // a later batch's version during batch0, without another job or reopen.
   await call(a,{command:'open',name:'lifecycle-basic'});await call(a,{command:'action'});
   const cacheObjects=await call(a,{command:'readObjects'});
   const cacheBar=cacheObjects.find((o:any)=>o.fields.some((f:any)=>f.field==='product-id'&&f.value==='bar'));
