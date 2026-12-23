@@ -2,18 +2,6 @@
 
 package truss
 
-// The guarded bulk load call (docs/helix/02-design/graph-bulk-load.md, ADR-014
-// Part A) exercised end to end against an installed copy store: parity with the
-// single-transaction Python driver's supported cells and refusals, named-gate
-// refusals that leave the store empty, interruption that restores the store, and
-// the feed and normal writes that follow a committed load. Requires
-// TRUSS_TEST_DATABASE_URL (scripts/with-host-test-cluster.py), UMF_PREPARED_WASM
-// (the G1b prepared-evaluator artifact) and TRUSS_BULK_LOADER_WASM (the loader
-// guest built from loader/ at the revision pinned in loader/Cargo.toml); the
-// five engine-resource texts resolve from TRUSS_BULK_LOADER_UMF_ROOT or the
-// cargo git checkout carrying that pinned revision. Setting the loader path
-// opts into the suite and requires both artifacts and the resource texts.
-
 import (
 	"context"
 	"encoding/hex"
@@ -33,13 +21,9 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-// bulkWriteSurfaceTables lists the tables the emptiness guard covers and the
-// load writes; receipts and post-load counts agree across all of them.
 var bulkWriteSurfaceTables = []string{"object", "edge", "key_bucket_guard",
 	"object_key_bucket", "graph_copy_item", "object_key_reservation_bucket"}
 
-// bulkLoaderResourceFiles maps the five prepared-ABI resource members onto their
-// spec files at the pinned revision (loader/build.rs RESOURCE_PATHS).
 var bulkLoaderResourceFiles = [][2]string{
 	{"coreSchema", "spec/core/schema.json"},
 	{"referenceSchema", "spec/core/semantic-type-reference.schema.json"},
@@ -48,16 +32,12 @@ var bulkLoaderResourceFiles = [][2]string{
 	{"domainPolicy", "spec/metamodel/generated/domain-policy.json"},
 }
 
-// Share guest compilation across the suite. Every loader run still opens its
-// own instance, and each test can configure its own loader output capacity.
 var bulkTestGuests struct {
 	sync.Mutex
 	loader   *BulkLoaderHost
 	prepared *UMFHost
 }
 
-// bulkPinnedUMFRev reads the revision loader/Cargo.toml pins for umf-core; the
-// loader guest compiles exactly that revision and reports it in its revisions.
 func bulkPinnedUMFRev(t *testing.T) string {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join("..", "..", "loader", "Cargo.toml"))
@@ -71,8 +51,6 @@ func bulkPinnedUMFRev(t *testing.T) string {
 	return string(match[1])
 }
 
-// bulkPinnedResources resolves the checkout carrying the pinned revision and
-// reads the five spec files verbatim; both guests pin to this one set of texts.
 func bulkPinnedResources(t *testing.T, rev string) map[string]string {
 	t.Helper()
 	var roots []string
@@ -119,9 +97,6 @@ func bulkPinnedResources(t *testing.T, rev string) map[string]string {
 	return resources
 }
 
-// bulkLoadGuests builds both pinned guests and the shared resource set. Each
-// guest takes its own compiled-in pin check; the tests pass an accepted pin so
-// the gate under test stays the driver's, not the loader's.
 func bulkLoadGuests(t *testing.T) (*BulkLoaderHost, *UMFHost, string, map[string]string) {
 	t.Helper()
 	rev := bulkPinnedUMFRev(t)
@@ -154,8 +129,6 @@ func bulkLoadGuests(t *testing.T) (*BulkLoaderHost, *UMFHost, string, map[string
 	return &loader, bulkTestGuests.prepared, rev, bulkPinnedResources(t, rev)
 }
 
-// bulkNodeRecord renders one admitted Document record: project and id present,
-// title optional, ids caller-chosen integers above zero.
 func bulkNodeRecord(id int64, project, docID, title string) json.RawMessage {
 	titleField := map[string]any{"field": map[string]string{"module": "docs", "element": "Document-title"}, "state": "absent"}
 	if title != "" {
@@ -176,8 +149,6 @@ func bulkNodeRecord(id int64, project, docID, title string) json.RawMessage {
 	return raw
 }
 
-// bulkLinkRecord renders one association record chaining two Documents; the end
-// carriers follow the endpoint type's key order (project, id).
 func bulkLinkRecord(id int64, linkID, sourceID, targetID string) json.RawMessage {
 	record := map[string]any{"id": id, "module": "docs", "element": "Link", "values": []any{
 		map[string]any{"field": map[string]string{"module": "docs", "element": "Link-id"},
@@ -192,9 +163,6 @@ func bulkLinkRecord(id int64, linkID, sourceID, targetID string) json.RawMessage
 	return raw
 }
 
-// bulkChainRecords builds a node-before-link chain: nodes n001..nNNN keyed
-// (p, doc-NNN) and links chaining consecutive nodes, respecting the catalog's
-// target multiplicity of one.
 func bulkChainRecords(nodes, links int, titlePad int) []json.RawMessage {
 	var records []json.RawMessage
 	pad := strings.Repeat("x", titlePad)
@@ -208,8 +176,6 @@ func bulkChainRecords(nodes, links int, titlePad int) []json.RawMessage {
 	return records
 }
 
-// bulkLoadFixture installs the checked catalog into a fresh database and returns
-// the admin connection; cleanup drops the database and the local roles.
 func bulkLoadFixture(t *testing.T, name string) (*Catalog, *pgx.Conn) {
 	t.Helper()
 	ctx := t.Context()
@@ -245,7 +211,6 @@ func bulkLoadFixture(t *testing.T, name string) (*Catalog, *pgx.Conn) {
 	return c, db
 }
 
-// bulkTableCounts reads every written-table count in one round trip.
 func bulkTableCounts(t *testing.T, db *pgx.Conn) map[string]int64 {
 	t.Helper()
 	counts := map[string]int64{}
@@ -259,7 +224,6 @@ func bulkTableCounts(t *testing.T, db *pgx.Conn) map[string]int64 {
 	return counts
 }
 
-// bulkWritingFlag reads the copy-state gate: false once no load is in flight.
 func bulkWritingFlag(t *testing.T, db *pgx.Conn) bool {
 	t.Helper()
 	var writing bool
@@ -269,9 +233,6 @@ func bulkWritingFlag(t *testing.T, db *pgx.Conn) bool {
 	return writing
 }
 
-// bulkSurfaceShape snapshots every index and constraint definition over the
-// written tables, compared by definition rather than by name alone, so a rebuild
-// that restored a different shape would not compare equal.
 func bulkSurfaceShape(t *testing.T, db *pgx.Conn) []string {
 	t.Helper()
 	in := "'" + strings.Join(bulkWriteSurfaceTables[:len(bulkWriteSurfaceTables)-1], "','") + "'"
@@ -302,7 +263,6 @@ func bulkSurfaceShape(t *testing.T, db *pgx.Conn) []string {
 	return shape
 }
 
-// bulkRefusalReason extracts the named refusal reason, failing on any other error.
 func bulkRefusalReason(t *testing.T, err error) string {
 	t.Helper()
 	var refusal *BulkLoadRefusal
@@ -312,14 +272,12 @@ func bulkRefusalReason(t *testing.T, err error) string {
 	return refusal.Reason
 }
 
-// bulkLoadTestInput assembles a validated request from the shared guests and records.
 func bulkLoadTestInput(loader *BulkLoaderHost, prepared *UMFHost, rev string,
 	resources map[string]string, records []json.RawMessage, batchSize int) BulkLoadInput {
 	return BulkLoadInput{Records: records, BatchSize: batchSize, Loader: loader, Prepared: prepared,
 		UMFMarkerCommit: rev, UMFResources: resources}
 }
 
-// @covers ADR-014-V1
 func TestGoBulkLoadParity(t *testing.T) {
 	ctx := t.Context()
 	loader, prepared, rev, resources := bulkLoadGuests(t)
@@ -348,8 +306,6 @@ func TestGoBulkLoadParity(t *testing.T) {
 			t.Errorf("%s streamed nothing", table)
 		}
 	}
-	// The chain renders one object, one key bucket and one copy item per record,
-	// plus one edge per link; the reservation bucket stays untouched by a load.
 	want := map[string]int64{"object": 11, "edge": 5, "object_key_bucket": 11, "graph_copy_item": 11}
 	for table, expected := range want {
 		if counts[table] != expected {
@@ -384,8 +340,6 @@ func TestGoBulkLoadParity(t *testing.T) {
 		t.Errorf("write surface was not restored:\nbefore %v\nafter  %v", before, got)
 	}
 
-	// The 11 explicit record ids end at 11 and the five edge ids occupy
-	// 12–16. The bucket draw is 101, then 11 rows occupy 102–112.
 	var idSeq, bucketSeq int64
 	if err := db.QueryRow(ctx, "SELECT last_value FROM truss.id_seq").Scan(&idSeq); err != nil {
 		t.Fatal(err)
@@ -397,9 +351,6 @@ func TestGoBulkLoadParity(t *testing.T) {
 		t.Errorf("sequences (%d, %d), want (16, 112)", idSeq, bucketSeq)
 	}
 
-	// Parity with the prepared ABI: every stored key bucket byte-for-byte equals
-	// a fresh EncodeKey derivation through the G1b guest -- the same encoder
-	// family that rendered the rows and the SQL-side canary legs.
 	rows, err := db.Query(ctx, `SELECT o.id, b.key_bytes FROM truss.object o
         JOIN truss.object_key_bucket b ON b.object_id = o.id AND b.type_id = o.type_id ORDER BY o.id`)
 	if err != nil {
@@ -415,8 +366,6 @@ func TestGoBulkLoadParity(t *testing.T) {
 		}
 		identities[id] = hex.EncodeToString(keyBytes)
 	}
-	// Every record -- nodes and association records alike -- stores one keyed
-	// bucket row, so eleven keyed objects back the six-node chain.
 	if len(identities) != 11 {
 		t.Fatalf("stored keyed objects: %d, want 11", len(identities))
 	}
@@ -424,8 +373,6 @@ func TestGoBulkLoadParity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The canary leg re-derives each stored key through G1b's prepared key ABI;
-	// the prepared guest carries the five schemas as parsed objects.
 	scope, err := preparedHost.Prepared(ctx, UMFPrepareInput{Source: umfTestSource(t), Resources: umfTestResources(t)})
 	if err != nil {
 		t.Fatalf("prepare canary scope: %v", err)
@@ -438,17 +385,12 @@ func TestGoBulkLoadParity(t *testing.T) {
 		if err != nil {
 			t.Fatalf("EncodeKey doc-%03d: %v", i, err)
 		}
-		// The bucket stores the canonical transport spelling
-		// `umf-key-tuple-v1:hex:<tuple>` (catalog-key-backfill.sql), so compare
-		// the prepared encoder's tuple bytes wrapped the same way.
 		want := hex.EncodeToString([]byte("umf-key-tuple-v1:hex:" + key))
 		if identities[id] != want {
 			t.Errorf("object %d stored key %s, prepared encoder derives %s", id, identities[id], want)
 		}
 	}
 
-	// The committed store feeds normal reads and writes: the change feed replays
-	// the loaded graph and an ordinary Replace commits above the reserved ids.
 	cfg := db.Config()
 	cfg.User = "truss_local_graph"
 	cfg.RuntimeParams["timezone"] = "UTC"
@@ -481,8 +423,6 @@ func TestGoBulkLoadParity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("normal write after bulk load: %v", err)
 	}
-	// Replace is a whole-store replacement: the loaded eleven objects go and the
-	// single carried document is created from ids drawn above the reserved marks.
 	if *result != (ReplaceResult{Created: 1, Deleted: 11}) {
 		t.Fatalf("normal write result: %+v", result)
 	}
@@ -491,7 +431,6 @@ func TestGoBulkLoadParity(t *testing.T) {
 	}
 }
 
-// @covers ADR-014-V1
 func TestGoBulkLoadRefusals(t *testing.T) {
 	ctx := t.Context()
 	loader, prepared, rev, resources := bulkLoadGuests(t)
@@ -534,7 +473,6 @@ func TestGoBulkLoadRefusals(t *testing.T) {
 			t.Fatal(err)
 		}
 		empty(t, db)
-		// Idle again: the very same request loads cleanly.
 		if _, err := BulkLoad(ctx, db, in); err != nil {
 			t.Fatalf("load after the rival left: %v", err)
 		}
@@ -583,8 +521,6 @@ func TestGoBulkLoadRefusals(t *testing.T) {
 
 	t.Run("tampered_document_digest", func(t *testing.T) {
 		db, in := clean(t, "go_bulk_tampered")
-		// Catalog history is immutable, so stand in for a corrupted store by adding a
-		// newer revision whose document no longer matches its recorded digest.
 		if _, err := db.Exec(ctx, "INSERT INTO truss.schema_rev (rev) VALUES (99)"); err != nil {
 			t.Fatal(err)
 		}
@@ -604,8 +540,6 @@ func TestGoBulkLoadRefusals(t *testing.T) {
 
 	t.Run("missing_installation_marker", func(t *testing.T) {
 		db, in := clean(t, "go_bulk_no_marker")
-		// The installation record sits behind the catalog immutability guard; stand the
-		// triggers down to fabricate a store whose installation attestation is gone.
 		statements := []string{
 			"ALTER TABLE truss.runtime_initialization_custody DISABLE TRIGGER runtime_initialization_custody_immutable",
 			"ALTER TABLE truss.catalog_registration_request DISABLE TRIGGER catalog_immutable",
@@ -693,8 +627,6 @@ func TestGoBulkLoadRefusals(t *testing.T) {
 	})
 
 	t.Run("multiplicity_fan_out", func(t *testing.T) {
-		// The fixture caps targets at one and leaves sources unbounded, so only the
-		// correct orientation refuses two links leaving one node.
 		db, in := clean(t, "go_bulk_multiplicity")
 		in.Records = []json.RawMessage{
 			bulkNodeRecord(1, "p", "doc-001", ""),
@@ -711,8 +643,6 @@ func TestGoBulkLoadRefusals(t *testing.T) {
 	})
 
 	t.Run("unknown_table_never_streams", func(t *testing.T) {
-		// The transport raises BULK_TABLE_UNKNOWN before any write when a segment
-		// names a table outside the written surface.
 		_, db := bulkLoadFixture(t, "go_bulk_unknown_table")
 		_, err := bulkStreamSegment(ctx, db, "not_a_written_table", []string{"row\n"})
 		if reason := bulkRefusalReason(t, err); reason != "BULK_TABLE_UNKNOWN" {
@@ -743,8 +673,6 @@ func TestGoBulkLoadOutputCapacity(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// The default batch's titles alone exceed the output cap, but each
-	// record fits. Links still resolve across the smaller successful batches.
 	records := bulkChainRecords(6, 5, 1<<10)
 	report, err := BulkLoad(ctx, db, bulkLoadTestInput(loader, prepared, rev, resources, records, 0))
 	if err != nil {
@@ -834,8 +762,6 @@ func TestGoBulkLoaderScratchReuse(t *testing.T) {
 	}
 	checkReuse(empty)
 
-	// Corrupt the host scratch window so a write faults before guest entry.
-	// The instance must close immediately, even if the caller tries it again.
 	run.instance.arena.start = umfMaxMemory - umfPageBytes
 	run.instance.arena.end = umfMaxMemory
 	if _, _, err := run.Batch(ctx, "42", empty); !errors.Is(err, errUMFMemory) {
@@ -870,15 +796,12 @@ func TestGoBulkStreamSplitRow(t *testing.T) {
 	}
 }
 
-// @covers ADR-014-V1
 func TestGoBulkLoadInterruptedRestoresStore(t *testing.T) {
 	ctx := t.Context()
 	loader, prepared, rev, resources := bulkLoadGuests(t)
 	_, db := bulkLoadFixture(t, "go_bulk_interrupted")
 	before := bulkSurfaceShape(t, db)
 
-	// Let the first batch finish, then hold the second batch's object COPY
-	// inside an insert until the observer cancels it.
 	if _, err := db.Exec(ctx, `
 		SELECT pg_advisory_lock(481516);
 		CREATE FUNCTION public.bulk_test_hold_copy() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -966,7 +889,6 @@ func TestGoBulkLoadInterruptedRestoresStore(t *testing.T) {
 	}
 }
 
-// @covers ADR-014-V1
 func TestGoBulkLoadFeedAfterCommit(t *testing.T) {
 	ctx := t.Context()
 	loader, prepared, rev, resources := bulkLoadGuests(t)
@@ -981,8 +903,6 @@ func TestGoBulkLoadFeedAfterCommit(t *testing.T) {
 		t.Fatal("copy state still writes after commit")
 	}
 
-	// Every loaded record reaches the feed exactly once under the load's xid, and
-	// the journal-side counters agree with the streamed receipts.
 	var items, nodes, links int64
 	rows, err := db.Query(ctx, "SELECT kind, count(*) FROM truss.graph_copy_item WHERE xid = $1::xid8 GROUP BY kind", report.XID)
 	if err != nil {
@@ -1046,8 +966,6 @@ func TestGoBulkLoadFeedAfterCommit(t *testing.T) {
 		t.Errorf("feed replayed %d nodes and %d links, want at least 4 and 3", len(nodeKeys), len(linkKeys))
 	}
 
-	// Normal writes continue above the reserved high-water marks: the next
-	// allocation cannot collide with any loaded id.
 	var nextID, maxObject int64
 	if err := db.QueryRow(ctx, "SELECT nextval('truss.id_seq')").Scan(&nextID); err != nil {
 		t.Fatal(err)
@@ -1068,7 +986,6 @@ func TestGoBulkLoadFeedAfterCommit(t *testing.T) {
 	if err != nil {
 		t.Fatalf("normal write after committed load: %v", err)
 	}
-	// Whole-store replacement again: the seven loaded objects go, one comes.
 	if *result != (ReplaceResult{Created: 1, Deleted: 7}) {
 		t.Fatalf("normal write result: %+v", result)
 	}
