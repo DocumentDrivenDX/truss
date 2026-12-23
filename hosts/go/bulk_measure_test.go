@@ -4,15 +4,6 @@
 
 package truss
 
-// Measurement, not a test of behaviour: how much CPU the Go side spends per
-// document in ApplyBatch (build the request, encode it, run the Weft compile)
-// and how that scales across goroutines, each with its own WASM instance.
-// docs/helix/02-design/graph-bulk-load.md records the numbers. Run with
-//
-//	TRUSS_BATCH_SCALE=1 go test -tags bulkmeasure -run TestBulkWeftCompileScaling -v ./hosts/go
-//
-// It needs no database: the compile step does not read PostgreSQL.
-
 import (
 	"context"
 	"fmt"
@@ -68,7 +59,6 @@ func TestBulkWeftCompileScaling(t *testing.T) {
 		return raw
 	}
 	ctx := context.Background()
-	// Encode cost, single thread.
 	start := time.Now()
 	const encodes = 50
 	var request []byte
