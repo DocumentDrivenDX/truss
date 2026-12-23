@@ -25,14 +25,14 @@ recommended answers to ADR-015's questions.
 | Stage | Delivers | Size | Depends on |
 |---|---|---|---|
 | 1 | **First Node-free delivery**: a `umf-truss` release containing PR 136 | S (under 1 week) | Nothing. Waits neither for stage 0 nor for PR 153 |
-| 0 | The function-by-function inventory with per-family sizes, then ADR-015 accepted with its acceptance edits (D12) | M (2 weeks) | Owner review; the Q3 ruling; UMF ADR-010 recording the Truss crate (Q1) |
+| 0 | The function-by-function inventory with per-family sizes, then ADR-015 accepted with its acceptance edits (D12) | M (2 weeks) | Owner review; UMF ADR-010 recording the Truss crate (ADR-015 D3) |
 | 2 | Contract fixtures, run through the Python host's public interface | L (4 to 6 weeks), sliced | Stage 0 |
-| 3 | The shared logic in Rust, one operation family at a time, behind the Python host, starting with L0 (relocating Weft's Truss code) | XL (16 to 26 weeks; least certain number, re-estimated per family in stage 0) | Stage 2 slice for each family; Q3; UMF |
+| 3 | The shared logic in Rust, one operation family at a time, behind the Python host, starting with L0 (relocating Weft's Truss code) | XL (16 to 26 weeks; least certain number, re-estimated per family in stage 0) | Stage 2 slice for each family; the threat-model ruling (ADR-015 D13); UMF |
 | 4 | TypeScript, Go and Rust hosts as minimal I/O over UMF's interfaces | M each (2 to 4 weeks) | The first family in stage 3, in each interface |
 | 5 | In-database logic deleted; the database holds the layout, triggers and privileges | M (2 to 3 weeks) | Stage 3 complete |
 
 The critical path is stages 0, 2 and 3. It is bound by UMF's capacity, because
-the logic is written there (ADR-015 Q1). Re-expressing about 18k lines of
+the logic is written there (ADR-015 D3). Re-expressing about 18k lines of
 PL/pgSQL and 31k lines of Python as Rust, inside the only shipping path, is the
 plan's least certain estimate. Stage 0 gives a size per family before the owner
 accepts the total. Stage 4 starts as soon as L0 to L2 exist in the interfaces a
@@ -84,8 +84,7 @@ release and drops `mini-racer`.
   triggers reaches. ADR-015 D4 is the per-file summary.
 
 **Gate:** the inventory is committed as data with its counting rule, and gives a
-size for each family. The owner has answered Q1 to Q3. Q3 is a threat-model
-ruling. UMF ADR-010 records the Truss storage crate.
+size for each family. UMF ADR-010 records the Truss storage crate (ADR-015 D3).
 
 ## Stage 2: contract fixtures
 
@@ -110,7 +109,7 @@ fixture cites a clause.
 
 ## Stage 3: the shared logic, one family at a time
 
-Written in Rust, in the Truss storage crate in UMF's workspace (ADR-015 Q1).
+Written in Rust, in the Truss storage crate in UMF's workspace (ADR-015 D3).
 Each operation is a fixed, named list of pure functions behind UMF's one
 dispatch (ADR-015 D2). The functions are exposed through UMF's Python wheel,
 WebAssembly and C ABI interfaces and as crates. The Python host switches to it behind unchanged
@@ -126,7 +125,7 @@ round-trip cost is measured (Q6).
 | L3 Values and keys | class C (72 functions); Python value, record and key modules, PR 136's UMFK1 codec | M (2 to 4 weeks), mostly existing UMF operations |
 | L4 Catalog accept and revision, preparation | catalog parts of class D; `preparation`, `catalog_runtime` preparation path | L (3 to 4 weeks) |
 | L5 Group writes, imports, graph writes, bulk | the rest of class D (planning, `groups`, `operations`, `imports`, `graph-apply-batch`, `graph-replace`, `graph-copy`) | XL (5 to 8 weeks) |
-| L6 Audits and security | classes F and G (Q3); security and access modules; `umf.security` evaluation re-enables `query_current_*` | M (2 to 4 weeks) |
+| L6 Audits and security | classes F and G (per the ADR-015 D13 ruling); security and access modules; `umf.security` evaluation re-enables `query_current_*` | M (2 to 4 weeks) |
 
 **The families are not independent.** `groups`, `operations`, `imports`,
 `owned`, `graph-apply-batch` and `graph-replace` call class C's key and value
@@ -166,20 +165,20 @@ passes (V3). For Go, V7.
 ## Stage 5: the database holds only what it must
 
 Once every family has moved, delete classes C to F from `_catalog_runtime`, and
-G according to Q3. Regenerate the installation manifest, and the closure
-baseline if ADR-015 Q3 keeps it. Add the layout migration
+G according to the ADR-015 D13 ruling. Regenerate the installation manifest, and the closure
+baseline if the D13 ruling keeps it. Add the layout migration
 that drops the routines.
 
 **Gate:** V6 (the enforcement triggers refuse injected faults, and the audit
 catches a wrong key and an invalid value). The fixtures pass through every host.
 The installed function count equals the trigger closure plus any entry points
-that Q3 keeps.
+that the D13 ruling keeps.
 
 ## Upstream requests to UMF
 
 | Request | Needed by |
 |---|---|
-| Record the Truss storage crate in UMF ADR-010 (ADR-015 Q1's one-line addition) | Stage 0 |
+| Record the Truss storage crate in UMF ADR-010 (ADR-015 D3's one-line addition) | Stage 0 |
 | The one dispatch, the native-failure classifier, and the fixture format, runner and comparison, in every interface (UMF ADR-010 decision 4) | L0 |
 | An operation that reports the core's contract versions | L1 |
 | Key tuples in every interface | L3 |
@@ -196,7 +195,7 @@ Truss compile/check pairs leave Weft in L0.
 | Risk | Mitigation |
 |---|---|
 | UMF capacity bounds the whole migration | L0 first, because it moves existing code. Then L1 and L2, so that Python and Rust are verified early. The coupling of L3 and L5 is stated above |
-| The Truss Python host and UMF's host-side table engine become two runners doing the same job | Decide ADR-015 Q9 with UMF's open question 2 before L1 |
+| The Truss Python host and UMF's host-side table engine drift into two runners | ADR-015 D14 makes them one runner per language. Its home repository is settled with UMF's open question 2 before L1 |
 | Fixed functions with statements between them cost more round trips than PL/pgSQL loops | Set-based statements per function; measure each family before switching (Q6) |
 | An error in the shared logic reaches every host | Fixtures written from the contracts by someone other than the logic's author; UMF's fixtures through every interface; the audit |
 | The Python host mixes old and new paths on one database | One family switches per release, with a migration where the stored form changes (D8) |
