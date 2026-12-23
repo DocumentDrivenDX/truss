@@ -36,9 +36,10 @@ In the Python package:
   (`umf.read_json_value`, `umf.validate_document`); `umf.ddd` 0.1.0 documents are
   validated by UMF's Rust `inspectDdd` operation. The AcceptanceInput wire is
   unchanged. The installation's configured `validatorProfile` still carries the
-  retired bundle's identifiers; `PreparationProvenance` names `umf-core` and a
-  digest of its engine resources. Re-pinning the installed profile belongs to the
-  next catalog runtime release.
+  retired bundle's identifiers; preparation refuses any other profile with
+  `invalid_input`, and `PreparationProvenance` names `umf-core` and a digest of
+  its engine resources. Re-pinning the installed profile belongs to the next
+  catalog runtime release.
 - UMFK1 key tuples are encoded by a clean-room Python codec written from UMF
   CONTRACT-040 (`umf-key-tuple-v1`), the same encoding the installed SQL already
   derives. It matches UMF's design vectors and the retired bundle's receipts.
@@ -47,8 +48,20 @@ In the Python package:
   JavaScript. UMF has no native evaluator for it, and reimplementing it would
   define UMF semantics in Truss, so both routes report
   `QueryUnavailable('compiler')` until UMF ships one.
+- The experimental temporal catalog route inspects documents with the
+  `umf-core` 0.10.8 binary enrolled in `_temporal_owner/manifest.json`, which
+  the required 0.10.24 replaces. The route refuses with `producer_unavailable`;
+  its tests are strict expected failures. Enrolling the 0.10.24 inspector is a
+  catalog runtime release, because the installed catalog refuses its output.
+- `umf-core` publishes wheels only for Linux x86_64/aarch64 (glibc 2.34+) and
+  macOS arm64, fewer platforms than `mini-racer`; elsewhere it builds from
+  source with a Rust toolchain, untested.
 
-`tests/test_no_javascript_engine.py` enforces this in CI.
+`tests/test_no_javascript_engine.py` enforces this in CI: no JavaScript or Wasm
+engine in the declared dependencies, the installed closure or its files; no
+engine import, `ctypes`/`cffi` load or dynamic lookup of process APIs in the
+code; and no process start outside three listed sites (`pg_ctl`, the bulk
+loader, compiler replay), resolved through import aliases.
 
 ## Amended by ADR-010 — 2026-12-03
 

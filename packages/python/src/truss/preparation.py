@@ -230,9 +230,11 @@ def _prepare_acceptance(documents: tuple[CatalogDocument, ...],configuration:byt
     except ValueError:_reject('invalid_input')
     if (type(configuration_value) is not dict or 'documents' in configuration_value
             or 'interfaceVersion' in configuration_value):_reject('invalid_input')
+    from ._installation_spec import installation_spec
+    pinned=installation_spec()['settings']['validatorProfile']
     profile=configuration_value.get('validatorProfile')
-    if type(profile) is not dict or profile.get('identity')!='umf-core-document-validation':_reject('invalid_input')
-    profile={'identity':profile['identity'],'version':profile.get('version'),'sha256':profile.get('sha256')}
+    if type(profile) is not dict or profile!=pinned:_reject('invalid_input')
+    profile={'identity':profile['identity'],'version':profile['version'],'sha256':profile['sha256']}
     ddd_profile={**profile,'identity':'umf-ddd-document-validation'}
     wire={'interfaceVersion':'truss-acceptance-input/0.1.0',**configuration_value,
           'documents':[{**carrier,'umfProfile':profile,'ingress':{'kind':'native'}} for carrier in carriers]}

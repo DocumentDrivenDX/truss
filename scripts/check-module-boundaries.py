@@ -239,7 +239,7 @@ ALLOWED = {
     'host': {'typing', 'truss.execution', 'truss._host_call_recovery', 'dataclasses', 'truss._native_bootstrap', 'truss._host_execution', 'truss._native_transactions', 'truss._native_arbitration', 'truss._host_control_custody', 'truss._host_session'},
     'assembly': {'truss.catalog_runtime','__future__', 'typing', 'dataclasses', 'threading', 'truss.contracts', 'truss.assembly_contracts', 'truss.execution', 'truss.psycopg_host', 'truss.installation'},
     'assembly_contracts': {'dataclasses', 'typing', 'truss.contracts'},
-    'preparation': {'truss._temporal_preparation','truss.catalog_preparation','truss._umf_validation','jsonschema','weakref', 'dataclasses', 'hashlib', 'pathlib', 'base64', 'json', 'truss._core10_catalog_release', 'truss._acceptance_json'},
+    'preparation': {'truss._temporal_preparation','truss.catalog_preparation','truss._umf_validation','truss._installation_spec','jsonschema','weakref', 'dataclasses', 'hashlib', 'pathlib', 'base64', 'json', 'truss._core10_catalog_release', 'truss._acceptance_json'},
     '_acceptance_json': {'json'},
     '_catalog_support': {'truss._temporal_preparation','truss._catalog_source_reference','base64','hashlib','importlib.resources','json','truss.preparation','truss._owner_evidence_json'},
     '_owner_evidence_json': {'json','decimal'},

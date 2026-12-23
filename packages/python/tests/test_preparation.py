@@ -215,6 +215,22 @@ print(json.loads(prepared.report_evidence_bytes)['interfaceVersion'])
         self.assertEqual(prepared.provenance.owner_bundle_sha256,profile['sha256'])
         self.assertEqual([d['umfProfile'] for d in prepared.input()['documents']],[prepared.input()['validatorProfile']])
 
+    def test_forged_validator_profile_refuses_before_the_wire_is_built(self):
+        from truss._installation_spec import installation_spec
+        pinned=installation_spec()['settings']['validatorProfile']
+        self.assertEqual(CONFIG['validatorProfile'],pinned)
+        forged=[{**pinned,'version':'0'*40},{**pinned,'sha256':'f'*64},{**pinned,'extra':'x'},
+                {'identity':pinned['identity']},{**pinned,'identity':'umf-ddd-document-validation'},
+                {**pinned,'version':'umf-core==0.10.24'},None,'umf-core-document-validation']
+        for profile in forged:
+            with self.subTest(profile=profile),patch('truss.preparation._check_acceptance_input') as wire:
+                with self.assertRaises(PreparationRejected) as raised:
+                    prepare((document('first'),),{**CONFIG,'validatorProfile':profile})
+                self.assertEqual(raised.exception.reason,'invalid_input')
+                wire.assert_not_called()
+        prepared=prepare((document('first'),))
+        self.assertEqual(prepared.input()['documents'][0]['umfProfile'],pinned)
+
     def test_missing_or_other_umf_core_refuses_as_runtime_unavailable(self):
         from importlib.metadata import PackageNotFoundError
         for observed in (PackageNotFoundError('umf-core'),'0.10.23'):

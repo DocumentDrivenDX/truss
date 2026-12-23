@@ -18,8 +18,19 @@ as `truss-toolkit`, which is retired.
   `query_current_disclosure_in_transaction` now return `QueryUnavailable('compiler')`, and
   `prepare_current_query_originals`/`prepare_current_disclosure_originals` raise, until UMF ships a
   native security evaluator. With the pinned `umf-weft` 0.4.63 these routes could not prepare
-  originals before this change either. A CI test fails if a JavaScript engine or a `node`/`npx`/`bun`
-  process enters the closure or the code.
+  originals before this change either. A CI test fails if a JavaScript or Wasm engine enters the
+  dependency closure or its installed files, or if the code imports one, loads a native library
+  through `ctypes`/`cffi`, or starts a process outside the three listed sites (`pg_ctl`, the bulk
+  loader and compiler replay).
+- **Fewer platforms have wheels.** `mini-racer` had wheels for macOS x86_64, Windows and musl Linux;
+  `umf-core` 0.10.24 has wheels only for Linux x86_64/aarch64 with glibc 2.34 or newer and macOS arm64.
+  Elsewhere pip builds `umf-core` from source, which needs a Rust toolchain and is untested.
+- **The experimental temporal catalog route is unavailable.** Its owner manifest pins the `umf-core`
+  0.10.8 inspection binary, which cannot be installed beside the required 0.10.24, so
+  `temporal_values().prepare_catalog` refuses with `producer_unavailable`. The temporal test modules
+  are strict expected failures until the owner is enrolled for 0.10.24 in a new catalog runtime
+  release. Running it on 0.10.24 needs more than a new pin: the installed catalog refuses that
+  inspector's output.
 - **`graph_apply_batch` writes each phase as one set.** Rows and items of a phase are written and
   checked together instead of one at a time, and key codec metadata is cached within a batch. On
   2,000 documents and 12,000 links the link step p50 falls from 3.1 s to 2.0 s. Stored output and

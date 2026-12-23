@@ -15,7 +15,8 @@ Unbuilt work, in no committed order. Nothing here is supported today.
   as a Weft operation pair first and then on all four hosts. Publishing channels for the Go, TypeScript and Rust hosts are
   undecided.
 - **No JavaScript, follow-ups** (ADR-003 amendment of 2026-12-23): re-pin the installed
-  `validatorProfile` to `umf-core` in the next catalog runtime release; restore current-policy query and
+  `validatorProfile` to `umf-core` and enrol the `umf-core` 0.10.24 temporal inspector in the next
+  catalog runtime release (the temporal route refuses until then); restore current-policy query and
   disclosure once UMF ships a native security evaluator (both report `QueryUnavailable` until then).
 - **Graph interface, later steps** (ADR-011, CONTRACT-016; Python host shipped in 0.0.57 over Weft's
   graph pairs): the Rust, TypeScript and Go hosts; pair an edge's two halves without relying on retained

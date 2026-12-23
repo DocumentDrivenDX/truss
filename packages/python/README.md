@@ -8,6 +8,11 @@ for the install command and a five-minute quickstart, and [CHANGELOG](../../CHAN
 pip install "umf-truss[local,native,query]"
 ```
 
+`umf-core` 0.10.24, UMF's Rust package, is a required dependency (it validates documents; Truss runs no
+JavaScript). It publishes wheels for Linux x86_64 and aarch64 with glibc 2.34 or newer and for macOS arm64;
+elsewhere (macOS x86_64, Windows, musl Linux, older glibc) pip builds it from source, which needs a Rust
+toolchain and is untested. CI tests Linux x86_64.
+
 | Extra | Adds |
 | --- | --- |
 | `native` | `psycopg` 3.3, the supported PostgreSQL driver |

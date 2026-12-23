@@ -33,8 +33,7 @@ SLOW_TESTS: set[str] = {
     'test_embedded_owner.py::EmbeddedOwnerTests::test_isolate_deadline_interrupts_nonterminating_code',
 }
 
-# Temporal catalog/query modules need the pinned umf-core 0.10.8 inspection owner, whose installed files
-# (including the platform-specific native library) are checked against _temporal_owner/manifest.json.
+# ADR-003
 TEMPORAL_OWNER_MODULES = {
     'test_local_timestamp_query_native', 'test_temporal_catalog_acceptance_native',
     'test_temporal_prepared_writer_native', 'test_temporal_source_guard_native',
@@ -104,8 +103,13 @@ def pytest_collection_modifyitems(config, items):
             if temporal_owner is None:
                 temporal_owner = _has_temporal_owner()
             if not temporal_owner:
-                item.add_marker(pytest.mark.skip(
-                    reason='umf-core 0.10.8 inspection owner with the pinned native library not available on this platform'))
+                from truss.preparation import PreparationRejected
+                if umf_access is None:
+                    umf_access = _has_umf_access()
+                item.add_marker(pytest.mark.xfail(
+                    strict=True,
+                    raises=PreparationRejected if umf_access else (PreparationRejected, ModuleNotFoundError),
+                    reason='temporal route unavailable: owner manifest pins umf-core 0.10.8 (ADR-003)'))
         if module in UMF_ACCESS_MODULES:
             if umf_access is None:
                 umf_access = _has_umf_access()
