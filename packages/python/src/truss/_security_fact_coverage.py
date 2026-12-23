@@ -1,10 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Exact original owner-artifact coverage diagnostics, never policy interpretation.
-
-The expected artifact digest is an independently selected comparison premise,
-not caller authentication. A complete declaration still cannot qualify producers
-or activate a protected profile. All semantic traversal stays with UMF.
-"""
 from dataclasses import dataclass
 import hashlib,json
 
@@ -76,10 +70,6 @@ class _OriginalFactSources:
 
 
 def _inspect_original_fact_sources(original_bytes, expected_sha256, sources):
-    """Source correspondence diagnostics; hashes are not authenticated identity.
-
-    No policy interpretation, mapping qualification or authority is issued.
-    """
     if type(sources) is not _OriginalFactSources:
         raise ValueError('Original policy/resolution source bundle required')
     policy,resolution=sources.policy,sources.resolution

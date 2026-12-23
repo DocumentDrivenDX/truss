@@ -1,10 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Public draft data contracts; shapes confer no registration/native authority.
-
-Exact token/source spelling is retained. Value-domain interpretation belongs to
-UMF and the admitted value profile. These constructors do not verify artifacts,
-qualify database identities or manufacture accepted/committed evidence.
-"""
+"""Public draft data contracts; shapes confer no registration/native authority."""
 from dataclasses import dataclass, field, fields
 from datetime import date
 from enum import Enum

@@ -1,6 +1,4 @@
 -- SPDX-License-Identifier: MIT OR Apache-2.0
--- Compare complete authored item meaning separately from revision/source pins.
--- Historical flat items have no descendants; their original metadata is retained.
 CREATE FUNCTION truss.catalog_item_meaning(item jsonb) RETURNS jsonb
 LANGUAGE plpgsql IMMUTABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE nodes jsonb;node jsonb;result jsonb:='[]';
@@ -21,8 +19,6 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.catalog_item_meaning(jsonb) FROM PUBLIC;
 
--- One container level over exact scalar cells. Unknown retained containers have
--- no inferred item declaration; known properties validate their original item.
 CREATE FUNCTION truss.valid_flat_cell(cell jsonb) RETURNS boolean
 LANGUAGE plpgsql IMMUTABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE member jsonb;cell_node jsonb;entry jsonb;pending jsonb[];head int:=1;tail int:=1;depth int;count_nodes int:=0;
@@ -137,9 +133,6 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.logical_flat_cell(jsonb) FROM PUBLIC;
 
--- Build one direct lookup for the exact source fragments used by item chains.
--- Fragment text comes from PostgreSQL json, matching the historical `fragment::text`
--- pin input; sourceSha256 continues to cover the original UTF-8 archive bytes.
 CREATE FUNCTION truss.catalog_item_source_index(original_text text) RETURNS jsonb
 LANGUAGE plpgsql IMMUTABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE source_doc json;source_digest text;result jsonb;
@@ -166,8 +159,6 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.catalog_item_source_index(text) FROM PUBLIC;
 
--- Resolve a bounded explicit same-document item Field chain by indexed source
--- coordinates. This keeps exact source bytes and the old pin/projection contract.
 CREATE FUNCTION truss.catalog_item_definition_indexed(source_index jsonb,selected_document text,
  selected_revision int,selected_ordinal int,reference jsonb) RETURNS jsonb
 LANGUAGE plpgsql IMMUTABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
@@ -221,7 +212,6 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.catalog_item_definition_indexed(jsonb,text,int,int,jsonb) FROM PUBLIC;
 
--- Keep the narrow one-off interface for existing internal callers.
 CREATE FUNCTION truss.catalog_item_definition(original_text text,selected_document text,selected_revision int,selected_ordinal int,reference jsonb) RETURNS jsonb
 LANGUAGE sql IMMUTABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
  SELECT truss.catalog_item_definition_indexed(truss.catalog_item_source_index(original_text),
@@ -262,10 +252,6 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_item_chain_readable(jsonb) FROM PUBLIC;
 
--- Interpretation requires current definition-module read authority. Object
--- effects still require the owning record module's writer, checked by callers.
--- Private actor is issued by the current native invocation, never retained
--- or accepted from a public caller. Module policy/membership checks stay live.
 CREATE FUNCTION truss.runtime_object_values_readable_qualified(selected_type int,qualified_actor oid) RETURNS boolean
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE selected truss.type_def;dependency record;compiled_readers jsonb;

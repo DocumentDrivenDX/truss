@@ -1,6 +1,4 @@
 -- SPDX-License-Identifier: MIT OR Apache-2.0
--- One-call live traversal. The bounded CTE counts attempted states (cycles
--- included) before filtering, terminal deduplication or output ordering.
 CREATE FUNCTION truss.traverse_objects(start_identity jsonb,hops jsonb,maximum_objects int,maximum_states int,maximum_bytes int,expected_release text,expected_digest text) RETURNS bytea
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET row_security=off AS $$
 DECLARE installation record;start_type truss.type_def;relation truss.rel_def;hop jsonb;relations int[]:=ARRAY[]::int[];directions text[]:=ARRAY[]::text[];
@@ -33,7 +31,6 @@ BEGIN
   relations:=array_append(relations,relation.rel_type_id);directions:=array_append(directions,hop->>'direction');
   FOR scope IN SELECT source_type AS type_id FROM truss.rel_endpoint WHERE rel_type_id=relation.rel_type_id UNION SELECT target_type FROM truss.rel_endpoint WHERE rel_type_id=relation.rel_type_id LOOP scope_types:=array_append(scope_types,scope.type_id);END LOOP;
  END LOOP;
- -- Authorize the full declared expansion scope before observing any edge.
  FOR selected_type IN SELECT * FROM truss.type_def WHERE type_id=ANY(scope_types) LOOP
   IF NOT truss.runtime_object_values_readable(selected_type.type_id) THEN RETURN NULL;END IF;
   FOR scope IN SELECT DISTINCT declaration_module FROM truss.prop_def WHERE type_id=selected_type.type_id AND retired_rev IS NULL LOOP
@@ -43,14 +40,9 @@ BEGIN
   properties_by_type:=properties_by_type||jsonb_build_object(selected_type.type_id::text,(SELECT coalesce(jsonb_agg(p ORDER BY p.prop_id),'[]') FROM truss.prop_def p WHERE p.type_id=selected_type.type_id AND p.retired_rev IS NULL));
   pins:=pins||jsonb_build_object(selected_type.type_id::text,(SELECT definition_pin FROM truss.runtime_owned_definition_metadata('type',selected_type.type_id)));
  END LOOP;
- -- F3v reader gate: after hop admission and full expansion-scope authorization,
- -- before any retained edge or object row is observed. A durable loading
- -- generation refuses every reader with 55P03 BULK_READ_BUSY.
  PERFORM truss.runtime_bulk_reader_admit();
  IF octet_length(types::text)+octet_length(properties_by_type::text)+octet_length(pins::text)>maximum_bytes THEN result:=convert_to('{"outcome":"limited","reason":"retained_bytes"}','UTF8');END IF;
  IF result IS NULL THEN
- -- This single data statement freezes existence, all edges, terminal objects
- -- and row-home facts. No volatile row reader is invoked during rendering.
  FOR observation IN
   WITH RECURSIVE expansion(depth,type_id,id,visited,cycle) AS (
    SELECT 0,o.type_id,o.id,ARRAY[o.type_id::text||':'||o.id::text],false FROM truss.object o WHERE o.type_id=start_type.type_id AND o.id=(start_identity->>'id')::bigint

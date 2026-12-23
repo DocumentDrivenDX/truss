@@ -1,10 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Private participating authority mutation; no permission or ready-profile issuer.
-
-Trusted direct installation administrator and independently qualified physical
-mutation callback are premises. Native guard/claim/source parity and complete
-participant coverage remain separate admission. Caller settles the transaction.
-"""
 from dataclasses import dataclass
 from importlib.resources import files
 import inspect

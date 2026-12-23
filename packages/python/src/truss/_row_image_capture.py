@@ -17,13 +17,6 @@ class RowImageCapture:
 
 def decode_row_image_capture(columns, rows, command, affected_rows,
                              maximum_rows, maximum_bytes):
-    """Retain exact immutable cells after an independently admitted native read.
-
-    SELECT completion covers this result, not completeness of its selected scope.
-    No authority is minted by this object; full original operation/context/capture
-    correspondence and descriptor/driver/account admission must precede use.
-    Bounds cover retained input cells, not whole interpreter/copy/work allocation.
-    """
     def refuse(): raise ValueError('row-image-capture:unavailable')
     for bound in (maximum_rows, maximum_bytes):
         if type(bound) is not int or not 0 <= bound <= 9007199254740991: refuse()

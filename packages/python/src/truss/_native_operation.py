@@ -1,9 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Private reusable caller operation for the selected bounded text profile.
-
-Registered physical statements are qualification inputs, not logical SQL
-compilation or protected capability admission. No caller callbacks or retries.
-"""
 from dataclasses import dataclass
 from threading import Lock
 from uuid import uuid4

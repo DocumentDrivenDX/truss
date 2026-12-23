@@ -1,10 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Private original-call observations; no retry, cleanup or public recovery API.
-
-Original executor and boundary custody survives facade collection. Preallocated
-fact slots preserve native outcomes if snapshot projection/publication fails.
-Count limits do not establish a total Python heap bound.
-"""
 from dataclasses import dataclass
 from threading import Lock
 from .execution import Ok, Error, ExecutionFailure

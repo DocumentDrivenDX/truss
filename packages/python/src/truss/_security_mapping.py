@@ -1,10 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Private source-bound preparation under a native profile guard; no SQL permit.
-
-The host supplies original compiler code and source inputs. Neither this Python
-object nor a matching guard row authenticates their issuer or installed mapping.
-Prepared output cannot be passed to the ordinary compiled-query executor.
-"""
 from dataclasses import dataclass, field
 from hashlib import sha256
 import inspect
@@ -54,11 +48,6 @@ class PreparedSecurityMapping:
     native_guard:tuple[bytes,bytes,int]|None=None
 
 class SecurityMappingBoundary:
-    """Capture original sources once; changing SQL/parameters cannot rebind them.
-
-    This private boundary is not compiler-code authentication, policy issuance,
-    physical mapping validation or an executable artifact constructor.
-    """
     def __init__(self,prepare_function,original_reference:bytes):
         if (not callable(prepare_function) or any(check(candidate)
                 for candidate in (prepare_function,getattr(prepare_function,'__call__',None))

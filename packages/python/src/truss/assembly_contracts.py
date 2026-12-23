@@ -1,9 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Python assembly carriers; construction/admission is implemented separately.
-
-These shapes never qualify a database, profile, host service or graph operation.
-The assembly constructor must capture and validate them before publication.
-"""
+"""Python assembly carriers; construction/admission is implemented separately."""
 from dataclasses import dataclass,field
 from typing import Literal
 from .contracts import ProfilePin,CapabilitySelection,Absent,ABSENT

@@ -27,13 +27,6 @@ def _signed(value, bits):
 
 def decode_touch_registry(installation, actual_xid, columns, rows, command,
                           affected_rows, maximum_rows, maximum_bytes):
-    """Retain the complete supplied multiset and original manifest correspondence.
-
-    Original native descriptor/cycle/capture completeness, same cut, resource
-    accounting, installed authority and owner-property semantic admission are
-    external. A retained seal may precede dirty generation; this does not declare
-    readiness, select an operation, advance a generation or perform any DML.
-    """
     def refuse(): raise ValueError('touch-registry:unavailable')
     _integer(actual_xid,18446744073709551615)
     for bound in (maximum_rows,maximum_bytes):

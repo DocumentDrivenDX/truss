@@ -1,10 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Private Unix-socket SCRAM login adapter, not human/permit admission.
-
-The trusted host supplies the original server socket/database and credentials.
-Human/service enrollment and original engine connection custody remain separate.
-Never serialize credentials or expose driver errors through this boundary.
-"""
 from dataclasses import dataclass, field
 import psycopg
 from ._server_profile import server_version_admitted

@@ -1,11 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Embedding configuration for current-policy query execution.
-
-The host supplies a separate, fresh privileged transaction dedicated to one
-query and keeps administrative runtime DDL quiescent. This initial local PG18
-profile does not qualify managed databases or an adversarial administrator.
-Neither connection is committed, rolled back or closed by Truss.
-"""
+"""Embedding configuration for current-policy query execution."""
 from dataclasses import dataclass
 from .execution import TransactionHandle, Outcome
 from .psycopg_host import PsycopgHost
@@ -45,10 +39,7 @@ def register_current_query_subjects_in_transaction(host,transaction,*,bindings):
 
 def activate_current_query_protection_in_transaction(host: PsycopgHost,transaction: TransactionHandle,*,
         subject_registration: CurrentQuerySubjectRegistration) -> Outcome[CurrentQueryProtection]:
-    """Lock down legacy data interfaces during quiesced trusted bootstrap.
-
-    The host commits activation before opening protected ordinary callers.
-    """
+    """Lock down legacy data interfaces during quiesced trusted bootstrap."""
     from ._current_query_protection import activate_current_query_protection_in_transaction as activate
     return activate(host,transaction,subject_registration=subject_registration)
 

@@ -1,9 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Python convenience view of already admitted offset timestamp text.
-
-Original source semantics remain upstream. Unavailable datetime conversion never
-rewrites the token, normalizes its offset or claims the source token is invalid.
-"""
+"""Python convenience view of already admitted offset timestamp text."""
 from dataclasses import dataclass
 from datetime import datetime
 import re

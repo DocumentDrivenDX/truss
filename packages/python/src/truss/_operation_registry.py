@@ -18,11 +18,6 @@ def _integer(value, maximum):
 
 def decode_operation_registry(actual_xid, columns, rows, command, affected_rows,
                               maximum_rows, maximum_bytes):
-    """Consume already admitted text/null cells; retain the complete multiset.
-
-    Original descriptor/cycle/completion/account and same-cut proof are external.
-    This does not choose a current operation or validate nested carrier meaning.
-    """
     def refuse(): raise ValueError('operation-registry:unavailable')
     _integer(actual_xid, 18446744073709551615)
     for bound in (maximum_rows,maximum_bytes):

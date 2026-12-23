@@ -1,8 +1,4 @@
 -- SPDX-License-Identifier: MIT OR Apache-2.0
--- Private selected-home definition correspondence adjunct, PG18.6 only.
--- Trusted original installation/dispatch and excluded administrative writers are
--- premises. No role membership, allocator state, policy, permit or execution.
--- Callers set a short lock_timeout BEFORE dispatch (including E claim dispatch).
 CREATE FUNCTION truss.preparation_bridge_inventory()
 RETURNS pg_catalog.jsonb LANGUAGE plpgsql SECURITY DEFINER
 SET search_path=pg_catalog,pg_temp SET lock_timeout='1ms' SET bytea_output='hex' AS $$
@@ -41,7 +37,6 @@ BEGIN
  OR (n.nspname='pg_catalog' AND p.pronargs=2 AND p.proargtypes='23 23'::oidvector
   AND p.proname IN ('pg_advisory_lock','pg_advisory_lock_shared','pg_try_advisory_lock','pg_try_advisory_lock_shared',
    'pg_advisory_xact_lock','pg_advisory_xact_lock_shared','pg_try_advisory_xact_lock','pg_try_advisory_xact_lock_shared'));
- -- This is an explicit adjunct, not a PL/pgSQL dependency-closure claim.
  SELECT jsonb_build_object(
   'profile','truss.preparation-bridge-definitions/0.1','authority',false,
   'homes',(SELECT jsonb_agg(jsonb_build_object('oid',c.oid,'namespace',n.nspname,
@@ -78,11 +73,6 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.preparation_bridge_inventory() FROM PUBLIC;
 
--- Legacy metadata-only fixtures have no source attachment home. A selected
--- source-aware profile must require this non-null attachment; no fallback from
--- an installed but missing/uncommitted program attachment is allowed.
--- Original MVCC visibility from another issuer proves durable settlement; do
--- not depend on retained historical CLOG status for this long-lived row.
 CREATE FUNCTION truss.read_preparation_program_sources(original_program pg_catalog.int8)
 RETURNS pg_catalog.jsonb LANGUAGE plpgsql SECURITY DEFINER
 SET search_path=pg_catalog,pg_temp SET lock_timeout='1ms' AS $$
@@ -106,8 +96,6 @@ SET search_path=pg_catalog,pg_temp SET lock_timeout='1ms' AS $$
 DECLARE original_program pg_catalog.int8;
 BEGIN
  PERFORM truss.acquire_preparation_catalog_cut();
- -- Compatible with independent E INSERT and row locking; exclude explicit
- -- ACCESS EXCLUSIVE while D owns this cut. Program enrollment is already fixed.
  LOCK TABLE ONLY truss.preparation_attempt_anchor, truss.action_store_registration,
   umf_security.preparation_data_claim IN ROW EXCLUSIVE MODE NOWAIT;
  original_program:=truss.resolve_preparation_program_binding(original_anchor,original_nonce,pg_current_xact_id());
@@ -145,8 +133,6 @@ SET search_path=pg_catalog,pg_temp SET lock_timeout='1ms' AS $$
 DECLARE claim record; relation_name pg_catalog.text; required_mode pg_catalog.text;
  pass pg_catalog.int4; inventory pg_catalog.jsonb;
 BEGIN
- -- Preacquire before even the owner's claim consumer reads these homes.
- -- Do not reacquire D's SHARE cuts behind a waiting administrator.
  LOCK TABLE ONLY truss.preparation_attempt_anchor,truss.preparation_program_registration,
   truss.action_store_registration,umf_security.preparation_data_claim,
   truss.source_epoch_current,truss.source_epoch_registry,
@@ -173,8 +159,6 @@ BEGIN
   AND l.database=(SELECT oid FROM pg_database WHERE datname=current_database())
   AND l.relation=to_regclass('truss.preparation_program_sources') AND l.mode='ShareLock' AND l.granted) THEN
   RAISE EXCEPTION 'original live D source attachment exclusion required' USING ERRCODE='55000';END IF;
- -- require_preparation_data_claim established original PID/full XID, not merely
- -- a historical successful-cut flag. Snapshot-reset/reconnect is never attempted.
  IF pass=1 THEN inventory:=truss.preparation_bridge_inventory() || jsonb_build_object(
   'sourceAttachment',truss.read_preparation_program_sources(claim.program_id));END IF;
  END LOOP;

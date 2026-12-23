@@ -1,10 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Process-lifetime original construction custody; not qualified bootstrap recovery.
-
-The trusted caller owns the administrative connection exclusively. Calls retained
-here are driver facts, not wire-completion proofs. There is no replay, eviction,
-weak retention, COMMIT, durable registry or installation-readiness claim.
-"""
 from dataclasses import dataclass
 from threading import Lock
 

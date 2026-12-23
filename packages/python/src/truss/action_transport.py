@@ -1,11 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Synchronous, engine-owned transport for generated UMF actions.
-
-This is a composition boundary, not an action interpreter. A host registers an
-original accepted-source observer, typed decoder and native group executor for
-each qualified action. This initial transport refuses read operations and
-unqualified non-atomic batches.
-"""
+"""Synchronous, engine-owned transport for generated UMF actions."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -127,12 +121,7 @@ def _same_json(left: Any, right: Any) -> bool:
 
 @dataclass(frozen=True, slots=True)
 class SchemaBinding:
-    """Source digest plus a fresh native accepted-document observer per call.
-
-    ``observe`` must use the public Truss accepted-document operation and raise
-    ``ActionRefusal`` unless that native result corresponds byte-for-byte to
-    the generated package's original source.
-    """
+    """Source digest plus a fresh native accepted-document observer per call."""
 
     schema: str
     observe: Callable[[Any, Any], None]
@@ -330,15 +319,7 @@ def _wire_refusal(result: ActionRefusalResult) -> Mapping[str, Any]:
 
 
 class TrussActionTransport:
-    """Synchronous UMF ``SyncTransport`` over owned Truss group transactions.
-
-    The host owns credentials and pool policy. The connection factory returns
-    an exclusive context-managed lease over an idle, autocommit stock psycopg
-    connection; lease exit only releases the resource and does not settle a
-    transaction. A backend holding fast bulk-load ownership is ineligible.
-    This transport owns one READ COMMITTED transaction and never retries a
-    dispatched operation.
-    """
+    """Synchronous UMF ``SyncTransport`` over owned Truss group transactions."""
 
     def __init__(self, *, connection_factory: Callable[[], Any], assembly_factory: Callable[[Any], Any],
                  schemas: Mapping[str, SchemaBinding],

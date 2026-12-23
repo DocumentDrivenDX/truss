@@ -1,18 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Truss bulk-load slice H1: the single-transaction load driver, guards on.
-
-Runs the procedure of graph-bulk-load.md on one owner connection inside one
-transaction: require an idle connection, take the writer lock, preflight the
-installed store (stored catalog, source digests, canary keys, installation
-marker, the loader binary's compiled UMF pin), verify the graph is empty,
-call copy_begin,
-drop the write surface (indexes plus the key constraints of the five written
-tables and every foreign key touching them), stream the loader's COPY-text
-segments over STDIN (slice T1), rebuild indexes and constraints, ANALYZE, call
-copy_end, commit. DDL is transactional, so any failure rolls the whole load back
-to the empty graph with no recovery code; readers block on the dropped-object
-locks until commit and the change feed sees nothing before it.
-"""
 from dataclasses import dataclass
 from typing import Callable, Iterable
 
@@ -43,13 +29,6 @@ def _table_list() -> sql.Composed:
 
 
 def require_idle_connection(connection) -> None:
-    """A load needs its own transaction; psycopg nests an open one into a savepoint.
-
-    Under a savepoint the procedure's COMMIT becomes a RELEASE savepoint, so the
-    LoadReport would claim a commit that has not happened yet -- it lands whenever
-    the outer transaction ends, if at all. Refuse any connection with an open
-    transaction instead.
-    """
     status = connection.info.transaction_status
     if status is not pq.TransactionStatus.IDLE:
         raise BulkLoadRefused('BULK_CONNECTION_IN_TRANSACTION',
@@ -94,16 +73,6 @@ def verify_loader_pin(binding: LoaderBinding, documents: dict[str, bytes]) -> No
 
 
 def preflight_installed_store(connection, loader: LoaderBinding | None = None) -> None:
-    """Everything the COPY stream trusts, verified inside the locked transaction.
-
-    Reads the stored catalog, verifies each source document against its stored
-    digest, derives one canary key per type through the loader binary's Rust encoder
-    and both installed SQL derivations, confirms the installation marker, and compares
-    that marker with the pin the spawned binary reports compiling (:func:`verify_loader_pin`).
-    Runs before copy_begin, so nothing streams into a store that failed any of these gates.
-    ``loader`` is the host's :class:`LoaderBinding` for the canary and pin legs; without
-    one the default binding is built from the installed catalog and the loader crate's pin.
-    """
     verify_installation_marker(connection)
     with connection.cursor() as cursor:
         catalog = read_bulk_catalog(cursor)
@@ -115,13 +84,6 @@ def preflight_installed_store(connection, loader: LoaderBinding | None = None) -
 
 
 def capture_write_surface(connection) -> tuple[list[tuple[str, str, str]], list[tuple[str, str]]]:
-    """The DDL to drop before COPY and rebuild after, as (constraint, index) lists.
-
-    Constraints are enumerated by either endpoint so foreign keys from other tables
-    (edge_limit, the reservation bucket) are covered; foreign keys sort first because
-    dropping a key constraint cascades to them. Re-adding each constraint under its
-    captured name recreates its backing index under that same name.
-    """
     tables = _table_list()
     constraints = connection.execute(sql.SQL("""
         SELECT 'truss.' || tc.relname, c.conname, pg_catalog.pg_get_constraintdef(c.oid)
@@ -168,15 +130,6 @@ def build_write_surface(connection, plan) -> None:
 
 
 def verify_multiplicity(connection) -> None:
-    """The loaded rows must satisfy every installed relationship's multiplicity.
-
-    Counts edge rows per endpoint node -- not distinct neighbours, matching
-    CONTRACT-016's known gap -- against the same limits graph-replace.sql applies
-    (``limits``/``multiplicity`` CTEs): each non-retired relationship's source and
-    target bounds over every live endpoint pair. The check runs after the write
-    surface is rebuilt and before copy_end/bulk_end, so a violating load rolls the
-    whole transaction back to the empty graph instead of publishing.
-    """
     violated = connection.execute("""
         WITH side_counts AS (
             SELECT e.rel_type_id, e.source_type AS node_type, e.source_id AS node_key,
@@ -215,20 +168,6 @@ def verify_multiplicity(connection) -> None:
 
 def load_single_transaction(connection, segments_of: Callable[[str], Iterable[tuple[str, Iterable]]],
                             loader: LoaderBinding | None = None) -> LoadReport:
-    """Run the whole load procedure in one transaction on ``connection``.
-
-    ``segments_of(xid)`` returns the loader's ``(table, chunks)`` segments rendered
-    for the load's publishing xid, the value copy_begin assigns. A segment source
-    carrying a parsed loader report (slice D2's ``LoaderRun``) gets both allocation
-    sequences reserved past its high-water marks before copy_end. ``loader`` is the
-    host's :class:`LoaderBinding` for the preflight's canary leg (the same Rust
-    encoder renders the segments); without one the default binding is built from the
-    installed catalog and the loader crate's pin. Commits when the
-    procedure completes; raises :class:`BulkLoadRefused` on a named refusal -- an
-    open transaction, a busy writer, an unverified installed store, a loader pin
-    skew, a non-empty graph, a multiplicity violation -- and any exception rolls the
-    transaction back to the empty graph.
-    """
     require_idle_connection(connection)
     with connection.transaction():
         connection.execute("SET LOCAL search_path TO truss, pg_catalog, pg_temp")

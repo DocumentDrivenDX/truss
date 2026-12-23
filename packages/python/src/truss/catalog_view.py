@@ -142,10 +142,7 @@ class CatalogView(_Carrier):
 
     @property
     def schema(self):
-        """Immutable in-memory native/qualified indexes and original declarations.
-
-        Schema metadata confers no write authority; current admission is separate.
-        """
+        """Immutable in-memory native/qualified indexes and original declarations."""
         from ._schema_memory import schema_index
         return schema_index(self)
 

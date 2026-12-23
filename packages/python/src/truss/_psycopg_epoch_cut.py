@@ -1,10 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Private within-operation epoch cut; not authenticated source/authority admission.
-
-Requires independently qualified installed helper/ACL and caller-exclusive host
-custody. No retained capability or liveness claim survives the callback. Full
-source census, shared roles and authorization facts remain separate producers.
-"""
 from dataclasses import dataclass
 from hashlib import sha256
 from .psycopg_host import PsycopgHost, PsycopgProfile
@@ -88,11 +82,6 @@ class _DDLBarrierComparison:
 
 
 def _run_ddl_fenced_epoch_operation(host, transaction, comparison, barrier, callback):
-    """Private original installed barrier readback; no authority capability.
-
-    Covers two base tag sets plus optional ALTER ROUTINE, schema and unfiltered database DDL. Event-trigger administration, shared
-    roles/ACL/config lifetime and dependency closure remain external premises.
-    """
     if type(barrier) is not _DDLBarrierComparison or not callable(callback):
         raise ValueError('Original DDL barrier comparison and callback required')
     owner, function, source = barrier.owner_oid, barrier.function_oid, barrier.source
@@ -147,12 +136,6 @@ def _run_ddl_fenced_epoch_operation(host, transaction, comparison, barrier, call
 
 
 def _run_unprivileged_ddl_fenced_epoch_operation(host, transaction, comparison, barrier, callback):
-    """Selected session/effective role snapshot exclusion, not role lifetime proof.
-
-    Both identities must lack superuser/CREATEROLE/BYPASSRLS and transitive
-    membership in the selected barrier owner. Issuer, reachable definer routines,
-    concurrent shared-role changes and full grants remain separate obligations.
-    """
     if type(barrier) is not _DDLBarrierComparison or not callable(callback):
         raise ValueError('Original DDL barrier comparison and callback required')
     owner=barrier.owner_oid
@@ -176,12 +159,6 @@ def _run_unprivileged_ddl_fenced_epoch_operation(host, transaction, comparison, 
 
 
 def _run_no_definer_ddl_fenced_epoch_operation(host, transaction, comparison, barrier, callback):
-    """Selected no-reachable-definer snapshot profile, not complete call closure.
-
-    Conservatively includes EXECUTE reachability even without current schema
-    USAGE (previously resolved statements can retain routine identities).
-    Profiles allowing qualified definers require a separate exact inventory.
-    """
     if not callable(callback):raise ValueError('Private operation callback required')
     def exclude(cursor):
         cursor.execute("SELECT p.oid::pg_catalog.text FROM pg_catalog.pg_proc p "
@@ -197,11 +174,6 @@ def _run_no_definer_ddl_fenced_epoch_operation(host, transaction, comparison, ba
 
 
 def _run_set_role_excluded_ddl_fenced_epoch_operation(host, transaction, comparison, barrier, callback):
-    """Selected SET-reachable role/definer snapshot, not shared-role lifetime.
-
-    PostgreSQL16 SET reachability differs from inherited privilege availability.
-    Qualified definer profiles and concurrent role/ACL changes remain separate.
-    """
     if type(barrier) is not _DDLBarrierComparison or not callable(callback):
         raise ValueError('Original barrier and callback required')
     owner=barrier.owner_oid
@@ -233,12 +205,6 @@ def _exclude_native_predefined_role_reachability(cursor):
 
 
 def _run_predefined_role_excluded_ddl_fenced_epoch_operation(host, transaction, comparison, barrier, callback):
-    """Conservative predefined-role snapshot; no complete privilege/lifetime proof.
-
-    Inspect inherited privileges of every SET-reachable identity, not membership
-    alone. Reserved pg_ roles are excluded without assigning portable meanings to
-    their version-dependent capabilities. Ordinary object grants remain separate.
-    """
     def exclude(cursor):
         _exclude_native_predefined_role_reachability(cursor)
         return callback(cursor)
@@ -256,11 +222,6 @@ class _AuthorityIssuerComparison:
 
 
 def _run_issuer_verified_epoch_operation(host, transaction, comparison, barrier, issuer, callback):
-    """Original installed writer/issuer correspondence, not authority issuance.
-
-    Language-handler/role/ACL lifetime, issuer credentials and profile/evidence
-    provenance remain independent requirements. No capability is returned.
-    """
     if type(issuer) is not _AuthorityIssuerComparison or not callable(callback):
         raise ValueError('Original issuer comparison and callback required')
     owner,writer,writer_source,issue,issue_source=(issuer.owner_oid,issuer.writer_oid,issuer.writer_source,issuer.issuer_oid,issuer.issuer_source)

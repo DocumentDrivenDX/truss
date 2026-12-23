@@ -1,10 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""F8 original owner-inspection custody and native descriptor correspondence.
-
-This module checks storage references against retained owner output. It never
-resolves access extensions or derives temporal meaning from core declarations.
-Only the complete native2.1 admission route may publish the resulting packet.
-"""
 from hashlib import sha256
 import json
 
@@ -43,11 +37,6 @@ def _pointer(source, pointer):
 
 
 def inspection_packet(document, *, selected, bindings, source_id, owner_profile, result_bytes):
-    """Retain one real owner call. Caller supplies the result unchanged as bytes.
-
-    Profile pinning to an installed owner is an admission responsibility; this
-    packet records that pin and exact invocation, not an authority credential.
-    """
     if type(document) is not CatalogDocument or type(document.content) is not bytes:
         raise ValueError('Original document carrier required')
     if (type(result_bytes) is not bytes or not 1 <= len(result_bytes) <= MAX_INSPECTION
@@ -71,11 +60,6 @@ def inspection_packet(document, *, selected, bindings, source_id, owner_profile,
 
 
 def temporal_declarations(document, packet):
-    """Exact inverse coverage: one original owner member ↔ one descriptor.
-
-    Unknown owner result content remains retained in resultJson. Error/fatal
-    diagnostics refuse admission; no diagnostic is removed from the transcript.
-    """
     try:
         return _temporal_declarations(document, packet)
     except (KeyError, IndexError, TypeError, UnicodeError, OverflowError) as error:
@@ -156,12 +140,6 @@ def support_profile():
 
 
 def retain_temporal_preparation(prepared, packets):
-    """Issue noncompact2.1 from genuine preparation plus complete owner calls.
-
-    This retains provenance, not native acceptance. The native route must verify
-    the selected installed owner profile and independently enforce inverse
-    coverage before accepting any metadata/property/cache effects.
-    """
     from .preparation import (PreparedAcceptance, DocumentInterpretation, _json,
                               _require_original_preparation, _retain_original)
     from ._catalog_source_reference import DATE10_PROFILE

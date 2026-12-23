@@ -133,14 +133,7 @@ def run_import_batches(input: BatchedImportInput,*,connection_info: str,document
 
 def run_import_batches(input: ImportInput | OwnedImportInput | BatchedImportInput,*,connection_info: str,documents: tuple[CatalogDocument,...],bun_executable: str='bun',
         statement_timeout_ms: int=2000,operation_timeout_ms: int=5000) -> ImportExecutionResult[Literal['engine_owned']] | BatchedImportExecutionResult:
-    """Own a fresh psycopg connection and READ COMMITTED import batches.
-
-    Legacy input uses one-record batches; owned input uses one atomic group.
-    Input and document carriers are the same as caller-owned imports. All
-    objects precede edges across the full input. Repetition creates or skips
-    under current identity policy; it does not recover the original report.
-    No supplied connection/transaction is committed and no batch is retried.
-    """
+    """Own a fresh psycopg connection and READ COMMITTED import batches."""
     if (type(connection_info) is not str or not connection_info or type(statement_timeout_ms) is not int
         or not 1<=statement_timeout_ms<=60000 or type(operation_timeout_ms) is not int
         or not 1<=operation_timeout_ms<=60000):

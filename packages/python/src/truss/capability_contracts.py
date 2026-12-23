@@ -1,9 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Structural operation contract for the implemented native Python profiles.
-
-The protocol describes callable operations, not readiness, native authority,
-or conformance to broader historical/verified-application interfaces.
-"""
+"""Structural operation contract for the implemented native Python profiles."""
 from typing import Protocol, Literal, Mapping
 from .contracts import TypedIdentity, MapValue, TextValue, BooleanValue
 from decimal import Decimal

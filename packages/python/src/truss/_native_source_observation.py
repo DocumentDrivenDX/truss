@@ -1,9 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Stock-cursor native source observation; data, never an authority witness.
-
-Original host ownership, source/routine/authority fencing and final release remain
-separate obligations. Selected relation SHARE cuts last until caller settlement.
-"""
 from dataclasses import dataclass
 from hashlib import sha256
 from importlib.resources import files
@@ -50,11 +45,6 @@ def _bounded(raw):
 
 
 def _exact_assessment(cursor,request,installation,revision):
-    """Reuse original verifier, preserve fresh native JSON fragments after scanning.
-
-    No native JSON number passes through Python float. PostgreSQL JSONB's own
-    canonical output is observed; original authored documents remain separate.
-    """
     legacy=capture_accepted_catalog(cursor,request,existing_source_cut=True)
     source=decode_owner_evidence_json(request);parts=[];retained=0
     for name,table,order in CATALOGS:

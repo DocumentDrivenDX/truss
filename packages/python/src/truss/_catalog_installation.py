@@ -1,10 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Executable rollback-only fresh layout construction, never installed readiness.
-
-The private installer supplies an exclusively owned idle administrative session.
-Selected namespace descriptors and direct ACLs are observed, not a complete dependency or
-effective-authority inventory. Production installation/publication is unfinished.
-"""
 from dataclasses import dataclass
 from hashlib import sha256
 from importlib.resources import files
@@ -156,11 +150,6 @@ def _construction_attempt(definitions):
 
 
 def execute_provisional_catalog_construction(recovery,reference):
-    """Run actual exact-source construction and always roll back its own transaction.
-
-    No caller runtime transaction is adopted. No COMMIT, marker publication,
-    namespace repair or retry path exists. Bounds cover retained data only.
-    """
     acquired=False
     try:
         connection=recovery.acquire(reference)

@@ -1,12 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Pure bulk job-control core (UMF CONTRACT-904 / Truss CONTRACT-013); no I/O, no native custody.
-
-It evaluates control-state transitions, fences, item tokens, the delegation -> guard -> tx/1 decision
-order and the CONTRACT-013 capacity rule from supplied facts only. It reads no clock, opens no
-connection, authenticates nobody and attests nothing about native locks or PostgreSQL commit.
-States are plain dicts shaped like the UMF owner fixture. The native executor must call this and
-persist the result under the job lock; this module is not that executor.
-"""
+"""Pure bulk job-control core (UMF CONTRACT-904 / Truss CONTRACT-013); no I/O, no native custody."""
 import copy
 import re
 

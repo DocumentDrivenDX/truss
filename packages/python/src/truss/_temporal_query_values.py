@@ -1,9 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Decode the owner-selected property envelope after guarded native execution.
-
-Raw temporal spelling stays exact. This adds no temporal token admission or
-calendar oracle; the installed strict075 source guard owns that boundary.
-"""
 from .contracts import LocalTimestampValue,TextValue
 from .query import QueryAbsent,QueryColumnDescriptor,QueryRows,QueryRefused
 from ._query_runtime import _decode_scalar,_immutable_metadata
@@ -73,12 +68,6 @@ def decode_rows(rows,program,*,maximum_rows,maximum_bytes,catalog_revision):
 
 
 def typed_rows(entry,program,native):
-    """Convert already guarded output using explicit owner kind metadata.
-
-This is a result-carrier conversion, never source or parameter admission. Raw
-source tokens remain in QueryRows; the UMF Rust oracle validates the resulting
-carrier through its existing temporal_token entrypoint before model release.
-"""
     from datetime import date,datetime
     from umf_access.types import MISSING
     from umf_access.values import temporal_token

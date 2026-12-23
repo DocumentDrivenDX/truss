@@ -1,9 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Distinct relationship source byte archive; not native/SQL authority.
-
-Trusted original relationship producer custody remains a host premise. Native
-installer/epoch/fact/release composition is separate and currently unavailable.
-"""
 from dataclasses import dataclass,field,replace
 from hashlib import sha256
 from ._owner_evidence_json import decode_owner_evidence_json,same_owner_evidence

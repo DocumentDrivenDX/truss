@@ -1,10 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Private installation of original UMF-exported preparation seal storage.
-
-Trusted direct superuser, initial administrative quiescence and original runtime
-are premises. No ordinary grants, seal writer, authority or admission provider.
-The metadata epoch does not implicitly admit this new home. Caller owns commit.
-"""
 from dataclasses import dataclass
 from hashlib import sha256
 from importlib.resources import files

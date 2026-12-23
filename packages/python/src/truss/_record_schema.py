@@ -1,12 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Immutable application-side value schemas compiled from native definitions.
-
-For an exact selected definition pin, the compiled subset validates authored
-known fields and recursively checks retained cells, then prepares canonical
-property and retained-field patches. Unsupported or invalid input stays on the
-legacy native validation path. Native checks still govern schema freshness,
-write authority, and physical write integrity.
-"""
 from dataclasses import dataclass
 from datetime import date
 import base64
@@ -210,11 +202,6 @@ def _compile_property(prop, *, temporal=False):
 
 
 def compile_records(records, *, temporal=False):
-    """Compile native prop_def dictionaries once into immutable indexed records.
-
-    Each record has ``typeId``, ``definitionPin`` and ``properties``. The input
-    may be a tuple/list; no original dictionaries are retained or mutated.
-    """
     if type(temporal) is not bool:
         raise SchemaCompilationError('Explicit value-profile discriminator required')
     if type(records) not in (tuple, list):
@@ -254,11 +241,6 @@ class CompiledRecordSchemas:
     _records_by_pin: object
 
     def validate_values(self, type_id, definition_pin, values, *, mode='update'):
-        """Check authored values, including recursively typed retained cells.
-
-        ``mode='create'`` additionally requires all required known properties.
-        A false result means this compiled subset does not admit the values.
-        """
         record = self._record(type_id, definition_pin)
         return _evaluate_values(record, values, mode)[0]
 
@@ -274,12 +256,6 @@ class CompiledRecordSchemas:
         return record
 
     def prepare_patch(self, type_id, definition_pin, values, *, unset=(), mode='update'):
-        """Validate and project authored names to native property/retained maps.
-
-        Unsupported, malformed or invalid input is marked ineligible so callers
-        can retain the native path and its original diagnostic. No partial map
-        is returned as eligible.
-        """
         record = self._record(type_id, definition_pin)
         checked, encoded_values = _evaluate_values(record, values, mode)
         unset_result = self.validate_unsets(type_id, definition_pin, unset)

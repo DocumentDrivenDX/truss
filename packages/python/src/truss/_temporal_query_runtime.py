@@ -1,9 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Explicit ABI1.3 capture. Owner compiler alone interprets temporal tokens.
-
-Capture produces inert original build inputs, never a data-execution permit.
-No ordinary binding/cache entry is repinned or used as a temporal fallback.
-"""
 from collections.abc import Mapping
 from decimal import Decimal
 from hashlib import sha256

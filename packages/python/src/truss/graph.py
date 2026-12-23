@@ -1,12 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Graph interface over accepted UMF records and association relationships (CONTRACT-016, ADR-011).
-
-A thin host over Weft's graph compile/check pairs (CONTRACT-020, ADR-010). Each
-method builds the pair's input from its typed arguments, runs the pair in the
-caller's transaction under host custody and decodes the outcome. Weft owns
-planning, statements, validation and decoding of native payloads. The host owns
-commit, rollback and the connection.
-"""
+"""Graph interface over accepted UMF records and association relationships (CONTRACT-016, ADR-011)."""
 from __future__ import annotations
 
 import base64
@@ -460,11 +453,7 @@ class GraphInterface:
     def entity_revisions(self, tx: TransactionHandle, *, node_type: NodeType | None = None, edge_type: EdgeType | None = None,
                          key: tuple | None = None, identity: TypedIdentity | None = None, record_identity: TypedIdentity | None = None,
                          limit: int = 100, continuation: int | None = None) -> Outcome[RevisionPage | GraphNotFound | GraphRefused | HistoryNotAvailable]:
-        """Revisions newest first with decoded values, actor and database role (CONTRACT-016 history.revisions).
-
-        Pass ``node_type`` for a node or ``edge_type`` for an association edge, and its key or the identity
-        returned when it was written (an edge's identity is its edge row; ``record_identity`` is optional).
-        """
+        """Revisions newest first with decoded values, actor and database role (CONTRACT-016 history.revisions)."""
         if (node_type is None) == (edge_type is None):
             return Ok(GraphRefused(kind='invalid', detail='node_type or edge_type required'))
         return self._run(tx, 'history.revisions', lambda: {
@@ -474,11 +463,7 @@ class GraphInterface:
 
     def read_feed_after(self, tx: TransactionHandle, *, after: str | None = None, limit: int = 100,
                         document_ids: tuple[str, ...] | None = None, maximum_bytes: int = 8388608) -> Outcome[FeedPage | GraphRefused]:
-        """Whole committed transactions after a position, in writer transaction order.
-
-        An association edge appears once per operation as an edge change (its key, endpoints by node key and its
-        object's values), never as its record object and edge row.
-        """
+        """Whole committed transactions after a position, in writer transaction order."""
         return self._run(tx, 'feed.read_after', lambda: {
             'after': after, 'limit': _text(limit), 'document_ids': None if document_ids is None else list(document_ids),
             'maximum_bytes': _text(maximum_bytes)}, _decoded_feed)

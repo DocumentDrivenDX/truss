@@ -1,5 +1,4 @@
 -- SPDX-License-Identifier: MIT OR Apache-2.0
--- Verified accepted catalog basis for the Python view extractor.
 CREATE FUNCTION truss.catalog_view_basis(selected_revision int,maximum_count int,maximum_bytes int) RETURNS bytea
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET bytea_output=hex AS $$
 DECLARE captured_revision int; report_revision int;
@@ -12,7 +11,6 @@ BEGIN
   RAISE EXCEPTION 'bounded catalog view limits required' USING ERRCODE='22023'; END IF;
  SELECT rev INTO STRICT captured_revision FROM truss.schema_head WHERE id=1 FOR SHARE NOWAIT;
  IF selected_revision IS NOT NULL AND selected_revision<>captured_revision THEN RETURN NULL; END IF;
- -- This append-only profile exposes the current complete catalog; genesis is not accepted.
  IF captured_revision<1 THEN RETURN NULL; END IF;
  SELECT * INTO STRICT installation FROM truss.runtime_current_installation();
  SELECT q.installation_id,q.registration_id,q.report_sha256
@@ -21,7 +19,6 @@ BEGIN
  IF request_installation_id<>installation.installation_id THEN
   RAISE EXCEPTION 'installed catalog provenance required' USING ERRCODE='55000'; END IF;
  SELECT r.rev INTO STRICT report_revision FROM truss.catalog_acceptance_report r WHERE r.rev=captured_revision;
- -- Accepted native rows are authoritative; do not replay schema compilation or report construction on load.
  SELECT (SELECT count(*) FROM truss.type_def)+(SELECT count(*) FROM truss.prop_def)
        +(SELECT count(*) FROM truss.key_def)+(SELECT count(*) FROM truss.rel_def) INTO definition_count;
  IF definition_count>maximum_count THEN RAISE EXCEPTION 'catalog definition budget exceeded' USING ERRCODE='54000'; END IF;

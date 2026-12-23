@@ -1,41 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Experimental bulk-load audit entry point (slice A1 of ``graph-bulk-load``).
-
-:func:`audit_bulk_load` pages the records stored by a bulk load out of PostgreSQL
-through Weft's ``records.read`` program and feeds every page into W3's record-audit
-bridge (CONTRACT-020 sections 14.7 and 14.8), then compares the store against the
-caller-held initial-load receipt the PR 99 driver produced at commit time. Alongside
-the served-record half it projects the physical rows ``records.read`` cannot see --
-the five written tables' raw columns -- into one closed ``weft-storage-facts/0.1``
-document and hands it to Weft's storage-fact checker, whose findings join the pass
-(see :mod:`truss._bulk_load_audit_storage`).
-
-Everything here stays experimental with the gated bulk-load slice. The pinned
-``umf-weft`` distribution (0.4.63) carries the ``records.read`` SQL program and the
-record-audit bridge; the entry point still refuses with a named reason when an
-installed bridge does not, before issuing any SQL.
-
-Catalog and document context, record pages and storage facts all come from the audit's
-read-only REPEATABLE READ transaction. Refusals (bridge missing, unsupported protocol,
-unreadable snapshot, invalid options) raise :class:`~truss._bulk_load_catalog.BulkLoadRefused`;
-dirty records are findings inside the returned report, never exceptions.
-
-On F3 runtimes the audit takes the shared worker barrier at session scope before
-opening its transaction and releases it afterwards. This orders the snapshot after
-any begin already holding the exclusive barrier and blocks a new begin until the
-audit finishes. After checking catalog access, the audit calls the F3 reader gate
-in that snapshot. A ``loading`` generation refuses with ``BULK_READ_BUSY`` (SQLSTATE
-55P03) before record or storage reads. Stores with neither the gate nor its state
-table keep their pre-gate behavior. An installation missing either half refuses.
-
-The receipt comparison applies to an unmodified load: it detects rows that appeared,
-disappeared or moved since the loader committed, so a store mutated after its load
-reports ``mismatched`` by design; items written under a later xid additionally surface
-as ``extra_items_since_load`` and force :attr:`~BulkLoadAudit.clean` False even while
-the five table totals still match. The comparison carries no state-table dependency and
-no write-time check; the receipt is held by the caller (PR 99's ``LoadReport``) and
-passed in.
-"""
 from __future__ import annotations
 
 import base64
@@ -108,29 +71,6 @@ MISMATCHED = 'mismatched'
 
 @dataclass(frozen=True, slots=True)
 class BulkLoadAudit:
-    """One completed audit pass over an installed bulk-loaded store.
-
-    ``report`` is the parsed ``weft-record-audit/0.1`` finish report (policy, scanned,
-    checked, skipped, findings); ``pages`` counts the ``records.read`` pages fed to the
-    bridge; ``counts`` compares each written table's stored row count against the
-    receipt (or reports ``None`` comparisons when no receipt was supplied);
-    ``extra_items_since_load`` counts copy items whose xid differs from the receipt's
-    (``None`` when no receipt was supplied). It stays independent of ``receipt_status``:
-    the status compares the five table totals, which can still match while rows moved
-    between transactions, yet any item written under a later xid forces :attr:`clean`
-    False on its own.
-
-    ``storage`` is the parsed storage-fact report of the physical-store projection
-    (:mod:`truss._bulk_load_audit_storage`): receipt coverage state, per-relation
-    companions, duplicates, guard hashes, metadata checks and findings. A receipt-less
-    audit reports ``receiptCoverage='absent'`` and cannot verify whole-record removal;
-    structural companion failures are findings in either case.
-
-    :attr:`clean` is True only when every scanned record verified, the report rendered
-    fully, and -- when a receipt was supplied -- the store still matches it. A refusal
-    never produces a ``BulkLoadAudit``: it raises instead, so an incomplete pass can
-    never read as clean.
-    """
 
     report: dict[str, Any]
     pages: int
@@ -149,12 +89,6 @@ class BulkLoadAudit:
 
 
 def release_input_from_installed_catalog() -> dict[str, str]:
-    """The exact release manifest bytes of the installed runtime, base64-encoded.
-
-    This is the ``release`` input Weft's programs require; it comes from the same
-    compiled catalog the connection serves, so the digest the read plans against is the
-    digest the store was built with.
-    """
     from truss.catalog_runtime import _verified_release
 
     original = _verified_release()[0]
@@ -302,39 +236,6 @@ def _page_or_refuse(outcome: dict[str, Any]) -> tuple[dict[str, Any], str]:
 def audit_bulk_load(connection, *, release_input: dict[str, str],
                     receipt: LoadReport | None = None, limit: str = DEFAULT_LIMIT,
                     umf_root: str | None = None) -> BulkLoadAudit:
-    """Audit one bulk-loaded store on an idle host-owned ``connection``.
-
-    The connection must be idle (no open transaction) and may use either autocommit
-    setting. The audit temporarily uses autocommit for its probe and session lock,
-    restores the original setting and returns the connection idle. If barrier acquisition
-    or release fails and its outcome is uncertain, the audit closes the session.
-    This function opens one REPEATABLE READ READ ONLY transaction, reads the catalog
-    and document context from it, follows opaque continuations through bounded
-    ``records.read`` pages, feeds each page into the W3 record-audit bridge under the full policy,
-    counts the five written tables in the same snapshot, projects the raw physical rows
-    into the closed ``weft-storage-facts/0.1`` document W3s checks, and closes the
-    transaction -- committed or rolled back, including under cancellation.
-
-    Its ``records.read`` page calls go through the private module-level entry
-    point ``host_operations._audit_records_read``: this entry point takes the session
-    barrier itself at session scope before opening its transaction, and that entry
-    point re-applies catalog-head authorization and reader admission inside the
-    snapshot and refuses any connection not sitting inside such a transaction, so no
-    SQL-settable state is consulted and no public signature carries a channel flag
-    (CONTRACT-016).
-
-    ``release_input`` is the installed runtime's exact release manifest bytes (see
-    :func:`release_input_from_installed_catalog`). ``receipt`` is the caller-held PR 99
-    ``LoadReport``; omit it to audit without the receipt comparison, or pass it to detect
-    any row that appeared, disappeared or moved since the load committed -- which makes
-    this meaningful only for an unmodified load. ``limit`` is the page size (1..=1024,
-    default 128). ``umf_root`` locates the pinned UMF checkout's engine resources.
-
-    Raises :class:`~truss._bulk_load_catalog.BulkLoadRefused` for any refusal, including
-    an unsupported Weft bridge (checked before any SQL), a fast load observed ``loading``
-    at the F3 reader gate (``BULK_READ_BUSY``, before record or storage reads) and
-    an unreadable snapshot; dirty records surface as findings inside the returned report.
-    """
     _check_limit(limit)
     expected = _validate_receipt(receipt)
     prepare_audit, check_storage_facts = _require_bridge()

@@ -1,14 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Public installation footprint observation, without readiness authority.
-
-The statement and its decoding belong to Weft (ADR-010, CONTRACT-015
-``installation.inspect``). This host module only runs Weft's statement inside
-an operation savepoint on the caller's transaction and returns Weft's outcome.
-Only PostgreSQL system catalogs are read. No Truss relation body, report,
-revision, lifecycle control or installer is invoked. A present namespace is not
-proof of an installed runtime. The observation belongs to the caller's current
-snapshot and is not a stable installation marker.
-"""
+"""Public installation footprint observation, without readiness authority."""
 from dataclasses import dataclass
 import json
 from typing import Literal
@@ -91,13 +82,7 @@ _NOT_TEXT = 0
 
 
 def inspect_installation(connection: HostConnection) -> Outcome[InstallationObservation]:
-    """Observe the fixed Truss namespace through the public host mediator.
-
-    Never begin, settle, retry or close the host transaction. Exceptions from
-    the host mediator propagate; this diagnostic issues no recovery reference
-    or transaction-usability guarantee. A malformed completed response yields an Error,
-    never an absent-installation claim. No application data is disclosed.
-    """
+    """Observe the fixed Truss namespace through the public host mediator."""
     if type(connection) is not HostConnection:
         return _failure('Public HostConnection required')
     weft = _weft()
@@ -124,13 +109,7 @@ def inspect_installation(connection: HostConnection) -> Outcome[InstallationObse
 def inspect_installation_in_transaction(
     host: PsycopgHost, transaction: TransactionHandle,
 ) -> Outcome[InstallationObservation]:
-    """Observe the footprint inside the caller's adopted psycopg transaction.
-
-    Uses the host's guarded operation boundary (its operation savepoint). The
-    host retains connection and transaction ownership. This snapshot observation
-    never establishes readiness, validates installation definitions, or reads
-    Truss application records.
-    """
+    """Observe the footprint inside the caller's adopted psycopg transaction."""
     if type(host) is not PsycopgHost:
         return _failure('Public PsycopgHost required')
     weft = _weft()

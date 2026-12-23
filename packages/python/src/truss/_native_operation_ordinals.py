@@ -1,9 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Private original-generation operation issuance; no native authority grant.
-
-Retained attempt capacity precedes issuance. Actual artifact admission and the
-complete installation/finalizer composition remain separate obligations.
-"""
 from dataclasses import dataclass
 from ._operation_ordinal import OperationOrdinalRegistry,OrdinalReservation
 from ._native_pg8000 import NativeBoundaryRefusal, NativeCall

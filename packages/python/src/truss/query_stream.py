@@ -1,9 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Explicit ordinary-role cursor streams and host-owned connection leases.
-
-This profile is synchronous, RC module ACL only; it grants no protected policy
-or SDK temporal authority. The lease excludes all raw aliases for its lifetime.
-"""
+"""Explicit ordinary-role cursor streams and host-owned connection leases."""
 from contextlib import contextmanager
 from datetime import timedelta
 from dataclasses import dataclass
@@ -35,13 +31,7 @@ def _success(result):
     return result.value
 
 def owned_stream_operation(connection_lease, *, configuration=None):
-    """Build an explicit stream operation from an exclusive host connection lease.
-
-    connection_lease() must retain exclusive ownership through context exit,
-    including time spent by the consumer between yielded pages. A borrowed active
-    transaction refuses without SQL or rollback. Unknown cleanup closes the
-    connection so the host cannot return it for reuse. No connection is opened.
-    """
+    """Build an explicit stream operation from an exclusive host connection lease."""
     if not callable(connection_lease):
         raise TypeError('Exclusive host connection lease required')
     @contextmanager

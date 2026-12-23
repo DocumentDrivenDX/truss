@@ -1,9 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Source-validated graph Subject registration and own-session metadata issuer.
-
-Fresh trusted administrator/compiler/source and DDL/routine custody remain
-premises. Caller owns settlement; this does not admit public security queries.
-"""
 from dataclasses import dataclass,replace
 from hashlib import sha256
 from importlib.resources import files

@@ -1,10 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Trusted engine preparation over an immutable, revision-bound value schema.
-
-Only closed object create/update groups select this route. The original native
-writer remains the fallback and owns diagnostic/condition precedence. Warm
-preparation performs no database query; native admission checks its basis again.
-"""
 from hashlib import sha256
 import json
 

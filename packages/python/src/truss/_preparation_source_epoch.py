@@ -1,11 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Private metadata-source bootstrap for ordinary accepted UMF catalogs.
-
-Direct trusted superuser and quiescent initial installation are premises. This
-profile covers catalog metadata and original runtime code, not action roles,
-object facts, bulk selection programs, or a protected execution permit. Callers
-own commit/rollback. Existing markers or epochs require explicit migration.
-"""
 from dataclasses import dataclass
 from hashlib import sha256
 from importlib.resources import files

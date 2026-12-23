@@ -1,15 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Private selected original pg8000 profile; no capability or closure claim.
-
-Pure inspection only. The selected resource-free subset refuses preexisting
-prepared statements rather than asserting release or borrowing their custody.
-"""
 def original_admission_symbols():
-    """Selected cooperative pg8000 profile, independently checked before use.
-
-    Compile bounded, hash-qualified source without executing it. This is driver
-    compatibility evidence, not protection against arbitrary Python tampering.
-    """
     import hashlib
     import types
     from importlib.metadata import version

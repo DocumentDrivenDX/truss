@@ -1,9 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Original catalog source-marker installation; not protected-profile admission.
-
-Trusted direct installation administrator and installation quiescence required.
-Caller owns settlement. No repair, reuse, authority issuance or security readiness.
-"""
 from dataclasses import dataclass
 from hashlib import sha256
 from importlib.resources import files

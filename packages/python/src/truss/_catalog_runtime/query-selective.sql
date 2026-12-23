@@ -1,11 +1,6 @@
 -- SPDX-License-Identifier: MIT OR Apache-2.0
--- ABI1.2 candidate sources. Canonical cells and original UMF key bytes stay unchanged.
--- Keep this index immediately searchable after managed writes; account for its
--- synchronous maintenance in the actual write/import qualification workload.
 CREATE INDEX object_query_cells_gin ON truss.object USING gin (props jsonb_path_ops) WITH (fastupdate=off);
 
--- A derived ordering projection of the existing single-string UMF key tuple.
--- NULL means outside this index's bounded subset, never an absent business key.
 CREATE FUNCTION truss.runtime_query_single_string_key(transport bytea) RETURNS text
 LANGUAGE plpgsql IMMUTABLE STRICT SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE token text;tuple bytea;payload_size int;second int;offset_bytes int;
@@ -29,16 +24,12 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_query_single_string_key(bytea) FROM PUBLIC;
 
--- The native namespace is installation/epoch/type/key/immutable-definition scoped,
--- with no root/person component. This index enforces the same authored uniqueness
--- over the admitted short single-string subset. Other key tuples remain valid.
 CREATE UNIQUE INDEX object_key_query_string_order ON truss.object_key_bucket
  (type_id,key_num,(truss.runtime_query_single_string_key(key_bytes) COLLATE "C"))
  WHERE truss.runtime_query_single_string_key(key_bytes) IS NOT NULL;
 CREATE INDEX object_key_query_string_exception ON truss.object_key_bucket(type_id,key_num)
  WHERE truss.runtime_query_single_string_key(key_bytes) IS NULL;
 
--- Shared selected-row checks retain the ordinary source's numeric/root/byte gates.
 CREATE FUNCTION truss.runtime_query_checked_ids(binding jsonb,selected_type int,selected_ids bigint[])
 RETURNS TABLE(id bigint,props jsonb)
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET row_security=off AS $$
@@ -133,7 +124,6 @@ BEGIN
    AND truss.runtime_query_single_string_key(k.key_bytes) IS NULL) THEN
   RETURN QUERY SELECT q.* FROM truss.query_page_objects(binding,selected_type,selected_key) q;RETURN;
  END IF;
- -- Separate first/continuation statements retain directly indexable ordered predicates.
  IF after_value IS NULL THEN
   SELECT coalesce(array_agg(candidate.object_id),'{}'::bigint[]) INTO selected_ids FROM (
    SELECT k.object_id FROM truss.object_key_bucket k WHERE k.type_id=selected_type AND k.key_num=key_definition.key_num

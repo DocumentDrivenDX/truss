@@ -1,11 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Native preparation authority *component*, not a fixed-cut/seal issuer.
-
-Trusted engine capture and independently qualified source-head/DDL custody are
-premises. All supplied comparison objects remain non-authoritative. Ordinary
-READ COMMITTED facades stay unchanged. No public activation, lease or seal is
-issued until original data/authority/source/completion custody is composed.
-"""
 from dataclasses import dataclass
 from hashlib import sha256
 from importlib.resources import files
@@ -48,12 +41,6 @@ def _native_path(cursor):
 
 
 def verify_preparation_mint_exclusion_with_cursor(cursor, caller_oid, issuer_owner_oid):
-    """Negative privilege prerequisite only; never issues a native permit.
-
-    OIDs must come from original native capture/installation custody. This
-    rejects effective mint rights and SET ROLE reachability to the issuer;
-    helper/DDL closure and concurrent exclusions remain separate obligations.
-    """
     _native_path(cursor)
     if any(type(value) is not int or not 0 < value < 2**32
            for value in (caller_oid, issuer_owner_oid)):
@@ -136,13 +123,6 @@ class PreparationOwnerObservation:
 
 
 def observe_preparation_owners_with_cursor(cursor, issuer, original):
-    """Current native caller/module grants; no consumer-authored owner union.
-
-    Source/head exclusion and exact frozen/current source correspondence must be
-    composed separately. This conservative component enumerates *every* module
-    in latest accepted documents, not just the modules a caller names. It does
-    not establish selected field/relationship/history or ontology action scope.
-    """
     acquire_preparation_authority_lock_with_cursor(cursor, issuer)
     verify_preparation_peer_with_cursor(cursor, original)
     header = _text_rows(cursor, """SELECT i.installation_id::text,h.rev::text,

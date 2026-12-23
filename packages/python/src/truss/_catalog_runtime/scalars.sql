@@ -1,6 +1,4 @@
 -- SPDX-License-Identifier: MIT OR Apache-2.0
--- Exact scalar cells: lexical numbers/timestamps never pass through floats or
--- PostgreSQL's finite precision numeric/timestamp projections.
 CREATE FUNCTION truss.valid_scalar_cell(cell jsonb,expected_family text DEFAULT NULL,allow_null boolean DEFAULT true) RETURNS boolean
 LANGUAGE plpgsql IMMUTABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE family text;token text;calendar date;offset_text text;
@@ -52,7 +50,6 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.logical_scalar_cell(jsonb) FROM PUBLIC;
 
--- Selected signed64 refinement; preserve original lexical bytes without casts.
 CREATE FUNCTION truss.valid_decimal_facets(facets jsonb) RETURNS boolean
 LANGUAGE plpgsql IMMUTABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE precision_value numeric;scale_value numeric;
@@ -66,7 +63,6 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.valid_decimal_facets(jsonb) FROM PUBLIC;
 
--- UMF length facets bound either Unicode scalar values or decoded bytes.
 CREATE FUNCTION truss.valid_length_facets(facets jsonb) RETURNS boolean
 LANGUAGE plpgsql IMMUTABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE maximum numeric;
@@ -127,7 +123,6 @@ BEGIN
   END IF;
   shift:=(facets->>'scale')::numeric::bigint-fraction_length+exponent_value;
   trailing_zero_count:=length(coefficient)-length(rtrim(coefficient,'0'));
-  -- Exact fixed-scale coefficient: no numeric typmod, casts or rounding.
   IF shift<0 AND -shift>trailing_zero_count THEN RETURN false;END IF;
   RETURN length(coefficient)+shift<=(facets->>'precision')::numeric::int;
  END IF;

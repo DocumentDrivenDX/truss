@@ -1,6 +1,4 @@
 -- SPDX-License-Identifier: MIT OR Apache-2.0
--- Private native attempt identity only. No program, authorization or permit
--- admission. All routines remain owner-private; no production installer exists.
 CREATE FUNCTION truss.create_preparation_attempt_anchor(
  original_store_key pg_catalog.bytea, original_data_pid pg_catalog.int4,
  original_coordinator_pid pg_catalog.int4, original_coordinator_xid pg_catalog.xid8,

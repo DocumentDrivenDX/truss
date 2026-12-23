@@ -1,10 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Selected named catalog Subject construction; not protected caller admission.
-
-Trusted direct installation administrator, original accepted source custody and
-administrative quiescence required. Role and helper lifetime remain separate.
-Caller owns commit; existing homes/routines require explicit migration.
-"""
 from dataclasses import dataclass
 from hashlib import sha256
 from importlib.resources import files

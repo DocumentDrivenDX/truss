@@ -25,12 +25,6 @@ def _integer(value, maximum):
 
 
 def encode_row_operation_address(installation, writer_xid, operation_ordinal):
-    """Candidate scalar spelling: literal UTF-8, compact JSON, standard escapes.
-
-    Identical to the existing Python receipt codec's JSON string recipe. No
-    unpaired surrogate, BOM, whitespace or newline outside strings is emitted.
-    Logical bounds do not qualify serializer/allocator or original account work.
-    """
     if type(installation) is not str or not installation or len(installation) > MAXIMUM_BYTES:
         raise ValueError('Original installation string required')
     _integer(writer_xid, 18446744073709551615)
@@ -66,12 +60,6 @@ def decode_row_operation_address(original):
 
 
 def check_custody_addresses(body, installation, actual_xid):
-    """Pure correspondence against already admitted original scope projections.
-
-    Caller strings/decoded data do not authenticate installation, transaction or
-    original registry rows. Full scope admission precedes this component; native
-    context/artifact/readiness/contributor checks remain separate obligations.
-    """
     if type(body) is not CustodyBody:
         raise ValueError('Original custody projection required')
     _integer(actual_xid, 18446744073709551615)

@@ -1,9 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Held temporal reads: owner recompilation, actual capture, guarded SQL, recheck.
-
-The compiler enrollment is intentionally absent until its real reviewed bytes
-are available. No ordinary compiler or native ABI is a fallback for this route.
-"""
 from collections.abc import Mapping
 from hashlib import sha256
 import json

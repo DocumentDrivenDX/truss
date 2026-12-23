@@ -1,5 +1,4 @@
 -- SPDX-License-Identifier: MIT OR Apache-2.0
--- Current-reader access to complete original committed mutation groups.
 CREATE FUNCTION truss.runtime_history_entity(selection jsonb,expected_release text,expected_digest text) RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE installation truss.catalog_runtime_installation%ROWTYPE;selected_type int;
@@ -67,7 +66,6 @@ BEGIN
  OR image->>'recordVersion' IS DISTINCT FROM expected_version::text THEN RAISE EXCEPTION 'original complete history image required' USING ERRCODE='55000';END IF;
  revision:=(image->>'catalogRevision')::int;
  IF entity->>'kind'='object' THEN
-  -- Force one detoast, then retain only flat property maps for this image.
   SELECT s.metadata||'{}'::jsonb INTO STRICT schema_metadata FROM truss.runtime_type_schema s
    WHERE s.rev=revision AND s.type_id=(entity->>'typeId')::int;
   pin:=schema_metadata->>'typePin';property_pins:=schema_metadata->'propertyPins';property_access:=schema_metadata->'propertyAccess';
@@ -77,8 +75,6 @@ BEGIN
  FOR member IN SELECT value FROM jsonb_array_elements(image->'properties') LOOP
   property_id:=(member->>'propertyId')::int;
   IF property_pins IS NULL THEN
-   -- Project flat local maps once; repeated helper calls would detoast the
-   -- complete stored type metadata again for every property in this image.
    SELECT s.metadata||'{}'::jsonb INTO STRICT schema_metadata FROM truss.runtime_type_schema s
     WHERE s.rev=revision AND s.type_id=(entity->>'typeId')::int;
    property_pins:=schema_metadata->'propertyPins';property_access:=schema_metadata->'propertyAccess';schema_metadata:=NULL;
@@ -142,8 +138,6 @@ BEGIN
   OR physical.prop_id IS DISTINCT FROM (event->>'propertyId')::int
   OR physical.origin IS DISTINCT FROM truss.runtime_exact_wrapper('origin',convert_to((event->'origin')::text,'UTF8')) THEN
    RAISE EXCEPTION 'physical and semantic history correspondence required' USING ERRCODE='55000';END IF;
-  -- The canonical producer already settled the transition. Only the original
-  -- edge endpoint/root policy is additional to the public history images.
   IF event->>'historyProfile'='truss-native-owned-edge-mutation/0.1' AND NOT edge_readers_checked THEN
    SELECT t.endpoint_ownership INTO STRICT edge_context FROM truss.runtime_edge_transition t
     WHERE t.edge_id=physical.entity_id AND t.rel_type_id=physical.entity_type AND t.writer_xid=writer
@@ -161,7 +155,6 @@ BEGIN
   END IF;
   IF entity->>'kind'='object' THEN
    IF property_pins IS NULL OR property_revision IS DISTINCT FROM physical.rev OR property_type IS DISTINCT FROM physical.entity_type THEN
-    -- One detoast per revision/type; permissions below remain live per reader.
     SELECT s.metadata||'{}'::jsonb INTO STRICT schema_metadata FROM truss.runtime_type_schema s
      WHERE s.rev=physical.rev AND s.type_id=physical.entity_type;
     property_type_pin:=schema_metadata->>'typePin';property_pins:=schema_metadata->'propertyPins';property_access:=schema_metadata->'propertyAccess';
@@ -226,8 +219,6 @@ BEGIN
  IF maximum_events IS NULL OR maximum_events NOT BETWEEN 1 AND 65536 OR maximum_bytes IS NULL OR maximum_bytes NOT BETWEEN 1 AND 16777216
  OR selected_version IS NOT NULL AND selected_version<1 THEN RAISE EXCEPTION 'bounded history request required' USING ERRCODE='22023';END IF;
  entity:=truss.runtime_history_entity(selection,expected_release,expected_digest);
- -- F3v reader gate: retained-history reads refuse a durable loading generation
- -- here, after admission and before any journal row is read.
  PERFORM truss.runtime_bulk_reader_admit();
  captured_revision:=(SELECT rev FROM truss.schema_head WHERE id=1);frontier:=pg_snapshot_xmin(pg_current_snapshot());
  IF cursor_bytes IS NOT NULL THEN
@@ -264,7 +255,6 @@ BEGIN
    END LOOP;
    IF record_image IS NULL THEN RAISE EXCEPTION 'complete retained version witness unavailable' USING ERRCODE='P1010';END IF;
   END IF;
-  -- Recheck every original group dependency immediately before publication.
   PERFORM truss.runtime_history_group(entity,first_event.xid,first_event.ver,maximum_events,maximum_bytes);
  END IF;
  PERFORM truss.runtime_history_entity(selection,expected_release,expected_digest);
@@ -284,15 +274,12 @@ BEGIN
  entity:=truss.runtime_history_entity(selection,expected_release,expected_digest);
  captured_revision:=(SELECT rev FROM truss.schema_head WHERE id=1);frontier:=pg_snapshot_xmin(pg_current_snapshot());
  IF maximum_bytes IS NULL OR maximum_bytes NOT BETWEEN 1 AND 16777216 THEN RAISE EXCEPTION 'bounded provenance output required' USING ERRCODE='22023';END IF;
- -- F3v reader gate: provenance reads refuse a durable loading generation here,
- -- after admission and before any source ledger row is read.
  PERFORM truss.runtime_bulk_reader_admit();
  kind:=CASE entity->>'kind' WHEN 'object' THEN 'o' ELSE 'e' END;
  SELECT * INTO ledger FROM truss.runtime_import_source WHERE entity_kind=kind AND entity_id=(entity->>'id')::bigint;
  IF NOT FOUND THEN
   IF EXISTS(SELECT 1 FROM truss.record_source WHERE entity_kind=kind AND entity_id=(entity->>'id')::bigint) THEN
    RAISE EXCEPTION 'original source ledger required' USING ERRCODE='55000';END IF;
-  -- Absence is meaningful only for an authorized original committed creation.
   creation:=convert_from(truss.read_history(selection,NULL,1,4096,maximum_bytes,expected_release,expected_digest),'UTF8')::jsonb;
   IF creation->>'outcome' IS DISTINCT FROM 'record' THEN RAISE EXCEPTION 'original committed creation required' USING ERRCODE='P1010';END IF;
   IF creation->'event'->>'writerXid' IS NULL OR (creation->'event'->>'writerXid')::xid8>=frontier THEN

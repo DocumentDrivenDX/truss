@@ -1,9 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Public grouped-operation contracts; select providers through the reference assembly.
-
-All facade calls are synchronous. The host transaction owns durability; creating
-these values never proves application, namespace authority, replay or commit.
-"""
+"""Public grouped-operation contracts; select providers through the reference assembly."""
 from dataclasses import dataclass, field
 from typing import Generic, Literal, Protocol, TypeAlias, TypeVar, overload
 from .contracts import ABSENT, Absent, CapabilitySelection, ExactArtifact, ExactValue, ProfilePin, TypedIdentity, _Carrier
@@ -397,11 +393,7 @@ class GroupCapability(Protocol):
 
 
 def validate_request_result(request: GroupRequestSelection, result: GroupApplicationResult) -> None:
-    """Check request/result shape compatibility; never verifies replay authority.
-
-    Capability admission must still verify actual original namespace, input,
-    receipt and pending/committed evidence. No lookup or retry is performed here.
-    """
+    """Check request/result shape compatibility; never verifies replay authority."""
     if type(request) not in (RequestNone, RequestPresent) or type(result) not in (GroupSuccess, GroupFailed, GroupUnavailable):
         raise ValueError('Original contract variants required')
     if type(request) is RequestNone:

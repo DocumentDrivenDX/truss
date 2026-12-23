@@ -1,10 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Excluded-administrator selection diagnostic, never a protected data entrypoint.
-
-The trusted assessor supplies a dedicated RR/read-only connection. No ordinary
-caller, permit, current-authority result or arbitrary SQL is accepted. Source
-and writer closure remain obligations of the unfinished native guard.
-"""
 from dataclasses import dataclass
 import psycopg
 from psycopg.rows import tuple_row
@@ -39,12 +33,6 @@ def _parameters(statement):
 
 
 def diagnose_preparation_selection(connection, *, program_id, native_module_path):
-    """Execute original producer SQL unchanged with RawCursor's $n protocol.
-
-    Caller owns transaction settlement. All population preflights precede any
-    selector submission; no row escapes on a violation or overflow. The returned
-    original lowering retains the complete typed column/parameter mapping.
-    """
     if type(connection) is not psycopg.Connection or type(program_id) is not int or program_id <= 0:
         raise ValueError('Dedicated original diagnostic connection and program required')
     if connection.info.transaction_status != psycopg.pq.TransactionStatus.INTRANS:

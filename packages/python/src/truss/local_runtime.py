@@ -89,13 +89,7 @@ def _socket_directory(data_directory: Path) -> Path:
 
 
 class LocalPostgres:
-    """Own one isolated local cluster; connections and transactions belong to callers.
-
-    Install ``umf-truss[local]``. Each data directory owns a PostgreSQL 18
-    cluster and a private, short Unix-socket directory. The context stops the
-    server and retains data; it never initializes or upgrades Truss. A context
-    cannot be reentered or restarted; use a new context for restart.
-    """
+    """Own one isolated local cluster; connections and transactions belong to callers."""
 
     def __init__(self, data_directory: str | Path):
         self._requested_directory = Path(data_directory).expanduser()

@@ -1,10 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Public, explicitly selected temporal value contracts.
-
-These immutable DTOs do not select or qualify a native temporal provider. The
-ordinary contracts remain closed; callers must use the temporal assembly route
-for any future execution of these values.
-"""
+"""Public, explicitly selected temporal value contracts."""
 from __future__ import annotations
 
 from dataclasses import dataclass, field

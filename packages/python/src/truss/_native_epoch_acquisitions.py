@@ -1,9 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Private original acquisition lifecycle; not source/authority admission.
-
-Only mediated native controls preserve this state. Any ordinary subsequent
-call closes it before invocation until a protected dispatcher is qualified.
-"""
 from dataclasses import dataclass
 from ._native_pg8000 import NativeBoundaryRefusal,NativeCall
 

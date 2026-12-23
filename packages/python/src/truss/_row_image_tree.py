@@ -4,12 +4,6 @@ from ._row_event_attribution import _index, _integer
 
 
 def check_row_image_tree(capture):
-    """Check all retained nodes/payloads; never infer authorized logical absence.
-
-    Consumes a bounded capture. Definition/member/scalar codec meaning, original
-    capture/context, current authority and native publication remain independent.
-    Iterative reachability avoids recursion and walks each node/edge once.
-    """
     def refuse(): raise ValueError('row-image-tree:unavailable')
     if type(capture) is not RowImageCapture: refuse()
     try:

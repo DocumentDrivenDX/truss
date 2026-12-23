@@ -1,9 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Experimental compiler boundary. No database execution or authority issuance.
-
-The trusted host supplies the original Weft compile_json function. The frozen
-source/build must be verified separately; a callable or artifact cannot prove it.
-"""
+"""Experimental compiler boundary. No database execution or authority issuance."""
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 import hashlib
@@ -90,13 +86,7 @@ class CompiledQuery:
 
 
 class CompilerBoundary:
-    """Synchronous embedded compiler; no SQL execution, retry or native permit.
-
-    Input is the complete original owner request, not a Python model translation.
-    The original callback is captured once. Disposal withholds pending publication.
-    Compiler response limits are component bounds, not original operation-account
-    or native heap qualification. Do not turn a CompiledQuery into a SQL authority.
-    """
+    """Synchronous embedded compiler; no SQL execution, retry or native permit."""
     def __init__(self, compile_json: Callable[[str], str]):
         if (not callable(compile_json) or inspect.iscoroutinefunction(compile_json)
             or inspect.isasyncgenfunction(compile_json)

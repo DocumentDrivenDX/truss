@@ -1,9 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Private original fresh-epoch response custody; never a held-cut capability.
-
-The observed row is historical after return. Autocommit, savepoint rollback,
-same-writer issuance or transaction completion can end/change its lock scope.
-"""
 from ._native_epoch_acquisitions import NativeFreshEpochObservation
 from dataclasses import dataclass
 import hashlib,re,struct

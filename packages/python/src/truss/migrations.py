@@ -1,9 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Explicit latest-only administrative migrations over an idle host connection.
-
-The tool owns transaction settlement. The host supplies a connection factory and
-CONTRACT-007 restart-durable HostRecoveryRegistry; no caller transaction is adopted.
-"""
+"""Explicit latest-only administrative migrations over an idle host connection."""
 from __future__ import annotations
 from dataclasses import dataclass
 from uuid import uuid4,UUID
@@ -89,11 +85,7 @@ class RuntimeMigrations:
     verify=status
 
     def backup_metadata(self):
-        """Companion to logical backup: pg_dump omits table-row-type ACLs.
-
-        Return only the qualified source's private type closure. Applying this
-        companion belongs to an explicit offline restore, never migration repair.
-        """
+        """Companion to logical backup: pg_dump omits table-row-type ACLs."""
         state=self.status();manifest,artifacts,_=load_recipe()
         profile=profile_for(manifest,artifacts,state['manifestSha256'])
         names={row[0] for row in profile['inventory']['relations'] if row[1] in ('r','p')}

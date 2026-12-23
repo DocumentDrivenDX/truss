@@ -1,11 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Python conveniences for already admitted finite numeric tokens.
-
-This module converts already admitted tokens; it does not admit UMF grammar,
-facets or a native storage domain.
-The caller supplies its selected finite byte bound; original spelling is retained.
-No arithmetic, key normalization or native-domain qualification is performed.
-"""
+"""Python conveniences for already admitted finite numeric tokens."""
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 

@@ -1,9 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Private fresh-install privilege boundary; no facade or readiness authority.
-
-The trusted installer must quiesce administrative changes. The caller owns its
-transaction. Existing runtime profiles are not reinterpreted by this primitive.
-"""
 
 import json
 from dataclasses import dataclass
@@ -624,12 +619,6 @@ def _verify(cursor, namespace, owner, client, original, *, allowed_routines=()):
 
 
 def protect_installation_in_transaction(host, transaction, roles):
-    """Protect existing fresh objects using one host-owned operation savepoint.
-
-    No role reuse, settlement, retry, actor adoption or installation publication.
-    Run after installer-owned metadata checks and before runtime admission.
-    Client credentials and facade grants are deliberately absent at this stage.
-    """
     if type(host) is not PsycopgHost or type(roles) is not InstallationRoles:
         return Error(ExecutionFailure('execution_obligation','Installation host and roles required'))
     try:
@@ -646,11 +635,6 @@ def protect_installation_in_transaction(host, transaction, roles):
 
 
 def installation_administrator_with_cursor(cursor, owner_oid=None):
-    """Direct trusted session administrator; consumer admission is separate.
-
-    Existing installation ownership uses current native INHERIT edges, not
-    definer-context cached membership. The caller pins search_path first.
-    """
     cursor.execute("""SELECT oid,rolname::text,rolsuper,rolcreaterole,current_user=session_user,
         pg_catalog.current_setting('role')='none' FROM pg_catalog.pg_roles WHERE rolname=session_user""",prepare=False)
     actor=cursor.fetchone()

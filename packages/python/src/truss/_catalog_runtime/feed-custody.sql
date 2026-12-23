@@ -1,6 +1,3 @@
--- Versioned source custody over one exact Truss feed interval.
--- External destination registration and protected ACK authority remain owned
--- by the Ashlar source holder; these bytes are retained only for correspondence.
 CREATE TABLE truss.runtime_feed_source_custody (
  custody_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
  backend_pid integer NOT NULL,
@@ -44,9 +41,6 @@ CREATE TABLE truss.runtime_feed_source_custody (
  CHECK(release_sha256 ~ '^[0-9a-f]{64}$'));
 REVOKE ALL ON TABLE truss.runtime_feed_source_custody FROM PUBLIC;
 
--- A session-level two-int advisory lock is the liveness witness. pg_locks is
--- globally observable and is matched on the complete lock identity, database,
--- owning backend, mode and grant state; a reused PID alone cannot keep custody.
 CREATE FUNCTION truss.runtime_feed_custody_lock_active(selected_pid integer,
  selected_key_a integer,selected_key_b integer)
 RETURNS boolean LANGUAGE sql VOLATILE SECURITY DEFINER
@@ -74,8 +68,6 @@ BEGIN
   END IF;
   RETURN;
  END IF;
- -- No active holder exists. A concurrent open takes the consumer row FOR
- -- UPDATE NOWAIT before publishing its custody row; this is the race fence.
 END;
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_feed_custody_assert_mutable(text) FROM PUBLIC;
@@ -175,10 +167,7 @@ BEGIN
   RAISE EXCEPTION 'original live source host marker required' USING ERRCODE='55P03';
  END IF;
  PERFORM truss.runtime_feed_authorize(selected_consumer,expected_release,expected_digest);
- -- Consumer row serialization closes the race with ACK/re-registration.
  SELECT * INTO STRICT consumer FROM truss.runtime_feed_consumer WHERE consumer_id=selected_consumer FOR UPDATE NOWAIT;
- -- Session lock release is automatic on connection loss and survives a caller
- -- rollback. It never depends on pid reuse or pg_stat_activity visibility.
  SELECT * INTO stale FROM truss.runtime_feed_source_custody WHERE consumer_id=selected_consumer;
  IF FOUND THEN
   IF truss.runtime_feed_custody_lock_active(stale.backend_pid,stale.lock_key_a,stale.lock_key_b) THEN

@@ -1,10 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Private cooperative automatic-call scope; not public C02 qualification.
-
-Native generation/adoption custody stays authoritative. The shared arbitration
-service is retained for eventual assembled operations; these control calls do
-not fabricate leases or completion artifacts. Caller owns settlement/connection.
-"""
 from dataclasses import dataclass
 from threading import Lock
 from ._host_execution import HostExecutor

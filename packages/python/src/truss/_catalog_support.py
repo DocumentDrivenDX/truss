@@ -9,11 +9,6 @@ from .preparation import _require_original_preparation
 from ._owner_evidence_json import decode_owner_evidence_json
 
 def evaluate_catalog_support(prepared):
-    """Evaluate only the exact selected policy before native catalog effects.
-
-    Unregistered pins remain unavailable. No owner-known declaration is turned
-    into value enforcement, complete assertion coverage or installation authority.
-    """
     _require_original_preparation(prepared)
     choices=prepared.input()
     selected=choices['supportProfile']

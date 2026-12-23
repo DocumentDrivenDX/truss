@@ -1,17 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Bulk-load slice D2: the process adapter around the ``truss-bulk-loader`` binary.
-
-Spawns the binary (slice T1/H1 framing, ``loader/README.md``), writes the JSON load
-request to its stdin, reads the framed stdout -- ``S`` segment frames carrying
-``(table, COPY-text chunk)`` pairs the transport streams verbatim, closed by exactly
-one ``R`` report frame -- and exposes the parsed report once the stream ends. The
-driver iterates ``LoaderRun`` inside its locked transaction; after the COPY and
-before ``copy_end`` it reserves both allocation sequences past the report's
-high-water marks (:func:`reserve_loader_sequences`) so ordinary writes never redraw a
-loaded id. A non-zero exit or a truncated/bad frame is a named :class:`BulkLoadRefused`
-that fails the load and rolls the transaction back to the empty graph; the loader's
-own refusal reasons pass through unchanged so one stderr line names the exact gate.
-"""
 from dataclasses import dataclass
 from pathlib import Path
 import json
@@ -81,14 +68,6 @@ def default_loader_binding(cursor, catalog) -> LoaderBinding:
 
 def run_loader_canary(binding: LoaderBinding, sources: dict, module: str, element: str,
                       key_values: list) -> bytes:
-    """Spawn the loader binary with one canary request and answer its exactly-one JSON
-    line ``{"key_hex": "<hex>"}`` as the key bytes (``loader/README.md``) -- the same Rust
-    encoder that writes the rows' key bytes.
-
-    A non-zero exit passes the loader's named refusal reason through unchanged -- the
-    same stderr-and-nonzero-exit rule as the load path above; stdout that is not that one
-    line is a named ``LOADER_CANARY_INVALID``.
-    """
     request = {'kind': 'canary', 'umf_root': binding.umf_root, 'context': binding.context,
                'sources': sources, 'type': {'module': module, 'element': element},
                'key_values': key_values}
@@ -148,11 +127,6 @@ def _check_loader_exit(code: int, stderr: bytes) -> None:
 
 
 def iter_frames(stdout):
-    """Yield ``('segment', table, chunk)`` then finally ``('report', LoaderReport)``.
-
-    Each frame is ``[u32 BE body length][body]``; a short read mid-frame, an unknown
-    tag or an EOF without the closing report is a named ``LOADER_FRAME_INVALID``.
-    """
     while True:
         header = _read_exactly(stdout, 4)
         if not header:
@@ -186,14 +160,6 @@ def loader_request(umf_root: str, context: dict, sources: dict, xid: str, record
 
 
 class LoaderRun:
-    """One spawn of the binary: an iterable of ``(table, chunks)`` segments whose
-    ``report`` holds the parsed ``R`` frame once the stream has been consumed.
-
-    Iterating starts the process, so the driver spawns it inside the load
-    transaction; refusing mid-stream raises before any later chunk reaches STDIN and
-    the transaction rolls back. Re-rendering means spawning again: a refused batch
-    leaves the loader no state, so the whole run is retryable.
-    """
 
     def __init__(self, request: dict, binary=None):
         self.binary = resolve_loader_binary(binary)
@@ -255,14 +221,6 @@ def probe_loader_pin(binding: LoaderBinding, sources: dict) -> LoaderReport:
 
 
 def reserve_loader_sequences(connection, report: LoaderReport) -> None:
-    """Advance ``truss.id_seq`` and ``truss.key_storage_row_seq`` past the run's
-    high-water marks, inside the load transaction and before ``copy_end``.
-
-    ``setval`` marks the value used, so the next draw lands one above the mark;
-    ``GREATEST`` keeps a sequence that already runs ahead where it is. Sequences do
-    not roll back with the transaction, but a skipped id is harmless and a redrawn
-    loaded id would collide, so reservation only ever moves them forward.
-    """
     for sequence, mark in (('truss.id_seq', report.id_high_water),
                            ('truss.key_storage_row_seq', report.key_storage_high_water)):
         if mark <= 0:

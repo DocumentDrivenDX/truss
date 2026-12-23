@@ -1,9 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Typed providers for the implemented native Python profiles.
-
-These are selected operation surfaces, not authority or readiness credentials.
-Calls always return through the owning assembly's protected execution path.
-"""
+"""Typed providers for the implemented native Python profiles."""
 from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Mapping, Generic, Literal, TypeVar

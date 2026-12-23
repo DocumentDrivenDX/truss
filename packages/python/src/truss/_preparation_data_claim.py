@@ -1,9 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Engine data capture and excluded control issuance; no native authority.
-
-Consumes UMF a8f73415's private claim ABI only when independently installed and
-admitted by its owner. Its spike storage is not installed or vendored here.
-"""
 from dataclasses import dataclass, field
 import uuid
 from ._engine_preparation import _EnginePreparationSession
@@ -61,12 +56,6 @@ def capture_preparation_claim_data(session):
 
 def issue_preparation_data_claim_in_transaction(host, transaction, *, anchor_id,
                                                anchor_nonce, data):
-    """Excluded E only; caller owns independent commit, with no automatic retry.
-
-    The original coordinator must consume committed native identity inside its
-    eventual guard. A returned UUID is pending and never permission. Native E
-    independently verifies the original peers, anchor, program and store.
-    """
     try:
         if (type(host) is not PsycopgHost or type(data) is not PreparationClaimData
                 or type(anchor_id) is not int or not 0 < anchor_id < 2**31

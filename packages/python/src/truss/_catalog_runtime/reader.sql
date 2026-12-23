@@ -1,9 +1,4 @@
 -- SPDX-License-Identifier: MIT OR Apache-2.0
--- Person-scoped catalog metadata; no complete unauthorized source crosses the facade.
--- Private actor is issued by the current native invocation, never retained
--- or accepted from a public caller. Module policy/membership checks stay live.
--- Reuse plans for repeated private point lookups; function-local settings
--- restore the caller policy on return, including exceptional return.
 CREATE FUNCTION truss.runtime_can_read_qualified(document_id text,module_id text,qualified_actor oid) RETURNS boolean
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp SET plan_cache_mode='force_generic_plan' AS $$
 DECLARE person oid;policy truss.module_access%ROWTYPE;
@@ -30,17 +25,11 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_can_read(text,text) FROM PUBLIC;
 
--- Revision published by reader_catalog for this read-only transaction. A later
--- statement of the same read compares it with schema_head and refuses when a
--- catalog acceptance committed between them.
 CREATE FUNCTION truss.runtime_require_catalog_revision(captured int) RETURNS void
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE head int; observed text;
 BEGIN
  SELECT rev INTO STRICT head FROM truss.schema_head WHERE id=1;
- -- A finished transaction leaves the setting as an empty string, not NULL.
- -- Only a read-only transaction publishes it, so a later read-write use of the
- -- same connection does not compare that empty string with the catalog head.
  observed:=CASE WHEN current_setting('transaction_read_only')='on' THEN nullif(current_setting('truss.graph_catalog_revision', true),'') END;
  IF captured IS DISTINCT FROM head OR (observed IS NOT NULL AND observed IS DISTINCT FROM head::text) THEN
   RAISE EXCEPTION 'catalog changed' USING ERRCODE='55P03';
@@ -83,12 +72,9 @@ BEGIN
   modules:=modules||jsonb_build_array(module);
   IF octet_length(modules::text)>maximum_bytes THEN RAISE EXCEPTION 'catalog byte limit' USING ERRCODE='54000';END IF;
  END LOOP;
- -- Membership may have changed while the projection was assembled.
  FOR module IN SELECT value FROM jsonb_array_elements(modules) LOOP
   IF NOT truss.runtime_can_read(module->>'documentId',module->>'moduleId') THEN RAISE EXCEPTION 'current reader required' USING ERRCODE='P1403';END IF;
  END LOOP;
- -- Recheck every dependency actually used in the buffered projection, even if
- -- that owner was revoked before its own module was visited and emitted.
  FOR dependency IN
   SELECT DISTINCT document_id,module_id FROM (
    SELECT t.document_id,p.declaration_module AS module_id
@@ -136,9 +122,6 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.reader_catalog(int,int,text,text) FROM PUBLIC;
 
--- Cache validators are installation-scoped opaque fingerprints, never grants.
--- Every invocation still validates the current person, catalog basis and all
--- effective module policies before returning either a snapshot or a hit.
 CREATE FUNCTION truss.reader_catalog_if_changed(maximum_count int,maximum_bytes int,expected_release text,expected_digest text,validator text) RETURNS bytea
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET row_security=off AS $$
 DECLARE installation truss.catalog_runtime_installation%ROWTYPE;captured_revision int;actor oid;captured_actor oid;
@@ -194,9 +177,6 @@ BEGIN
     'catalog',convert_from(catalog_bytes,'UTF8')::jsonb)::text,'UTF8');
   IF octet_length(response_bytes)>maximum_bytes THEN RAISE EXCEPTION 'conditional catalog byte limit' USING ERRCODE='54000';END IF;
  END IF;
- -- Re-read the whole authority basis immediately before either response. A
- -- valid person identity alone is insufficient after a membership or policy
- -- change while the projection was being assembled.
  actor:=truss.runtime_person(false);
  SELECT coalesce(jsonb_agg(jsonb_build_array(p.document_id,p.module,truss.runtime_can_read_qualified(p.document_id,p.module,actor))
    ORDER BY p.document_id COLLATE "C",p.module COLLATE "C"),'[]'::jsonb)
@@ -292,7 +272,6 @@ BEGIN
  SELECT * INTO STRICT installation FROM truss.runtime_current_installation();
  IF installation.release_id IS DISTINCT FROM expected_release OR installation.release_sha256 IS DISTINCT FROM expected_digest THEN
   RAISE EXCEPTION 'selected runtime required' USING ERRCODE='0A000';END IF;
- -- No share lock: this is a cache key, not admission of a write.
  SELECT rev INTO STRICT revision FROM truss.schema_head WHERE id=1;
  IF revision<1 THEN RAISE EXCEPTION 'accepted catalog required' USING ERRCODE='0A000';END IF;
  IF selected_document IS NULL THEN RETURN convert_to(jsonb_build_object('catalogRevision',revision::text)::text,'UTF8');END IF;

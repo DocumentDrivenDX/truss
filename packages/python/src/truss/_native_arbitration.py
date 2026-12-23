@@ -1,9 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Original native operation ledger composed with private arbitration.
-
-Successful release requires the exact registered original completion producer.
-Without one, native facts and locators cannot establish resource restoration.
-"""
 from dataclasses import dataclass
 from uuid import uuid4
 from threading import Lock

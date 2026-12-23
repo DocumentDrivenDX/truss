@@ -1,9 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Restart-durable local implementation of CONTRACT-007 HostRecoveryRegistry.
-
-The embedding host owns this file and its access. Original obligations and
-observations are immutable; this registry neither executes nor retries work.
-"""
+"""Restart-durable local implementation of CONTRACT-007 HostRecoveryRegistry."""
 import json
 from contextlib import contextmanager
 import sqlite3

@@ -1,9 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Private synchronous query coordination; no native/security service factory.
-
-Only original admitted host services may supply this boundary. Unit callbacks
-do not qualify native authority, snapshot, result decoding or cleanup semantics.
-"""
 from dataclasses import dataclass
 import inspect
 from threading import Lock
@@ -134,12 +129,6 @@ def _validate_transport_rows(rows, column_count):
 
 
 class QueryCoordinator:
-    """Implementation seam for the existing host/handler/read-scope contract.
-
-    host.read_context() must return the original admitted context manager.
-    The host owns connections, transactions, authority, cleanup and settlement.
-    This coordinator neither commits nor retries. No public ready-engine export.
-    """
     def __init__(self, compiler: CompilerBoundary, host=None):
         self._compile = compiler.compile_request
         self._context = host.read_context if host is not None else None

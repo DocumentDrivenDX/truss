@@ -26,11 +26,6 @@ class _FactRelationComparison:
 
 
 def _prepare_fenced_fact_cut(relations, callback, *, existing_locks=False):
-    """Copy/qualify selected table cuts; source/authority fencing is separate.
-
-    Independent admitted mapping and installed-trigger lifetime are premises.
-    Excludes selected table DML only, not role/grant/config/source changes.
-    """
     if type(existing_locks) is not bool:
         raise ValueError('Exact fact lock acquisition mode required')
     if type(relations) is not tuple or not 1 <= len(relations) <= 32:

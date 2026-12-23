@@ -1,12 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Bulk-load slice T1: COPY-over-STDIN transport from loader chunks to the owner connection.
-
-The loader renders the five written tables as COPY text (its L1-L3b wire contract) and
-hands the host chunks of it. This module pipes each chunk run into ``COPY ... FROM STDIN``
-on the connection the driver already holds for the load transaction, after its writer lock
-and ``copy_begin``. It never commits, locks or rolls back: a named refusal leaves the open
-COPY failed for the caller's rollback, and every delivered chunk is counted in a receipt.
-"""
 from dataclasses import dataclass
 from typing import Iterable
 
@@ -52,12 +44,6 @@ def _payload(table: str, data: str | bytes) -> bytes:
 
 
 def stream_segment(connection, table: str, chunks: Iterable[str | bytes]) -> CopyReceipt:
-    """Stream one table's COPY-text chunks over STDIN on ``connection``.
-
-    Chunks may split lines anywhere; an empty chunk delivers nothing. The final row needs
-    no trailing newline. Raises :class:`BulkLoadRefused` before any write when the table is
-    unknown, and mid-stream on a NUL byte, leaving the COPY failed for the caller's rollback.
-    """
     statement = copy_statement(table)
     rows = nbytes = 0
     open_row = False
@@ -76,11 +62,6 @@ def stream_segment(connection, table: str, chunks: Iterable[str | bytes]) -> Cop
 
 
 def stream_load(connection, segments: Iterable[tuple[str, Iterable[str | bytes]]]) -> dict[str, CopyReceipt]:
-    """Stream ``(table, chunks)`` segments in order; receipts accumulate per table.
-
-    Segments are table-grouped loader batches. Receipts accumulate across batches and
-    report what reached STDIN, not what committed; the commit is the driver's.
-    """
     receipts: dict[str, CopyReceipt] = {}
     copy_error = None
     for table, chunks in segments:

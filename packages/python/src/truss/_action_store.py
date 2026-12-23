@@ -1,11 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""One original shared store registration; no authentication or native permit.
-
-Trusted quiescent direct installer, PG18.6 and complete original metadata basis.
-Pending issuance is not committed context. Fresh observation preserves original
-receipts even when incarnation/source mismatch fences use. Absence never proves
-rollback. The guard epoch is excluded from replay namespace identity.
-"""
 from dataclasses import dataclass
 from importlib.resources import files
 import json
@@ -233,15 +226,6 @@ def observe_action_store_in_transaction(host,transaction,*,registration_key):
 
 
 def verify_action_store_enrollment_context_with_cursor(cursor,store_context,installation_id):
-    """Initial trusted quiescent administrative comparison, not a source cut.
-
-    Holding the operational epoch SHARE cut would correctly prohibit later
-    routine DDL. This immutable issued-row check therefore does not establish
-    current-source closure or authorization. Native runtime release comparison
-    uses the current overlay, never immutable genesis release labels. Under
-    native immutable issuance/RC visibility, a distinct visible issuer is
-    committed; long-lived receipts do not depend on retained CLOG history.
-    """
     store_context=_capture_action_store_context(store_context)
     state=_text_rows(cursor,"SELECT pg_catalog.current_setting('server_version_num'),pg_catalog.current_setting('transaction_isolation'),pg_catalog.current_setting('transaction_read_only'),pg_catalog.current_setting('role')",limit=1)
     if len(state)!=1 or not server_version_admitted(state[0][0]) or state[0][1:]!=('read committed','off','none'):

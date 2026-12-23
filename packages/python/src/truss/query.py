@@ -100,8 +100,5 @@ class QueryPage:
 
 @dataclass(frozen=True, slots=True)
 class QueryCatalogSources:
-    """Original admitted compiler inputs for an inert build-time catalog.
-
-    These bytes grant no authority; every execution reacquires native context.
-    """
+    """Original admitted compiler inputs for an inert build-time catalog."""
     request_json: str

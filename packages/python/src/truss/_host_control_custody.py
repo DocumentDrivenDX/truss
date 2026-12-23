@@ -1,11 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Private original simple-query control ledger; no public adoption claim.
-
-Explicit host baseline observation may retire prior unnamed resources. Subsequent
-host SQL is cooperative resource-free work; opaque resource-producing functions,
-untracked raw aliases and arbitrary server-side prepared/cursor creation are not
-qualified. Accounting covers controlled frame/decode payloads, not total heap.
-"""
 from dataclasses import dataclass, replace
 from threading import Lock
 from ._native_pg8000 import NativeBoundaryRefusal

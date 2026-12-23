@@ -1,5 +1,3 @@
--- This separate audit grant authorizes metadata-only disclosure over the full
--- retained owner union; it does not grant ordinary data reads.
 CREATE FUNCTION truss.grant_import_audit_access(selected_document text,selected_module text,
  selected_auditor_role text) RETURNS bytea
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp
@@ -41,9 +39,6 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.grant_import_audit_access(text,text,text) FROM PUBLIC;
 
--- `original_records` is rederived by the native chunk processor from the exact
--- original envelope. Only identity, source digests and the complete owner union
--- are retained; payload bytes are never copied into this audit relation.
 CREATE FUNCTION truss.runtime_record_import_load(invocation uuid,chunk_no int,total_no int,
  selected_load_id text,origin_value jsonb,input_sha text,original_count int,
  original_records jsonb,chunk_records jsonb,chunk_outcomes jsonb,
@@ -79,9 +74,6 @@ BEGIN
  IF octet_length(convert_to(origin_value::text,'UTF8'))>1048576 THEN
   RAISE EXCEPTION 'original asserted import origin exceeds retained limit' USING ERRCODE='54000';END IF;
 
- -- Derive owner scope from every exact original record, including rejected or
- -- skipped records and siblings in later chunks. Unknown/malformed scope blocks
- -- audit rather than authorizing a partial prefix.
  FOR record_value IN SELECT value FROM jsonb_array_elements(original_records) LOOP
   BEGIN
   IF jsonb_typeof(record_value) IS DISTINCT FROM 'object' OR record_value-ARRAY['kind','identity','payload','payloadProfile']<>'{}'::jsonb
@@ -108,9 +100,6 @@ BEGIN
    IF NOT FOUND OR owner_entry IS DISTINCT FROM jsonb_build_object('documentId',selected_type.document_id,'moduleId',selected_type.module) THEN
     RAISE EXCEPTION 'exact original type owner required' USING ERRCODE='22023';END IF;
    IF NOT owners @> jsonb_build_array(owner_entry) THEN owners:=owners||jsonb_build_array(owner_entry);END IF;
-   -- Include all declaration/item owners reachable through this type. This is
-   -- a conservative historical union and prevents metadata disclosure when an
-   -- imported value depends on a hidden property module.
    FOR owner_entry IN SELECT DISTINCT jsonb_build_object('documentId',selected_type.document_id,'moduleId',p.declaration_module)
     FROM truss.prop_def p WHERE p.type_id=selected_type.type_id AND p.retired_rev IS NULL LOOP
     IF NOT owners @> jsonb_build_array(owner_entry) THEN owners:=owners||jsonb_build_array(owner_entry);END IF;
@@ -184,8 +173,6 @@ BEGIN
    IF NOT FOUND THEN RAISE EXCEPTION 'complete original relationship owner required' USING ERRCODE='22023';END IF;
    owner_entry:=jsonb_build_object('documentId',selected_relation.document_id,'moduleId',selected_relation.module);
    IF NOT owners @> jsonb_build_array(owner_entry) THEN owners:=owners||jsonb_build_array(owner_entry);END IF;
-   -- An unattributed relationship has no association Record/property schema.
-   -- Retain its real declaration owner; never fabricate an association type.
    IF selected_relation.assoc_type_id IS NOT NULL THEN
    SELECT * INTO selected_type FROM truss.type_def WHERE type_id=selected_relation.assoc_type_id AND retired_rev IS NULL;
    IF NOT FOUND THEN RAISE EXCEPTION 'complete original association type required' USING ERRCODE='22023';END IF;

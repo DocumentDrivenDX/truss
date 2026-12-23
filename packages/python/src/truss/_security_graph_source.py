@@ -1,10 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Original reified graph source archive; never a compiler/native admission token.
-
-The trusted host supplies original owner compiler bytes. Comparisons preserve
-physical/logical source identities and accepted census without interpreting SQL.
-Native installer/epoch machinery separately verifies actual source and custody.
-"""
 from dataclasses import dataclass,field,replace
 from hashlib import sha256
 from ._security_guarded_source import capture_guarded_source_comparison

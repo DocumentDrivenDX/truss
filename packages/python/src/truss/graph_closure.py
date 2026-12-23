@@ -1,36 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Scoped closure check for the graph interface's write path (ADR-011 D8).
-
-Inspects, on an installed database, every routine the graph interface's
-operations can reach from their entry wrappers, and the module roles that call
-them:
-
-- each routine's definition (body, SECURITY DEFINER setting, settings) equals
-  the packaged release baseline, its owner is the installation owner and its
-  ``search_path`` is pinned;
-- EXECUTE is held only by the owner, PUBLIC on the person wrappers the release
-  grants to PUBLIC, and the configured module roles where the release grants
-  them; the given module roles hold every grant the release gives their class;
-- the given roles have no create privilege on the schema and no table or sequence
-  privilege in it.
-
-The routine set is the static call closure of the release's own definitions
-(references of the form ``truss.<name>(``), taken over every overload of each
-referenced name, starting from the entry wrappers and from every routine the
-release's triggers, indexes, constraints, column defaults, policies and rules
-name (writes run those without a call). Weft's ``graph.closure.inspect`` pair (CONTRACT-020 section 13) runs
-the check; this module supplies the release baseline and decodes the report. It qualifies the graph interface's write path only: not the
-full protected-admission profile, other mutation entry points or accepted
-publication. Run it with a connection that can read
-``truss.catalog_runtime_installation`` (the installation owner or an
-administrator).
-
-The entry routines, the copy-store answer routine's fixed body lists and the
-shared reader gate's fixed digest pin are declared in ``graph-closure.json``,
-a hand-written runtime declaration the manifest digest-pins. Nothing generates
-or regenerates it, so the pin stays independent of the regenerable migration
-baseline; the host reads it and feeds Weft's existing inspection.
-"""
+"""Scoped closure check for the graph interface's write path (ADR-011 D8)."""
 from __future__ import annotations
 
 import json
@@ -64,13 +33,7 @@ _REFERENCE = re.compile(r'truss\.([A-Za-z_][A-Za-z0-9_]*)\s*\(')
 
 
 def _gate_body_problems(connection):
-    """Compare the installed reader-gate body against the declaration's fixed pin.
-
-    The pin is independent of the regenerable migration baseline: regenerating
-    the baseline never re-qualifies a changed gate body. The helper reads the
-    definition under the canonical search path inside a savepoint, so nothing
-    leaks into the caller's transaction.
-    """
+    """Compare the installed reader-gate body against the declaration's fixed pin."""
     try:
         definition = reader_gate_definition(connection)
     except Exception as exc:
@@ -126,11 +89,7 @@ def _inspect(connection, payload):
 def inspect_graph_closure(connection, *, reader_roles: tuple[str, ...], writer_roles: tuple[str, ...],
                           caller_roles: tuple[str, ...] = (), registrar_role: str | None = None,
                           entries=None) -> GraphClosureReport:
-    """Inspect the graph closure in the caller's transaction.
-
-    A copy store requires its installed registrar role. Without a registrar role,
-    the default scope on an ordinary store is its ordinary graph interface.
-    """
+    """Inspect the graph closure in the caller's transaction."""
     from .graph import _release
 
     if registrar_role is None:

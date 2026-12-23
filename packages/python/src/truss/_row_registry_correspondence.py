@@ -85,14 +85,6 @@ class TouchOperationCorrespondence:
 
 def check_touch_operation_correspondence(touches, installation, actual_xid, profile, layout,
                                          rows, maximum_touches, maximum_rows, maximum_bytes, maximum_contributors):
-    """Decode all supplied operations once, including when no touch exists.
-
-    Profile/layout are independently supplied projections, not authenticated
-    installation evidence. Complete native touch/operation visibility and same cut,
-    authority, owner codec, resource accounting and readiness are external.
-    Returned touch contributors share retained original cohort objects; no phase
-    or noncontributor is discarded and this performs no mutation or finalization.
-    """
     from ._row_touch_registry import RegistryTouch
     from ._row_operation_custody import Profile, Artifact
     if (type(profile) is not Profile or type(layout) is not Artifact
@@ -128,12 +120,6 @@ def check_touch_operation_correspondence(touches, installation, actual_xid, prof
 
 
 def resolve_unfinished_operation(correspondence):
-    """OC02 selection from an independently admitted complete captured cohort.
-
-    Commit uses the entire cohort instead; it must not call this observer selector.
-    Native custody/current authority and liveness remain external, and neither
-    this projection type nor a phase label grants permission to produce effects.
-    """
     if type(correspondence) is not RegistryCorrespondence:
         raise ValueError('Original complete registry correspondence required')
     selected = None

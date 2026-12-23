@@ -36,12 +36,6 @@ class NativeRowImage:
 
 
 def decode_row_image(original: bytes) -> NativeRowImage:
-    """Check complete bounded framing and retain opaque native payloads.
-
-    No numeric/temporal coercion, artifact semantics, native provenance or resource
-    authority is inferred. This checks wire structure and primitive widths/UTF8/
-    Boolean representation; native numeric and temporal meaning stay external.
-    """
     if type(original) is not bytes or not 1 <= len(original) <= MAXIMUM_BYTES:
         raise ValueError('Bounded immutable native row image required')
     kind = next((key for key in PROFILES if original.startswith(

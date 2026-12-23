@@ -1,57 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""The bulk-load reader gate on the direct ``records.read`` adapter surface.
-
-CONTRACT-016 (post-F3v follow-on): a backend caller may reach Weft's
-``records.read`` program through ``host_operations.run_operation(connection,
-'records.read', ...)`` without passing the bulk-load audit entry point, and that
-surface reads the fast-load write-surface tables directly. The gate moves onto
-that surface here: every direct call takes the same shared worker barrier the
-audit takes (F3a) and admits through ``truss.runtime_bulk_reader_admit()``
-before any program statement runs. A durable ``loading`` generation refuses with
-``BULK_READ_BUSY`` (SQLSTATE 55P03) and no generation detail -- unlike the
-audit's disclosed busy refusal, a refused direct caller never learns which
-generation is active.
-
-Two connection shapes are supported:
-
-- an idle connection (with either autocommit setting): this module owns the
-  whole sequence -- probe the installed gate halves, take the session-level
-  shared barrier, then open one REPEATABLE READ READ ONLY transaction whose
-  first statements pin the snapshot after the barrier hold, re-check the
-  catalog-head privilege read, admit, drive the operation, commit and release
-  the barrier. A barrier command with an uncertain outcome closes the session,
-  matching the audit's cleanup rule. Stores with neither the gate function nor
-  the state table keep their pre-gate behavior; an installation with only one
-  of the two refuses with ``BULK_READ_GATE_MISSING``.
-- a connection already inside a caller-owned transaction (the bare-connection
-  shape *and* the ``host_operations.run_operation_in_transaction`` custody
-  path): the gate refuses every such call with ``BULK_READ_BARRIER_REQUIRED``
-  after running the caller's own catalog-head privilege read in a savepoint.
-  An already-aborted transaction receives the same refusal without running SQL.
-  No database-visible state can license this shape: a GUC -- set
-  by SQL or even by the startup packet -- is forgeable by the session owner,
-  and an advisory hold taken inside the transaction may postdate the pinned
-  REPEATABLE READ snapshot, so admitting could miss a durable loading
-  generation and read write-surface rows on a stale snapshot. The only
-  sanctioned in-transaction caller is the bulk-load audit, which takes the
-  session barrier itself at session scope before opening its REPEATABLE READ
-  READ ONLY transaction; its page calls go through the private module-level
-  function ``host_operations._audit_records_read``, whose gate helper
-  (:func:`admit_open_snapshot`) re-applies the catalog-head authorization and
-  the reader admission inside that snapshot and refuses any connection that is
-  not inside such a transaction. No public signature carries a channel
-  parameter or flag: every keyword of ``run_operation`` reaches the refusal.
-
-Refusals raise :class:`~truss._bulk_load_catalog.BulkLoadRefused`; the busy
-refusal carries ``sqlstate = '55P03'``. The program itself refuses a continuation
-page whose snapshot moved (``snapshot_changed``), so multi-page pagination is
-reachable only through the bulk-load audit's own transaction: the direct surface
-completes whatever fits in one page from an idle connection. The gate needs the
-same privileges as the audit: the caller reads ``truss.schema_head`` under its
-own privileges before the definer gate runs, so permission errors stay ordinary
-catalog errors, and ``truss.runtime_bulk_reader_admit()`` stays revoked from
-PUBLIC.
-"""
 from __future__ import annotations
 
 from psycopg.pq import TransactionStatus
@@ -103,21 +50,6 @@ def _admit(reader) -> None:
 
 
 def admit_open_snapshot(connection) -> None:
-    """Authorize and admit inside an already-open audit snapshot.
-
-    Backs the private module-level entry point
-    :func:`truss.host_operations._audit_records_read`: it re-applies the
-    catalog-head privilege read and the reader admission inside the snapshot the
-    bulk-load audit opened under its session-scope barrier hold, so neither step
-    can be skipped whatever the surrounding flow did. A permission error stays
-    an ordinary catalog error; a durable loading generation refuses with the
-    sanitized busy refusal; a half-installed gate refuses
-    ``BULK_READ_GATE_MISSING``. The savepoint keeps both outcomes from aborting
-    the audit's transaction on failure paths that roll back to it. Raises
-    :class:`ValueError` for any connection that is not inside a REPEATABLE READ
-    READ ONLY transaction -- the shape only the audit establishes -- because the
-    public surfaces serve every other caller.
-    """
     if connection.info.transaction_status == TransactionStatus.IDLE:
         raise ValueError('records.read admits only inside an open snapshot')
     isolation, read_only = connection.execute(
@@ -132,22 +64,6 @@ def admit_open_snapshot(connection) -> None:
 
 
 def guard_records_read(connection, *, run):
-    """Run one ``records.read`` operation behind the bulk-load reader gate.
-
-    ``run`` is the zero-argument callable that compiles, executes and checks the
-    operation on ``connection``; this module decides whether and where it may
-    run. Returns the operation's outcome envelope unchanged. Raises
-    :class:`~truss._bulk_load_catalog.BulkLoadRefused` for every gate refusal,
-    leaving the connection idle (takeover) or inside its original transaction
-    (refused caller shape) with no barrier hold left behind by this module.
-
-    Every public keyword of ``host_operations.run_operation`` reaches this gate;
-    no channel parameter or flag exempts any caller. The only sanctioned
-    in-transaction reader goes through the private
-    :func:`truss.host_operations._audit_records_read`, which requires the
-    connection to sit inside a REPEATABLE READ READ ONLY transaction and runs
-    :func:`admit_open_snapshot` before the program.
-    """
     status = connection.info.transaction_status
     if status == TransactionStatus.INERROR:
         raise _barrier_required()

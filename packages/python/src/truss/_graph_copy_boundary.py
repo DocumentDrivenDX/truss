@@ -47,11 +47,6 @@ _READER_GATE_DEFINITION = (
 
 
 def reader_gate_definition(connection):
-    """The installed shared bulk reader gate body under the canonical search path.
-
-    Runs inside a savepoint so the canonical search path never leaks into the
-    caller's transaction.
-    """
     with connection.transaction(force_rollback=True), connection.cursor() as cursor:
         cursor.execute("SET LOCAL search_path=pg_catalog,pg_temp", prepare=False)
         cursor.execute(_READER_GATE_DEFINITION, prepare=False)

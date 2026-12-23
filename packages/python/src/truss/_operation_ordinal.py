@@ -1,9 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Private counter component; not original transaction/driver/native admission.
-
-One instance belongs to the qualified shared physical-connection/epoch issuer.
-Reserve enclosing control/account permits first; submit savepoint after issuance.
-"""
 from dataclasses import dataclass
 from threading import Lock
 
@@ -78,12 +73,6 @@ class OperationOrdinalIssuer:
 
 
 class OperationOrdinalRegistry:
-    """Trusted adapter registry for original physical connection/transaction tokens.
-
-    Bindings are cumulative and retained, including ended transactions. The host
-    must construct one registry per original connection custody; this component
-    does not discover native connections, authenticate tokens or reserve accounts.
-    """
     def __init__(self, producer, connection, maximum_bindings, maximum_ordinal):
         if producer is None or connection is None or type(maximum_bindings) is not int or maximum_bindings < 1:
             raise ValueError('Original producer, connection and finite binding capacity required')

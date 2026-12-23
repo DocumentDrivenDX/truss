@@ -1,14 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Private prelocked trigger-coordinated data mutation; no permission/profile issuer.
-
-Trusted direct installation administrator and independently qualified physical
-mutation callback are premises. Selected persistent ordinary homes and original
-function/body/ACL/trigger metadata are checked before and after the callback.
-The distinct selected routine-source epoch must stay unchanged through callback
-execution, independently of the data event count. Complete DDL lifetime/ABA
-closure, exact event inventory and complete participant coverage
-remain separate admission. No count proves which individual effects participated. Caller settles the transaction.
-"""
 from dataclasses import dataclass
 import inspect
 from .execution import Error, ExecutionFailure

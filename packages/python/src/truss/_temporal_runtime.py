@@ -1,9 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Closed private executor port for the explicit PV1 facade.
-
-Public DTOs own construction. These providers own native selection; an ordinary
-method is never used as a temporal fallback. Original host custody is retained.
-"""
 from collections.abc import Mapping
 from .execution import Error, ExecutionFailure
 

@@ -1,10 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Private original durable claim registration; no release or issuer authority.
-
-Trusted direct installation administrator/coordinator is a premise. Original
-operation identity is independently supplied, not authenticated here. Caller
-settles its transaction and owns unknown-commit recovery; never retry a token.
-"""
 from dataclasses import dataclass
 from importlib.resources import files
 from .execution import Error, ExecutionFailure

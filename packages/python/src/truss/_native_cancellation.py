@@ -1,9 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Private one-use prepared-Execute cancellation; not public adoption.
-
-Cancel transport completion is distinct from the original native response and
-operation savepoint containment. Only the selected original Unix peer is used.
-"""
 import socket
 import struct
 from threading import Event, Lock

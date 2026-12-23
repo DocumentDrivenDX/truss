@@ -1,10 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Supported synchronous psycopg host adoption; no graph or commit authority.
-
-The caller owns the connection and outer transaction. Raw aliases must remain
-unused during toolkit operations. The host may settle its transaction between calls. This initial selected tuple is local evidence,
-not a claim of Lakebase, other libpq implementations or complete installation.
-"""
+"""Supported synchronous psycopg host adoption; no graph or commit authority."""
 from ._runtime_profile import SERVER_VERSION_NUM
 from ._server_profile import server_version_admitted
 from dataclasses import dataclass, field
@@ -253,13 +248,7 @@ class _GuardedCursor:
 
 
 class _AdmissionCursor:
-    """Carry admission on the first fusable statement. Other statements stay unchanged.
-
-    The savepoint is already open. A mismatched admission raises before the
-    callback sees a row, and the attempt rolls that savepoint back. statement_timeout
-    is changed only when the admitted session value differs, and only around the
-    statements the callback actually submits.
-    """
+    """Carry admission on the first fusable statement. Other statements stay unchanged."""
     def __init__(self, inner, host, custody, baseline, restore_to):
         self._inner = inner
         self._host = host
@@ -318,12 +307,7 @@ class _AdmissionCursor:
         return self._inner.execute(query, *args, **kwargs)
 
     def execute_server_bound(self, query, parameters):
-        """Run ``$n`` SQL with server-side text parameters and text results.
-
-        Returns (column type oids, text rows) or raises the psycopg error. Unlike
-        execute(), this carries no fused admission: the attempt observes the
-        admitted identity before and after (Weft programs, host_operations).
-        """
+        """Run ``$n`` SQL with server-side text parameters and text results."""
         self.executions += 1
         self._rows = None
         self._desc = None
@@ -364,15 +348,7 @@ class _AdmissionCursor:
 
 
 class _FunctionCursor(_AdmissionCursor):
-    """Private fixed-function calls: fresh admission and payload in one command.
-
-    The payload is a target expression over a materialized, filtered guard row,
-    so a changed transaction or timeout cannot invoke it. A timeout mismatch is
-    a no-effect observation, followed by the ordinary setting/restore path.
-    TABLE results materialize the composite before field expansion, preserving
-    one invocation and its exact ordered descriptor and one-row inventory.
-    Arbitrary SQL callbacks retain _AdmissionCursor's separate observations.
-    """
+    """Private fixed-function calls: fresh admission and payload in one command."""
     def __init__(self, inner, host, custody):
         super().__init__(inner, host, custody, custody.identity, None)
         self.before = None
@@ -495,13 +471,7 @@ _MAX_INSTALL_OPERATION_TIMEOUT_MS = 180000
 
 
 class PsycopgHost:
-    """Borrow a selected live connection without changing its ownership.
-
-    Adoption requires an already active transaction. The host commits or rolls
-    back through its own connection. Detach and disposal never settle or close it.
-    Operation callbacks are private toolkit composition using guarded execute()
-    only, not a public SQL API. executemany/copy/stream are outside this profile.
-    """
+    """Borrow a selected live connection without changing its ownership."""
     def __init__(self, connection, *, profile=PsycopgProfile(), statement_timeout_ms=2000, operation_timeout_ms=5000):
         import psycopg
         from psycopg import pq
@@ -957,12 +927,7 @@ class PsycopgHost:
         return self._attempt(callback,custody,validation=True)
 
     def _run_published_operation(self, transaction, callback, publisher):
-        """Private trusted receiver hook after native completion, under lease.
-
-        Receiver side effects cannot be rolled back. A receiver failure therefore
-        quarantines the original session; no delivery/retry authority is issued.
-        The receiver must be bounded by its separately admitted sink contract.
-        """
+        """Private trusted receiver hook after native completion, under lease."""
         publisher=_prepare_synchronous_publisher(publisher)
         custody = (self._transactions.get(transaction._key)
                    if type(transaction) is TransactionHandle and transaction._issuer is self._issuer else None)
@@ -972,18 +937,7 @@ class PsycopgHost:
         return self._attempt(callback, custody, publish=publisher)
 
     def _run_semantic_operation(self, transaction, callback, *, parameter_producer=None, parameter_limit=4194304, function_call=False):
-        """Reserve a nonrewinding ordinal before SQL on the shared connection.
-
-        Private execution primitive for protected catalog/group facades. An
-        issued ordinal is host custody, never database authorization. Inspection
-        calls use _run_operation and consume no semantic ordinal. An optional
-        trusted SDK producer derives exact immutable parameters under host
-        custody; fixed function guards verify fresh native custody before any
-        payload executes. The retained tuple is passed unchanged to the
-        callback; fixed statement/parameter correspondence belongs to that
-        registered executor. Bounds count every cell, including the ordinal,
-        using UTF-8 bytes for text.
-        """
+        """Reserve a nonrewinding ordinal before SQL on the shared connection."""
         custody = (self._transactions.get(transaction._key)
                    if type(transaction) is TransactionHandle and transaction._issuer is self._issuer else None)
         if (custody is None or custody.handle is not transaction

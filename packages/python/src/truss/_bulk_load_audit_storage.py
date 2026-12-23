@@ -1,44 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Physical-store projection for the bulk-load audit's structural half (slice A1s).
-
-``records.read`` pages out what the engine serves; this module reads what the engine
-cannot see: raw physical rows of the five PR 99 written tables. It projects them into
-one closed ``weft-storage-facts/0.1`` document -- fixed, read-only, bounded aggregates
-and anti-joins over the audit's own REPEATABLE READ snapshot -- and returns the
-document for Weft's W3s checker (``weft.check_storage_facts``), which owns every
-invariant on top of the facts. Backend-specific SQL stays here at the adapter boundary;
-the checker stays generic and pure.
-
-Every check mirrors a documented source:
-
-* the ten companion relations and their canonical order come from
-  ``scripts/measure-bulk-load/audit-checks.sql`` (``orphan_*`` lines) and
-  Weft's ``record_check::COMPANION_RELATIONS``; the edge-endpoint anti-joins are
-  stricter than the prototype's id-only ``orphan_edge_end_missing``: an endpoint
-  counts as missing unless the object row's ``type_id`` also agrees with the edge's
-  stored endpoint type;
-* the duplicate-key groups come from ``duplicate_bucket_key`` / ``duplicate_item_key``;
-* ``guards.hashMismatched`` uses the same digest-pair predicate as
-  ``orphan_guard_without_bucket`` (a guard row whose stored digests match no bucket);
-* ``metadata.objectColumns`` comes from ``column_values_unexpected`` plus the loader's
-  object-row render (``loader/src/lib.rs`` ``Row::Object`` writes ``\\N`` for retained,
-  root_id and root_type, ``ver`` 1, and equal created/updated timestamps, at the load's
-  ``schema_head`` revision);
-* ``metadata.itemColumns`` comes from ``item_columns_unexpected`` plus the loader's
-  item-row render (``Row::Item`` writes ``live`` true, ``version`` 1, a null ``edge_id``
-  for nodes and the edge id for links, and the load xid); the xid disjunct is evaluated
-  only when a receipt supplies it -- without a receipt there is no independent expected
-  xid, a documented coverage gap;
-* ``metadata.keySpellings`` comes from ``item_key_ne_bucket_key``;
-* ``metadata.edgeEndTypes`` comes from ``edge_end_type_differs`` (an edge's endpoint
-  types must agree with the object rows at its ends).
-
-No live filter is applied anywhere: the receipt and the prototype's ``rows_*`` counts
-are whole-table totals, and a non-live row is a loader-written-column defect surfaced
-through ``metadata.itemColumns``, never an exclusion. Nothing here writes, creates a
-catalog object, installs a routine or adds a write-time check; every statement is a
-fixed read-only aggregate inside the caller's snapshot.
-"""
 from __future__ import annotations
 
 from typing import Any
@@ -191,15 +151,6 @@ _EDGE_END_TYPES_QUERY = (
 
 
 def project_storage_facts(cursor: Any, *, receipt_expected: dict | None) -> dict:
-    """Project the physical store into one ``weft-storage-facts/0.1`` document.
-
-    ``cursor`` runs inside the audit's REPEATABLE READ snapshot; every statement is a
-    fixed read-only aggregate over whole tables (no live filter). ``receipt_expected``
-    is the receipt the caller intends to compare against -- ``{'xid': ..., 'counts':
-    {...}}`` -- or ``None`` when no receipt accompanies the run; without it the receipt
-    member states ``absent`` and the xid column check is not evaluated, because nothing
-    supplies an independent expected value.
-    """
     def count(query: str, params: tuple = ()) -> str:
         return str(cursor.execute(query, params).fetchone()[0])
 

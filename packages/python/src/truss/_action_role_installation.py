@@ -1,10 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Initial private action-role enrollment from original registry tickets.
-
-Administrative quiescence and qualified original owner preparation are premises.
-No current membership/Subject/permit or arbitrary native writer is admitted.
-Complete semantic keys are compared as bytes; digest indexes route only.
-"""
 from dataclasses import dataclass
 from importlib.resources import files
 import json

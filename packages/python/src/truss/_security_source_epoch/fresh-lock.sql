@@ -1,9 +1,4 @@
 -- SPDX-License-Identifier: MIT OR Apache-2.0
--- Private native READ COMMITTED epoch-lock projection. This is not complete
--- source/authority admission, an installed producer grant or a release receipt.
--- The host must bind original transaction/savepoint custody and exclude same-
--- transaction issuer changes. Autocommit or rollback past acquisition releases
--- the lock; matching xid/PID after return does not establish continued ownership.
 CREATE FUNCTION truss.runtime_lock_fresh_source_epoch(
  expected_installation text, expected_epoch text, expected_incarnation text)
 RETURNS TABLE(installation_id text,source_epoch text,target_incarnation text,
@@ -17,8 +12,6 @@ BEGIN
   THEN session_user::text ELSE current_setting('role') END) THEN
   RAISE EXCEPTION 'original invoker fresh epoch boundary required' USING ERRCODE='55000';
  END IF;
- -- Caller claims and an empty host ledger cannot refresh an inherited snapshot.
- -- Stronger isolation profiles need independent snapshot provenance before use.
  IF current_setting('transaction_isolation') IS DISTINCT FROM 'read committed'
   OR current_setting('transaction_read_only') IS DISTINCT FROM 'off' THEN
   RAISE EXCEPTION 'fresh epoch requires native read committed read write' USING ERRCODE='55000';

@@ -1,10 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Public original UMF preparation. No catalog acceptance or database effects.
-
-UMF's Rust package (`umf-core`) reads and validates each document in process.
-Returned bytes are the existing Truss AcceptanceInput wire, ready for subsequent
-catalog admission; caller-selected installation/policy profiles are not verified.
-"""
 from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
@@ -182,14 +176,7 @@ def prepare_core10_acceptance(documents: tuple[CatalogDocument, ...],configurati
     return prepare_acceptance(documents,configuration,bun_executable=bun_executable)
 
 def _prepare_acceptance(documents: tuple[CatalogDocument, ...],configuration:bytes,*,bun_executable: str='bun') -> PreparedAcceptance:
-    """Prepare original native JSON UMF documents under explicit acceptance choices.
-
-    configuration is the numeric-free AcceptanceInput JSON object without its
-    interfaceVersion/documents fields. It must include layoutProfile,
-    acceptanceProfile, validatorProfile, supportProfile, binding, policy and
-    transforms. These explicit choices are preserved, not endorsed as installed.
-    No database is opened, and no accepted identity or report is produced.
-    """
+    """Prepare original native JSON UMF documents under explicit acceptance choices."""
     if (type(documents) is not tuple or not 1<=len(documents)<=512
             or type(configuration) is not bytes or not 1<=len(configuration)<=MAX_INPUT
             or type(bun_executable) is not str or not bun_executable or len(bun_executable)>4096):

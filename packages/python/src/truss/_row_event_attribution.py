@@ -86,13 +86,6 @@ def _attribute(image, originals):
 
 def attribute_row_event(event, old_image, new_image, prestate, candidate,
                         maximum_images, maximum_bytes):
-    """Match complete supplied side images, then project event-local touch owners.
-
-    Original relation/event/cut/prestate/candidate/allocation completeness, scope,
-    current authority and held guards must be admitted independently before use.
-    A matching projection grants no semantic contribution permission. Bounds cover
-    supplied count/bytes, not full host/native allocation/work/deadline accounting.
-    """
     if type(event) is not str or event not in ('INSERT','UPDATE','DELETE'):
         raise ValueError('Original row event required')
     for bound in (maximum_images, maximum_bytes):

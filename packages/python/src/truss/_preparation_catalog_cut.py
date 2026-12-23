@@ -1,10 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Private metadata-only cut consumer; complete source/authority bridge is required.
-
-The security owner must admit original helper/DDL custody before invoking this
-consumer and fresh source correspondence afterward. Native ACL enrollment here
-is permission to acquire locks, not current policy or seal issuance authority.
-"""
 from dataclasses import dataclass
 from hashlib import sha256
 from importlib.resources import files
@@ -71,11 +65,6 @@ class PendingPreparationCatalogCutIssuer:
 
 
 def bootstrap_preparation_catalog_cut_in_transaction(host,transaction,*,executor_role):
-    """Explicit adjunct installation; caller owns commit and administrative quiescence.
-
-    This installs no coordinator, cut token, seal table or public bulk capability.
-    Existing issuers require an explicit migration, never silent replacement.
-    """
     if (type(host) is not PsycopgHost or type(executor_role) is not str or not executor_role
             or '\0' in executor_role or len(executor_role.encode())>63):
         return Error(ExecutionFailure('execution_obligation','Original bounded preparation executor required'))

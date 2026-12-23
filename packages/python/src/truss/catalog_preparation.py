@@ -10,12 +10,7 @@ def _configuration(manifest=None):
 
 
 def prepare_catalog(documents: tuple[CatalogDocument, ...], *, source_version: str | None=None, bun_executable: str='bun') -> PreparedAcceptance:
-    """Prepare original UMF 0.10.0 documents for the current catalog route.
-
-    Native acceptance and compatibility with installed data remain transaction
-    operations. Preparation retains document validation results, without
-    per-operation inspection transcripts. It does not establish installation authority.
-    """
+    """Prepare original UMF 0.10.0 documents for the current catalog route."""
     if type(documents) is not tuple or not 1<=len(documents)<=512:
         raise PreparationRejected('invalid_input')
     versions=set()

@@ -1,7 +1,4 @@
 -- SPDX-License-Identifier: MIT OR Apache-2.0
--- Owner-private physical binding check, NOT an authorization gate.
--- Anchor/store/source/coordinator incarnation must be derived by a separately
--- qualified native guard. No login/coordinator receives direct execution.
 CREATE FUNCTION truss.check_preparation_permit_binding(
  original_anchor pg_catalog.int4, original_coordinator_pid pg_catalog.int4)
 RETURNS pg_catalog.bool

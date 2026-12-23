@@ -1,12 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Private coordinated native lifecycle; not public E06/protected admission.
-
-Install before host BEGIN. Typed controls retain original generation and ordered
-savepoint custody. A port requires an explicit original operation token held
-through the COMPLETE HostExecutor call, including its Python publication.
-Ordinary SQL is a trusted non-lifecycle assertion; unexpected native lifecycle
-completion quarantines after effects. No SQL parser or raw-alias safety claim.
-"""
 from dataclasses import dataclass, replace
 import re
 from uuid import uuid4

@@ -499,11 +499,6 @@ def _frame_invalid(code):
         diagnostic=_artifact(_bytes({'code':code})))
 
 def freeze_group_request(input,request,*,documents,temporal=False):
-    """Pure existing native-wire serialization before Truss state resolution.
-
-    This freezes consumed wire inputs, not application-specific lookup semantics.
-    Retain the returned immutable frame, including source/request artifacts.
-    """
     from .groups import FrozenGroupRequest
     input_type,request_type=GroupSemanticInput,RequestPresent
     if temporal:

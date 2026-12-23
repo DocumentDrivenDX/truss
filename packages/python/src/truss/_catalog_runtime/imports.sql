@@ -36,8 +36,6 @@ CREATE FUNCTION truss.import_key_selection(selected_document text,selected_modul
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET row_security=off AS $$
 DECLARE context jsonb;selected truss.type_def%ROWTYPE;key_row truss.key_def%ROWTYPE;pin record;property truss.prop_def%ROWTYPE;components jsonb;component_buffer jsonb[]:=ARRAY[]::jsonb[];type_pin text;key_pin text;
 BEGIN
- -- Selection needs current custody/configuration and the key profile, not a
- -- reconstruction/hash of the complete catalog bundle for every record.
  PERFORM truss.group_context(expected_release,expected_digest);
  IF (SELECT selected_setting.value FROM truss.setting selected_setting WHERE selected_setting.key='key_reuse') IS DISTINCT FROM '"forbid"'::jsonb OR (SELECT selected_setting.value FROM truss.setting selected_setting WHERE selected_setting.key='journal_mode') IS DISTINCT FROM '"engine"'::jsonb THEN
   RAISE EXCEPTION 'installed engine/forbid import policy required' USING ERRCODE='0A000';END IF;
@@ -154,10 +152,6 @@ BEGIN
   AND (convert_from(a.input_bytes,'UTF8')::jsonb)->>'interfaceVersion'='truss-group-temporal-input/0.1.0');
  IF temporal_selection AND record->>'kind'<>'object' THEN RAISE EXCEPTION 'temporal import has object records only' USING ERRCODE='0A000';END IF;
  owned_selection:=record->'payloadProfile'=CASE WHEN temporal_selection THEN truss.runtime_temporal_profiles()->'ownedImportPayloadProfile' ELSE truss.runtime_import_profiles()->'ownedImportPayloadProfile' END;
- -- Indexed rootless object batches use the same original scalar payload. Only
- -- the indexed batch facade reaches this form; the legacy one-record facade
- -- retains its one-operation check. All payload/key/actual-root checks below
- -- still apply to the exact selected native operation and result.
  IF owned_selection IS NOT TRUE AND (selected_index<>0 OR checked_next_index<>1)
   AND (owned_profile_matches IS TRUE AND record->>'kind'='object'
    AND operation->>'operation'='create_object' AND operation->'ownership'='{"state":"rootless"}'::jsonb) IS NOT TRUE THEN
@@ -218,8 +212,6 @@ BEGIN
    OR NOT owned_selection AND (operation->'source' IS DISTINCT FROM jsonb_build_object('state','stored','identity',record->'identity'->'source') OR operation->'target' IS DISTINCT FROM jsonb_build_object('state','stored','identity',record->'identity'->'target'))
    OR operation->'values' IS DISTINCT FROM value->'values' OR operation->'orderKey' IS DISTINCT FROM value->'orderKey' THEN RAISE EXCEPTION 'original edge payload creation required' USING ERRCODE='22023';END IF;
  END IF;
- -- The granted source-registration facade enforces the same selected import
- -- subset itself; calling the Python identity preflight is not authority.
  IF owned_selection THEN
   IF kind='o' THEN
    IF value->'ownership'='{"state":"rootless"}'::jsonb THEN root_identity:=NULL;
@@ -288,8 +280,6 @@ BEGIN
  GET DIAGNOSTICS inserted_rows=ROW_COUNT;
  IF inserted_rows<>1 THEN RAISE EXCEPTION 'one imported source row required' USING ERRCODE='55000';END IF;
  expected_source:=to_jsonb(source_row);
- -- Preserve imported_at in the scalar result; the immutable row is the
- -- canonical source fact, so the compatibility ledger column stays empty.
  INSERT INTO truss.runtime_import_source(entity_kind,entity_id,group_attempt_id,writer_xid,original_record,expected_source,operation_index)
  VALUES(kind,source_entity_id,selected_attempt,checked_writer_xid,original_record,'{}'::jsonb,selected_index);
  PERFORM truss.runtime_module_writer(result->'identity'->'owner'->>'documentId',result->'identity'->'owner'->>'moduleId');
@@ -389,8 +379,6 @@ BEGIN
 END;
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_import_source_commit() FROM PUBLIC;
--- Retained for upgrade compatibility with recorded routine inventories; new
--- installs do not attach this legacy per-row deferred proof trigger.
 
 CREATE FUNCTION truss.runtime_edge_business_key(relation int,source_identity jsonb,target_identity jsonb) RETURNS text
 LANGUAGE sql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
@@ -411,8 +399,6 @@ CREATE FUNCTION truss.import_edge_identity(original_identity bytea,expected_rele
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET row_security=off AS $$
 DECLARE context jsonb;identity jsonb;relation truss.rel_def%ROWTYPE;source_definition truss.type_def%ROWTYPE;target_definition truss.type_def%ROWTYPE;key text;edge_row truss.edge%ROWTYPE;result jsonb;matches int;owned_selection boolean:=false;endpoint record;
 BEGIN
- -- Selection needs current custody/configuration and the key profile, not a
- -- reconstruction/hash of the complete catalog bundle for every record.
  PERFORM truss.group_context(expected_release,expected_digest);
  IF (SELECT selected_setting.value FROM truss.setting selected_setting WHERE selected_setting.key='key_reuse') IS DISTINCT FROM '"forbid"'::jsonb OR (SELECT selected_setting.value FROM truss.setting selected_setting WHERE selected_setting.key='journal_mode') IS DISTINCT FROM '"engine"'::jsonb THEN
   RAISE EXCEPTION 'installed engine/forbid import policy required' USING ERRCODE='0A000';END IF;
@@ -569,15 +555,11 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.import_report_record_authority(bytea,text,text,text) FROM PUBLIC;
 
--- Resolve an accepted primary-key reference through the ordinary read contract.
--- This does not require writer membership in the referenced object's module.
 CREATE FUNCTION truss.runtime_owned_import_reference(original_identity bytea,expected_release text,expected_digest text) RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET row_security=off AS $$
 DECLARE identity jsonb;selected truss.type_def%ROWTYPE;key_row truss.key_def%ROWTYPE;pin record;
  component record;supplied jsonb;values_json jsonb;values_buffer jsonb[]:=ARRAY[]::jsonb[];found_bytes bytea;found_object jsonb;context jsonb;
 BEGIN
- -- Selection needs current custody/configuration and the key profile, not a
- -- reconstruction/hash of the complete catalog bundle for every record.
  PERFORM truss.group_context(expected_release,expected_digest);
  IF (SELECT selected_setting.value FROM truss.setting selected_setting WHERE selected_setting.key='key_reuse') IS DISTINCT FROM '"forbid"'::jsonb OR (SELECT selected_setting.value FROM truss.setting selected_setting WHERE selected_setting.key='journal_mode') IS DISTINCT FROM '"engine"'::jsonb THEN
   RAISE EXCEPTION 'installed engine/forbid import policy required' USING ERRCODE='0A000';END IF;

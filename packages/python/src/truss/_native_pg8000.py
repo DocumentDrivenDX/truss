@@ -1,12 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Private pg8000 1.31.5 original-call boundary, not qualified adoption.
-
-Attach on an idle connection before beginning host work. All supported host
-calls must use this wrapper; retained raw/core aliases and driver mutation are
-outside the cooperative host contract. No SQL classification or transaction
-identity is inferred here. Operation tokens are internal exclusion, not receipts
-or verified arbitration completion. Native lifecycle integration remains pending.
-"""
 from dataclasses import dataclass, replace, field
 from importlib.metadata import version
 from threading import Lock

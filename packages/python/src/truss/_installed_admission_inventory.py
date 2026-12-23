@@ -1,10 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Private PG16.15 installed correspondence; never readiness or protected cut.
-
-The trusted administrative port materializes before admission. Limits bound only
-retained results. Exact owner SQL comes from pinned PG17 observation proposals;
-the exercised PG16.15 subset excludes MAINTAIN and other PG17 privilege meaning.
-"""
 from dataclasses import dataclass
 import hashlib
 import json

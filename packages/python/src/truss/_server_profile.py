@@ -1,12 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Admission of PostgreSQL server and embedded runtime versions (ADR-012).
-
-The qualified floor is PostgreSQL 18.6 (``180006``) and ``pgserver-pg18>=18.6.1,<19``.
-PostgreSQL minor releases of one major version are binary and catalog compatible, so any
-server of the floor's major at or above the floor is admitted. A minor is *tested*
-only where CI ran it; admission is not a claim that every minor was exercised. A
-different major, or an older minor than the floor, is refused.
-"""
+"""Admission of PostgreSQL server and embedded runtime versions (ADR-012)."""
 import re
 from ._runtime_profile import RUNTIME_VERSION, SERVER_VERSION_NUM
 

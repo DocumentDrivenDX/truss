@@ -1,9 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Private pinned resource capture; not complete index or installer admission.
-
-Only a trusted registered resource handle supplies open/read. This component
-uses exact read and digest limits for the selected original bytes.
-"""
 from dataclasses import dataclass
 from hashlib import sha256
 
@@ -14,11 +9,6 @@ class ResourceCapture:
 
 
 def capture_resource(resource, expected_length, expected_sha256, maximum_length):
-    """Read once through a complete bounded binary-read handle, retaining bytes.
-
-    The independently selected entry/profile supplies lengths and digest. No
-    path lookup, package index selection, database submission or retry occurs.
-    """
     if (type(expected_length) is not int or type(maximum_length) is not int
             or expected_length < 0 or maximum_length < 0
             or expected_length > maximum_length):
@@ -48,11 +38,6 @@ class ResourceEntry:
 def decode_resource_index(original, expected_sha256, expected_release,
                           expected_entries, maximum_index_bytes,
                           maximum_entries, maximum_total_bytes):
-    """Pure correspondence gate; does not meter JSON heap/work or select files.
-
-    Expected entries and pins come from independent trusted release registration.
-    Returned immutable entries preserve original ordered inventory membership.
-    """
     import json
     for bound in (maximum_index_bytes, maximum_entries, maximum_total_bytes):
         if type(bound) is not int or bound < 0:
@@ -144,11 +129,6 @@ def capture_resource_bundle(index_resource, index_length, index_sha256,
                             release, expected_entries, resolve_registered,
                             maximum_index_bytes, maximum_entries,
                             maximum_total_bytes):
-    """Private composition with a trusted original registered-handle resolver.
-
-    Resolver owns installed-package containment; no caller path/fallback is used.
-    Logical byte and entry limits apply to the selected original resources.
-    """
     index = capture_resource(index_resource, index_length, index_sha256,
                              maximum_index_bytes)
     entries = decode_resource_index(index.original, index_sha256, release,

@@ -1,10 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Python execution outcome contracts; ports are trusted host integrations.
-
-This executor never begins, commits, rolls back or closes a caller transaction.
-Native driver ports must independently qualify their original transaction identity,
-status and command completion. This module does not grant graph capabilities.
-"""
+"""Python execution outcome contracts; ports are trusted host integrations."""
 from dataclasses import dataclass, field
 from typing import Generic, Literal, Protocol, TypeVar
 
@@ -13,12 +8,7 @@ Isolation = Literal['read_committed', 'repeatable_read', 'serializable']
 AccessMode = Literal['read_only', 'read_write']
 
 class TransactionHandle:
-    """Opaque caller-lifetime type. Construction never registers an adoption.
-
-    The selected HostSession.adopt_transaction issues the original handle.
-    Only the original executor registry can admit that issued instance;
-    constructing a handle alone grants no adoption.
-    """
+    """Opaque caller-lifetime type. Construction never registers an adoption."""
     def __init__(self, issuer: object, key: str, isolation: Isolation, access_mode: AccessMode) -> None:
         self._issuer, self._key = issuer, key
         self._isolation, self._access_mode = isolation, access_mode

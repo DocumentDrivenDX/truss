@@ -1,8 +1,3 @@
-"""Installation-wide lockdown for the initial protected read-only query profile.
-
-The host quiesces ordinary sessions and new connections until activation commits.
-Legacy data interfaces stay unavailable until they have equivalent policy checks.
-"""
 import json
 from importlib.resources import files
 import re
@@ -197,10 +192,6 @@ def verify_current_query_protection(cursor,sources,registration):
 
 
 def activate_current_query_protection_in_transaction(host,transaction,*,subject_registration):
-    """Quiesced trusted bootstrap; commit before opening protected callers.
-
-    No commit, disconnection, implicit upgrade or regrant is performed here.
-    """
     from .current_query import CurrentQuerySubjectRegistration
     if type(host) is not PsycopgHost or type(subject_registration) is not CurrentQuerySubjectRegistration:
         return Error(ExecutionFailure('execution_obligation','Original protection host and Subject registration required'))

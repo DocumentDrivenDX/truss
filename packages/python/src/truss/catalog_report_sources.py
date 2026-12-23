@@ -16,11 +16,7 @@ class CatalogSourceDocument:
 
 
 def resolve_catalog_report_source(report_bytes: bytes, source: dict[str, object]) -> CatalogSourceDocument:
-    """Resolve a retained source reference without fetching a current document.
-
-    Original bytes and digest are checked. Unknown content stays in those bytes;
-    the assertion's sourcePointer remains the caller's occurrence location.
-    """
+    """Resolve a retained source reference without fetching a current document."""
     if type(report_bytes) is not bytes or not 1<=len(report_bytes)<=16777216:
         raise ValueError('Bounded catalog report bytes required')
     def pairs(items):

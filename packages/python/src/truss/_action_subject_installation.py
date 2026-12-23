@@ -1,10 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Deployment-owned native Subject enrollment; never invocation authentication.
-
-Trusted direct administrator and quiescent installation are required. SCRAM
-credential exchange, role lifecycle/DDL custody and current action permission
-remain separate. Caller owns COMMIT. This does not repurpose ontology Staff.
-"""
 from dataclasses import dataclass
 from importlib.resources import files
 from psycopg import sql

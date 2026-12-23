@@ -1,10 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Private one-use admission custody; not a native confirmation/authority factory.
-
-The original admitted producer must register its own confirmations. Trusted port
-callbacks still establish native lifetime/issuer/context/account authority; this
-registry and its tests cannot establish those facts or grant SQL privileges.
-"""
 from dataclasses import dataclass
 import inspect
 from threading import Lock
@@ -31,12 +25,6 @@ def _sync(value):
 
 
 class AdmissionCustody:
-    """Original producer-only registry for one transaction's admission lifetime.
-
-    Capacity is selected before construction by the original enclosing account.
-    Consumption never refunds it. The host retains recovery custody externally.
-    No public package export or native producer is supplied here.
-    """
     def __init__(self, producer, maximum, verify, admit):
         if producer is None or type(maximum) is not int or maximum < 1:
             raise AdmissionRefusal('Original producer and finite capacity required')

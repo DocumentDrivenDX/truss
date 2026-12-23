@@ -1,10 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Original catalog-source factory issuance, not complete protected admission.
-
-Direct trusted administrator, genuine source/installer custody and administrative
-quiescence remain premises. Caller owns commit. Source epochs describe metadata;
-current data authority generation remains a separate checked read prerequisite.
-"""
 from dataclasses import dataclass,replace
 from hashlib import sha256
 import json

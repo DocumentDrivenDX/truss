@@ -1,5 +1,4 @@
 -- SPDX-License-Identifier: MIT OR Apache-2.0
--- Lock-only original Subject mapping cut; never current permission or a permit.
 CREATE FUNCTION truss.acquire_action_subject_cut()
 RETURNS pg_catalog.void
 LANGUAGE plpgsql SECURITY DEFINER
@@ -12,7 +11,6 @@ BEGIN
   OR pg_catalog.current_setting('role') IS DISTINCT FROM 'none' THEN
   RAISE EXCEPTION 'original Subject RR context required' USING ERRCODE='0A000';
  END IF;
- -- This cut precedes role/policy guards. Snapshot role flags are not authority.
  LOCK TABLE ONLY truss.action_subject_binding IN SHARE MODE NOWAIT;
  PERFORM 1 FROM ONLY truss.action_subject_binding b
   JOIN pg_catalog.pg_roles r ON r.oid=b.role_oid

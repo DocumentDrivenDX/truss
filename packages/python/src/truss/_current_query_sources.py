@@ -1,9 +1,3 @@
-"""Private current-query original-source storage; no query or Subject permit.
-
-Installation requires the direct trusted administrator and administrative DDL
-quiescence. Capture requires a trusted private executor holding the native cuts;
-raw archive access is never granted to an ordinary person by this module.
-"""
 from dataclasses import dataclass
 from hashlib import sha256
 from importlib.resources import files
@@ -89,11 +83,6 @@ def _target(cursor):
 
 
 def _capture_current_query_sources(cursor):
-    """Read stored originals on a private cursor, never authenticate a caller.
-
-    Table cuts remain held until the host settles its outer transaction. This
-    component does not install epoch/Subject/fact or final release admission.
-    """
     cursor.execute('LOCK TABLE ONLY truss.source_epoch_current,truss.source_epoch_registry IN SHARE MODE NOWAIT', prepare=False)
     cursor.execute('LOCK TABLE ONLY truss.installation_marker IN SHARE MODE NOWAIT', prepare=False)
     acquire_graph_source_catalog_cut(cursor)

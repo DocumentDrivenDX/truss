@@ -1,11 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Bounded, ordered DDL submissions on the caller's guarded cursor.
-
-Units are captured source files or already quoted commands, not parsed SQL
-statements. An original unit larger than the normal carrier limit is submitted
-alone, unchanged. Transaction custody and the operation deadline remain owned
-by the host.
-"""
 
 from collections.abc import Iterable
 

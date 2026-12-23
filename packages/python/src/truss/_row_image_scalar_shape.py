@@ -13,11 +13,6 @@ FAMILIES = {
 
 
 def check_scalar_shape(image):
-    """Retain original image after checking family-exclusive physical carriers.
-
-    Does not parse numeric cells/tokens, compare timestamp projections, infer
-    authored definitions or grant original capture/authority correspondence.
-    """
     def refuse(): raise ValueError('row-image-scalar-shape:unavailable')
     if type(image) is not NativeRowImage or image.kind != 'scalar': refuse()
     try:

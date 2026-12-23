@@ -1,6 +1,4 @@
 -- SPDX-License-Identifier: MIT OR Apache-2.0
--- Internal binding primitive only. Do not grant to a login/coordinator.
--- Original native guarded issuer must establish current authority first.
 CREATE FUNCTION truss.mint_preparation_permit_binding(
  original_anchor pg_catalog.int4, original_data_pid pg_catalog.int4,
  original_data_xid pg_catalog.xid8)
@@ -22,8 +20,6 @@ BEGIN
   OR original_data_xid IS NULL THEN
   RAISE EXCEPTION 'original native permit binding context required' USING ERRCODE='0A000';
  END IF;
- -- A single native backend owns one complete live tuple. The slot is
- -- backend-specific; it does not serialize unrelated coordinators.
  IF EXISTS(SELECT 1 FROM pg_catalog.pg_locks l
   WHERE l.locktype='advisory' AND l.pid=pg_catalog.pg_backend_pid()
    AND l.database=(SELECT oid FROM pg_catalog.pg_database WHERE datname=pg_catalog.current_database())
@@ -36,8 +32,6 @@ BEGIN
   RAISE EXCEPTION 'original assigned full xid8 required' USING ERRCODE='22023';
  END IF;
  low_piece := pg_catalog.mod(full_xid,4294967296);
- -- NUMERIC / may round before truncation near 2^64. div is the exact
- -- integral quotient; native maximum-xid controls cover this distinction.
  high_piece := pg_catalog.div(full_xid,4294967296);
  IF low_piece>=2147483648 THEN low_piece:=low_piece-4294967296; END IF;
  IF high_piece>=2147483648 THEN high_piece:=high_piece-4294967296; END IF;

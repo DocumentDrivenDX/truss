@@ -1,10 +1,3 @@
-"""Private own-session Subject observation; never current-query permission.
-
-The first component supports an accepted rootless Record with one required
-String Key. A direct trusted installer enrolls native LOGIN OIDs. SCRAM/human
-identity, full role/DDL lifetime and handoff to the private executor remain
-separate native admission obligations.
-"""
 from dataclasses import dataclass, replace
 from hashlib import sha256
 import json

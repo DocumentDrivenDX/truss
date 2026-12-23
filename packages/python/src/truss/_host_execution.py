@@ -1,9 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Private adoption candidate; E06 native arbitration is not yet integrated.
-
-Unit-test ports provide component evidence only. Never advertise these handles
-as admitted protected transactions or expose this executor as a public capability.
-"""
 from dataclasses import dataclass, replace
 from uuid import uuid4
 from threading import Lock
@@ -99,11 +94,6 @@ class HostExecutor:
             return False
 
     def _original_custody(self, handle):
-        """Pure issuer lookup for private preparation/recovery, never admission.
-
-        Retained entries remain recognizable after quarantine/disposal. This does
-        not observe native state, acquire exclusion or grant command authority.
-        """
         if type(handle) is not TransactionHandle or handle._issuer is not self._issuer:
             return None
         a = self._transactions.get(handle._key)

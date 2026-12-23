@@ -125,11 +125,7 @@ def _step(value, layouts):
 
 
 def plan_layout_migration(manifest_bytes: bytes, observation_bytes: bytes, target_version: str) -> Plan | NoSteps | Refused:
-    """Select an explicit route from closed original metadata; never submit SQL.
-
-    Input bytes must be immutable. Callers retain original artifacts independently;
-    these frozen decoded views cannot serve as administrative permits or receipts.
-    """
+    """Select an explicit route from closed original metadata; never submit SQL."""
     try:
         manifest = _object(decode_acceptance_json(manifest_bytes), ('interfaceVersion', 'family', 'layouts', 'steps', 'routes'))
         if manifest['interfaceVersion'] != 'truss-layout-migrations/0.1.0':

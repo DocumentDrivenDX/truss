@@ -185,14 +185,6 @@ def _derive_sql(cursor, statement, parameters) -> bytes:
 
 
 def _derive_pair(cursor, selected_type, key, metadata, sources, umf_key):
-    """Derive one key tuple through every realization the load trusts and require their agreement.
-
-    Alongside the low-level scalar SQL encoder and ``truss.derive_catalog_key_tuple``, the
-    canary asks ``umf_key`` -- the shipped loader binary's ``canary`` request, supplied by
-    the caller from :mod:`_bulk_load_process` -- the same Rust encoder that writes the rows'
-    key bytes -- so an encoder drifting from the installed derivation refuses the load
-    instead of copying keys the database would later re-derive differently.
-    """
     cells = [_canary_cell(field, facet) for field, facet in zip(metadata['fields'], metadata['facets'])]
     key_values = [_cell_carrier(cell) for cell in cells]
     producers = (

@@ -1,9 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Explicit current disclosure query configuration and tagged V2 results.
-
-This separate local candidate requires its exact reviewed presence wheel. The
-ordinary scalar query API and its dependency selection remain unchanged.
-"""
+"""Explicit current disclosure query configuration and tagged V2 results."""
 from dataclasses import dataclass,field
 from typing import Literal
 from .execution import TransactionHandle
@@ -35,11 +31,7 @@ class CurrentDisclosureExecutor:
 
 @dataclass(frozen=True,slots=True)
 class CurrentDisclosureRows:
-    """SQL output aliases/positions map into unique columns of the UMF V2 batch.
-
-    batch_json preserves original tagged cells. Private source tuples and the
-    structural transport report are never included in this public result.
-    """
+    """SQL output aliases/positions map into unique columns of the UMF V2 batch."""
     columns:tuple[str,...]
     field_indexes:tuple[int,...]
     batch_json:bytes

@@ -1,11 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Private, process-lifetime operation registry; no native authority claim.
-
-One registry belongs to one executor and is shared by its assembled protocols.
-The lock protects transitions, never native calls. A registered completion
-verifier must qualify the complete original native/resource ledger externally.
-Byte reservations below cover encoded metadata/evidence, not Python heap usage.
-"""
 from dataclasses import dataclass, replace
 from threading import Lock
 from uuid import uuid4
@@ -94,12 +87,6 @@ class _Root:
     reserved_bytes: int = 0
 
 class OperationArbitration:
-    """One exact executor registry; trusted completion verification is external.
-
-    State replacements are fully prepared before one root publication. Native
-    verifier callbacks run outside the lock while the original slot stays held.
-    Encoded-byte reservations are not a whole Python heap qualification.
-    """
     def __init__(self, executor, verify_completion, *, limits=None):
         if type(executor) is not HostExecutor or not callable(verify_completion):
             raise ValueError('Original executor and registered verifier required')

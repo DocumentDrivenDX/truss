@@ -1,9 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Typed SDK reads through Truss-owned transactions and original native admission.
-
-The host supplies a bounded operation context, not a borrowed SQL connection.
-Catalog custody never substitutes for Truss authorization or native query scope.
-"""
+"""Typed SDK reads through Truss-owned transactions and original native admission."""
 from __future__ import annotations
 from collections.abc import Callable, Generator
 from contextlib import AbstractContextManager
@@ -131,12 +127,7 @@ def _typed_rows(entry, program, native):
 
 
 class TrussTarget:
-    """RC module-access reads. Protected current-policy adoption is separate.
-
-    operation(timeout) must own an adopted transaction whose native statement
-    and whole-operation deadlines do not exceed timeout. Its exit settles the
-    transaction and may refuse release; rows escape only after successful exit.
-    """
+    """RC module-access reads. Protected current-policy adoption is separate."""
     def __init__(self, operation: Callable[[timedelta],AbstractContextManager[tuple[Any,Any]]], *,
                  binding_sha256: str, platform: tuple[tuple[str,str],...],
                  default_timeout: timedelta, catalog_entries: tuple[EngineRead[Any,Any],...]=(),

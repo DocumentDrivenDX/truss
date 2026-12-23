@@ -239,11 +239,7 @@ class ImportConsistency(_Carrier):
 
 
 def check_import_report_consistency(report: ImportReport[ImportExecution, ImportStatus], *, expected_input_count: str, limits: ImportConsistencyLimits) -> ImportConsistency:
-    """Local accounting only, never writer/commit/authority evidence.
-
-    Scope reports with host-confirmed commit are outside this selected subset.
-    Bounds apply to this check, not prior carrier allocation or native ingress.
-    """
+    """Local accounting only, never writer/commit/authority evidence."""
     if type(report) is not ImportReport or type(limits) is not ImportConsistencyLimits or type(expected_input_count) is not str:
         return ImportConsistency(result='invalid')
     maximum = limits.maximum_records

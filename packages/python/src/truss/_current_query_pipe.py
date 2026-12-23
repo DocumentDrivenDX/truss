@@ -2,7 +2,6 @@
 import json
 from decimal import Decimal
 
-
 class CurrentQueryPipeError(ValueError):
     """The original computation invocation cannot be used or retried."""
 

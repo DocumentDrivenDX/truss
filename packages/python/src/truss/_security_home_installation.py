@@ -1,10 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Private one-time candidate security-home installation; no policy activation.
-
-Direct trusted installation administrator and administrative quiescence required.
-The supplied profile is authored configuration, not authenticated issuer evidence.
-The caller settles the original transaction. No reuse, repair or migration.
-"""
 from dataclasses import dataclass
 from importlib.resources import files
 from psycopg import sql

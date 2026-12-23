@@ -1,10 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Fresh native Subject/action-role observations, never a permit.
-
-Original source/DDL/role lifecycle, authenticated engine peer capture and complete
-mapping cuts remain premises. Direct privileged collector is diagnostic/private;
-there is no enrolled production SECURITY DEFINER admission surface here.
-"""
 from dataclasses import dataclass
 import json
 from .bulk_action_gateway import ActionRegistration

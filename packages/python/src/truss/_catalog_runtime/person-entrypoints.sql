@@ -1,5 +1,4 @@
 -- SPDX-License-Identifier: MIT OR Apache-2.0
--- Denial-capable public invocations; private grants remain mandatory.
 CREATE FUNCTION truss.require_person_invocation(original_function regprocedure,admission_kind text) RETURNS void
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE actor oid;enrolled boolean;installation truss.catalog_runtime_installation%ROWTYPE;original_owner oid;original_execute boolean;
@@ -20,13 +19,9 @@ BEGIN
   OR (admission_kind IN ('audit','status') AND EXISTS(
     SELECT 1 FROM truss.runtime_import_audit_access a JOIN memberships p ON p.role_oid=a.auditor_oid))
  INTO enrolled;
- -- No installation identity, role name, head or result is released on this path.
  IF enrolled IS DISTINCT FROM true THEN
   RAISE EXCEPTION 'current person invocation admission required' USING ERRCODE='P1403';END IF;
  SELECT * INTO STRICT installation FROM truss.catalog_runtime_installation WHERE singleton;
- -- Replan this fixed catalog observation. A retained SPI plan after a contained
- -- source error otherwise reused an obsolete EXECUTE verdict on PostgreSQL18.6.
- -- Only these two typed OIDs vary; no caller SQL or identifier is interpolated.
  EXECUTE 'SELECT p.proowner,pg_catalog.has_function_privilege($1,p.oid,''EXECUTE'') FROM pg_catalog.pg_proc p WHERE p.oid=$2'
  INTO STRICT original_owner,original_execute USING actor,original_function::oid;
  IF original_owner IS DISTINCT FROM installation.owner_oid

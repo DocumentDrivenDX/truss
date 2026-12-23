@@ -1,13 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""One engine-owned RR session; does not issue authority, cuts or seals.
-
-Only trusted native preparation orchestration may use this session. Ordinary
-READ COMMITTED graph facades are not admitted by its handle. Plan handlers do
-not receive this object or its connection. Native authorization/coordinator and
-protected seal persistence remain separate required dependencies. Host adoption
-performs native identity queries and can establish the RR snapshot; subsequent
-head/source admission must revalidate that original cut, never call it fresh.
-"""
 from dataclasses import dataclass
 from threading import RLock
 import inspect
@@ -94,11 +85,6 @@ class _EnginePreparationSession(_EngineImportSession):
             raise
 
     def prepare_connection(self):
-        """Engine-only opaque capture capability before the first RR snapshot.
-
-        It is neither an anchor nor an authority grant. No raw connection reaches
-        plan handlers; the native anchor issuer must still authenticate this peer.
-        """
         with self._phase_lock:
             if self._opened:raise ValueError('Preparation already attempted')
             return self._prepare_locked()
@@ -189,10 +175,6 @@ class _EnginePreparationSession(_EngineImportSession):
             return super().close()
 
     def run_operation(self, callback):
-        """Trusted native adapter callback under the original adopted custody.
-
-        This is not a plan-handler SQL port or an authority admission grant.
-        """
         if (not self._adopted or self._ended or self.host is not self._original_host
                 or self._original_host is None):
             return Error(ExecutionFailure('invalid_transaction','Original preparation transaction required'))
@@ -203,11 +185,6 @@ class _EnginePreparationSession(_EngineImportSession):
             return self._complete_locked(commit=commit,committed=committed,rolled_back=rolled_back)
 
     def _complete_locked(self, *, commit, committed, rolled_back):
-        """Retain the original native acknowledgement before cleanup.
-
-        Tokens are private orchestration outcomes, never commit evidence on their
-        own. Missing acknowledgement stays unknown; this method never retries.
-        """
         if (type(commit) is not bool or not self._opened or self._ended
                 or not self._adopted
                 or committed is None or rolled_back is None or committed is rolled_back):
@@ -246,10 +223,4 @@ class _EnginePreparationSession(_EngineImportSession):
         return observed,error
 
     def completion_observation(self):
-        """Original in-process acknowledgement only; never receipt-based inference.
-
-        Missing state is not rollback. Cross-process recovery and authorized seal
-        disclosure require the protected native attempt/receipt provider. Closing
-        a connection does not change this retained disposition.
-        """
         return self._completion

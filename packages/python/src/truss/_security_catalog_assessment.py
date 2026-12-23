@@ -1,11 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Private administrative accepted-source assessment; never an execution permit.
-
-Reads the current accepted source and native definitions. The caller must
-hold installation/head/profile barriers. Output/retained assessment bounds do
-not establish total libpq/process allocation limits. This does not prove complete writer
-closure, issuer authenticity, or same-transaction ABA absence.
-"""
 import json
 from hashlib import sha256
 from .catalog_runtime import _release

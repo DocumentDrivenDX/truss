@@ -1,11 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Private native original-generation adoption claim; no public E06 claim.
-
-The native generation owns the authoritative immutable claim root. Executor
-indices cannot grant admission before its original claim publishes. Uncertain
-observation/publication retains custody; disposal cannot refund it. Full shared
-operation/resource recovery integration remains required.
-"""
 from dataclasses import dataclass, replace, field
 from uuid import uuid4
 from contextlib import nullcontext
@@ -134,11 +127,6 @@ def check_cancellation(claim,port):
     raise _AdoptionCancelled()
 
 def profile_precheck(claim, port):
-    """SHOW-only mismatch checks preserve a not-yet-acquired host snapshot.
-
-    These records carry no authenticated actor, role or xid authority. Matching
-    settings still require the original full observation before handle publication.
-    """
     from ._native_pg8000 import NativeBoundaryRefusal
     b = port._tracker._boundary
     expected = (claim.success.value.isolation, claim.success.value.access_mode)

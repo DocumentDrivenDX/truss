@@ -1,7 +1,5 @@
 -- SPDX-License-Identifier: MIT OR Apache-2.0
 -- Private PostgreSQL implementation of UMF CONTRACT-040's UMFK1 string grammar.
--- The protected writer supplies values from actual rows in authored key order.
--- Qualified document/type/Key namespace checks belong to that writer.
 CREATE FUNCTION truss.verify_umf_string_key_tuple(tuple_bytes bytea,actual_values text[]) RETURNS boolean
 LANGUAGE plpgsql IMMUTABLE PARALLEL SAFE SET search_path=pg_catalog,pg_temp AS $$
 DECLARE position int:=5;total int;component_count int;value_count int;
@@ -51,8 +49,6 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.verify_umf_string_key_tuple(bytea,text[]) FROM PUBLIC;
 
--- Native correspondence with UMF's published scalar tuple grammar. UMF remains
--- the tuple producer; these helpers compare bytes with actual admitted cells.
 CREATE FUNCTION truss.umf_key_values(cells jsonb) RETURNS jsonb
 LANGUAGE plpgsql IMMUTABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE cell jsonb;result jsonb:='[]';
@@ -81,8 +77,6 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.verify_umf_scalar_key_tuple(bytea,jsonb,jsonb) FROM PUBLIC;
 
--- Private writer helper: derive expected components from actual object rows.
--- Caller holds the object's mutation lock and the accepted catalog-head lock.
 CREATE FUNCTION truss.verify_object_string_key(selected_object bigint,selected_type int,selected_key smallint,tuple_bytes bytea)
 RETURNS boolean LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE object_row truss.object%ROWTYPE; key_row truss.key_def%ROWTYPE;
@@ -111,10 +105,6 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.verify_object_string_key(bigint,int,smallint,bytea) FROM PUBLIC;
 
--- Private key-route exclusion and complete bounded conflict observation.
--- The writer derives namespace/verified tuple transport before calling this.
--- Reuse plans for repeated private point lookups; function-local settings
--- restore the caller policy on return, including exceptional return.
 CREATE FUNCTION truss.lock_string_key_bucket(original_namespace bytea,canonical_key bytea)
 RETURNS TABLE(generation bigint,member_ids bigint[],reservation_ids bigint[])
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp SET row_security=off SET plan_cache_mode='force_generic_plan' AS $$
@@ -130,8 +120,6 @@ BEGIN
  IF convert_from(canonical_key,'UTF8') !~ '^umf-key-tuple-v1:hex:([0-9a-f]{2})+$' THEN
   RAISE EXCEPTION 'selected canonical key transport required' USING ERRCODE='22023'; END IF;
  namespace_route:=sha256(original_namespace);key_route:=sha256(canonical_key);
- -- Graph mutation and catalog key writes share one finite transaction gate.
- -- Row guards still protect exact key identity and membership observations.
  IF NOT pg_try_advisory_xact_lock(1953658227,1735549296) THEN
   RAISE EXCEPTION 'key route is in flight' USING ERRCODE='55P03'; END IF;
  SELECT g.generation INTO guard_generation FROM truss.key_bucket_guard g

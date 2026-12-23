@@ -1,10 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""One-time selected native epoch/barrier installation, not protected admission.
-
-Trusted direct superuser installer, administrative quiescence and original
-installation are premises. Native handler ownership stays with that excluded
-administrator. Caller owns settlement; no grants, reuse, repair or migration.
-"""
 from dataclasses import dataclass
 from hashlib import sha256
 from importlib.resources import files

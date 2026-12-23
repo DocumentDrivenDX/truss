@@ -1,9 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Complete committed transaction delivery and caller-asserted source checkpoints.
-
-An acknowledgement asserts the consumer durably applied the delivered interval.
-It does not verify another database's commit or release retained history.
-"""
+"""Complete committed transaction delivery and caller-asserted source checkpoints."""
 from dataclasses import dataclass, field
 from typing import Literal
 
@@ -77,11 +73,7 @@ class FeedAckReconciled:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class FeedSourceSelection:
-    """Exact Truss page plus opaque external-source-holder bindings.
-
-    Truss preserves destination registration and ACK scope bytes. Their meaning
-    and authority remain with the external source holder (Ashlar).
-    """
+    """Exact Truss page plus opaque external-source-holder bindings."""
     page: FeedPage
     maximum_facts: int
     maximum_bytes: int
@@ -95,12 +87,7 @@ class FeedSourceSelection:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class FeedSourceCustodyHandle:
-    """Opaque session-bound row key; commit open before operations.
-
-    The host keeps the session marker and secret token outside this handle. The
-    marker survives open rollback and close; PostgreSQL releases it when the
-    borrowed connection ends, allowing stale-row cleanup.
-    """
+    """Opaque session-bound row key; commit open before operations."""
     custody_id: str
     selection_sha256: str
     backend_pid: str = field(repr=False)

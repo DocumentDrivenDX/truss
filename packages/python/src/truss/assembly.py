@@ -1,9 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Inert Python ReferenceAssembly; graph providers remain unavailable.
-
-Construction captures host-supplied service registrations without calling them.
-Count/text bounds do not establish complete Python heap or native qualification.
-"""
+"""Inert Python ReferenceAssembly; graph providers remain unavailable."""
 from __future__ import annotations
 from dataclasses import dataclass
 from threading import Lock
@@ -174,11 +170,7 @@ def create_reference_assembly(configuration: ReferenceAssemblyConfiguration | In
 
 
 class InstallationInspectionAssembly:
-    """Caller-owned transaction diagnostic; no graph providers or readiness claim.
-
-    Disposal waits for an in-flight inspection to finish. It then refuses later
-    inspections without issuing SQL and leaves the caller-owned host attached.
-    """
+    """Caller-owned transaction diagnostic; no graph providers or readiness claim."""
     def __init__(self,configuration: InstallationInspectionConfiguration,host: PsycopgHost,*,_issuer: object = None) -> None:
         if _issuer is not _ASSEMBLY_ISSUER:raise ValueError('Use create_reference_assembly')
         self._configuration=configuration

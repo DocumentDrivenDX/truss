@@ -1,9 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Bounded exact owner-evidence JSON; never a Truss semantic wire codec.
-
-Original bytes remain authoritative. Numbers are inspected without conversion
-through binary floating point; this does not issue catalog support or authority.
-"""
 import json
 from decimal import Decimal, DecimalException, InvalidOperation, localcontext
 

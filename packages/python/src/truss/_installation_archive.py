@@ -15,13 +15,6 @@ class ArchiveObservation:
 
 def compare_archive_rows(columns, rows, installation, expected, maximum_rows,
                          maximum_bytes):
-    """Compare complete admitted rows without collapsing duplicate observations.
-
-    Expected tuples are original (role, identity, immutable bytes). The caller
-    independently admits release membership, original producer/descriptor/
-    completion, coherent cut, rights and resources. Empty results prove neither
-    absence nor prior attempt settlement. No public drift/unavailable is minted.
-    """
     def refuse(): raise ValueError('installation-archive:unavailable')
     if any(type(v) is not int or v < 0 or v > 9007199254740991 for v in (maximum_rows, maximum_bytes)): refuse()
     if type(columns) not in (tuple, list) or tuple(columns) != COLUMNS: refuse()
