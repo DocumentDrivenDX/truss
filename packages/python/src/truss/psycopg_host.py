@@ -957,6 +957,9 @@ class PsycopgHost:
                     return False
             self._closed = True
             for custody in self._transactions.values(): custody.usable = False
+            # Do not unlock the source marker here: detach transfers no
+            # connection ownership, so the original session may still be live.
+            # The marker remains authoritative until PostgreSQL ends the session.
             with _registry_lock:
                 if self._custody.attached is not None and self._custody.attached() is self:
                     self._custody.attached = None

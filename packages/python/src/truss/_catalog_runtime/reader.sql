@@ -177,6 +177,9 @@ BEGIN
     'catalog',convert_from(catalog_bytes,'UTF8')::jsonb)::text,'UTF8');
   IF octet_length(response_bytes)>maximum_bytes THEN RAISE EXCEPTION 'conditional catalog byte limit' USING ERRCODE='54000';END IF;
  END IF;
+ -- Re-read the whole authority basis immediately before either response. A
+ -- valid person identity alone is insufficient after a membership or policy
+ -- change while the projection was being assembled.
  actor:=truss.runtime_person(false);
  SELECT coalesce(jsonb_agg(jsonb_build_array(p.document_id,p.module,truss.runtime_can_read_qualified(p.document_id,p.module,actor))
    ORDER BY p.document_id COLLATE "C",p.module COLLATE "C"),'[]'::jsonb)

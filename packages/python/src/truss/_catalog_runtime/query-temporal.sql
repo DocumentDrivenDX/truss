@@ -1,5 +1,7 @@
 -- SPDX-License-Identifier: MIT OR Apache-2.0
 -- F7 / CONTRACT-075 strict temporal scalar primitive for the new native source.
+-- Not enrolled by the ordinary ABI1.2 manifest. Enrollment belongs to the
+-- complete reviewed ABI1.3/native0.76 inventory, computed from actual bytes.
 CREATE FUNCTION truss.query_temporal_canonical_text(kind text, token text) RETURNS text
 LANGUAGE plpgsql IMMUTABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE
@@ -16,10 +18,13 @@ DECLARE
  day_delta int;
  canonical_date text;
 BEGIN
+ -- Bound bytes and require ASCII before regex or calendar materialization.
  IF kind IS NULL OR kind NOT IN ('date','instant','local') OR token IS NULL
   OR octet_length(token)>32 OR octet_length(token)<>length(token) THEN
   RAISE EXCEPTION 'strict temporal kind and bounded ASCII token required' USING ERRCODE='22023';
  END IF;
+ -- This character inventory also rejects line terminators independently of
+ -- regex end-anchor behavior. Lowercase separators and whitespace never enter.
  IF token COLLATE "C" !~ '^[-0-9TZ:.+]+$' THEN
   RAISE EXCEPTION 'strict temporal token grammar required' USING ERRCODE='22023';
  END IF;
@@ -52,6 +57,7 @@ BEGIN
  IF year_value=0 THEN
   RAISE EXCEPTION 'Gregorian year in selected range required' USING ERRCODE='22023';
  END IF;
+ -- make_date validates the proleptic Gregorian day without a timestamp parser.
  calendar_value:=make_date(year_value,substring(token,6,2)::int,substring(token,9,2)::int);
  IF kind='date' THEN RETURN token; END IF;
  hour_value:=substring(token,12,2)::int;
@@ -66,6 +72,8 @@ BEGIN
  fraction_text:=rpad(fraction_text,6,'0');
  IF kind='local' THEN RETURN left(token,19)||'.'||fraction_text; END IF;
 
+ -- Bounded integer calendar/clock arithmetic, including floor across the
+ -- previous midnight. No timestamp casts, floating epoch, rounding or timezone.
  second_of_day:=hour_value*3600+minute_value*60+second_value-offset_minutes*60;
  day_delta:=second_of_day/86400;
  IF second_of_day<0 AND second_of_day%86400<>0 THEN day_delta:=day_delta-1; END IF;
@@ -74,6 +82,7 @@ BEGIN
   RAISE EXCEPTION 'normalized UTC year in selected range required' USING ERRCODE='22023';
  END IF;
  second_of_day:=second_of_day-day_delta*86400;
+ -- Build fixed-width text directly; DateStyle and host timezone have no input.
  canonical_date:=lpad(extract(year FROM calendar_value)::int::text,4,'0')||'-'
   ||lpad(extract(month FROM calendar_value)::int::text,2,'0')||'-'
   ||lpad(extract(day FROM calendar_value)::int::text,2,'0');
