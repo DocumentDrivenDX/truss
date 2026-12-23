@@ -89,8 +89,6 @@ def run_workflow(directory, *, bun_executable='bun'):
                     ), 'create-owned-tree')
                     first, second, child, grandchild, parent_edge, child_edge = (
                         result.identity for result in created.response.semantic.results)
-                # IDs/results above become externally committed facts only after
-                # the application's transaction context commits.
                 with transaction(person) as (assembly, tx):
                     replay = expect(success(assembly.apply_in_transaction(tx, original, request,
                         documents=documents, bun_executable=bun_executable)), GroupSuccess)
@@ -102,7 +100,6 @@ def run_workflow(directory, *, bun_executable='bun'):
                     UpdateObject(target=stored(child), set=(), unset=(), expected_version='1',
                         ownership_change=OwnedOwnership(root=stored(second))),
                 )
-                # Real execution + caller rollback is the dry-run contract.
                 with transaction(person, commit=False) as (assembly, tx):
                     apply(assembly, tx, move, 'move-subtree')
                     found = expect(success(assembly.get_object_in_transaction(tx, document_id='notes',

@@ -140,7 +140,6 @@ class Runner:
         self.observations = []
 
     def check(self, step, actual):
-        # Compare JSON kinds as well as values: Python equality equates True with 1.
         encode = lambda value: json.dumps(value, sort_keys=True, separators=(',', ':'), allow_nan=False)
         if encode(actual) != encode(step['expect']):
             raise AssertionError(f"{step['as']}: expected {step['expect']!r}, observed {actual!r}")

@@ -1,9 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Inspect PostgreSQL through public Truss APIs without ending a host transaction.
-
-The command uses libpq PGHOST/PGPORT/PGUSER/PGDATABASE settings.
-The snapshot is diagnostic; readiness remains unverified.
-"""
 from dataclasses import asdict
 import json
 
@@ -25,7 +20,6 @@ from truss import (
 def inspect_transaction(
     host: PsycopgHost, transaction: TransactionHandle
 ) -> Outcome[InstallationObservation] | AssemblyConstructionError:
-    """Return the public outcome; the caller retains transaction ownership."""
     constructed = create_reference_assembly(
         InstallationInspectionConfiguration(
             assembly_id="installation-inspection-example",
@@ -58,7 +52,6 @@ def main():
                 raise RuntimeError(error.code)
             print(json.dumps(asdict(observation.value), indent=2))
         finally:
-            # This command owns the transaction; the embedding helper does not.
             connection.rollback()
             host.detach()
 

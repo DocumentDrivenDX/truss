@@ -35,7 +35,6 @@ def expect(value, kind):
 
 @contextmanager
 def transaction(connection, *, read_only=False, commit=True):
-    """The caller begins and settles; Truss only adopts this transaction."""
     connection.execute('BEGIN READ ONLY' if read_only else 'BEGIN')
     host = adopt_psycopg_host(connection, statement_timeout_ms=10000,
                              operation_timeout_ms=30000)
@@ -93,7 +92,6 @@ def run_workflow(directory, *, bun_executable='bun'):
                 installed = success(assembly.install_in_transaction(tx))
                 if not success(assembly.status_in_transaction(tx)).installed:
                     raise RuntimeError('Installation status did not confirm installation')
-            # Operations setup only. No administrative data rows are inserted.
             admin.execute('CREATE ROLE demo_person LOGIN')
             admin.execute('CREATE ROLE demo_reader NOLOGIN')
             admin.execute('CREATE ROLE demo_writer NOLOGIN')
@@ -135,7 +133,6 @@ def run_workflow(directory, *, bun_executable='bun'):
                     original_request = context.request('create-two-notes')
                     expect(success(assembly.apply_in_transaction(tx, original_input, original_request,
                         documents=documents, bun_executable=bun_executable)), GroupSuccess)
-                # A durable token is obtained only after caller commit and original retry.
                 with transaction(person) as (assembly, tx):
                     replay = expect(success(assembly.apply_in_transaction(tx, original_input,
                         original_request, documents=documents, bun_executable=bun_executable)), GroupSuccess)
@@ -159,7 +156,6 @@ def run_workflow(directory, *, bun_executable='bun'):
                         document_ids=('notes',), parameters={'title': 'second'})), QueryRows)
                     if rows.rows != (('first', QueryRelatedKeys(items=(('second',),), truncated=False)),):
                         raise RuntimeError(f'Unexpected query result: {rows!r}')
-                # Dry-run means real execution followed by caller rollback.
                 with transaction(person, commit=False) as (assembly, tx):
                     context = success(assembly.group_context_in_transaction(tx))
                     expect(success(assembly.apply_in_transaction(tx,
@@ -177,7 +173,6 @@ def run_workflow(directory, *, bun_executable='bun'):
                         context.input((record,), load_id='demo-load', asserted_origin=MapValue(entries=())),
                         documents=documents, bun_executable=bun_executable), ImportReported)
                     expect(imported.report.outcomes[0], ImportCreated)
-                # All writer/read transactions above are settled before feed reads.
                 sink = directory / 'sink'
                 sink.mkdir(parents=True, exist_ok=True)
                 sync_directory(directory)
@@ -186,8 +181,6 @@ def run_workflow(directory, *, bun_executable='bun'):
                     with transaction(person, read_only=True) as (assembly, tx):
                         page = expect(success(assembly.read_feed_in_transaction(tx,
                             consumer_id='demo-sink')), FeedPage)
-                    # This example applies the feed by retaining its exact payload in
-                    # a durable local sink. Content-addressed writes make redelivery safe.
                     with (sink / (page.sha256 + '.json')).open('wb') as output:
                         output.write(page.content)
                         output.flush()
