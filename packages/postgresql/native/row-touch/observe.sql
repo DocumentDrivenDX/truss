@@ -1,6 +1,3 @@
--- Integrated native event/custody implementation, PostgreSQL16 component.
--- PA01–04 supplies protected original context/subject/profile admission.
--- No public grant, installed readiness, row seal or commit-barrier replacement.
 CREATE FUNCTION truss.row_touch_integer_original(value bytea) RETURNS bigint
 LANGUAGE plpgsql IMMUTABLE STRICT SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE result numeric:=0; i int; size int:=octet_length(value);
@@ -112,7 +109,6 @@ BEGIN
   IF key=ANY(seen) THEN RAISE EXCEPTION 'duplicate original scope member' USING ERRCODE='22023';END IF;
   seen:=array_append(seen,key);
  END LOOP;
- -- Parent correspondence is checked for every member, including disconnected ones.
  FOR item IN SELECT value FROM jsonb_array_elements(scope->'images') LOOP
   kind:=item->>'kind';cells:=truss.row_touch_image_cells_original(kind,decode(item->>'imageHex','hex'));
   state_id:=truss.row_touch_integer_original(cells[1]);
@@ -250,8 +246,6 @@ BEGIN
  IF truss.row_touch_artifact_original(context->'originalOperationDefinition') IS DISTINCT FROM op.original_definition_bytes THEN
   RAISE EXCEPTION 'original definition correspondence required' USING ERRCODE='55000';END IF;
  execution:=truss.row_touch_json_original(truss.row_touch_artifact_original(context->'originalExecutionContext'));
- -- Component invoker capture remains native0.2; never re-label that object as
- -- the nine-artifact context. Protected PA01–04 must register its own route.
  IF execution->>'interfaceVersion' IS DISTINCT FROM 'truss-native-operation-context/0.2'
   OR (SELECT count(*) FROM jsonb_object_keys(execution))<>9
   OR NOT execution ?& ARRAY['interfaceVersion','xid','ordinal','sessionUser','actingUser','database','backendPid','actorRoleOid','sessionRoleOid']
@@ -275,8 +269,6 @@ BEGIN
   OR group_value->>'operationKind' IS DISTINCT FROM op.operation_kind
   OR group_value->'originalGroupAdmission' IS DISTINCT FROM context->'originalGroupAdmission' THEN
   RAISE EXCEPTION 'original native group/context correspondence required' USING ERRCODE='55000';END IF;
- -- Canonical array wire uses the same literal-scalar/compact JSON address recipe
- -- as the independent Python address encoder, including literal non-ASCII.
  address:=jsonb_build_array('truss-row-operation-address/0.1.0',context->>'installationIdentity',op.original_writer_xid::text,op.operation_ordinal::text);
  expected_address:='['||to_json('truss-row-operation-address/0.1.0'::text)::text||','||to_json(context->>'installationIdentity')::text||','||to_json(op.original_writer_xid::text)::text||','||to_json(op.operation_ordinal::text)::text||']';
  IF group_value->>'operationIdentity' IS DISTINCT FROM expected_address THEN
@@ -285,8 +277,6 @@ BEGIN
 END;
 $$;
 REVOKE ALL ON FUNCTION truss.row_touch_registry_original(truss.row_home_operation) FROM PUBLIC;
--- Historical actor capture is retained evidence, never current permission.
--- Only the selected unfinished operation passes this active actor predicate.
 CREATE FUNCTION truss.row_touch_active_context_original(context jsonb) RETURNS void
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE execution jsonb;
@@ -415,8 +405,6 @@ BEGIN
   IF position>=1024 THEN RAISE EXCEPTION 'original contributor bound exceeded' USING ERRCODE='54000';END IF;
   entry:=jsonb_build_object('ordinal',position::text,'operationIdentity',group_value->>'operationIdentity','operationKind',op.operation_kind,
    'originalOperationDefinition',context->'originalOperationDefinition','nativeGroupCustodyIdentity',group_value->>'operationIdentity');
-  -- Exact retained registry bytes are artifact payloads; identities are the
-  -- native original address plus a fixed producer-owned artifact role.
   entry:=entry||jsonb_build_object(
    'originalInput',jsonb_build_object('identity',(group_value->>'operationIdentity')||'/input','bytesBase64',replace(encode(op.original_input_bytes,'base64'),E'\n',''),'sha256',encode(sha256(op.original_input_bytes),'hex')),
    'originalPrestate',jsonb_build_object('identity',(group_value->>'operationIdentity')||'/prestate','bytesBase64',replace(encode(op.original_prestate_bytes,'base64'),E'\n',''),'sha256',encode(sha256(op.original_prestate_bytes),'hex')),
@@ -474,8 +462,6 @@ BEGIN
  IF NOT EXISTS(SELECT 1 FROM pg_locks l WHERE l.pid=pg_backend_pid() AND l.granted AND l.relation='truss.schema_head'::regclass
   AND l.mode IN ('RowShareLock','ShareLock','ShareRowExclusiveLock','ExclusiveLock','AccessExclusiveLock')) THEN
   RAISE EXCEPTION 'original retained catalog admission required' USING ERRCODE='55000';END IF;
- -- Capacity hooks own exact physical row-byte transfers. This observer prechecks
- -- every tuple before any proof-state write; it never reserves a lower-order lock.
  IF EXISTS(SELECT 1 FROM (VALUES
   ('row_home_operation','capacity_operation_update','truss.capacity_operation_observe_original()',19),
   ('row_home_touch','capacity_touch_insert','truss.capacity_touch_observe_original()',5),
@@ -567,8 +553,6 @@ BEGIN
 END;
 $$;
 REVOKE ALL ON FUNCTION truss.row_touch_observe() FROM PUBLIC;
--- The complete bundle replaces overlapping historical generation observers;
--- this source does not silently drop them or grant any consumer privileges.
 CREATE TRIGGER runtime_row_touch_observe AFTER INSERT OR UPDATE OR DELETE ON truss.row_home_state FOR EACH ROW EXECUTE FUNCTION truss.row_touch_observe();
 ALTER TABLE truss.row_home_state ENABLE ALWAYS TRIGGER runtime_row_touch_observe;
 CREATE TRIGGER runtime_row_touch_observe AFTER INSERT OR UPDATE OR DELETE ON truss.row_home_node FOR EACH ROW EXECUTE FUNCTION truss.row_touch_observe();

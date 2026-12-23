@@ -1,4 +1,3 @@
--- Private native observation liveness check; not report/issuer/finalizer authority.
 CREATE FUNCTION truss.runtime_require_catalog_observation(expected_writer_xid text,expected_ordinal text,expected_generation text)
 RETURNS void LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE op truss.row_home_operation%ROWTYPE; actual_xid xid8:=pg_current_xact_id_if_assigned();

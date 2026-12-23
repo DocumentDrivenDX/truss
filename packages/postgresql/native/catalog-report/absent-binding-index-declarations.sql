@@ -1,5 +1,3 @@
--- Original release-owned index declaration policy; administrative report component.
--- No index dispatch/readiness, installation authority or complete report issuer.
 CREATE FUNCTION truss.runtime_collect_absent_binding_index_declarations(
  expected_writer text,expected_ordinal text,expected_generation text,
  revision int,original_policy bytea)
@@ -60,9 +58,6 @@ BEGIN
     WHERE d->'ingress' IS DISTINCT FROM '{"kind":"native"}'::jsonb) THEN
   RAISE EXCEPTION 'unselected index declaration source requires its original producer' USING ERRCODE='0A000';
  END IF;
- -- This producer is bound to the existing new-catalog native component. Its
- -- inventory/document procedures establish current source correspondence; they
- -- do not turn caller profile pins into installed profile authority.
  PERFORM * FROM truss.runtime_collect_new_catalog_inventory(revision);
  SELECT jsonb_agg(to_jsonb(d) ORDER BY d.ord::int) INTO documents
   FROM truss.runtime_collect_report_documents(revision) d;

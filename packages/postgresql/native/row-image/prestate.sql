@@ -1,4 +1,3 @@
--- Private typed prestate image component0.1; protected cut/scope/authority/account external.
 CREATE FUNCTION truss.row_image_state_length_original(value truss.row_home_state) RETURNS bigint
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 BEGIN
@@ -49,7 +48,6 @@ BEGIN
   SELECT count(*) FROM truss.row_home_node n WHERE n.state_id=selected_state UNION ALL
   SELECT count(*) FROM truss.row_home_scalar v WHERE v.state_id=selected_state) q;
  IF count_rows>maximum_rows THEN RAISE EXCEPTION 'original image row allowance exceeded' USING ERRCODE='54000';END IF;
- -- Numeric cell size still serializes one numeric cell; not whole resource qualification.
  SELECT sum(bytes) INTO expected_bytes FROM (
   SELECT truss.row_image_state_length_original(s) bytes FROM truss.row_home_state s WHERE s.state_id=selected_state UNION ALL
   SELECT truss.row_image_node_length_original(n) FROM truss.row_home_node n WHERE n.state_id=selected_state UNION ALL

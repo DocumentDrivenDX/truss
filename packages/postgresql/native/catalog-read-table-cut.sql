@@ -1,4 +1,3 @@
--- Fixed selected read-source table cut. Installer grants only the private executor.
 CREATE FUNCTION truss.acquire_catalog_read_table_cut()
 RETURNS pg_catalog.void
 LANGUAGE plpgsql

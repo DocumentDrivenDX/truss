@@ -1,5 +1,3 @@
--- Private candidate: original migration evidence cannot be edited or erased.
--- Retention cleanup is unavailable until its complete lifecycle is admitted.
 CREATE FUNCTION truss.runtime_immutable_layout_migration_receipt() RETURNS trigger
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 BEGIN

@@ -1,4 +1,3 @@
--- Candidate composition: original custody/prerequisites then provisional head.
 CREATE FUNCTION truss.runtime_register_current_union_catalog_and_head_candidate(w text,o text,g text)
 RETURNS TABLE(writer_xid text,operation_ordinal text,effect_generation text,revision text,report_utf8_hex text,scope text,accepted_report_qualified boolean,feed_qualified boolean)
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER

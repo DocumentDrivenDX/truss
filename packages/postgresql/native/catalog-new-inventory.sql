@@ -1,4 +1,3 @@
--- Private actual genuinely-new identity inventory. Not complete effects/report authority.
 CREATE FUNCTION truss.runtime_collect_core_catalog_inventory_candidate(original_revision int,allow_pending boolean)
 RETURNS TABLE(family text,identity jsonb)
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
@@ -141,7 +140,6 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_collect_core_catalog_inventory_candidate(int,boolean) FROM PUBLIC;
 
--- Existing pre-stage collector retains its refusal of pending effects.
 CREATE FUNCTION truss.runtime_collect_new_core_catalog_inventory(original_revision int)
 RETURNS TABLE(family text,identity jsonb)
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
@@ -151,7 +149,6 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_collect_new_core_catalog_inventory(int) FROM PUBLIC;
 
--- Complete effect inventory must not silently omit an uninterpreted binding.
 CREATE FUNCTION truss.runtime_collect_new_catalog_inventory(original_revision int)
 RETURNS TABLE(family text,identity jsonb)
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$

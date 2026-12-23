@@ -1,5 +1,3 @@
--- Private candidate native composite binary images. Data fidelity only, not
--- original event/prestate authority, semantic codecs or resource admission.
 CREATE FUNCTION truss.row_image_columns_original(kind text) RETURNS void
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE target regclass; names text[]; types oid[]; required boolean[]; collations oid[];
@@ -50,8 +48,6 @@ BEGIN
  ELSE RAISE EXCEPTION 'original row image kind required' USING ERRCODE='22023';END IF;
  IF lengths IS NULL OR array_ndims(lengths) IS DISTINCT FROM 1 OR array_lower(lengths,1) IS DISTINCT FROM 1
   OR cardinality(lengths)<>count THEN RAISE EXCEPTION 'complete row image lengths required' USING ERRCODE='22023';END IF;
- -- Domain+NUL, field count, then OID and signed length for each field. NULL
- -- contributes its frame header but no payload, independently of empty bytes.
  total:=octet_length(convert_to('truss.row-image.'||kind||'/0.1','UTF8'))+5+8*count;
  FOREACH item IN ARRAY lengths LOOP
   IF item<0 THEN RAISE EXCEPTION 'nonnegative row image length required' USING ERRCODE='22023';END IF;

@@ -1,5 +1,3 @@
--- Private archive-cut component. Installation/trigger/source authority is separate.
--- The held SHARE lock, not xid or an application flag, fences this backend's writes.
 CREATE FUNCTION truss.runtime_fence_selected_archive_writes() RETURNS trigger
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 BEGIN

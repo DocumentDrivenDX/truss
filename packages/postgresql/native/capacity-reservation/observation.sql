@@ -1,5 +1,3 @@
--- Candidate native capacity observers. No installed/protected engine claim.
--- Original reserve must already own head/ledger; ordinary callers get no grants.
 CREATE FUNCTION truss.capacity_operation_observe_original()
 RETURNS trigger LANGUAGE plpgsql VOLATILE SECURITY INVOKER
 SET search_path=pg_catalog,pg_temp AS $$
@@ -27,8 +25,6 @@ BEGIN
     old_size:=truss.custody_operation_size_original(OLD);
   END IF;
   new_size:=truss.custody_operation_size_original(NEW);
-  -- BEFORE UPDATE sees the original unfinished registry row during finalization.
-  -- Other BEFORE triggers/dependencies must be closed and final parity verified.
   PERFORM truss.capacity_transfer_original(ledger.reservation_context_bytes,ledger.reservation_plan_bytes,
     added,greatest(new_size-old_size,0),greatest(old_size-new_size,0));
   RETURN NEW;

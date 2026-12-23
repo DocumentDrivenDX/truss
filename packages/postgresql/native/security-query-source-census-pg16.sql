@@ -1,11 +1,3 @@
--- The deprecated pg16 filename aliases these17.11-only fixture bytes.
--- Private PostgreSQL17.11 source-catalog census; not authenticated admission.
--- Captures whole-database selected catalogs, including bodies absent from pg_depend.
--- OID-alias fields retain numeric identity beside their potentially ambiguous spelling.
--- Table contents/statistics, external executable custody, source writers and a
--- stable authority/data cut require separate qualification. No credential columns.
--- Each section retains at most8193 rows: overflow refuses, never a complete prefix.
--- The16MiB serialization ceiling does not bound native scan/aggregate work or heap.
 WITH source_sections AS (
 SELECT 'pg_namespace'::pg_catalog.text AS section, (SELECT pg_catalog.jsonb_agg(row_text ORDER BY row_text COLLATE pg_catalog."C") FROM (SELECT (pg_catalog.to_jsonb(r))::pg_catalog.text AS row_text FROM pg_catalog.pg_namespace AS r LIMIT 8193) AS bounded_rows) AS rows
 UNION ALL

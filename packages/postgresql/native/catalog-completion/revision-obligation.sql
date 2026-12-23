@@ -1,6 +1,3 @@
--- Private administrative FV03 source extraction for the selected new catalog.
--- An obligation is required even with no graph rows and no feed registration.
--- This does not admit a report or issue a FeedRevisionFact/manifest/commit proof.
 CREATE FUNCTION truss.runtime_collect_catalog_revision_obligation(
  expected_writer text,expected_ordinal text,expected_generation text,
  original_prestate jsonb,original_report bytea)
@@ -11,7 +8,6 @@ DECLARE revision int; verified jsonb; fresh jsonb; source_prestate jsonb;
  parent truss.schema_rev%ROWTYPE; input jsonb; doc truss.schema_doc%ROWTYPE;
  expected jsonb; documents jsonb:='[]'::jsonb; result jsonb;
 BEGIN
- -- The revision comes from the original transition, never a feed row/key.
  IF original_prestate IS NULL OR original_prestate->>'revision' IS NULL
   OR original_prestate->>'revision' !~ '^[1-9][0-9]{0,9}$' THEN
   RAISE EXCEPTION 'original positive revision transition required' USING ERRCODE='55000';
@@ -19,10 +15,6 @@ BEGIN
  revision:=(original_prestate->>'revision')::int;
  fresh:=truss.runtime_capture_catalog_completion_physical(
   expected_writer,expected_ordinal,expected_generation,revision);
- -- Feed registration is not a source of required revision obligations. Keep
- -- every original descriptor and every other table image, while excluding the
- -- four downstream feed-store row images from this source-only comparison.
- -- The full completion verifier itself remains unchanged.
  source_prestate:=original_prestate;
  FOREACH name IN ARRAY ARRAY['feed_tx','feed_member','feed_prerequisite','feed_configuration_prerequisite'] LOOP
   source_prestate:=jsonb_set(source_prestate,ARRAY['tables',name],fresh->'tables'->name);

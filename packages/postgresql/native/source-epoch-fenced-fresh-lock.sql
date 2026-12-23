@@ -1,5 +1,3 @@
--- Private stronger epoch-state acquisition, not complete installed-source custody.
--- NOWAIT refuses pending epoch writers; no internal retry or substituted epoch.
 CREATE FUNCTION truss.runtime_lock_fenced_fresh_source_epoch(
  expected_installation text, expected_epoch text, expected_incarnation text)
 RETURNS TABLE(installation_id text,source_epoch text,target_incarnation text,

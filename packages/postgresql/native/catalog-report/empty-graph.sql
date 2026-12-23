@@ -1,5 +1,3 @@
--- Private first-catalog report evidence. Administrative empty-graph subset only.
--- Native exclusion lasts to host transaction end; no accepted report authority.
 CREATE FUNCTION truss.runtime_collect_empty_catalog_graph()
 RETURNS TABLE(writer_xid text,operation_ordinal text,effect_generation text,empty_scope text)
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER PARALLEL UNSAFE
@@ -33,8 +31,6 @@ BEGIN
   AND l.relation='truss.schema_head'::regclass AND l.mode IN ('ExclusiveLock','AccessExclusiveLock')) THEN
   RAISE EXCEPTION 'original catalog exclusion required' USING ERRCODE='55000';
  END IF;
- -- Source-epoch fixtures must be a complete empty pair. Populated installed
- -- epochs need their original authority producer; they cannot be exempted.
  IF (to_regclass('truss.source_epoch_current') IS NULL)
     IS DISTINCT FROM (to_regclass('truss.source_epoch_registry') IS NULL) THEN
   RAISE EXCEPTION 'complete source epoch relation pair required' USING ERRCODE='55000';
@@ -63,8 +59,6 @@ BEGIN
    AND n.nspname='truss' AND c.relname=ANY(scope_names)) THEN
   RAISE EXCEPTION 'earlier graph writes cannot become an empty original start cut' USING ERRCODE='55000';
  END IF;
- -- First acquire every participating native relation lock, then inspect emptiness.
- -- NOWAIT refuses a competing raw writer instead of waiting/retrying.
  FOREACH name IN ARRAY scope_names LOOP
   relation_oid:=to_regclass(format('truss.%I',name));
   IF relation_oid IS NULL THEN

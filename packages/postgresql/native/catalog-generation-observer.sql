@@ -1,4 +1,3 @@
--- Private catalog non-row generation observer. Full issuer/security/finalizer remains required.
 CREATE FUNCTION truss.runtime_observe_catalog_generation() RETURNS trigger
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE op truss.row_home_operation%ROWTYPE; planned truss.row_home_operation%ROWTYPE;

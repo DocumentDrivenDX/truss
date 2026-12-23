@@ -1,4 +1,3 @@
--- Internal matched key declaration persistence; no dataset uniqueness/acceptance proof.
 CREATE FUNCTION truss.runtime_stage_new_key(revision int,owner_id int,original_key_id text,ordered_property_ids int[],primary_key boolean)
 RETURNS text LANGUAGE plpgsql VOLATILE SECURITY INVOKER
 SET search_path = pg_catalog, pg_temp

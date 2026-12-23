@@ -1,6 +1,4 @@
 -- Private PostgreSQL implementation of UMF CONTRACT-040's UMFK1 string grammar.
--- The protected writer supplies values from actual rows in authored key order.
--- Qualified document/type/Key namespace checks belong to that writer.
 CREATE FUNCTION truss.verify_umf_string_key_tuple(tuple_bytes bytea,actual_values text[]) RETURNS boolean
 LANGUAGE plpgsql IMMUTABLE PARALLEL SAFE SET search_path=pg_catalog,pg_temp AS $$
 DECLARE position int:=5;total int;component_count int;value_count int;

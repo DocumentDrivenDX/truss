@@ -1,5 +1,3 @@
--- Private NX02–NX05 mathematical component. Not source/facet/native admission.
--- Candidate JSON numeric grammar, bounded tokens and signed-bigint exponents.
 CREATE FUNCTION truss.numeric_witness_original(token text)
 RETURNS TABLE(negative boolean,digits text,exponent bigint)
 LANGUAGE plpgsql IMMUTABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
@@ -14,8 +12,6 @@ BEGIN
   RAISE EXCEPTION 'complete candidate JSON numeric grammar required' USING ERRCODE='22023';
  END IF;
  fraction:=coalesce(parts[3],'');exponent_text:=coalesce(parts[4],'0');
- -- Parse the entire exponent before zero normalization. Leading zeros are legal
- -- exponent spelling; stripping them never skips grammar or token-byte bounds.
  exponent_text:=regexp_replace(exponent_text,'^([+-]?)0+','\1');
  IF exponent_text IN ('','+','-') THEN exponent_text:='0';END IF;
  IF length(exponent_text)>20 THEN

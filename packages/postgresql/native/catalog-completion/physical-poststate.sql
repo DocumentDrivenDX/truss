@@ -1,9 +1,3 @@
--- Private administrative physical completion component. No semantic report
--- issuer, phase advancement, accepted publication or commit authority.
--- Concurrent administrative DDL and transitive routine/type/security dependency
--- closure are outside this qualification. SHARE locks exclude ordinary DML,
--- not all namespace/routine changes. Bounds cover retained materialized output,
--- not preallocation workspace or complete native resource accounting.
 CREATE FUNCTION truss.runtime_capture_catalog_completion_physical(
  expected_writer text,expected_ordinal text,expected_generation text,revision int)
 RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY INVOKER
@@ -51,7 +45,6 @@ BEGIN
    AND NOT c.relname=ANY(names||ARRAY['row_home_operation'])) THEN
   RAISE EXCEPTION 'uncovered physical completion relation' USING ERRCODE='0A000';
  END IF;
- -- Acquire the entire selected exclusion before collecting any row image.
  FOREACH name IN ARRAY names LOOP
   relation_oid:=to_regclass(format('truss.%I',name));
   IF relation_oid IS NULL THEN RAISE EXCEPTION 'physical completion relation missing' USING ERRCODE='55000'; END IF;

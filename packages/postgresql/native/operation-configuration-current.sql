@@ -1,4 +1,3 @@
--- Current versus pre-effect native bytes only; not complete installed authority.
 CREATE FUNCTION truss.runtime_require_operation_configuration_current(
  expected_writer_xid text,expected_operation_ordinal text,expected_effect_generation text)
 RETURNS void LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$

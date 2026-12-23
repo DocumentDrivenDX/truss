@@ -1,6 +1,3 @@
--- Private attribution primitives for the original OLD or NEW side inventory.
--- Exact byte/association correspondence is not original side completeness,
--- allocation, event, operation, reservation or authorization evidence.
 CREATE FUNCTION truss.row_image_node_owner_original(value truss.row_home_node,
   retained_event bytea, retained_state truss.row_home_state, expected_state_image bytea)
 RETURNS TABLE(owner_kind text, owner_id bigint, discriminator_id int,

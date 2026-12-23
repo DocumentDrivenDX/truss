@@ -1,10 +1,7 @@
--- Deterministic original-fact constructor only. No table reads/writes or authority.
--- The eventual finalizer must obtain these inputs from admitted protected custody.
 CREATE FUNCTION truss.runtime_original_catalog_manifest_candidate(
  original_input_bytes bytea, revision_text text, xid_text text, feed_context jsonb,
  manifest_definition bytea, payload_profile bytea, original_payload bytea,
  configuration_bytes bytea, configuration_profile bytea)
--- feed_tx.manifest_bytes stores tree_bytes; manifest_bytes is the full wire only.
 RETURNS TABLE(tree_bytes bytea,manifest_bytes bytea,semantic_sha256 bytea)
 LANGUAGE plpgsql IMMUTABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE original_input jsonb; configuration jsonb; definition jsonb; profile jsonb; cfg_profile jsonb; document jsonb; artifact jsonb;
@@ -19,7 +16,6 @@ BEGIN
  IF NOT (convert_from(original_input_bytes,'UTF8') IS JSON OBJECT WITH UNIQUE KEYS)
   OR NOT (convert_from(configuration_bytes,'UTF8') IS JSON OBJECT WITH UNIQUE KEYS) THEN
   RAISE EXCEPTION 'duplicate-preserving original input/configuration admission required' USING ERRCODE='22023'; END IF;
- -- JSONB conversion explicitly refuses NUL rather than silently normalizing it.
  original_input:=convert_from(original_input_bytes,'UTF8')::jsonb;
  configuration:=convert_from(configuration_bytes,'UTF8')::jsonb;
  IF revision_text IS NULL OR revision_text !~ '^[1-9][0-9]*$' OR length(revision_text)>10

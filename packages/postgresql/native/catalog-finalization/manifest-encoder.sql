@@ -1,6 +1,3 @@
--- Candidate manifest encoder: only exact original catalog/configuration artifact slots have larger scalars.
--- No accepted report or public runtime authority.
--- Strings/keys carry original UTF-8 as lowercase hex. Numbers are unsupported.
 CREATE FUNCTION truss.runtime_manifest_artifact_tree_bytes_candidate(tree jsonb,original_documents bytea[],original_configuration bytea) RETURNS bytea
 LANGUAGE plpgsql IMMUTABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE tasks jsonb[]:=ARRAY[jsonb_build_object('node',tree,'depth','0','path','root')]; task jsonb;

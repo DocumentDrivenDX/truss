@@ -1,4 +1,3 @@
--- Private component installation. No report admission/public writer/retention authority.
 CREATE FUNCTION truss.runtime_immutable_acceptance_report() RETURNS trigger
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 BEGIN

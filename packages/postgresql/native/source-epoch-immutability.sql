@@ -1,5 +1,3 @@
--- Private epoch registry guard. Issuance/current-pointer transitions and
--- installation/target-incarnation admission remain separate obligations.
 CREATE FUNCTION truss.runtime_immutable_source_epoch() RETURNS trigger
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 BEGIN

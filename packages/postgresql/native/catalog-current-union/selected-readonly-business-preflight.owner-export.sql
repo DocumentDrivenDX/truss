@@ -30,8 +30,6 @@ BEGIN
   AND l.relation='truss.schema_head'::regclass AND l.mode IN ('ExclusiveLock','AccessExclusiveLock')) THEN
   RAISE EXCEPTION 'original catalog exclusion required' USING ERRCODE='55000';
  END IF;
- -- Metadata is an explicit native correspondence producer, never an exemption
- -- selected by a caller flag. All application graph homes remain empty.
  SELECT * INTO STRICT configuration FROM truss.operation_configuration c
   WHERE c.original_writer_xid=op.original_writer_xid AND c.operation_ordinal=op.operation_ordinal;
  context:=convert_from(op.original_context_bytes,'UTF8')::jsonb;
@@ -54,8 +52,6 @@ BEGIN
    AND n.nspname='truss' AND c.relname=ANY(scope_names)) THEN
   RAISE EXCEPTION 'earlier graph writes cannot become an empty original start cut' USING ERRCODE='55000';
  END IF;
- -- First acquire every participating native relation lock, then inspect emptiness.
- -- NOWAIT refuses a competing raw writer instead of waiting/retrying.
  FOREACH name IN ARRAY scope_names||metadata_names LOOP
   relation_oid:=to_regclass(format('truss.%I',name));
   IF relation_oid IS NULL THEN
@@ -75,8 +71,6 @@ BEGIN
    RAISE EXCEPTION 'nonempty graph needs original before/after effect report producer' USING ERRCODE='0A000';
   END IF;
  END LOOP;
- -- Acquire metadata table cuts before inspecting complete cardinality. The
- -- original current-context collector independently checks bytes/actor/epoch.
  IF (SELECT count(*) FROM truss.source_epoch_registry)<>1
   OR (SELECT count(*) FROM truss.source_epoch_current)<>1
   OR (SELECT count(*) FROM truss.operation_configuration)<>1

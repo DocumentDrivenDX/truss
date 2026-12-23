@@ -1,5 +1,3 @@
--- Original declared report inputs in the installation archive, not installed
--- implementation/authority qualification. Identity is the exact release path.
 CREATE FUNCTION truss.runtime_select_catalog_report_resources(
  expected_writer text,expected_ordinal text,expected_generation text,
  expected_configuration_profile_hex text)
@@ -7,7 +5,6 @@ RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_cata
 DECLARE selected record; context jsonb; policy jsonb; item jsonb; row record;
  manifest jsonb:='[]'::jsonb; total bigint:=0; matches bigint;
 BEGIN
- -- This original selector acquires the archive table cut before any lookup.
  SELECT * INTO STRICT selected FROM truss.runtime_select_catalog_report_release(
   expected_writer,expected_ordinal,expected_generation,expected_configuration_profile_hex);
  SELECT convert_from(o.original_context_bytes,'UTF8')::jsonb INTO STRICT context
@@ -34,7 +31,6 @@ BEGIN
   IF matches<>1 THEN
    RAISE EXCEPTION 'unique original report resource archive required' USING ERRCODE='55000';
   END IF;
-  -- Preflight the retained byte sizes before materializing and hashing the row.
   SELECT a.archive_row_id,octet_length(a.artifact_bytes)::bigint AS size INTO STRICT row
    FROM truss.installation_archive a WHERE convert_to(a.installation_id,'UTF8')=convert_to(context->>'installationId','UTF8')
     AND a.artifact_role COLLATE pg_catalog."C"='input'
