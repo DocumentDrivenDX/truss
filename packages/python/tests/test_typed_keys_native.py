@@ -18,8 +18,6 @@ class TypedKeyTests(groups.PublicCreateGroupTests):
         # Registration retains the broader owner preparation dependency;
         # Ordinary operations must not call any client key encoder.
         from unittest.mock import patch
-        producer=patch('truss._umf_key_tuples._capture',side_effect=AssertionError('Key operation spawned Bun'))
-        producer.start();self.addCleanup(producer.stop)
         for name in ('encode_key_tuples','encode_string_key_tuples','encode_literal_key_tuple'):
             encoder=patch('truss._umf_key_tuples.'+name,side_effect=AssertionError('Client key encoding'))
             encoder.start();self.addCleanup(encoder.stop)

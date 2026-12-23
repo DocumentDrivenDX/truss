@@ -6,7 +6,9 @@ catalog rows in one generic schema, so adding a type never adds a table, column 
 edges have per-property history in a journal, and committed changes are readable through an
 acknowledged change feed. Queries are SQL-like text compiled by [Weft](https://github.com/DocumentDrivenDX/weft).
 
-**Status: experimental.** PostgreSQL 18.7 tested (any 18.x at or above 18.6 admitted, ADR-012), Python 3.11 or newer, Linux and macOS (CI tests Linux).
+**Status: experimental.** PostgreSQL 18.7 tested (any 18.x at or above 18.6 admitted, ADR-012), Python 3.11 or newer, on the platforms `umf-core` publishes wheels for: Linux x86_64 and aarch64 with
+glibc 2.34 or newer, and macOS arm64 (CI tests Linux x86_64). Elsewhere pip builds `umf-core` from source,
+which needs a Rust toolchain and is untested.
 The Python package `umf-truss` (import name `truss`) is the product. Version: see
 [CHANGELOG](CHANGELOG.md).
 
@@ -26,7 +28,8 @@ pip install "umf-truss[local,native,query]"
   can start a private server on a Unix socket. Without `local`, connect to your own PostgreSQL 18.6+
   (any 18.x at or above 18.6).
 - `native`: `psycopg`, the supported driver. `query`: `umf-weft`, for relationship queries.
-- Python embeds V8 (`mini-racer`); Bun and Node are not needed to run Truss.
+- Truss runs no JavaScript: UMF documents are read and validated by UMF's Rust package (`umf-core`),
+  a required dependency. Bun, Node and embedded JavaScript engines are not used.
 
 ## Quickstart (about five minutes)
 

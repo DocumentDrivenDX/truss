@@ -55,26 +55,6 @@ class OriginalUmfKeyTupleTests(unittest.TestCase):
                 request=KeyTupleRequest('m','A','z-alt',tuple(value['string'] for value in vector['values']))
                 self.assertEqual(self.encode((request,))[0].tuple_bytes.hex(),vector['expectedHex'])
 
-    def test_wrong_document_stale_source_and_boolean_substitution_refuse(self):
-        from unittest.mock import patch
-        from subprocess import CompletedProcess
-        request=KeyTupleRequest('m','A','a-primary',('a','b'))
-        original=self.encode((request,))[0]
-        for mutation in ('wrong-document','stale-source','boolean-substitution'):
-            current=json.loads(self.source());raw=json.dumps(current).encode()
-            request_identity={'module':'m','element':'A','key':'a-primary'}
-            candidate={'operation':'truss-encode-key-tuple','version':'1.0.0','profile':'umf-key-tuple-v1',
-                'sourceSha256':sha256(raw).hexdigest(),'identity':request_identity,
-                'values':[{'string':'a'},{'string':'b'}],'keyPath':'/modules/0/elements/0/keys/1',
-                'bytesHex':original.tuple_bytes.hex()}
-            if mutation=='wrong-document':current['id']='other'
-            elif mutation=='stale-source':candidate['sourceSha256']='0'*64
-            else:candidate['values'][0]={'boolean':True}
-            response=json.dumps({'status':'encoded','receiptTexts':[json.dumps(candidate)]}).encode()
-            captures=[CompletedProcess([],0,b'1.4.2\n',b''),CompletedProcess([],0,response,b'')]
-            with self.subTest(mutation=mutation),patch('truss._umf_key_tuples._capture',side_effect=captures),self.assertRaises(ValueError):
-                self.encode((request,),json.dumps(current).encode())
-
     def test_owner_numeric_normalization_and_full_supported_batch(self):
         source=self.source().replace(b'"min": 0',b'"min": 0.0')
         request=KeyTupleRequest('m','A','a-primary',('a','b'))

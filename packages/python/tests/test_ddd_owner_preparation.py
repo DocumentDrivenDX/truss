@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""The selected UMF DDD owner validates original bytes separately from core."""
+"""UMF's Rust DDD inspector validates original bytes separately from core."""
 import hashlib
 import json
 import unittest
@@ -49,8 +49,10 @@ class DddOwnerPreparationTests(unittest.TestCase):
         self.assertTrue(observation['dddValidation']['valid'])
         self.assertIn('diagnostics',observation['dddValidation'])
         self.assertEqual(observation['dddProfile']['identity'],'umf-ddd-document-validation')
-        self.assertEqual(observation['dddProfile']['version'],prepared.provenance.owner_revision)
-        self.assertEqual(observation['dddProfile']['sha256'],prepared.provenance.owner_bundle_sha256)
+        configured=prepared.input()['validatorProfile']
+        self.assertEqual(observation['dddProfile']['version'],configured['version'])
+        self.assertEqual(observation['dddProfile']['sha256'],configured['sha256'])
+        self.assertEqual(prepared.provenance.runtime_version,'umf-core==0.10.24')
         evidence=json.loads(prepared.report_evidence_bytes)['documents'][0]
         self.assertIn('validation',evidence)
         self.assertIn('dddValidation',evidence)

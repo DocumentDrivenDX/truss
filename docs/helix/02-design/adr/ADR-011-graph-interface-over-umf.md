@@ -83,7 +83,7 @@ Evidence: UMF `spec/metamodel/umf.yaml` (relationship fields, including
 | Caller connection, caller transaction | `PsycopgHost`, `TransactionHandle` (FR-43) | Covered |
 | Schema and roles | `install_in_transaction(owner_role, registrar_role, …)`; per-module reader and writer roles (`configure_module_access_in_transaction`) | Roles covered; schema name fixed to `truss` (`catalog_runtime.py:303`, about 70 installed SQL files) |
 | Write path for an ordinary application role | Group apply runs for module writer roles | **Not qualified**: AGENTS.md requires installed call, role, ACL and dependency closure before mutation is exposed |
-| Runs on Databricks / Lakebase | Catalog preparation runs UMF through embedded JavaScript (`mini-racer`) until ADR-010 moves it to Weft; group apply's `bun_executable` argument is unused | Lakebase unqualified; catalog acceptance can run at provisioning time instead of on the app host |
+| Runs on Databricks / Lakebase | Catalog preparation runs UMF validation in process through `umf-core` (Rust); no JavaScript runs; group apply's `bun_executable` argument is unused | Lakebase unqualified; catalog acceptance can run at provisioning time instead of on the app host |
 
 ## Decision
 

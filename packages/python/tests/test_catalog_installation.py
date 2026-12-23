@@ -20,12 +20,12 @@ class CatalogInstallationInputTests(unittest.TestCase):
         from truss._catalog_source_reference import DATE10_PROFILE
         from truss._installation_spec import installation_spec
         root = files('truss')
-        producer = json.loads(root.joinpath('_umf_core10/producer-manifest.json').read_bytes())
         release = json.loads(root.joinpath('_catalog_runtime/manifest.json').read_bytes())
         settings = installation_spec()['settings']
         self.assertEqual(settings['validatorProfile'], {
             'identity': 'umf-core-document-validation',
-            'version': producer['revision'], 'sha256': producer['bundleSha256']})
+            'version': 'b24e07abae445414c41d2f122deae596915c6bd5',
+            'sha256': '0335643fd700df1eafedb88e6104d532096aa74c6081f8d96372d2779a4d34fd'})
         self.assertEqual(settings['supportProfile']['sha256'], DATE10_PROFILE['sha256'])
         self.assertEqual(settings['layoutProfile'], release['layoutProfile'])
 

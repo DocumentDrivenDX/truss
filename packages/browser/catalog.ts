@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 import type {PGlite} from '@electric-sql/pglite';
 // @ts-expect-error Pinned UMF 0.10 producer has no declarations file.
-import * as owner from '../python/src/truss/_umf_core10/producer.js';
+import * as owner from './owners/umf-core10/producer.js';
 import lineageSql from '../python/src/truss/_catalog_runtime/lineage.sql' with {type:'text'};
 import containersSql from '../python/src/truss/_catalog_runtime/containers.sql' with {type:'text'};
 import planSql from '../python/src/truss/_catalog_runtime/plan.sql' with {type:'text'};

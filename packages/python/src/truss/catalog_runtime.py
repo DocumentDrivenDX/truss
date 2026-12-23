@@ -440,7 +440,7 @@ class CatalogReferenceAssembly:
     @_active_operation
     def query_current_in_transaction(self,transaction: TransactionHandle,*,executor: CurrentQueryExecutor,sql: str,
                                      document_ids: tuple[str,...],parameters: Mapping[str,str|int] | None=None,
-                                     maximum_rows: int=1000,maximum_scan_rows: int=10000,maximum_bytes: int=1048576) -> Outcome[QueryRows | QueryRefused]:
+                                     maximum_rows: int=1000,maximum_scan_rows: int=10000,maximum_bytes: int=1048576) -> Outcome[QueryRows | QueryRefused | QueryUnavailable]:
         """Current-policy query with a host-configured dedicated private executor."""
         from .current_query import CurrentQueryExecutor
         from ._current_query_runtime import run_current_query
@@ -455,7 +455,7 @@ class CatalogReferenceAssembly:
     @_active_operation
     def query_current_disclosure_in_transaction(self,transaction: TransactionHandle,*,executor: CurrentDisclosureExecutor,sql: str,
                                      document_ids: tuple[str,...],maximum_rows: int=1000,
-                                     maximum_scan_rows: int=10000,maximum_bytes: int=1048576) -> Outcome[CurrentDisclosureRows | QueryRefused]:
+                                     maximum_scan_rows: int=10000,maximum_bytes: int=1048576) -> Outcome[CurrentDisclosureRows | QueryRefused | QueryUnavailable]:
         """Explicit tagged V2 result path with a dedicated private executor."""
         from .current_disclosure import CurrentDisclosureExecutor
         from ._current_query_runtime import run_current_disclosure

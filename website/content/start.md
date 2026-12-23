@@ -10,7 +10,7 @@ python -m venv .venv && . .venv/bin/activate
 pip install "umf-truss[local,native,query]"
 ```
 
-Requires Python 3.11 or newer. The `local` extra brings PostgreSQL 18.7 (`pgserver-pg18` from PyPI; any PostgreSQL 18.6+ is admitted). Python embeds V8; Bun and Node are not needed.
+Requires Python 3.11 or newer. The `local` extra brings PostgreSQL 18.7 (`pgserver-pg18` from PyPI; any PostgreSQL 18.6+ is admitted). Truss runs no JavaScript; UMF validation uses UMF's Rust package `umf-core`.
 
 ## Run the quickstart
 

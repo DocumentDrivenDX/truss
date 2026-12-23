@@ -48,8 +48,6 @@ ALLOWED = {
     '_runtime_admission': {'functools','hashlib','importlib.resources','json'},
 
     # Isolated owner delivery and framing only; no SQL, host custody or native admission.
-    '_embedded': {'functools','hashlib','importlib.resources','importlib.metadata','json','gzip','struct','subprocess','threading','time','py_mini_racer','truss._embedded_release','truss._current_query_pipe','truss._current_disclosure_pipe'},
-    '_embedded_release': set(),
     "access": {"truss._temporal_query_values","truss._temporal_query_execution","truss.catalog_runtime","base64","truss.contracts","umf_access.types","umf_access.dsl","umf_access.related_keys","truss.query_stream","hashlib","umf_access.native_program","__future__","collections.abc","contextlib","datetime","time","typing","json","decimal","pydantic","umf_access.adoption","umf_access.engine_catalog","umf_access.reviewed","umf_access.pages","umf_access.codec_support","umf_access.postgres_read","truss.execution","truss.query"},
     # Explicit registered action composition; public native groups and owned psycopg lifecycle only.
     'action_transport': {'time','__future__','dataclasses','enum','hashlib','inspect','json','collections.abc','types','typing','truss.groups','psycopg','truss.psycopg_host','truss.execution'},
@@ -58,40 +56,26 @@ ALLOWED = {
     # Reviewed same-context association definition data; no permit or issuer.
     '_native_graph_correspondence': {'dataclasses','hashlib','json','truss._native_model_correspondence','truss._owner_evidence_json','weft'},
     # Reviewed complete population composition; original context stays held.
-    '_current_disclosure_context_capture': {'dataclasses','json','truss._current_query_sources','truss._current_disclosure_originals','truss._current_disclosure_facts','truss._native_graph_correspondence','truss._current_query_evaluation','truss._owner_evidence_json','weft.weft'},
     # Reviewed stock-cursor metadata observer; no authority admission.
     '_native_source_observation': {'dataclasses','hashlib','importlib.resources','json','truss._owner_evidence_json','truss._security_catalog_assessment','truss._security_catalog_subject_installation','truss.catalog_runtime'},
     # Native source descriptor data only; no native observation or permission.
     '_native_source_descriptor': {'dataclasses','hashlib','json','re','truss._owner_evidence_json'},
     # Reviewed disclosure consumer: explicit held computation and transport edges.
-    '_current_disclosure_computation': {'functools','truss._embedded','contextlib','hashlib','importlib.resources','json','shutil','subprocess','time','truss._current_disclosure_pipe'},
-    '_current_disclosure_evaluation': {'truss._current_disclosure_context_capture','dataclasses','hashlib','time','truss._current_disclosure_computation','truss._current_disclosure_originals','truss._current_disclosure_session','truss._current_disclosure_stage','truss._current_disclosure_wire','truss._current_query_evaluation','truss._current_query_sources','truss._owner_evidence_json','weft.weft'},
     # Immutable embedded-manifest identity only; disclosure original bytes stay separately verified.
-    '_current_disclosure_originals': {'functools','dataclasses','hashlib','json','pathlib','truss._embedded_release','truss._current_disclosure_computation','truss._current_query_originals','truss._owner_evidence_json','weft.weft'},
-    '_current_disclosure_pipe': {'truss._current_query_pipe'},
-    '_current_disclosure_session': {'truss._current_disclosure_pipe','truss._current_disclosure_wire','truss._current_query_evaluation','truss._owner_evidence_json'},
-    '_current_disclosure_stage': {'dataclasses','hashlib','json','psycopg','psycopg.rows','truss._current_disclosure_wire','truss._current_query_evaluation','truss._owner_evidence_json','truss._security_catalog_subject_installation','uuid'},
-    '_current_disclosure_wire': {'decimal','hashlib','json','struct','truss._current_disclosure_pipe','truss._current_query_sources','truss._owner_evidence_json'},
+    '_current_disclosure_originals': {'dataclasses','hashlib','json','truss._current_query_originals','truss._owner_evidence_json'},
     'current_disclosure': {'dataclasses','truss._current_disclosure_originals','truss._current_query_sources','truss.current_query','truss.execution','truss.psycopg_host','typing'},
 
     # Current-policy query composition: explicit orchestration and installer edges.
-    '_current_query_computation': {'functools','truss._embedded','contextlib','hashlib','importlib.resources','json','shutil','subprocess','time','truss._current_query_pipe'},
-    '_current_query_evaluation': {'hashlib','json','time','truss._current_query_computation','truss._current_query_pipe','truss._owner_evidence_json','weft.weft'},
-    '_current_disclosure_facts': {'base64','dataclasses','json','truss._current_query_originals','truss._current_query_pipe','truss._current_query_sources','truss._owner_evidence_json','truss._security_catalog_subject_installation','truss._umf_key_tuples'},
-    '_current_query_facts': {'base64','dataclasses','json','truss._current_query_originals','truss._current_query_pipe','truss._current_query_sources','truss._owner_evidence_json','truss._security_catalog_subject_installation','truss._umf_key_tuples'},
-    '_current_query_originals': {'functools','truss._embedded_release','dataclasses','hashlib','json','pathlib','re','truss._current_query_computation','truss._owner_evidence_json','truss._umf_key_tuples','weft.weft'},
-    '_current_query_pipe': {'decimal','json','os','pathlib','selectors','struct','subprocess','threading','time'},
+    '_current_query_originals': {'dataclasses','hashlib','json','truss._owner_evidence_json','truss._umf_key_tuples'},
+    '_current_query_pipe': {'decimal','json'},
     '_current_query_protection': {'importlib.resources','truss._current_disclosure_originals','json','psycopg','re','truss._current_query_sources','truss._current_query_subjects','truss._installation_privileges','truss.catalog_runtime','truss.current_query','truss.execution','truss.psycopg_host'},
-    '_current_query_runtime': {'truss._current_disclosure_context_capture','truss._security_catalog_assessment','subprocess','truss._current_query_evaluation','truss._current_query_facts','truss._current_query_pipe','truss._current_query_protection','truss._current_query_sources','truss._current_query_stage','truss._current_query_subjects','truss._installation_privileges','truss._owner_evidence_json','truss._security_catalog_subject_installation','truss.catalog_runtime','truss.execution','truss.psycopg_host','truss.query','truss._current_disclosure_evaluation','truss._current_disclosure_originals','truss._current_query_originals','truss.current_disclosure'},
+    '_current_query_runtime': {'truss.execution','truss.query'},
     '_current_query_sources': {'dataclasses','hashlib','importlib.resources','json','struct','truss._current_query_originals','truss._current_query_pipe','truss._installation_privileges','truss._security_catalog_assessment','truss._security_catalog_subject_installation','truss._security_graph_source','truss.catalog_runtime','truss.execution','truss.psycopg_host','truss._current_disclosure_originals'},
-    '_current_query_stage': {'hashlib','json','psycopg','psycopg.rows','re','truss._current_query_evaluation','truss._owner_evidence_json','truss.catalog_runtime','truss.query','uuid'},
     '_current_query_subjects': {'truss._security_catalog_assessment','dataclasses','hashlib','json','psycopg','truss._current_query_pipe','truss._current_query_protection','truss._current_query_sources','truss._installation_privileges','truss._security_catalog_subject_installation','truss._umf_key_tuples','truss.catalog_runtime','truss.current_query','truss.execution','truss.psycopg_host'},
     'current_query': {'dataclasses','truss._current_query_originals','truss._current_query_protection','truss._current_query_sources','truss._current_query_subjects','truss.execution','truss.psycopg_host'},
     '_preparation_bridge_inventory': {'importlib.resources','truss._security_source_epoch_installation'},
     '_preparation_compiler_replay': {'dataclasses','hashlib','json','os','pathlib','subprocess','sys','truss._preparation_program','truss.weft'},
     '_preparation_selection': {'dataclasses','psycopg','psycopg.rows','psycopg.types.string','truss._preparation_compiler_replay','truss._preparation_program','uuid'},
-    '_preparation_sources': {'truss._embedded','dataclasses','hashlib','importlib.resources','json','pathlib','psycopg','shutil','subprocess','tempfile','time','truss._action_identity_codec','truss._preparation_compiler_replay','truss._preparation_program','truss._preparation_source_epoch','truss._preparation_sources_release','truss._installation_privileges','truss.execution','truss.psycopg_host','truss.weft'},
-    '_preparation_sources_release': {},
 
     '_action_authority_observation': {'json','truss._action_store','dataclasses','truss.bulk_action_gateway','truss._action_identity_codec','truss._security_preparation_authority','truss._security_catalog_subject_installation'},
     '_action_role_installation': {'hashlib','importlib.resources','json','truss._action_store','dataclasses','psycopg','truss.bulk_action_gateway','truss._action_identity_codec','truss.psycopg_host','truss.execution','truss.catalog_runtime','truss._installation_privileges','truss._security_catalog_subject_installation'},
@@ -142,7 +126,7 @@ ALLOWED = {
     # Pure bounded compiler-result reuse; native scope remains in query execution.
     '_query_cache': {'collections','json','sys','threading'},
     '_query_runtime': {'importlib.metadata','truss._temporal_query_execution','truss.reader_catalog','truss._query_cache','base64','datetime','truss.contracts','hashlib','json','types','typing','decimal','re','weft','psycopg','psycopg.rows','truss.psycopg_host','truss.execution','truss.query'},
-    '_umf_key_tuples': {'base64','truss.contracts','decimal','dataclasses','hashlib','importlib.resources','json','shutil','truss.preparation','truss._owner_evidence_json','truss._core10_catalog_release','subprocess','time'},
+    '_umf_key_tuples': {'base64','truss.contracts','decimal','dataclasses','hashlib','json','truss._owner_evidence_json','truss._umfk1','truss._umf_validation'},
     '_catalog_definition_source': {'json','decimal','truss._owner_evidence_json'},
     # Group preparation decodes the shared catalog reference contract; no catalog runtime dependency.
     '_group_runtime': {'truss._temporal_profiles','truss.temporal','truss._acceptance_json','uuid','re','truss._acceptance_json','truss._record_preparation','truss.catalog_view','truss._receipt_position','typing','dataclasses','hashlib','base64','json','truss.contracts','truss.execution','truss.groups','truss.preparation','truss._umf_key_tuples'},
@@ -203,7 +187,8 @@ ALLOWED = {
     '_security_publication_settlement': {'dataclasses','hashlib','importlib.resources','truss.execution','truss.psycopg_host','truss.catalog_runtime','truss._installation_privileges'},
     '_security_data_writer_binding': {'hashlib'},
     '_core10_catalog_release': set(),
-    '_umf_runtime_release': set(),
+    '_umf_validation': {'dataclasses','functools','hashlib','importlib.metadata','json','umf','umf.generated_resources'},
+    '_umfk1': {'re'},
     '_security_catalog_mapping': {'json','hashlib'},
     '_security_catalog_assessment': {'json','hashlib','truss.catalog_runtime','truss.weft'},
     '_security_mapping': {'truss._security_catalog_mapping','truss._security_catalog_assessment','dataclasses','hashlib','inspect','truss.weft','truss.execution','truss.psycopg_host','truss.catalog_runtime','truss._installation_privileges'},
@@ -254,7 +239,7 @@ ALLOWED = {
     'host': {'typing', 'truss.execution', 'truss._host_call_recovery', 'dataclasses', 'truss._native_bootstrap', 'truss._host_execution', 'truss._native_transactions', 'truss._native_arbitration', 'truss._host_control_custody', 'truss._host_session'},
     'assembly': {'truss.catalog_runtime','__future__', 'typing', 'dataclasses', 'threading', 'truss.contracts', 'truss.assembly_contracts', 'truss.execution', 'truss.psycopg_host', 'truss.installation'},
     'assembly_contracts': {'dataclasses', 'typing', 'truss.contracts'},
-    'preparation': {'truss._temporal_preparation','truss.catalog_preparation','truss._embedded','weakref', 'dataclasses', 'hashlib', 'pathlib', 'base64', 'json', 'shutil', 'subprocess', 'selectors', 'tempfile', 'time', 'truss._core10_catalog_release', 'truss._umf_runtime_release', 'truss._acceptance_json'},
+    'preparation': {'truss._temporal_preparation','truss.catalog_preparation','truss._umf_validation','truss._installation_spec','jsonschema','weakref', 'dataclasses', 'hashlib', 'pathlib', 'base64', 'json', 'truss._core10_catalog_release', 'truss._acceptance_json'},
     '_acceptance_json': {'json'},
     '_catalog_support': {'truss._temporal_preparation','truss._catalog_source_reference','base64','hashlib','importlib.resources','json','truss.preparation','truss._owner_evidence_json'},
     '_owner_evidence_json': {'json','decimal'},

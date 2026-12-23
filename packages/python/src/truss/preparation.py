@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 """Public original UMF preparation. No catalog acceptance or database effects.
 
-The original JavaScript producer runs inside the packaged embedded V8 boundary.
+UMF's Rust package (`umf-core`) reads and validates each document in process.
 Returned bytes are the existing Truss AcceptanceInput wire, ready for subsequent
 catalog admission; caller-selected installation/policy profiles are not verified.
 """
@@ -10,11 +10,6 @@ from hashlib import sha256
 from pathlib import Path
 import base64
 import json
-import shutil
-import subprocess
-import selectors
-import tempfile
-import time
 import weakref
 from ._core10_catalog_release import MANIFEST_SHA256 as CORE10_MANIFEST_SHA256
 from ._acceptance_json import decode_acceptance_json
@@ -160,72 +155,27 @@ def _text(value):
 
 def _json(value):return json.dumps(value,ensure_ascii=True,separators=(',',':')).encode('utf8')
 
-def _release_runtime():
-    root=Path(__file__).parent/'_umf'
+def _check_acceptance_input(wire):
+    """Shape-check the AcceptanceInput wire against the pinned schema; return the schema digest."""
+    raw=(Path(__file__).parent/'_umf_core10'/'acceptance-input-v0.1.schema.json').read_bytes()
     try:
-        manifest_bytes=(root/'runtime-manifest.json').read_bytes()
-        from ._umf_runtime_release import MANIFEST_SHA256 as runtime_manifest_sha256
-        if sha256(manifest_bytes).hexdigest()!=runtime_manifest_sha256:_reject('producer_unavailable')
-        manifest=json.loads(manifest_bytes)
-        for relative,digest in manifest['files'].items():
-            if sha256((root/relative).read_bytes()).hexdigest()!=digest:_reject('producer_unavailable')
-        return root,manifest
+        manifest_bytes=(Path(__file__).parent/'_umf_core10'/'manifest.json').read_bytes()
+        if sha256(manifest_bytes).hexdigest()!=CORE10_MANIFEST_SHA256:_reject('producer_unavailable')
+        digest=sha256(raw).hexdigest()
+        if json.loads(manifest_bytes)['files']['acceptance-input-v0.1.schema.json']!=digest:_reject('producer_unavailable')
     except (OSError,KeyError,ValueError) as error:
         if isinstance(error,PreparationRejected):raise
         _reject('producer_unavailable')
-
-def _release_core10():
-    root=Path(__file__).parent/'_umf_core10'
-    try:
-        raw=(root/'manifest.json').read_bytes()
-        if sha256(raw).hexdigest()!=CORE10_MANIFEST_SHA256:_reject('producer_unavailable')
-        manifest=json.loads(raw)
-        for relative,digest in manifest['files'].items():
-            if sha256((root/relative).read_bytes()).hexdigest()!=digest:_reject('producer_unavailable')
-        _release_runtime()
-        return root,manifest
-    except (OSError,KeyError,ValueError) as error:
-        if isinstance(error,PreparationRejected):raise
-        _reject('producer_unavailable')
-
-def _release_for_prepared(prepared):
-    _require_original_preparation(prepared)
-    if prepared.provenance.release_manifest_sha256==CORE10_MANIFEST_SHA256:return _release_core10()
-    _reject('producer_unavailable')
-
-def _capture(command,*,input_bytes=b'',limit,timeout,cwd=None):
-    """Bounded owner capture; retained subprocess support is private tooling."""
-    if command[0]=='embedded-v8':
-        from ._embedded import capture
-        try:
-            return capture(command[1],input_bytes=input_bytes,limit=limit,timeout=timeout)
-        except ValueError as error:
-            raise PreparationRejected('producer_unavailable') from error
-    deadline=time.monotonic()+timeout
-    with tempfile.TemporaryFile() as source:
-        source.write(input_bytes);source.seek(0)
-        with subprocess.Popen(command,stdin=source,stdout=subprocess.PIPE,stderr=subprocess.PIPE,cwd=cwd) as process:
-            output=bytearray();errors=bytearray();total=0
-            try:
-                with selectors.DefaultSelector() as poll:
-                    poll.register(process.stdout,selectors.EVENT_READ,output)
-                    poll.register(process.stderr,selectors.EVENT_READ,errors)
-                    while poll.get_map():
-                        remaining=deadline-time.monotonic()
-                        if remaining<=0:raise subprocess.TimeoutExpired(command,timeout)
-                        for key,_ in poll.select(remaining):
-                            block=key.fileobj.read1(min(65536,limit-total+1))
-                            if not block:poll.unregister(key.fileobj);continue
-                            total+=len(block)
-                            if total>limit:raise PreparationRejected('producer_unavailable')
-                            key.data.extend(block)
-                remaining=deadline-time.monotonic()
-                if remaining<=0:raise subprocess.TimeoutExpired(command,timeout)
-                code=process.wait(timeout=remaining)
-                return subprocess.CompletedProcess(command,code,bytes(output),bytes(errors))
-            finally:
-                if process.poll() is None:
-                    process.kill();process.wait()
+    from jsonschema import Draft202012Validator
+    if not Draft202012Validator(json.loads(raw)).is_valid(wire):_reject('invalid_input')
+    total=0
+    for document in wire['documents']:
+        artifact=document['artifact'];content=base64.b64decode(artifact['bytesBase64'],validate=True)
+        if base64.b64encode(content).decode('ascii')!=artifact['bytesBase64'] or sha256(content).hexdigest()!=artifact['sha256']:
+            _reject('invalid_input')
+        total+=len(content)
+        if len(content)>MAX_DOCUMENT or total>MAX_INPUT:_reject('resource')
+    return digest
 
 def prepare_acceptance(documents: tuple[CatalogDocument, ...],configuration:bytes | None=None,*,bun_executable: str='bun') -> PreparedAcceptance:
     if configuration is None:
@@ -272,59 +222,51 @@ def _prepare_acceptance(documents: tuple[CatalogDocument, ...],configuration:byt
                                      'sha256':sha256(document.content).hexdigest()}})
     request=_json({'configurationHex':configuration.hex(),'documents':carriers})
     if len(request)>MAX_INPUT:_reject('resource')
-    root,manifest=_release_core10()
-    release_digest=CORE10_MANIFEST_SHA256
+    from ._umf_validation import (UmfValidatorUnavailable, UmfDocumentUnreadable, validator_profile,
+                                  read_document, validate_document, declares_ddd, validate_ddd_document)
+    try:validator_profile()
+    except UmfValidatorUnavailable:_reject('runtime_unavailable')
+    try:configuration_value=decode_acceptance_json(configuration)
+    except ValueError:_reject('invalid_input')
+    if (type(configuration_value) is not dict or 'documents' in configuration_value
+            or 'interfaceVersion' in configuration_value):_reject('invalid_input')
+    from ._installation_spec import installation_spec
+    pinned=installation_spec()['settings']['validatorProfile']
+    profile=configuration_value.get('validatorProfile')
+    if type(profile) is not dict or profile!=pinned:_reject('invalid_input')
+    profile={'identity':profile['identity'],'version':profile['version'],'sha256':profile['sha256']}
+    ddd_profile={**profile,'identity':'umf-ddd-document-validation'}
+    wire={'interfaceVersion':'truss-acceptance-input/0.1.0',**configuration_value,
+          'documents':[{**carrier,'umfProfile':profile,'ingress':{'kind':'native'}} for carrier in carriers]}
+    schema_sha256=_check_acceptance_input(wire)
+    observed=[]
+    for document in documents:
+        def refuse(diagnostic):
+            raise PreparationRejected('invalid_document',diagnostics=(_json({'documentId':document.document_id,
+                'documentRevision':document.document_revision,**diagnostic}),))
+        try:text=document.content.decode('utf8')
+        except UnicodeError:_reject('invalid_input')
+        try:
+            source=read_document(text)
+            if type(source) is not dict or source.get('umf')!='0.10.0':_reject('unsupported_profile')
+            validation={'validation':validate_document(source)}
+            if declares_ddd(source):validation.update(dddProfile=ddd_profile,dddValidation=validate_ddd_document(source))
+        except UmfDocumentUnreadable as error:
+            message=str(error) or 'Original document refused'
+            refuse({'originalError':{'message':message[:8192],'truncated':len(message)>8192,
+                **({'code':error.code[:256]} if type(error.code) is str else {})}})
+        except UmfValidatorUnavailable:_reject('runtime_unavailable')
+        if not validation['validation']['valid'] or not validation.get('dddValidation',{'valid':True})['valid']:
+            refuse(validation)
+        if source.get('id')!=document.document_id:_reject('invalid_input')
+        observed.append(validation)
     try:
-        completed=_capture(['embedded-v8',str(root/'preparation.mjs')],input_bytes=request,
-                           limit=MAX_OUTPUT,timeout=10,cwd=root)
-    except (OSError,subprocess.TimeoutExpired,TimeoutError,UnicodeError):_reject('runtime_unavailable')
-    if completed.returncode or len(completed.stdout)>MAX_OUTPUT:_reject('producer_unavailable')
-    try:result=json.loads(completed.stdout)
-    except (ValueError,UnicodeError):_reject('producer_unavailable')
-    if type(result) is not dict:_reject('producer_unavailable')
-    if result.get('status')=='refused':
-        reason=result.get('reason')
-        if reason not in ('resource','invalid_input','invalid_document','unsupported_profile','producer_unavailable'):_reject('producer_unavailable')
-        if type(result.get('diagnostics')) is not list:_reject('producer_unavailable')
-        diagnostics=tuple(_json(d) for d in result['diagnostics'])
-        raise PreparationRejected(reason,diagnostics=diagnostics)
-    try:
-        if result['status']!='prepared' or result['provenance']['scope']!='original_umf_preparation_only':_reject('producer_unavailable')
-        original=_json(result['input']);parsed=decode_acceptance_json(original)
-        if parsed['documents']!=[{**carrier,'artifact':{k:v for k,v in carrier['artifact'].items() if k!='bytesBase64'},'umfProfile':result['provenance']['umfProfile'],'ingress':{'kind':'native'}} for carrier in carriers]:_reject('producer_unavailable')
-        expected_configuration=decode_acceptance_json(configuration)
-        actual_configuration={key:value for key,value in parsed.items() if key not in ('documents','interfaceVersion')}
-        if actual_configuration!=expected_configuration or parsed['interfaceVersion']!='truss-acceptance-input/0.2.0':_reject('producer_unavailable')
-        observed=result['documents']
-        if len(observed)!=len(documents):_reject('producer_unavailable')
-        for document,item in zip(documents,observed,strict=True):
-            source=json.loads(document.content)
-            ddd_known=source.get('vocabularies',{}).get('umf.ddd',{}).get('version')=='0.1.0'
-            expected_item_keys={'documentId','revision','umfVersion','validation'}|({'dddProfile','dddValidation'} if ddd_known else set())
-            if (set(item)!=expected_item_keys
-                    or item['documentId']!=document.document_id or item['revision']!=document.document_revision
-                    or item['umfVersion']!=source['umf']
-                    or item['validation'].get('valid') is not True):_reject('producer_unavailable')
-            if ddd_known:
-                expected_ddd_profile={'identity':'umf-ddd-document-validation','version':manifest['owner']['revision'],
-                    'sha256':manifest['owner']['bundleSha256']}
-                ddd_validation=item['dddValidation']
-                if (item['dddProfile']!=expected_ddd_profile or type(ddd_validation) is not dict
-                        or ddd_validation.get('valid') is not True or type(ddd_validation.get('complete')) is not bool
-                        or type(ddd_validation.get('diagnostics')) is not list):_reject('producer_unavailable')
-        pin=result['provenance']['umfProfile']
-        if (pin['identity'] != 'umf-core-document-validation'
-                or pin['version'] != manifest['owner']['revision']
-                or pin['sha256'] != manifest['owner']['bundleSha256']
-                or result['provenance']['schemaSha256'] != manifest['files']['acceptance-input-v0.1.schema.json']):
-            _reject('producer_unavailable')
-        report_evidence=result['reportEvidence']
-        expected_summary={'interfaceVersion':'truss-registration-preparation/2.0','documents':[
-            {'documentId':document.document_id,'contentSha256':sha256(document.content).hexdigest(),
-             'validation':item['validation'],**({'dddProfile':item['dddProfile'],'dddValidation':item['dddValidation']}
-                 if 'dddProfile' in item else {})}
-            for document,item in zip(documents,observed,strict=True)]}
-        if report_evidence!=expected_summary:_reject('producer_unavailable')
+        original=_json({**wire,'interfaceVersion':'truss-acceptance-input/0.2.0',
+            'documents':[{**item,'artifact':{k:v for k,v in item['artifact'].items() if k!='bytesBase64'}}
+                         for item in wire['documents']]})
+        report_evidence={'interfaceVersion':'truss-registration-preparation/2.0','documents':[
+            {'documentId':document.document_id,'contentSha256':sha256(document.content).hexdigest(),**validation}
+            for document,validation in zip(documents,observed,strict=True)]}
         # Truss's executable catalog needs names; UMF itself deliberately does
         # not. Check only after original owner validation/correspondence, before
         # issuing a preparation that can reach native catalog acceptance.
@@ -351,7 +293,7 @@ def _prepare_acceptance(documents: tuple[CatalogDocument, ...],configuration:byt
         summary_bytes=_json(report_evidence)
         evidence=tuple(DocumentInterpretation(document,summary_bytes) for document in documents)
         return _retain_original(PreparedAcceptance(original,evidence,
-            PreparationProvenance(pin['version'],pin['sha256'],result['provenance']['schemaSha256'],release_digest,'mini-racer==0.14.1/V8 14.4.258.23'),summary_bytes))
+            PreparationProvenance(validator_profile()['version'],validator_profile()['sha256'],schema_sha256,CORE10_MANIFEST_SHA256,validator_profile()['version']),summary_bytes))
     except (KeyError,ValueError,TypeError) as error:
         if isinstance(error,PreparationRejected):raise
         _reject('producer_unavailable')
