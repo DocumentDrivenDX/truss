@@ -32,7 +32,7 @@ to ADR-015's questions. Where an answer changes a stage, the stage says so.
 | 4 | TypeScript and Bun cleanup, and Python API follow-ups | M (2 to 3 weeks) | Stage 1; runs alongside stage 2 |
 | 5 | The Rust clean-room implementation | XL (13 to 20 weeks) | Stage 2; upstream operations for R2 |
 | 6 | The TypeScript clean-room implementation (ADR-015 Q1 option a) | XL (13 to 20 weeks) | Stage 2; upstream operations in the TypeScript interfaces |
-| 7 | Go: labelled and held (ADR-015 D11), or rewritten once UMF has a Go interface | S if held; XL if rewritten | UMF Go interface |
+| 7 | Go: labelled and held (ADR-015 D11), moved to the cgo interfaces when they exist, or rewritten if counted | S if held; M to move; XL if rewritten | UMF and Weft cgo interfaces |
 
 ## Critical path
 
@@ -201,16 +201,21 @@ behind a driver port from R0 on.
   release notes "derived from `umf-truss` X.Y.Z, experimental". Keep a pinned
   copy of the routines that derive keys and validate values in the database,
   and do not follow Python past stage 3a or 3b. Size S.
-- **Rewritten, if counted.** Needs UMF's Go interface (Q10) and Weft's new
-  operations in its Go package. Then rewrite Go clean-room like stage 5, delete
+- **Moved to cgo.** When UMF and Weft publish their Go interfaces (cgo over a
+  C ABI to the native core, static libraries, JSON in and out; ADR-015 D11), the
+  Go host switches to them and deletes `hosts/go/umf.go` and its wazero use.
+  CI builds Go with `CGO_ENABLED=1` on each released platform. Size M (2 to 3
+  weeks) after the interfaces exist.
+- **Rewritten, if counted.** Needs UMF's and Weft's Go interfaces, including
+  Weft's new operations. Then rewrite Go clean-room like stage 5, delete
   `scripts/build-go-runtime.py`'s SQL copy and `hosts/go/umf.go`. Size XL (13
   to 20 weeks), gated like stage 5.
 
 ## Upstream requests
 
 Each operation is needed in every interface a counted implementation uses:
-Python (native binaries), Rust (crates), TypeScript (WebAssembly), and Go if
-stage 7 rewrites Go.
+Python (native binaries), Rust (crates), TypeScript (WebAssembly), and Go
+(cgo over a C ABI) once the Go host moves to it.
 
 | To | Request | Needed by |
 |---|---|---|
@@ -219,7 +224,8 @@ stage 7 rewrites Go.
 | UMF | Record codec for CONTRACT-001 property maps, or a decision not to provide one | 3c |
 | UMF | Native `umf.security` evaluator | 3g |
 | UMF | macOS x86_64 and Windows wheels for `umf-core` | Platform coverage after stage 1 |
-| UMF | A Go interface over its WebAssembly build (ADR-015 Q10) | Stage 7 if rewritten |
+| UMF | A Go interface: cgo over a C ABI to the native core, a static library per platform, JSON in and out (ADR-015 D11) | Stage 7 |
+| Weft | The same cgo Go interface, replacing its WebAssembly Go package, and a link test with UMF's library in one binary | Stage 7 |
 | Weft | Exact value codec operation in the Truss backend | 3d |
 | Weft | Logical group and import plan operation, returning data and not SQL | 3e, R2, T2 |
 | Weft | Current Linux wheel digest for the pinned `umf-weft` | Stage 1 CI |
@@ -231,5 +237,6 @@ stage 7 rewrites Go.
 | Vectors are written from Python's behaviour rather than the contracts, so the new implementations copy Python by proxy | Vectors cite clauses. They are reviewed by someone other than the Python implementer. A difference is ruled on against the contract |
 | Upstream lead time stalls stage 3 and R2 or T2 | Parts are independent. R1 and T1 proceed. No implementation writes its own copy while it waits |
 | Two interfaces of one UMF or Weft core disagree | Upstream vectors run against each interface Truss uses (ADR-015 D5.4). Profiles refuse writes on a mismatch (D9) |
+| cgo static libraries per platform: cross compilation, CI matrix, module size, duplicate Rust symbols from two libraries | ADR-015 D11's table: release CI per platform, one documented cross toolchain, libraries kept off main, a combined-link test |
 | Three implementations triple the cost of each specification change | Change the specification in batches. The differential generator finds disagreements before review |
 | The canonical dump hides differences in implementation-private state | Private schemas are excluded on purpose. Interchange tests check behaviour that depends on them |

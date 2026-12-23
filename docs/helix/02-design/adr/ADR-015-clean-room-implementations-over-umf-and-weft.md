@@ -38,7 +38,7 @@ ddx:
 | Decider | Project owner |
 | Drafted by | Claude Code agent |
 | Supersedes | [ADR-010](ADR-010-thin-hosts-over-weft.md) in full and the remaining decisions of [ADR-001](ADR-001-language-and-portable-core.md), once accepted |
-| Amends | [ADR-003](ADR-003-conforming-implementations-and-shared-contracts.md): its 2026-10-17 Bun-free amendment (no embedded engine), its 2026-10-15 key-derivation amendment (Q2) and its "Amended by ADR-010" block. [ADR-013](ADR-013-embedded-go-library.md): the status of the Go runtime copy (D3). AGENTS.md: the SQL-lowering boundary (D4) |
+| Amends | [ADR-003](ADR-003-conforming-implementations-and-shared-contracts.md): its 2026-10-17 Bun-free amendment (no embedded engine), its 2026-10-15 key-derivation amendment (Q2) and its "Amended by ADR-010" block. [ADR-013](ADR-013-embedded-go-library.md): the status of the Go runtime copy (D3), and Go reaching UMF and Weft through cgo over a C ABI instead of WebAssembly (D11). AGENTS.md: the SQL-lowering boundary (D4) |
 | Plan | [clean-room-implementations-plan.md](../clean-room-implementations-plan.md) |
 
 ## Problem
@@ -129,7 +129,7 @@ specification that every implementation installs or reads. "Upstream interface"
 means a UMF or Weft operation reached through that language's own interface.
 UMF and Weft each have one Rust core with per-language interfaces: native Rust
 binaries for Python, WebAssembly binaries for TypeScript (Bun or Node), crates
-for Rust. A consumer uses only its own language's interface and never mixes
+for Rust, and a C ABI static library through cgo for Go (D11). A consumer uses only its own language's interface and never mixes
 them. "Independent" means each counted implementation writes it from the
 specification. The TypeScript column shows the recommended reading of Q1.
 
@@ -203,7 +203,7 @@ other than the Python implementer (plan, stage 2).
 | **Python** | `umf-truss` (`packages/python`) | psycopg 3 | Python interfaces (native Rust binaries: `umf-core`, `umf-weft`) | Counted. The shipped product and the first consumer's only path. Grandfathered (D2). Its installed routines become its private routines |
 | **Rust** | `truss` crate and CLI (new directory) | `tokio-postgres` | UMF and Weft crates | Counted. Written clean-room |
 | **TypeScript** | `@documentdrivendx/truss` (`hosts/typescript`, grown into the implementation) | `pg` on Node 22 or later; `Bun.sql` on Bun | TypeScript interfaces (WebAssembly binaries; `weft-wasm` today) | Counted, under the recommended reading of Q1. Written clean-room. Never part of the Python product |
-| **Go** | `truss` Go module (`hosts/go`) | `pgx` v5 | Weft as WebAssembly (ADR-013) | Not counted. Experimental and derived from Python (below, Q4) |
+| **Go** | `truss` Go module (`hosts/go`) | `pgx` v5 | Today Weft as WebAssembly (ADR-013). Target: UMF's and Weft's Go interfaces through cgo (D11) | Not counted. Experimental and derived from Python (below, Q4) |
 
 **The TypeScript question.** The owner has settled that UMF and Weft reach
 TypeScript through their TypeScript (WebAssembly) interfaces, and that a
@@ -369,7 +369,7 @@ Edits made when this ADR is accepted (plan, stage 0), not later:
 - ADR-010: status superseded. ADR-001: a "Superseded by ADR-015" block. ADR-003:
   its "Amended by ADR-010" block is replaced by one pointing here, and its
   2026-10-17 and 2026-10-15 amendments are marked as amended;
-- ADR-013: Go status per D11;
+- ADR-013: Go status and the cgo interface per D11;
 - `architecture.md` ("Thin hosts over Weft"), PRD FR-57 and the language
   constraint, `hosts/README.md`, and CONTRACT-015's host table and parity
   wording ("four hosts" becomes implementations plus the uncounted Go host).
@@ -452,7 +452,7 @@ above is reviewed in stage 2, when the layout is split out of `_catalog_runtime`
 
 | Need | From | Exists for Go today |
 |---|---|---|
-| Read, graph and installation compile/check pairs | Weft | Yes (Weft `bindings/go`) |
+| Read, graph and installation compile/check pairs | Weft | Yes, as WebAssembly (Weft `bindings/go`). Moves to cgo |
 | Write plan and CONTRACT-010 codec operations (D4) | Weft | No. They are new operations for every interface |
 | Document admission and validation (to stop needing Python to prepare catalogs) | UMF | No |
 | Record evaluation and UMFK1 key tuples | UMF | Only through Truss's private wrapper over `umf-prepared-wasm` |
@@ -466,33 +466,36 @@ above is reviewed in stage 2, when the layout is split out of `_catalog_runtime`
 - use UMF in a way that follows the one-interface-per-language rule, because
   the only route today is Truss's own wrapper.
 
-**Options for a Go interface over the Rust core** (UMF's to build, and Weft's
-for the new operations):
+**Owner decision: the Go interface uses cgo over a C ABI.** UMF and Weft each
+expose their native Rust core to Go through a C ABI. Each ships it as a static
+library linked through cgo, with JSON in and JSON out. WebAssembly is used only
+for the TypeScript interface. This amends ADR-013, which runs Weft as
+WebAssembly under wazero in the Go process.
 
-| Option | For | Against |
-|---|---|---|
-| cgo over a C ABI with a static library | Native speed. One C ABI could also serve other languages | Needs `CGO_ENABLED=1` and a C toolchain for each target. Cross-compiling is hard. ADR-013 rejected cgo because a cgo library cannot simply be imported by another project |
-| **WebAssembly under a pure-Go runtime (wazero)** | `CGO_ENABLED=0`. Imports like any Go module. Weft's Go package and `umf-prepared-wasm` already prove it. Same WebAssembly build as the TypeScript interface | Slower than native, and not yet measured for Go on the ordinary write path. 32-bit memory (4 GiB cap) per instance. One thread per instance, so parallelism means a pool of instances. Cold compile cost (Weft's package caches compiled modules) |
-| A separate service process | No in-process binary | Breaks ADR-013's "nothing for the user to install". Adds a network hop and process custody. Neither UMF nor Weft does this for other languages |
+Considered and rejected: WebAssembly under a pure-Go runtime (wazero), and a
+separate service process.
 
-**Recommendation:** UMF publishes a Go package over its WebAssembly build,
-modelled on Weft's `bindings/go`. Truss's `hosts/go/umf.go` wrapper then moves
-upstream or is deleted. Estimate for UMF: M (2 to 4 weeks), since
-`umf-prepared-wasm` already exists, plus the new operations as they land in the
-other interfaces. Risks: Go ordinary-write performance is unmeasured. The 4 GiB
-memory cap. A process loads two WebAssembly runtimes (UMF and Weft). The ABI
-must be kept stable and versioned in step with the Python and TypeScript
-interfaces.
+**Build and distribution consequences, with the plan for each:**
+
+| Consequence | Plan |
+|---|---|
+| A static library for each platform | UMF's and Weft's release CI build the libraries for linux/amd64, linux/arm64 and darwin/arm64 first, and add darwin/amd64 and windows/amd64 when a consumer needs them. Each Go module selects its library with per-platform `#cgo` directives. The libraries carry SHA-256 pins |
+| Go users need `CGO_ENABLED=1` and a C linker. A plain `go get` without a C toolchain no longer builds, which ADR-013 had avoided | State this in the Go module's README and release notes. ADR-013's "nothing for the user to install" becomes "a C toolchain, and nothing else" |
+| Cross-compiling needs a C cross toolchain for each target | Use one documented cross toolchain (for example `zig cc`) in CI and in the README. Release only platforms that CI builds |
+| CI matrix | Truss's Go job runs on every released platform against the pinned UMF and Weft Go modules, with `CGO_ENABLED=1` |
+| Library size against the Go module proxy limits and `scripts/size-guard.sh` | Static libraries are not committed to main. As with ADR-013 D3's generated runtime copy, they are added only on detached release commits, or fetched by digest |
+| Two Rust static libraries in one Go binary (UMF and Weft) can clash on duplicate Rust runtime symbols | UMF and Weft agree on one approach before the first release: a combined library, or symbol prefixing. A CI link test of both libraries together guards it |
 
 **How Go is counted, and what it does until the interface exists.** Go is
-not counted (Q4). Until UMF publishes a Go interface, the Go host stays as it
-is: it uses the copied routines and Python-prepared catalogs, it is labelled
-"derived from `umf-truss` X.Y.Z" with the exact Python release, and it stays
-experimental. It keeps a pinned copy of the routines that still derive keys and
-validate values in the database. It does not follow Python past stage 3a or 3b
-until it can call UMF through UMF's own Go interface. If Go is later counted,
-it is rewritten clean-room on UMF's and Weft's Go interfaces, like Rust and
-TypeScript (Q10).
+not counted (Q4). Until UMF and Weft publish their cgo interfaces, the Go host
+stays as it is. It uses Weft's WebAssembly package, the copied routines and
+Python-prepared catalogs. It is labelled "derived from `umf-truss` X.Y.Z" with
+the exact Python release, and it stays experimental. It keeps a pinned copy of
+the routines that still derive keys and validate values in the database. It
+does not follow Python past stage 3a or 3b until it can call UMF through UMF's
+own Go interface. When the cgo interfaces exist, the Go host moves to them, and
+`hosts/go/umf.go` and the wazero dependency are deleted. If Go is later counted,
+it is rewritten clean-room on those interfaces, like Rust and TypeScript.
 
 ## Why We Chose This
 
@@ -565,7 +568,7 @@ Routing UMF through Weft adds a pin and a release dependency for no gain.
 | V5 | No Truss source outside UMF and Weft calls encodes UMFK1, validates values or parses UMF documents, once stage 3 of the plan passes | D4 |
 | V6 | A write from an implementation with a different profile than the marker is refused with `IMPLEMENTATION_PROFILE_SKEW` | D9 |
 | V7 | Injected faults in a test implementation (an edit to the journal, a missing transition row, a second writer) are refused by the enforcement triggers | D10 |
-| V8 | Go builds with `CGO_ENABLED=0` and calls UMF only through UMF's own Go interface, once it exists | D11 |
+| V8 | Once the cgo interfaces exist, Go builds with `CGO_ENABLED=1` on every released platform and calls UMF and Weft only through their own Go interfaces | D11 |
 
 ## Conditions that would reverse or modify this decision
 
@@ -665,10 +668,3 @@ evaluation and codec encodings per Truss contract version, so any library that
 passes the vectors for that version is compatible. *Recommendation:* use
 profiles (D9). They catch an upstream change that the vectors miss, at the
 cost of a migration when a profile changes.
-
-**Q10. How do UMF and Weft reach Go?** *Recommendation:* UMF publishes a Go
-interface over its WebAssembly build, run under wazero like Weft's
-`bindings/go`, and Weft adds its new write-plan and codec operations to that
-package. Not cgo, because ADR-013 needs a pure-Go import. Not a service,
-because Go users should install nothing. Truss's own `hosts/go/umf.go` wrapper
-is then deleted. Until then, D11 applies.
