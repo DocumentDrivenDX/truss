@@ -15,9 +15,6 @@ function array(value:unknown,length:number):unknown[]{
  return Array.from({length},(_,i)=>{const d=Object.getOwnPropertyDescriptor(value,String(i));if(!d||!Object.hasOwn(d,'value')||!d.enumerable)return fail();return d.value;});
 }
 function hex(value:unknown):string{if(typeof value!=='string'||!value.length||value.length>65536||value.length%2||/[^0-9a-f]/.test(value))return fail();return value;}
-/** TEXT OID25 descriptors and one four-cell row from the original acquisition
- * SELECT. Expected carriers are host-supplied assertions, not trusted issuers.
- * Local bounds: 32KiB each identity/profile; no native bigint Number conversion. */
 export function decodeCandidateAuthorityGuard(input:unknown):Readonly<CandidateGuardObservation>{
  const p=data(input,['columns','rows','expected']),expected=data(p.expected,['installationIdentityHex','policyProfileHex']);
  const installationIdentityHex=hex(expected.installationIdentityHex),policyProfileHex=hex(expected.policyProfileHex);

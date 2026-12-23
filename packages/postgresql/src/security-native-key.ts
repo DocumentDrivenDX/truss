@@ -14,7 +14,6 @@ export interface SecurityNativeKeyInventory {
     home:{catalog:string;schema:string;table:string};
     columns:readonly {name:string;type:string;notNull:boolean;deterministic:boolean}[];
     keys:readonly {primary:boolean;validated:boolean;columns:readonly string[]}[];
-    /** Original native catalog observations, not labels supplied by a request. */
     typeSources?:readonly {type:Ref;column:string;value:string;sourcePin:{documentId:string;revision:string;umfVersion:string;sha256:string}}[];
   }[];
 }
@@ -22,9 +21,6 @@ const fail=():never=>{throw Error('TRUSS_SECURITY_NATIVE_KEY_UNSUPPORTED');};
 function nonempty(v:unknown):string{if(typeof v!=='string'||!v||v.length>4096||v.includes('\0')||[...v].some(c=>c.codePointAt(0)!>=0xd800&&c.codePointAt(0)!<=0xdfff))return fail();return v;}
 function ref(v:Ref):string{if(!v||Object.keys(v).sort().join(',')!=='documentId,elementId,moduleId')return fail();return JSON.stringify([nonempty(v.documentId),nonempty(v.moduleId),nonempty(v.elementId)]);}
 const home=(v:{schema:string;table:string})=>JSON.stringify([nonempty(v.schema),nonempty(v.table)]);
-/** Required unrefined TEXT logical keys; explicit native int4 type-selector bridge only.
- * A key validates uniqueness under its exact selected type, not endpoint FKs,
- * row eligibility, authenticated subject binding or full graph/business codecs. */
 export function securityNativeKeysCorrespond(input:{
   declarations:readonly SecurityNativeKeyDeclaration[];types:readonly (SecurityPhysicalType & {nativePrimaryKeyColumns?:readonly string[]})[];
   catalog:string;modelPins:readonly {documentId:string;revision:string;umfVersion:string;sha256:string}[];
@@ -70,8 +66,6 @@ export function securityNativeKeysCorrespond(input:{
     if(!sourcePin||Object.keys(sourcePin).sort().join(',')!=='documentId,revision,sha256,umfVersion'||sourcePin.documentId!==pin.documentId||sourcePin.revision!==pin.revision||sourcePin.umfVersion!==pin.umfVersion||sourcePin.sha256!==pin.sha256)return false;
     physical=[d.column,...physical];
    }else if(groups.get(home(type.home))!.length>1)return false;
-   // Preserve the explicitly declared native index order independently from
-   // logical key component order. It must contain exactly the same carriers.
    const ordered=type.nativePrimaryKeyColumns??physical;
    if(!Array.isArray(ordered)||ordered.length!==physical.length||new Set(ordered).size!==ordered.length||ordered.some(c=>!physical.includes(nonempty(c))))return false;
    const primary=table.keys.filter(k=>k.primary);

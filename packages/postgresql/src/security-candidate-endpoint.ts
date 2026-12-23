@@ -5,7 +5,6 @@ type Ref={documentId:string;moduleId:string;elementId:string};
 type Association=Ref|{documentId:string;moduleId:string;relationshipId:string};
 export interface CandidateEndpointColumns {
  association:Association;role:string;target:Ref;keyId:string;
- /** Ordered original target Key fields, supplied by the compiler dependency boundary. */
  targetKeyFields:readonly Ref[];
  carrier:{members:{fields:readonly Ref[]}}|{incidence:{side:'source'|'target'}};
  columns:readonly string[];
@@ -48,10 +47,6 @@ function carrier(v:unknown,graph:boolean):CandidateEndpointColumns['carrier']{
 }
 function column(v:unknown):string{const s=text(v);if(new TextEncoder().encode(s).length>63)return fail();return s;}
 function freeze<T>(v:T):T{if(v&&typeof v==='object'){for(const x of Object.values(v))freeze(x);Object.freeze(v);}return v;}
-/** Match one actual emitted endpoint term to an explicit host projection.
- * The caller must independently bind targetKeyFields to the original selected
- * Key, columns to native domains and inventory, and graph tuples to exact codecs.
- * No Record is invented for an opaque Relationship. */
 export function bindCandidateSecurityEndpoint(term:unknown,mapping:CandidateEndpointColumns):BoundCandidateEndpoint{
  const t=object(object(term,['endpoint']).endpoint,['binding','association','role','target','keyId','carrier']);
  const slot=object(t.binding,['variable']).variable;if(!Number.isSafeInteger(slot)||(slot as number)<0)return fail();

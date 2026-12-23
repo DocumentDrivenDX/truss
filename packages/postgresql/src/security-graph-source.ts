@@ -22,9 +22,6 @@ function identifier(value:unknown):string {
  if(typeof value!=='string'||!value||new TextEncoder().encode(value).length>63||value.includes('\0')||[...value].some(c=>c.codePointAt(0)!>=0xd800&&c.codePointAt(0)!<=0xdfff))return fail();
  return '"'+value.replaceAll('"','""')+'"';
 }
-/** Only fixed native tables/operators and validated metadata enter this SQL.
- * Both invalid rows and missing fields remain visible. Consumers must execute
- * validitySql before using sql; an inner join cannot establish completeness. */
 export function createCandidateGraphSource(input:{kind:'object'|'edge';typeId:string;propertyOwnerTypeId:string|null;fields:readonly CandidateGraphField[]}):CandidateGraphSource {
  const packet=data(input,['kind','typeId','propertyOwnerTypeId','fields']);
  input=packet as unknown as typeof input;
@@ -43,7 +40,6 @@ export function createCandidateGraphSource(input:{kind:'object'|'edge';typeId:st
   const property=integer(field.propertyId),column=identifier(field.column);
   if(!['string','boolean'].includes(field.scalar)||seenColumns.has(field.column)||seenProperties.has(property))return fail();seenColumns.add(field.column);seenProperties.add(property);
   const value=`g.props OPERATOR(pg_catalog.->) '${property}'::pg_catalog.text`;
-  // Public writes store exact typed envelopes, not bare JSON scalars.
   const payload=field.scalar==='boolean'?'value':'text';
   const decoded=`(${value}) OPERATOR(pg_catalog.->) '${payload}'::pg_catalog.text`;
   const kind=`pg_catalog.jsonb_typeof(${value}) OPERATOR(pg_catalog.=) 'object'::pg_catalog.text AND (${value}) OPERATOR(pg_catalog.->>) 'kind'::pg_catalog.text OPERATOR(pg_catalog.=) '${field.scalar}'::pg_catalog.text AND pg_catalog.jsonb_typeof(${decoded}) OPERATOR(pg_catalog.=) '${field.scalar}'::pg_catalog.text AND (${value}) OPERATOR(pg_catalog.-) 'kind'::pg_catalog.text OPERATOR(pg_catalog.-) '${payload}'::pg_catalog.text OPERATOR(pg_catalog.=) '{}'::pg_catalog.jsonb`;
@@ -60,16 +56,10 @@ export function createCandidateGraphSource(input:{kind:'object'|'edge';typeId:st
  const result=Object.freeze({sql:'SELECT '+[...native,...columns].join(',')+from,validitySql:'SELECT ('+metadata.join(' AND ')+' AND NOT EXISTS(SELECT 1'+from+' AND NOT ('+(valid.length?valid.join(' AND '):'TRUE')+')))::pg_catalog.text AS valid'});
  issued.add(result);sourceKinds.set(result,input.kind);sourcePopulations.set(result,input.kind+':'+typeId);return result;
 }
-/** Private issuance check; does not authenticate a database cut. */
 export function isCandidateGraphSource(source:unknown):source is CandidateGraphSource {return typeof source==='object'&&source!==null&&issued.has(source);}
-/** Native population identity retained across property/key projections. */
 export function candidateGraphSourcePopulation(source:CandidateGraphSource):string {requireCandidateGraphSource(source);return sourcePopulations.get(source)??fail();}
 export function requireCandidateGraphSource(source:CandidateGraphSource):void {if(!issued.has(source))return fail();}
 
-/** Exact namespace/key-number selection is host-attested, not authenticated here.
- * Aggregate lateral joins preserve every original edge even with zero/multiple
- * endpoint buckets. Complete validity must succeed before consuming key bytes.
- * This does not decode UMF tuples or establish current source/cut authority. */
 export function createCandidateGraphEndpointKeys(input:{source:CandidateGraphSource;sourceKey:{typeId:string;keyNumber:string;namespaceHex:string};targetKey:{typeId:string;keyNumber:string;namespaceHex:string}}):CandidateGraphSource {
  const packet=data(input,['source','sourceKey','targetKey']);
  const source=packet.source as CandidateGraphSource;

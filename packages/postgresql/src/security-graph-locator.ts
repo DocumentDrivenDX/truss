@@ -38,9 +38,6 @@ function collection(value: unknown): readonly unknown[] {
   }
   return snapshot;
 }
-/** Validate native bigint/int4 TEXT carriers without Number or Date conversion.
- * Every endpoint must resolve to exactly one supplied typed object. The host
- * must separately qualify relation selection, declared endpoint types and facts. */
 export function projectSecurityGraphEndpoints(input: {
   objects: readonly unknown[]; edges: readonly unknown[];
 }): readonly SecurityGraphEndpointProjection[] {
@@ -70,9 +67,6 @@ export function projectSecurityGraphEndpoints(input: {
   return Object.freeze(result);
 }
 
-/** Candidate selected association projection against supplied rel_endpoint rows.
- * The original relationship allocation/declarations and their completeness must
- * be authenticated by the host; matching these rows supplies no such authority. */
 export function projectDeclaredSecurityGraphEndpoints(input: {
   objects: readonly unknown[]; edges: readonly unknown[];
   declarations: readonly unknown[]; selectedRelationshipId: string;
@@ -98,10 +92,6 @@ export function projectDeclaredSecurityGraphEndpoints(input: {
   return Object.freeze(endpoints.filter(edge => edge.relationshipId === selected));
 }
 
-/** Candidate exact key-bucket lookup. expected must originate from the registered
- * UMF tuple producer and independently verified namespace selection, including
- * correspondence of its type/key-number to that namespace. Bytes or caller
- * labels alone do not authenticate this premise. No digest is semantic identity. */
 export function resolveSecurityGraphKeyLocator(input: {
   objects: readonly unknown[]; buckets: readonly unknown[];
   expected: {typeId: string; keyNumber: string; namespaceHex: string; keyHex: string};
@@ -118,7 +108,6 @@ export function resolveSecurityGraphKeyLocator(input: {
     return value;
   };
   const namespaceHex = hex(expected.namespaceHex, 65536), keyHex = hex(expected.keyHex, 1048576);
-  // Validate each original row once, retaining its complete typed owner.
   const objects = new Map<string, SecurityGraphLocator>();
   for (const raw of objectRows) {
     const value = row(raw, ['id', 'typeId']);
