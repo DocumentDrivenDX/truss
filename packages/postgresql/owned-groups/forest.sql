@@ -1,8 +1,4 @@
 -- SPDX-License-Identifier: MIT OR Apache-2.0
--- Private valid-forest projection used by the installed owned runtime.
--- Ordinals refer to the executor's complete scoped simulation, never native IDs.
--- The executor retains its original identity/alias mapping separately.
--- Invoke only at states requiring forest validity; final checks remain deferred.
 CREATE FUNCTION truss.owned_forest_projection(node_count int,owned_edges jsonb) RETURNS jsonb
 LANGUAGE plpgsql IMMUTABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE parents int[];seen_edges boolean[];entry jsonb;edge_number int;source_node int;target_node int;
@@ -39,8 +35,6 @@ BEGIN
    RAISE EXCEPTION 'multiple ownership parents' USING ERRCODE='22023';END IF;
   parents[target_node+1]:=source_node;
  END LOOP;
- -- Resolve each parent chain once. A visiting node belongs to this walk;
- -- completed chains already retain the root for every member on their path.
  FOR node_number IN 0..node_count-1 LOOP
   IF marks[node_number+1]=2 THEN CONTINUE;END IF;
   ancestor:=node_number;path_count:=0;
@@ -60,8 +54,6 @@ BEGIN
    marks[ancestor+1]:=2;
   END LOOP;
  END LOOP;
- -- Assemble once after validation and the memoized root walk. Repeated JSONB
- -- concatenation and one full edge scan per node made this projection quadratic.
  SELECT coalesce(jsonb_agg(jsonb_build_object('node',n.node,
   'parent',nullif(parents[n.node+1],-1),'root',nullif(roots[n.node+1],-1),
   'incomingEdges',coalesce(incoming.edges,'[]'::jsonb)) ORDER BY n.node),'[]'::jsonb)

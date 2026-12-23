@@ -1,6 +1,4 @@
 -- SPDX-License-Identifier: MIT OR Apache-2.0
--- Ordered simulation only. The executor supplies the complete current graph
--- after earlier operations; a later unlink cannot rescue this delete.
 CREATE FUNCTION truss.owned_delete_projection(node_count int,owned_edges jsonb,
  independent_edges jsonb,delete_node int) RETURNS jsonb
 LANGUAGE plpgsql IMMUTABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
@@ -19,8 +17,6 @@ BEGIN
   OR octet_length(convert_to(independent_edges::text,'UTF8'))>1048576
   OR octet_length(convert_to(owned_edges::text,'UTF8'))>1048576 THEN
   RAISE EXCEPTION 'bounded complete incident edges required' USING ERRCODE='54000';END IF;
- -- Shape admission only: cycles/multiple parents can exist between ordered
- -- operations. Their final-state validation belongs to the executor.
  FOR entry IN SELECT value FROM jsonb_array_elements(owned_edges) LOOP
   IF jsonb_typeof(entry) IS DISTINCT FROM 'object' THEN
    RAISE EXCEPTION 'exact owned edge required' USING ERRCODE='22023';END IF;
@@ -39,8 +35,6 @@ BEGIN
    RAISE EXCEPTION 'unique local edge correspondence required' USING ERRCODE='22023';END IF;
   seen_edges[edge_number+1]:=true;
  END LOOP;
- -- Build adjacency once and visit each reachable vertex/edge once, even
- -- when intermediate ordered states contain a cycle or multiple parents.
  children:=array_fill('[]'::jsonb,ARRAY[node_count]);
  FOR adjacency IN SELECT (value->>'source')::int source,
   jsonb_agg((value->>'target')::int) targets FROM jsonb_array_elements(owned_edges)
@@ -70,8 +64,6 @@ BEGIN
    RAISE EXCEPTION 'closed bounded independent edge required' USING ERRCODE='22023';END IF;
   edge_number:=(entry->>'edge')::int;
   source_node:=(entry->>'source')::int;target_node:=(entry->>'target')::int;
-  -- Boundary witnesses occupy the following 256 ordinals. They cannot be
-  -- selected for deletion or reached through owned_edges.
   IF edge_number>=1024 OR source_node>=node_count+256 OR target_node>=node_count+256
    OR seen_edges[edge_number+1] THEN
    RAISE EXCEPTION 'unique local edge correspondence required' USING ERRCODE='22023';END IF;
