@@ -1,12 +1,10 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 """Distinct immutable presence-source registration; never native admission."""
 from dataclasses import dataclass
-from functools import lru_cache
 from hashlib import sha256
 import json
 from ._owner_evidence_json import decode_owner_evidence_json,same_owner_evidence
-from ._current_query_originals import require_current_model_correspondence,_actual_weft_module_sha256
-from ._embedded_release import MANIFEST_SHA256 as EMBEDDED_MANIFEST_SHA256
+from ._current_query_originals import require_current_model_correspondence
 
 
 @dataclass(frozen=True,slots=True)
@@ -15,62 +13,8 @@ class CurrentDisclosureOriginals:
     consumer_bytes:bytes
 
 
-# Current selected Weft0.4.51 only, with exact qualified wheel/module identities.
-# Historical consumer snapshots remain evidence, not runtime compatibility modes.
-_EMBEDDED_CONSUMER={
-    'embeddedRuntime':'mini-racer==0.14.1',
-    'embeddedProfile':'truss.embedded-v8/2',
-    'embeddedV8Version':'14.4.258.23',
-    'embeddedManifestSha256':EMBEDDED_MANIFEST_SHA256,
-}
-_GRAPH_SHA256='9875a58cf96d0cdbe178018a3c0bb27459b1771d7e1b9a378d391448514ca377'
-_DISCLOSURE_CONSUMER={
-    'profile':'truss-current-disclosure-consumer/0.1-candidate',
-    'umfRevision':'9ff2ba12271be889aad81c09695487e14655893d',
-    'umfBundleSha256':'bf3e2af7728fe056ef8b3aba37ad048b0b8ac9485ec31920a1f585a6b72d10d8',
-    'umfManifestSha256':'153d939786bb01dd2cd206302b3696dd5d5c8e4e1092fbfa4fd64155d09c483c',
-    **_EMBEDDED_CONSUMER,
-    'weftRevision':'db1e0dc5b1ec6aec0f12646421cefc314989d974',
-    'weftVersion':'0.4.48',
-    'weftWheelSha256':'def824d16bc00f9deb50c7c63bc08a728cff631eef25cf2616032b761e1c679c',
-    'weftModuleSha256':'36224fd006f525e26e79ad2504bee7ffd75439ce1c8367564cfeb7c826e736a4',
-    'weftShimSha256':'cd0fa27c9580742333d14e24d5ebfd74babb47d31720bb4c577278d05486f11d',
-    'graphSha256':_GRAPH_SHA256,
-    'childProtocol':'umf.security.private-disclosure-child/0.2-candidate',
-    'resultAbi':'weft.postgresql.current-presence.sql/0.1-candidate',
-}
-_CONSUMER_COHORTS=(
-    {**_DISCLOSURE_CONSUMER,
-        'weftRevision':'557153731e9f5d0583193a1189a07c6ed485d3d3',
-        'weftVersion':'0.4.51',
-        'weftWheelSha256':'e60e552f02c670b43a43111b08d26d6b415aaa9b9de42f241c37ad1d9fdd2487',
-        'weftModuleSha256':'34691932af5b84a3e8629b318aa69e88a5e2df46e47ffc143b4950aa6defc5aa'},
-    {**_DISCLOSURE_CONSUMER,
-        'weftRevision':'557153731e9f5d0583193a1189a07c6ed485d3d3',
-        'weftVersion':'0.4.51',
-        'weftWheelSha256':'a23142f12b59444138b588a8a764666b025552a14036f62d83af022153f1a0a5',
-        'weftModuleSha256':'ef293922003832fbd87041a28c6dbde33927fee573270f203aa51daf06bcd445'},
-)
-
-
-@lru_cache(maxsize=1)
 def _actual_disclosure_consumer_json():
-    try:
-        import weft.weft as native
-        digest=_actual_weft_module_sha256()
-        selected=[c for c in _CONSUMER_COHORTS if c['weftModuleSha256']==digest]
-        if len(selected)!=1:raise ValueError('Explicit reviewed disclosure consumer required')
-        for name in ('native_request_json','json','lower_postgresql_current_presence_candidate_json','check_postgresql_current_presence_candidate_json'):
-            if not callable(getattr(native.CurrentPresencePreparation,name,None)):
-                raise ValueError('Actual original presence descriptors required')
-        from ._current_disclosure_computation import verify_current_disclosure_owner_assets
-        root=verify_current_disclosure_owner_assets();consumer=selected[0]
-        if (sha256(root.joinpath('manifest.json').read_bytes()).hexdigest()!=consumer['umfManifestSha256']
-                or sha256(root.joinpath('current-native-disclosure-child.mjs').read_bytes()).hexdigest()!=consumer['umfBundleSha256']):
-            raise ValueError('Exact original disclosure producer cohort required')
-        return json.dumps(consumer,separators=(',',':')).encode()
-    except (ImportError,AttributeError,OSError) as error:
-        raise ValueError('Actual original presence consumer required') from error
+    raise ValueError('Current-disclosure computation is unavailable: UMF security evaluation has no native (non-JavaScript) implementation')
 
 
 def _actual_disclosure_consumer():
@@ -154,5 +98,4 @@ def is_graph_disclosure_originals(originals):
     if type(originals) is not CurrentDisclosureOriginals:
         return False
     consumer=decode_owner_evidence_json(originals.consumer_bytes)
-    if any(same_owner_evidence(consumer,cohort) for cohort in _CONSUMER_COHORTS):return True
     raise ValueError('Exact registered disclosure consumer cohort required')

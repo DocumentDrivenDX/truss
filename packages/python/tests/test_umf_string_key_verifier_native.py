@@ -89,26 +89,13 @@ class NativeUmfStringKeyVerifierTests(catalog_tests.PublicCatalogRuntimeTests):
                     self.assertFalse(self.matches(original,list(values)))
                     self.assertFalse(self.matches(original,list(values[:-1])))
 
-    def test_exact_tuple_byte_limit_with_direct_original_owner(self):
+    def test_exact_tuple_byte_limit_with_direct_encoder(self):
         import json
-        from importlib.resources import files
-        from truss.preparation import _capture
-        # Direct owner invocation qualifies the native bound, without widening
-        # the Python helper's smaller JSON transport ceiling.
-        source=key_tests.OriginalUmfKeyTupleTests().source().decode()
-        module=str(files('truss').joinpath('_umf_core10','producer.js'))
-        script=('const o=await import('+json.dumps(module)+');'
-            'const r=JSON.parse(await Bun.stdin.text());'
-            'const source=o.readJsonValue(r.sourceText,"json");'
-            'const validation=o.validateSemanticTypesDocument(source);'
-            'if(!validation.valid)throw Error("Invalid current source");'
-            'process.stdout.write(o.encodeCoreKeyTupleBody(source,r.identity,r.values,validation).bytesHex);')
+        from truss._umfk1 import encode_key_tuple_bytes
+        source=json.loads(key_tests.OriginalUmfKeyTupleTests().source())
         for total in (1048576,1048577):
             value='x'*(total-10)
-            payload=json.dumps({'sourceText':source,'identity':{'module':'m','element':'A','key':'z-alt'},'values':[{'string':value}]}).encode()
-            result=_capture([__import__('bun_path').BUN,'--eval',script],input_bytes=payload,limit=3145728,timeout=10)
-            self.assertEqual(result.returncode,0)
-            original=bytes.fromhex(result.stdout.decode())
+            original=encode_key_tuple_bytes(source,{'module':'m','element':'A','key':'z-alt'},[{'string':value}])[1]
             self.assertEqual(len(original),total)
             with self.subTest(bytes=total):self.assertEqual(self.matches(original,[value]),total==1048576)
 

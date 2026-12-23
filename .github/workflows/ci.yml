@@ -386,6 +386,7 @@ jobs:
         run: |
           python -m venv "$RUNNER_TEMP/q"
           "$RUNNER_TEMP/q/bin/pip" install "$(ls "$PWD"/dist/*.whl)[local,native,query]"
+          "$RUNNER_TEMP/q/bin/python" -c 'import importlib.metadata as m,re,sys;names={re.sub(r"[-_.]+","-",d.metadata["Name"]).lower() for d in m.distributions()};bad=names&{"mini-racer","py-mini-racer","quickjs","py-quickjs","dukpy","js2py","pythonmonkey","pyv8","stpyv8","pyexecjs","javascript","pyduktape","pyduktape2","nodejs-bin","nodejs-wheel","nodejs-wheel-binaries","node-bin","deno","bun"};sys.exit("JavaScript engine in the installed closure: "+", ".join(sorted(bad)) if bad else 0)'
           cp -r packages/python/examples "$RUNNER_TEMP/examples"
           cd "$RUNNER_TEMP"
           "$RUNNER_TEMP/q/bin/python" examples/quickstart.py "$RUNNER_TEMP/truss-demo" | tee out.json

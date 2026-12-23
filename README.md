@@ -26,7 +26,8 @@ pip install "umf-truss[local,native,query]"
   can start a private server on a Unix socket. Without `local`, connect to your own PostgreSQL 18.6+
   (any 18.x at or above 18.6).
 - `native`: `psycopg`, the supported driver. `query`: `umf-weft`, for relationship queries.
-- Python embeds V8 (`mini-racer`); Bun and Node are not needed to run Truss.
+- Truss runs no JavaScript: UMF documents are read and validated by UMF's Rust package (`umf-core`),
+  a required dependency. Bun, Node and embedded JavaScript engines are not used.
 
 ## Quickstart (about five minutes)
 

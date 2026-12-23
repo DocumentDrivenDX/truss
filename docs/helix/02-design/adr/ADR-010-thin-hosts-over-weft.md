@@ -156,8 +156,8 @@ pins. Weft already consumes UMF, and one binding per host keeps hosts thin.
 
 - One implementation of every algorithm, in Weft, with Weft's existing binding
   and packaging pipeline.
-- The V8/`mini-racer` dependency leaves Python once UMF operations reach Truss
-  through Weft.
+- The V8/`mini-racer` dependency has left Python (ADR-003 amendment of
+  2026-12-23): UMF validation runs in `umf-core`, not embedded JavaScript.
 - New hosts are small: a driver adapter, custody and API shape.
 
 **Negative**

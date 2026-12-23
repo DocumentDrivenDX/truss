@@ -9,6 +9,17 @@ as `truss-toolkit`, which is retired.
 
 ## Unreleased
 
+- **Truss runs no JavaScript.** `mini-racer` (embedded V8) is no longer a dependency, and the package
+  ships no `.js` or `.mjs` modules. Catalog preparation reads and validates UMF documents with UMF's
+  Rust package `umf-core` (now required, pinned to 0.10.24), including `umf.ddd` 0.1.0 documents.
+  The acceptance input is byte-for-byte unchanged; validation diagnostics now come from `umf-core`, so
+  `complete` and warnings can differ. UMFK1 key tuples use a Python codec written from UMF
+  CONTRACT-040, with receipts identical to before. `query_current_in_transaction` and
+  `query_current_disclosure_in_transaction` now return `QueryUnavailable('compiler')`, and
+  `prepare_current_query_originals`/`prepare_current_disclosure_originals` raise, until UMF ships a
+  native security evaluator. With the pinned `umf-weft` 0.4.63 these routes could not prepare
+  originals before this change either. A CI test fails if a JavaScript engine or a `node`/`npx`/`bun`
+  process enters the closure or the code.
 - **`graph_apply_batch` writes each phase as one set.** Rows and items of a phase are written and
   checked together instead of one at a time, and key codec metadata is cached within a batch. On
   2,000 documents and 12,000 links the link step p50 falls from 3.1 s to 2.0 s. Stored output and
