@@ -28,11 +28,9 @@ function prepareFrozenSource(source:any){
 }
 type PreparedBatch=ReturnType<typeof prepareFrozenSource>;
 const freezePrepared=<T>(value:T):T=>{if(value!==null&&typeof value==='object'&&!Object.isFrozen(value)){for(const child of Object.values(value))freezePrepared(child);Object.freeze(value);}return value;};
-/** Stateless internal entry; callers cannot supply a pre-admitted result. */
 export async function applyFrozenBatch(tx:BatchTx,info:StoreInfo,source:any,job:JobRef,batch:number){
  return applyPreparedBatch(tx,info,prepareFrozenSource(source),job,batch);
 }
-/** Per-open, one-entry pure source cache. All native checks remain in the call. */
 export function createFrozenBatchApplier(info:StoreInfo){
  let retained:{input:string;prepared:PreparedBatch}|undefined;
  return async(tx:BatchTx,sourceUtf8:string,job:JobRef,batch:number)=>{
@@ -74,7 +72,6 @@ async function applyPreparedBatch(tx:BatchTx,info:StoreInfo,prepared:PreparedBat
  const keysById=new Map<string,any[]>();
  for(const key of keyRows){const bucket=keysById.get(key.objectId)??[];bucket.push(key);keysById.set(key.objectId,bucket);}
 
- // Finish every item's input/frame/key/version check before any business effect.
  for(const item of frozenItems){
   const ordinal=item.ordinal;
   const inputs=identities.admitInputs(item.inputs),receipt=keyTuples.verify(keyReceipts[ordinal]);
