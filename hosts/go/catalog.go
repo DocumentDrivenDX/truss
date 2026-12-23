@@ -17,10 +17,8 @@ import (
 //go:embed all:release
 var release embed.FS
 
-// ErrCatalogOutdated means a well-framed bundle targets a different runtime release.
 var ErrCatalogOutdated = errors.New("truss: catalog prepared for another release")
 
-// Catalog owns the prepared input and ordered original sources for one release.
 type Catalog struct {
 	releaseDigest, bundleDigest [sha256.Size]byte
 	prepared                    []byte
@@ -30,7 +28,6 @@ type Catalog struct {
 
 const catalogFormat = "TRUSS-CATALOG/1\n"
 
-// OpenCatalog checks a CONTRACT-015 bundle without opening a database.
 func OpenCatalog(bundle []byte, o CatalogOptions) (*Catalog, error) {
 	invalid := func(reason string) (*Catalog, error) {
 		return nil, &OutcomeError{Outcome: Outcome{Outcome: "refused", Code: "invalid_input", Message: reason}}
@@ -105,7 +102,6 @@ func OpenCatalog(bundle []byte, o CatalogOptions) (*Catalog, error) {
 type object = map[string]any
 
 func checkPreparation(raw []byte, docs [][]byte) string {
-	// Preserve both producer outputs verbatim for catalog.accept.
 	raw, prefix := bytes.CutPrefix(raw, []byte(`{"input":`))
 	raw, suffix := bytes.CutSuffix(raw, []byte("}"))
 	input, evidence, split := bytes.Cut(raw, []byte(`,"reportEvidence":`))

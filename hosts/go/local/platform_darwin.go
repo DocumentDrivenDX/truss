@@ -62,11 +62,6 @@ func processBirth(pid int) (string, error) {
 func procPath(pid int) (string, error) {
 	const procInfoCallPIDInfo, procPIDPathInfo = 2, 11
 	var buf [4096]byte
-	// unix.Syscall6 issues a supervisor call. On darwin/arm64, Go 1.27.5
-	// passes these arguments in registers. That is not the variadic C
-	// function syscall(), whose extra arguments are passed on the stack.
-	// A linkname to syscall.syscall6 was tried on Go 1.27.5 and is not
-	// needed: this call returns 0 and writes a NUL-terminated vnode path.
 	_, _, err := unix.Syscall6(unix.SYS_PROC_INFO, procInfoCallPIDInfo, uintptr(pid), procPIDPathInfo,
 		0, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
 	if err != 0 {
@@ -79,9 +74,6 @@ func procPath(pid int) (string, error) {
 	return string(path), nil
 }
 
-// processFootprint is the resident size from proc_taskinfo. On this platform
-// it stays within a few megabytes of the physical footprint and does not
-// include the dyld shared cache.
 func processFootprint(pid int) (uint64, bool) {
 	if pid <= 0 {
 		return 0, false
@@ -93,7 +85,6 @@ func processFootprint(pid int) (uint64, bool) {
 	if err != 0 {
 		return 0, false
 	}
-	// proc_taskinfo.pti_resident_size is the second uint64.
 	return binary.LittleEndian.Uint64(buf[8:16]), true
 }
 
@@ -102,9 +93,6 @@ func programIdentity(pid int, program string) (fileID, error) {
 	if err != nil {
 		return fileID{}, err
 	}
-	// proc_info reports the vnode path. An ancestor such as /tmp or /var can
-	// make that differ from the path used to start the program while both
-	// names still identify the same file.
 	st, statErr := os.Stat(program)
 	if statErr != nil {
 		return fileID{}, statErr

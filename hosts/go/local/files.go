@@ -57,7 +57,6 @@ func privateDir(path string, create bool) error {
 	return nil
 }
 
-// Canonicalize the parent but inspect the requested directory before following it.
 func rootDir(path string, create bool) (string, error) {
 	if path == "" {
 		return "", errors.New("truss local: Dir is required")
@@ -68,8 +67,6 @@ func rootDir(path string, create bool) (string, error) {
 	}
 	parent := filepath.Dir(path)
 	if create {
-		// Check the filesystem of the closest existing parent before creating
-		// directories there.
 		for ancestor := parent; ; ancestor = filepath.Dir(ancestor) {
 			if _, err := os.Stat(ancestor); !os.IsNotExist(err) {
 				if err != nil {
@@ -118,7 +115,6 @@ func matchesLock(st os.FileInfo, expected fileID) bool {
 
 var errLocked = errors.New("lock held")
 
-// Lock lifetime follows the file description, including any copies in children.
 func takeLock(ctx context.Context, path string, expected fileID, create, wait bool) (*os.File, error) {
 	return takeFlock(ctx, path, expected, unix.LOCK_EX, create, wait)
 }
@@ -287,7 +283,7 @@ func generations(dir string) ([]generation, error) {
 		}
 		n, err := strconv.ParseUint(match[2], 10, 64)
 		if err != nil {
-			n = 0 // An unrepresentable store number makes only this entry unproved.
+			n = 0
 		}
 		stores = append(stores, generation{filepath.Join(dir, e.Name()), match[1], n, temp})
 	}
@@ -304,5 +300,4 @@ func (g generation) temporary() generation {
 	return g
 }
 
-// Assigned only inside the crash test's helper process.
 var checkpoint = func(string) {}

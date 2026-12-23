@@ -20,10 +20,7 @@ import (
 	"github.com/tetratelabs/wazero/api"
 )
 
-// CatalogOptions controls Weft for one catalog.
 type CatalogOptions struct {
-	// WeftMemory limits linear memory per instance in bytes. Zero selects 512 MiB.
-	// Other limits must be between 64 MiB and 4 GiB inclusive.
 	WeftMemory int64
 }
 
@@ -51,7 +48,6 @@ func newWeft(o CatalogOptions, root string) *weftModule {
 		}
 	}
 	if root != "" {
-		// Give this build a private directory so failed entries can be discarded.
 		root = filepath.Join(root, "weft", fmt.Sprintf("%x", sha256.Sum256(weft.Bytes())))
 	}
 	w := &weftModule{idle: make(chan api.Module, 2)}
@@ -61,7 +57,6 @@ func newWeft(o CatalogOptions, root string) *weftModule {
 
 func newEngine(limit int64, cache string) *weftEngine {
 	e := &weftEngine{ready: make(chan struct{}), limit: limit, cache: cache}
-	// A cancelled caller can leave without interrupting shared compilation.
 	e.start = sync.OnceFunc(func() {
 		go func() {
 			defer close(e.ready)
@@ -77,8 +72,6 @@ func startupError(err *error) {
 	}
 }
 
-// wazero checks the machine code but not the entire entry header. Check
-// every entry in this build's private cache before wazero reads any of it.
 func cacheDigests(root string, write bool) error {
 	return filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
 		if err != nil || d.IsDir() || strings.HasSuffix(path, ".sha256") {
@@ -182,7 +175,6 @@ func (w *weftModule) take(ctx context.Context) (api.Module, error) {
 	if err == nil || ctx.Err() != nil || e.cache == "" {
 		return instance, err
 	}
-	// Concurrent failures share a single retry, entirely independent of disk.
 	if w.engine.CompareAndSwap(e, newEngine(e.limit, "")) {
 		_ = os.RemoveAll(e.cache)
 	}
@@ -205,7 +197,6 @@ func (w *weftModule) call(ctx context.Context, name string, input []byte) weftRe
 		if err == nil {
 			err = json.Unmarshal(output, &response)
 		}
-		// Size wraps to zero at the WebAssembly maximum of 4 GiB.
 		size := instance.Memory().Size()
 		success := response.State != nil || response.Program != nil || response.Outcome.Outcome == "ok"
 		if err == nil && ctx.Err() == nil && success && size > 0 && size <= 32<<20 {
@@ -278,7 +269,6 @@ func callInstance(ctx context.Context, instance api.Module, name string, input [
 	return output, nil
 }
 
-// readText copies a NUL-terminated string out of the instance.
 func readText(memory api.Memory, pointer uint32) ([]byte, error) {
 	if pointer == 0 || pointer >= memory.Size() {
 		return nil, errWeftMemory

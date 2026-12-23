@@ -2,30 +2,6 @@
 
 package truss
 
-// Experimental Go port of the guarded single-transaction bulk-load driver
-// (packages/python/src/truss/_bulk_load_driver.py, slice H1), running the
-// procedure of graph-bulk-load.md with ADR-014 Part A guards on. This is a
-// development-path driver for one pinned loader guest over one host connection:
-// it makes no throughput claim, ships no fast mode and carries no release
-// surface. Parity targets are PR 99's supported cells and refusals.
-//
-// The procedure, in one transaction on an idle connection: take the writer
-// lock, preflight the installed store (installation marker, stored catalog,
-// stored-document digests, per-type canary keys derived through the prepared
-// UMF key ABI and both installed SQL derivations, the loader guest's compiled
-// UMF pin), verify the graph is empty, call runtime_graph_copy_begin, drop the
-// write surface, stream the loader's COPY-text segments over STDIN, reserve
-// the allocation sequences past the run's high-water marks, rebuild indexes
-// and constraints, ANALYZE, call runtime_graph_copy_end and commit. DDL is
-// transactional, so any refusal or failure rolls the whole load back to the
-// empty graph with no recovery code.
-//
-// Validation lives app-side exactly once per record: the loader guest runs the
-// UMF record evaluator over every record before rendering its rows (ADR-014
-// Part A item 5), and the driver never re-implements UMF semantics. ApplyBatch
-// remains the bulk fallback; nothing here adds server parity to the critical
-// path.
-
 import (
 	"bytes"
 	"context"
@@ -41,36 +17,23 @@ import (
 )
 
 const (
-	// bulkWriterLockClass/Key is the same writer lock ApplyBatch and Replace
-	// take (graph-apply-batch.sql).
 	bulkWriterLockClass = 1953658227
 	bulkWriterLockKey   = 1735549296
 
-	// bulkCanaryString renders string-family canary cells; truncated to the
-	// admitted length when a facet bounds it.
 	bulkCanaryString = "truss-canary"
 
-	// bulkContextTimestamp is a placeholder timestamp: the loader validates its
-	// shape but a canary renders and reserves nothing, so no wall-clock value
-	// ever reaches the database.
 	bulkContextTimestamp = "2026-02-14T09:00:00+00:00"
 
-	// bulkDocUMFVersion is the only stored document revision the load admits.
 	bulkDocUMFVersion = "0.10.0"
 
 	bulkDefaultBatchSize = 256
 	bulkMaxBatchSize     = 1024
 )
 
-// bulkWrittenTables names the five tables the loader writes; the emptiness
-// guard also watches the reservation bucket below.
 var bulkWrittenTables = []string{"object", "edge", "key_bucket_guard", "object_key_bucket", "graph_copy_item"}
 
-// bulkReservationTable is the sixth table the emptiness check guards.
 const bulkReservationTable = "object_key_reservation_bucket"
 
-// bulkLoadColumns fixes each written table's COPY column order, mirroring the
-// transport's LOAD_COLUMNS and the loader's rendered row frames.
 var bulkLoadColumns = map[string][]string{
 	"object":            {"id", "type_id", "props", "retained", "root_id", "root_type", "rev", "ver", "created_at", "updated_at"},
 	"key_bucket_guard":  {"namespace_sha256", "key_sha256", "generation"},
@@ -79,8 +42,6 @@ var bulkLoadColumns = map[string][]string{
 	"edge":              {"id", "rel_type_id", "source_id", "source_type", "target_id", "target_type", "order_key", "rev"},
 }
 
-// BulkLoadRefusal is a named refusal. Reason identifies the refusing gate
-// (BULK_*, LOADER_* or a canary/catalog/document gate) or ABI capacity limit.
 type BulkLoadRefusal struct {
 	Reason string
 	Detail string
@@ -93,9 +54,6 @@ func (e *BulkLoadRefusal) Error() string {
 	return e.Reason + ": " + e.Detail
 }
 
-// bulkRefusal maps an error onto a named refusal: guest LOADER_* codes carry
-// through as reasons, existing refusals pass unchanged, and anything else stays
-// a plain error (which still rolls the transaction back).
 func bulkRefusal(err error) error {
 	var refusal *BulkLoadRefusal
 	if errors.As(err, &refusal) {
@@ -108,17 +66,12 @@ func bulkRefusal(err error) error {
 	return err
 }
 
-// BulkCopyReceipt reports rows and payload bytes one streamed run delivered to
-// one table: what reached STDIN, not what committed; the commit is the driver's.
 type BulkCopyReceipt struct {
 	Table  string
 	Rows   int64
 	NBytes int64
 }
 
-// BulkLoadReport is what one committed load delivered: the publishing xid, the
-// per-table receipts and the whole-run report frame the sequences were reserved
-// against.
 type BulkLoadReport struct {
 	XID                 string
 	Receipts            map[string]BulkCopyReceipt
@@ -127,33 +80,13 @@ type BulkLoadReport struct {
 	KeyStorageHighWater int64
 }
 
-// BulkLoadInput carries one guarded load request.
 type BulkLoadInput struct {
-	// Records are the UMF record documents in node-before-link order. Each
-	// record is one JSON object carrying its caller-chosen integer id plus
-	// module, element, values and -- for association records -- source and
-	// target end carriers, exactly the shape the loader guest parses.
-	Records []json.RawMessage
-	// BatchSize caps the record count per guest batch, up to 1024 records.
-	// Nonpositive values use 256. The driver reduces the count when an ABI
-	// span cannot fit.
-	BatchSize int
-	// Loader is the pinned bulk-loader guest host rendering rows for these
-	// records under the truss.loader-abi/1 profile.
-	Loader *BulkLoaderHost
-	// Prepared is the prepared-evaluator host whose key ABI renders the canary
-	// leg (ADR-014 Part A item 3): the same Rust encoder family the rows' key
-	// bytes come from, reached through umf.prepared-abi/1.
-	Prepared *UMFHost
-	// UMFMarkerCommit is the revision this release was qualified against. It
-	// lands in the loader context's umf_marker and must equal the revision the
-	// loader guest reports compiling; a skew refuses BULK_UMF_PIN_SKEW inside
-	// the locked transaction, before copy_begin.
+	Records         []json.RawMessage
+	BatchSize       int
+	Loader          *BulkLoaderHost
+	Prepared        *UMFHost
 	UMFMarkerCommit string
-	// UMFResources maps the five engine-resource members to the exact text of
-	// each pinned-revision spec file. Exactly these five members are required;
-	// both guests are pinned to this one set of texts.
-	UMFResources map[string]string
+	UMFResources    map[string]string
 }
 
 func (in BulkLoadInput) validate() error {
@@ -177,10 +110,6 @@ func (in BulkLoadInput) validate() error {
 	return nil
 }
 
-// bulkResourceText marshals the caller's resource set into the JSON object the
-// loader guest consumes: member names exactly the five RESOURCE_MEMBERS, each
-// carrying the exact text of one pinned-revision spec file as a JSON string.
-// The loader digest-checks those texts against its build-time embeds.
 func (in BulkLoadInput) bulkResourceText() ([]byte, error) {
 	resources := make(map[string]string, loaderResourceCount)
 	for member, text := range in.UMFResources {
@@ -189,10 +118,6 @@ func (in BulkLoadInput) bulkResourceText() ([]byte, error) {
 	return json.Marshal(resources)
 }
 
-// bulkPreparedResourceText marshals the same five texts for the G1b prepared
-// evaluator, whose ABI carries each member as the parsed schema itself rather
-// than as its text. Same payloads, same pins -- only the carrier encoding
-// differs between the two guest ABIs.
 func (in BulkLoadInput) bulkPreparedResourceText() ([]byte, error) {
 	resources := make(map[string]json.RawMessage, loaderResourceCount)
 	for member, text := range in.UMFResources {
@@ -201,20 +126,10 @@ func (in BulkLoadInput) bulkPreparedResourceText() ([]byte, error) {
 	return json.Marshal(resources)
 }
 
-// BulkLoad runs the whole guarded load procedure in one transaction on conn and
-// commits when it completes. It refuses with *BulkLoadRefusal on a named gate --
-// an open transaction, a busy writer, an unverified installed store, a loader
-// pin skew, a non-empty graph, a loader rejection -- and every other failure
-// rolls the transaction back to the empty graph. COPY streaming goes through
-// the connection's raw protocol path; it joins this session's open transaction,
-// so the DDL, the rows and the commit share one atomic unit.
 func BulkLoad(ctx context.Context, conn *pgx.Conn, in BulkLoadInput) (*BulkLoadReport, error) {
 	if err := in.validate(); err != nil {
 		return nil, err
 	}
-	// A load needs its own transaction; an open one would nest the procedure's
-	// commit into a savepoint, so the report would claim a commit that has not
-	// happened yet. Refuse any connection with an open transaction instead.
 	if status := conn.PgConn().TxStatus(); status != 'I' {
 		name := "UNKNOWN"
 		switch status {
@@ -230,8 +145,6 @@ func BulkLoad(ctx context.Context, conn *pgx.Conn, in BulkLoadInput) (*BulkLoadR
 	if err != nil {
 		return nil, err
 	}
-	// Any refusal or failure after this point rolls the whole load back; the
-	// deferred rollback is a no-op once the commit below succeeds.
 	defer func() { _ = tx.Rollback(context.Background()) }()
 	if _, err := tx.Exec(ctx, "SET LOCAL search_path TO truss, pg_catalog, pg_temp"); err != nil {
 		return nil, err
@@ -239,10 +152,6 @@ func BulkLoad(ctx context.Context, conn *pgx.Conn, in BulkLoadInput) (*BulkLoadR
 	if err := bulkTakeWriterLock(ctx, tx); err != nil {
 		return nil, err
 	}
-	// The canary context reads through the installation, so its attestation
-	// comes first, then the stored catalog, documents, canary legs and the
-	// guest pin -- everything the COPY stream trusts, verified inside the
-	// locked transaction and before copy_begin.
 	if err := bulkVerifyInstallationMarker(ctx, tx); err != nil {
 		return nil, err
 	}
@@ -300,10 +209,6 @@ func BulkLoad(ctx context.Context, conn *pgx.Conn, in BulkLoadInput) (*BulkLoadR
 	if err != nil {
 		return nil, err
 	}
-	// Reserve the allocation sequences past the run's high-water marks before
-	// rebuilding: setval marks the value used, GREATEST keeps a sequence that
-	// already runs ahead where it is, and sequences never roll back -- a skipped
-	// id is harmless, a redrawn loaded id would collide.
 	if err := bulkReserveSequences(ctx, tx, report); err != nil {
 		return nil, err
 	}
@@ -323,11 +228,6 @@ func BulkLoad(ctx context.Context, conn *pgx.Conn, in BulkLoadInput) (*BulkLoadR
 		IDHighWater: report.IDHighWater, KeyStorageHighWater: report.KeyStorageHighWater}, nil
 }
 
-// bulkVerifyMultiplicity requires the loaded rows to satisfy every installed
-// relationship's multiplicity. It counts edge rows per endpoint node -- not distinct
-// neighbours -- against the same limits graph-replace.sql applies over each
-// non-retired relationship's source and target bounds, then refuses BULK_MULTIPLICITY
-// before copy_end so a violating load rolls the whole transaction back.
 func bulkVerifyMultiplicity(ctx context.Context, tx pgx.Tx) error {
 	const query = `WITH side_counts AS (
   SELECT e.rel_type_id, e.source_type AS node_type, e.source_id AS node_key,
@@ -368,8 +268,6 @@ SELECT EXISTS (
 	return nil
 }
 
-// bulkTakeWriterLock takes the transaction-scoped writer gate and refuses when
-// another writer holds it.
 func bulkTakeWriterLock(ctx context.Context, tx pgx.Tx) error {
 	var got bool
 	if err := tx.QueryRow(ctx, "SELECT pg_catalog.pg_try_advisory_xact_lock($1, $2)", bulkWriterLockClass, bulkWriterLockKey).Scan(&got); err != nil {
@@ -381,8 +279,6 @@ func bulkTakeWriterLock(ctx context.Context, tx pgx.Tx) error {
 	return nil
 }
 
-// bulkVerifyInstallationMarker requires the catalog runtime installation record
-// every install leaves behind (runtime.sql) to attest this store.
 func bulkVerifyInstallationMarker(ctx context.Context, tx pgx.Tx) error {
 	var installationID string
 	err := tx.QueryRow(ctx, "SELECT installation_id::text FROM truss.catalog_runtime_installation WHERE singleton").Scan(&installationID)
@@ -392,8 +288,6 @@ func bulkVerifyInstallationMarker(ctx context.Context, tx pgx.Tx) error {
 	return err
 }
 
-// bulkVerifyEmptyGraph requires the five written tables and the reservation
-// bucket to hold no rows.
 func bulkVerifyEmptyGraph(ctx context.Context, tx pgx.Tx) error {
 	occupied := []string{}
 	for _, table := range append(append([]string{}, bulkWrittenTables...), bulkReservationTable) {
@@ -411,14 +305,10 @@ func bulkVerifyEmptyGraph(ctx context.Context, tx pgx.Tx) error {
 	return nil
 }
 
-// bulkQuoteIdent quotes one SQL identifier, doubling any embedded quote.
 func bulkQuoteIdent(name string) string {
 	return `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
 }
 
-// bulkLoadSegments probes the allocation sequences, opens the loader run against
-// real bases, streams every batch's segments over STDIN and composes the
-// whole-run report frame.
 func bulkLoadSegments(ctx context.Context, conn *pgx.Conn, tx pgx.Tx, in BulkLoadInput, catalog *bulkCatalog, documents map[string]string, resourcesText []byte, xid string) (BulkBatchReport, map[string]BulkCopyReceipt, error) {
 	var idDraw, bucketDraw int64
 	if err := tx.QueryRow(ctx, "SELECT nextval('truss.id_seq')").Scan(&idDraw); err != nil {
@@ -427,9 +317,6 @@ func bulkLoadSegments(ctx context.Context, conn *pgx.Conn, tx pgx.Tx, in BulkLoa
 	if err := tx.QueryRow(ctx, "SELECT nextval('truss.key_storage_row_seq')").Scan(&bucketDraw); err != nil {
 		return BulkBatchReport{}, nil, err
 	}
-	// Edge ids draw above every explicit record id as well as above the drawn
-	// sequence value, so no loaded id collides with a later normal write; bucket
-	// ids start one above the drawn storage-row sequence value.
 	var maxRecord int64
 	for _, record := range in.Records {
 		var frame struct {
@@ -478,8 +365,6 @@ func bulkLoadSegments(ctx context.Context, conn *pgx.Conn, tx pgx.Tx, in BulkLoa
 		if err != nil {
 			var refusal *BulkLoadRefusal
 			if count > 1 && errors.As(err, &refusal) && refusal.Reason == loaderOutOfSpace {
-				// The guest rolls back its reservations when the response
-				// does not fit. Retry from the same record with fewer rows.
 				size = count / 2
 				continue
 			}
@@ -499,9 +384,6 @@ func bulkLoadSegments(ctx context.Context, conn *pgx.Conn, tx pgx.Tx, in BulkLoa
 	return composeBulkReports(reports), receipts, nil
 }
 
-// bulkStreamSegment streams one table's COPY-text chunks over STDIN on the
-// connection's raw protocol path and counts what reached the wire. Raises the
-// named BULK_TABLE_UNKNOWN or LOADER_NUL_REFUSED before any write.
 func bulkStreamSegment(ctx context.Context, conn *pgx.Conn, table string, chunks []string) (BulkCopyReceipt, error) {
 	columns, ok := bulkLoadColumns[table]
 	if !ok {
@@ -516,12 +398,9 @@ func bulkStreamSegment(ctx context.Context, conn *pgx.Conn, table string, chunks
 	var nbytes int64
 	for _, data := range chunks {
 		if len(data) == 0 {
-			continue // an empty chunk delivers nothing
+			continue
 		}
 		if strings.IndexByte(data, 0) >= 0 {
-			// The loader refuses NUL before rendering (L3b); the transport checks
-			// again because COPY text cannot carry it either way and a silent
-			// truncation would lose meaning.
 			return BulkCopyReceipt{}, &BulkLoadRefusal{Reason: "LOADER_NUL_REFUSED", Detail: table}
 		}
 		readers = append(readers, strings.NewReader(data))
@@ -537,8 +416,6 @@ func bulkStreamSegment(ctx context.Context, conn *pgx.Conn, table string, chunks
 	return BulkCopyReceipt{Table: table, Rows: tag.RowsAffected(), NBytes: nbytes}, nil
 }
 
-// bulkReserveSequences advances truss.id_seq and truss.key_storage_row_seq past
-// the run's high-water marks, inside the load transaction and before copy_end.
 func bulkReserveSequences(ctx context.Context, tx pgx.Tx, report BulkBatchReport) error {
 	for _, pair := range []struct {
 		sequence string
@@ -559,13 +436,10 @@ func bulkReserveSequences(ctx context.Context, tx pgx.Tx, report BulkBatchReport
 	return nil
 }
 
-// bulkQuoteLiteral quotes one SQL string literal, doubling any embedded quote.
 func bulkQuoteLiteral(text string) string {
 	return "'" + strings.ReplaceAll(text, "'", "''") + "'"
 }
 
-// bulkCatalogKey is one installed key definition; KeyID names it, KeyNum orders
-// keys within a type and PropIDs lists its members.
 type bulkCatalogKey struct {
 	KeyID   string
 	KeyNum  int64
@@ -573,14 +447,12 @@ type bulkCatalogKey struct {
 	Primary bool
 }
 
-// bulkCatalogProperty is one declared property of a record type.
 type bulkCatalogProperty struct {
 	PropID  int64
 	Element string
 	Name    string
 }
 
-// bulkCatalogType is one live record type with its keys and properties.
 type bulkCatalogType struct {
 	TypeID     int64
 	DocumentID string
@@ -590,8 +462,6 @@ type bulkCatalogType struct {
 	Properties []bulkCatalogProperty
 }
 
-// canaryKey picks one canary key per type: the primary key, else the lowest key
-// number.
 func (t bulkCatalogType) canaryKey() *bulkCatalogKey {
 	best := -1
 	for i, key := range t.Keys {
@@ -606,8 +476,6 @@ func (t bulkCatalogType) canaryKey() *bulkCatalogKey {
 	return &t.Keys[best]
 }
 
-// bulkCatalogRelationship is one relationship with its assoc type and admitted
-// endpoint pairs.
 type bulkCatalogRelationship struct {
 	RelTypeID   int64
 	DocumentID  string
@@ -617,17 +485,12 @@ type bulkCatalogRelationship struct {
 	Endpoints   [][2]int64
 }
 
-// bulkCatalog is everything the load reads from the installed catalog.
 type bulkCatalog struct {
 	Revision      int64
 	Types         []bulkCatalogType
 	Relationships []bulkCatalogRelationship
 }
 
-// bulkReadCatalog reads types, keys, properties and relationships from the
-// installed catalog, refusing an empty or incomplete one by name. Every result
-// set is drained and closed before the next query starts: pgx forbids issuing
-// a new query on a connection while earlier Rows are still open.
 func bulkReadCatalog(ctx context.Context, tx pgx.Tx) (*bulkCatalog, error) {
 	catalog := &bulkCatalog{}
 	if err := tx.QueryRow(ctx, "SELECT rev FROM truss.schema_head WHERE id=1").Scan(&catalog.Revision); err != nil {
@@ -764,9 +627,6 @@ func bulkReadCatalog(ctx context.Context, tx pgx.Tx) (*bulkCatalog, error) {
 	return catalog, nil
 }
 
-// bulkReadStoredDocuments reads each referenced stored document once and refuses
-// a missing row, another umf revision or a digest that disagrees with the stored
-// receipt.
 func bulkReadStoredDocuments(ctx context.Context, tx pgx.Tx, catalog *bulkCatalog) (map[string]string, error) {
 	documents := map[string]string{}
 	for _, selected := range catalog.Types {
@@ -793,9 +653,6 @@ func bulkReadStoredDocuments(ctx context.Context, tx pgx.Tx, catalog *bulkCatalo
 	return documents, nil
 }
 
-// bulkPrepareCanaryDocs prepares one evaluator scope per distinct stored
-// document; the prepared scopes render the canary leg's key bytes through G1b's
-// prepared key ABI -- the same Rust encoder family the rows' key bytes come from.
 func bulkPrepareCanaryDocs(ctx context.Context, host *UMFHost, documents map[string]string, resourcesText []byte) (map[string]*UMFPrepared, error) {
 	prepared := map[string]*UMFPrepared{}
 	for documentID, document := range documents {
@@ -811,11 +668,6 @@ func bulkPrepareCanaryDocs(ctx context.Context, host *UMFHost, documents map[str
 	return prepared, nil
 }
 
-// bulkLoaderContext builds the loader guest's context read from the installed
-// catalog: every live record type with its canary key, namespace bytes and
-// declared properties, every relationship with its assoc type and admitted
-// endpoint pairs, and the marker pinning the compiled UMF revision. The id bases
-// are the probed real ones, not placeholders.
 func bulkLoaderContext(ctx context.Context, tx pgx.Tx, catalog *bulkCatalog, commit string, bucketBase, edgeBase int64) ([]byte, error) {
 	byID := map[int64]bulkCatalogType{}
 	for _, selected := range catalog.Types {
@@ -893,13 +745,8 @@ func bulkLoaderContext(ctx context.Context, tx pgx.Tx, catalog *bulkCatalog, com
 	})
 }
 
-// bulkCarrierFamily maps one truss scalar family onto the UMF dataset-value
-// carrier key its text travels under.
 var bulkCarrierFamily = map[string]string{"string": "string", "integer": "integerToken", "decimal": "decimalToken", "binary": "binaryHex"}
 
-// bulkCanaryCell renders one exact canary cell per admitted key family; unknown
-// domains refuse by name. An admitted literal's first value wins when the codec
-// metadata carries one, otherwise the canonical member of the family renders.
 func bulkCanaryCell(field map[string]any, facet any) (map[string]any, error) {
 	family, _ := field["scalarType"].(string)
 	allowed, _ := field["allowedValues"].([]any)
@@ -962,9 +809,6 @@ func bulkCanaryCell(field map[string]any, facet any) (map[string]any, error) {
 	}
 }
 
-// bulkCellCarrier converts one truss scalar cell back to the UMF dataset-value
-// carrier shape the prepared encoder consumes (records hand it their “values“
-// entries as-is).
 func bulkCellCarrier(cell map[string]any) (map[string]any, error) {
 	kind, _ := cell["kind"].(string)
 	switch kind {
@@ -987,9 +831,6 @@ func bulkCellCarrier(cell map[string]any) (map[string]any, error) {
 	}
 }
 
-// bulkVerifyCanaryKeys derives one canary key per type through the prepared key
-// ABI and both installed SQL derivations; refuses whenever they differ or none
-// of them runs.
 func bulkVerifyCanaryKeys(ctx context.Context, tx pgx.Tx, catalog *bulkCatalog, preparedDocs map[string]*UMFPrepared) error {
 	for _, selected := range catalog.Types {
 		key := selected.canaryKey()
@@ -1095,16 +936,11 @@ func bulkVerifyCanaryKeys(ctx context.Context, tx pgx.Tx, catalog *bulkCatalog, 
 	return nil
 }
 
-// bulkWriteSurfacePlan is the DDL to drop before COPY and rebuild after.
 type bulkWriteSurfacePlan struct {
 	Constraints []struct{ RelName, ConName, ConDef string }
 	Indexes     []struct{ IndexName, IndexDef string }
 }
 
-// bulkCaptureWriteSurface captures the constraints and standalone indexes to
-// drop before COPY. Constraints are enumerated by either endpoint so foreign
-// keys from other tables (edge_limit, the reservation bucket) are covered;
-// foreign keys sort first because dropping a key constraint cascades to them.
 func bulkCaptureWriteSurface(ctx context.Context, tx pgx.Tx) (*bulkWriteSurfacePlan, error) {
 	tables := make([]string, len(bulkWrittenTables))
 	for i, table := range bulkWrittenTables {
@@ -1166,8 +1002,6 @@ func bulkCaptureWriteSurface(ctx context.Context, tx pgx.Tx) (*bulkWriteSurfaceP
 	return plan, nil
 }
 
-// bulkDropWriteSurface drops the captured constraints then standalone indexes;
-// the locks hold until commit.
 func bulkDropWriteSurface(ctx context.Context, tx pgx.Tx, plan *bulkWriteSurfacePlan) error {
 	for _, item := range plan.Constraints {
 		schema, table, ok := strings.Cut(item.RelName, ".")
@@ -1192,12 +1026,7 @@ func bulkDropWriteSurface(ctx context.Context, tx pgx.Tx, plan *bulkWriteSurface
 	return nil
 }
 
-// bulkBuildWriteSurface fires the deferred commit checks, recreates indexes and
-// constraints, and ANALYZEs the written tables. Capture lists foreign keys first
-// (for drop); add them back last so their targets' keys already exist. Named
-// constraints recreate their backing index under the captured name.
 func bulkBuildWriteSurface(ctx context.Context, tx pgx.Tx, plan *bulkWriteSurfacePlan) error {
-	// CREATE INDEX refuses while trigger events are pending, so fire them now.
 	if _, err := tx.Exec(ctx, "SET CONSTRAINTS ALL IMMEDIATE"); err != nil {
 		return err
 	}

@@ -47,7 +47,6 @@ func bootID() (string, error) {
 	if len(boot) != 36 {
 		return "", fmt.Errorf("invalid kernel boot ID")
 	}
-	// Test pidfd availability before touching a store.
 	fd, err := unix.PidfdOpen(os.Getpid(), 0)
 	if err != nil {
 		return "", err
@@ -61,7 +60,6 @@ func processBirth(pid int) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	// The command name in parentheses can itself contain spaces and parentheses.
 	end := strings.LastIndexByte(string(data), ')')
 	if end < 0 {
 		return "", fmt.Errorf("invalid process stat")
@@ -79,8 +77,6 @@ func processBirth(pid int) (string, error) {
 	return fields[19], nil
 }
 
-// processFootprint is RssAnon. It counts the backend's private allocations
-// and leaves shared_buffers out.
 func processFootprint(pid int) (uint64, bool) {
 	if pid <= 0 {
 		return 0, false

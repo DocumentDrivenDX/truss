@@ -2,24 +2,6 @@
 
 package truss
 
-// Go wazero binding for the UMF prepared record-value evaluator guest
-// (G1a ABI, envelope profile umf.prepared-abi/1). The binding wraps exactly
-// one caller-supplied artifact whose SHA-256 pin may be asserted up front; it
-// owns neither release embedding nor operation driving (those belong to G2).
-//
-// Memory protocol. The guest exports no allocator and retains no caller
-// spans. The host uses pages it grows itself for input and output spans.
-// These pages start above mapped memory and sit outside the ranges dlmalloc
-// manages. If the guest heap grows, dlmalloc takes the newly grown pages.
-// A trapped call poisons its instance, which is discarded per the ABI panic
-// contract.
-//
-// Lifetime. One UMFPrepared is one caller scope: a single guest instance
-// owning one prepared handle until Close. Guests are single-threaded by
-// design; methods serialize on a mutex so concurrent Close resolves cleanly.
-// Closing a healthy scope drops the handle. The pooled instance keeps its
-// linear memory and scratch window for the next scope.
-
 import (
 	"bytes"
 	"context"
@@ -42,20 +24,14 @@ const (
 	umfSourceFormat    = "0.10.0"
 	umfKeyTupleProfile = "v1"
 
-	// umfMaxSpan mirrors the guest MAX_SPAN_BYTES bound on individual spans.
-	umfMaxSpan   = 32 << 20
-	umfPageBytes = 1 << 16
-	// umfMinMemory is the initial linear memory of the prepared UMF guest.
-	umfMinMemory = 47 * umfPageBytes
-	umfMaxMemory = 1 << 32
-	// umfSmallCap covers the revisions response and prepare receipts, which
-	// are tiny fixed-shape envelopes.
-	umfSmallCap = 8 << 10
-	// umfDefaultOutCap defaults the evaluate/encode-key output capacity.
+	umfMaxSpan       = 32 << 20
+	umfPageBytes     = 1 << 16
+	umfMinMemory     = 47 * umfPageBytes
+	umfMaxMemory     = 1 << 32
+	umfSmallCap      = 8 << 10
 	umfDefaultOutCap = 1 << 20
 )
 
-// ABI status codes returned by every guest export.
 const (
 	umfStatusOK             = 0
 	umfStatusBadArgument    = 1
@@ -69,22 +45,14 @@ var (
 	errUMFMemory      = errors.New("umf wasm memory access out of range")
 	errUMFMemoryLimit = fmt.Errorf("umf wasm memory limit reached: %w", errUMFMemory)
 	errUMFClosed      = errors.New("umf prepared scope is closed")
-	// ErrUMFPin reports an artifact whose SHA-256 differs from its pin.
-	ErrUMFPin = errors.New("umf wasm artifact does not match its SHA-256 pin")
+	ErrUMFPin         = errors.New("umf wasm artifact does not match its SHA-256 pin")
 )
 
-// UMFOptions controls one prepared-evaluator host.
 type UMFOptions struct {
-	// Memory limits linear memory per instance in bytes. Zero selects 512 MiB.
-	// Other limits must be between 3,080,192 bytes (47 Wasm pages) and
-	// 4 GiB inclusive. Limits are rounded down to whole Wasm pages.
-	Memory int64
-	// OutCapacity sizes the output span handed to evaluate and encode-key
-	// calls. Zero selects 1 MiB; larger values must not exceed 32 MiB.
+	Memory      int64
 	OutCapacity int64
 }
 
-// UMFReceipt is the prepare receipt delivered inside the guest's OK envelope.
 type UMFReceipt struct {
 	Handle          uint64 `json:"handle"`
 	SourceDigest    string `json:"sourceDigest"`
@@ -93,20 +61,13 @@ type UMFReceipt struct {
 	KeyTupleProfile string `json:"keyTupleProfile"`
 }
 
-// UMFPrepareInput carries one digest-pinned prepare request. Digests are hex
-// SHA-256 in either case; an empty digest is computed from the supplied bytes,
-// while a wrong digest is refused by the guest with DIGEST_MISMATCH exactly as
-// the ABI defines it.
 type UMFPrepareInput struct {
-	Source          []byte // UMF core document JSON text
-	SourceDigest    string // hex SHA-256 of Source; computed when empty
-	Resources       []byte // five-resource object JSON text
-	ResourcesDigest string // hex SHA-256 of Resources; computed when empty
+	Source          []byte
+	SourceDigest    string
+	Resources       []byte
+	ResourcesDigest string
 }
 
-// UMFError reports a named guest refusal. Status is the raw ABI status code;
-// Code, Path and Message carry the guest's named error envelope when one was
-// delivered, and are empty when the guest wrote nothing readable.
 type UMFError struct {
 	Status  int
 	Code    string
@@ -125,8 +86,6 @@ func (e *UMFError) Error() string {
 	return fmt.Sprintf("umf prepared evaluator refused the call (status %d): %s%s: %s", e.Status, e.Code, at, e.Message)
 }
 
-// umfEnvelope is the shared shape of every guest response envelope: OK
-// responses carry Result, refusals carry the named Code/Path/Message triple.
 type umfEnvelope struct {
 	Profile string          `json:"profile"`
 	Status  string          `json:"status"`
@@ -136,9 +95,6 @@ type umfEnvelope struct {
 	Message string          `json:"message"`
 }
 
-// umfOutcome maps a transport status plus output span onto either the decoded
-// OK envelope or a named *UMFError. OUT_OF_SPACE carries no envelope.
-// An empty, malformed or foreign envelope yields a bare status error.
 func umfOutcome(status int, buffer []byte) (*umfEnvelope, error) {
 	var envelope umfEnvelope
 	if status != umfStatusOutOfSpace {
@@ -155,7 +111,6 @@ func umfOutcome(status int, buffer []byte) (*umfEnvelope, error) {
 	return nil, &UMFError{Status: status, Code: envelope.Code, Path: envelope.Path, Message: envelope.Message}
 }
 
-// UMFHost compiles one pinned artifact once and hands out prepared instances.
 type UMFHost struct {
 	wasm   []byte
 	digest string
@@ -165,9 +120,6 @@ type UMFHost struct {
 	cap    int64
 }
 
-// NewUMFHost pins one artifact. When pin is non-empty it must equal the
-// artifact's SHA-256 hex digest (either case); compilation stays lazy until
-// the first Prepared call.
 func NewUMFHost(wasm []byte, pin string, o UMFOptions) (*UMFHost, error) {
 	if len(wasm) == 0 {
 		return nil, errors.New("umf wasm artifact is empty")
@@ -194,12 +146,8 @@ func NewUMFHost(wasm []byte, pin string, o UMFOptions) (*UMFHost, error) {
 	return h, nil
 }
 
-// Digest reports the pinned artifact's SHA-256 hex digest.
 func (h *UMFHost) Digest() string { return h.digest }
 
-// Prepared prepares one caller scope from digest-pinned inputs. The instance
-// is gated on the exact ABI revision contract before any handle exists, so an
-// incompatible artifact fails closed here.
 func (h *UMFHost) Prepared(ctx context.Context, in UMFPrepareInput) (*UMFPrepared, error) {
 	sourceDigest, err := umfDigestOrCompute(in.Source, in.SourceDigest)
 	if err != nil {
@@ -264,7 +212,6 @@ type umfEngine struct {
 
 func newUMFEngine(limit int64, wasm []byte) *umfEngine {
 	e := &umfEngine{ready: make(chan struct{}), limit: limit, wasm: wasm}
-	// A cancelled caller can leave without interrupting shared compilation.
 	e.start = sync.OnceFunc(func() {
 		go func() {
 			defer close(e.ready)
@@ -290,8 +237,6 @@ func (e *umfEngine) compile() (err error) {
 	return err
 }
 
-// instantiate gates a fresh instance on the exact ABI revision contract so an
-// incompatible artifact fails closed before any handle exists.
 func (e *umfEngine) instantiate(ctx context.Context) (_ *umfInstance, err error) {
 	defer umfStartupError(&err)
 	e.start()
@@ -349,8 +294,6 @@ func (e *umfEngine) instantiate(ctx context.Context) (_ *umfInstance, err error)
 	return instance, nil
 }
 
-// UMFPrepared is one prepared caller scope bound to one guest instance and
-// one prepared handle until Close.
 type UMFPrepared struct {
 	host     *UMFHost
 	instance *umfInstance
@@ -362,15 +305,12 @@ type UMFPrepared struct {
 	dead     bool
 }
 
-// Receipt reports the prepare receipt of this scope.
 func (p *UMFPrepared) Receipt() UMFReceipt {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.receipt
 }
 
-// Evaluate admits one identity/values pair through the prepared record-values
-// evaluator and returns the OK envelope's result member verbatim.
 func (p *UMFPrepared) Evaluate(ctx context.Context, identity, values []byte) (json.RawMessage, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -391,8 +331,6 @@ func (p *UMFPrepared) Evaluate(ctx context.Context, identity, values []byte) (js
 	return envelope.Result, nil
 }
 
-// EncodeKey encodes one identity/values pair through the prepared key-tuple
-// encoder and returns the exact hex string of the v1 encoded key-tuple bytes.
 func (p *UMFPrepared) EncodeKey(ctx context.Context, identity, values []byte) (string, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -417,9 +355,6 @@ func (p *UMFPrepared) EncodeKey(ctx context.Context, identity, values []byte) (s
 	return key, nil
 }
 
-// Close drops the prepared handle and releases the instance back to the host
-// pool when the instance is still healthy. Close is idempotent and never
-// fails. An unusable instance is discarded.
 func (p *UMFPrepared) Close() error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -438,8 +373,6 @@ func (p *UMFPrepared) Close() error {
 	return nil
 }
 
-// discard drops a scope whose prepare never completed; the instance cannot
-// carry a handle and is closed without recycling.
 func (p *UMFPrepared) discard() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -450,7 +383,6 @@ func (p *UMFPrepared) closeInstanceLocked() {
 	_ = p.instance.module.Close(context.Background())
 }
 
-// poisonLocked marks an instance unusable and closes it without recycling.
 func (p *UMFPrepared) poisonLocked() {
 	if !p.dead {
 		p.dead = true
@@ -463,8 +395,6 @@ type umfCallResult struct {
 	buffer []byte
 }
 
-// exportLocked places every input span plus one output span, invokes one
-// handle-taking export, and reads the output span back.
 func (p *UMFPrepared) exportLocked(ctx context.Context, name string, head []uint64, ins [][]byte, outCap uint32) (umfCallResult, error) {
 	ptrs, out, err := p.instance.arena.layout(ins, outCap)
 	if err != nil {
@@ -495,8 +425,6 @@ func (p *UMFPrepared) exportLocked(ctx context.Context, name string, head []uint
 	return umfCallResult{status: int(int32(results[0])), buffer: buffer}, nil
 }
 
-// prepare places the four pinned input spans plus one small output span and
-// commits the returned handle only once the guest delivered its receipt.
 func (p *UMFPrepared) prepare(ctx context.Context, source []byte, sourceDigest string, resources []byte, resourcesDigest string) (UMFReceipt, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -541,8 +469,6 @@ func (p *UMFPrepared) prepare(ctx context.Context, source []byte, sourceDigest s
 	return receipt, nil
 }
 
-// umfArena tracks the host-owned scratch window across calls and pooled
-// scopes. Its end is page-aligned and can be as large as 4 GiB.
 type umfArena struct {
 	memory api.Memory
 	start  uint64
@@ -558,13 +484,10 @@ func (a *umfArena) layout(ins [][]byte, outCap uint32) ([]uint32, uint32, error)
 		required += uint64(len(span))
 	}
 	if required > a.end-a.start {
-		// Grow(0) reports the current page count even when Size() wraps.
 		pages, _ := a.memory.Grow(0)
 		size := uint64(pages) * umfPageBytes
 		start := a.start
 		if a.end != size {
-			// Guest allocations can follow the window. Reserve fresh pages
-			// above those allocations when the window cannot extend in place.
 			start = size
 		}
 		end := (start + required + umfPageBytes - 1) &^ (umfPageBytes - 1)
@@ -585,7 +508,6 @@ func (a *umfArena) layout(ins [][]byte, outCap uint32) ([]uint32, uint32, error)
 		ptrs = append(ptrs, offset)
 		offset += uint32(len(span))
 	}
-	// Invalidate the old envelope's prefix in case the guest writes nothing.
 	if outCap > 0 && !a.memory.WriteByte(offset, 0) {
 		return nil, 0, errUMFMemory
 	}

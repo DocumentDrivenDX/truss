@@ -2,9 +2,6 @@
 
 package truss
 
-// CONTRACT-015 integration tests. Requires TRUSS_TEST_DATABASE_URL
-// (see scripts/with-host-test-cluster.py).
-
 import (
 	"context"
 	"errors"
@@ -39,7 +36,6 @@ func databaseURL(t *testing.T, name, setup string) string {
 	}
 	target.Path = "/" + name
 	q := target.Query()
-	// A query parameter such as dbname= would override the rewritten path.
 	q.Del("dbname")
 	q.Del("database")
 	target.RawQuery = q.Encode()
@@ -84,7 +80,6 @@ func inspect(t *testing.T, url string) *InstallationObservation {
 	return observation
 }
 
-// @covers CONTRACT-015-AC1
 func TestInspectEmptyDatabase(t *testing.T) {
 	for name, setup := range map[string]string{
 		"go_empty": "",
@@ -102,7 +97,6 @@ func TestInspectEmptyDatabase(t *testing.T) {
 	}
 }
 
-// @covers CONTRACT-015-AC2
 func TestInspectPartialInstallation(t *testing.T) {
 	url := databaseURL(t, "go_partial",
 		"CREATE SCHEMA truss; CREATE TABLE truss.schema_head (); CREATE VIEW truss.object AS SELECT 1 AS x")
@@ -121,7 +115,6 @@ func TestInspectPartialInstallation(t *testing.T) {
 	}
 }
 
-// @covers CONTRACT-015-AC5
 func TestInspectPreservesCallerTransaction(t *testing.T) {
 	ctx := context.Background()
 	conn, err := pgx.Connect(ctx, databaseURL(t, "go_custody", ""))
@@ -173,7 +166,6 @@ func TestWeftProtocol(t *testing.T) {
 	}
 }
 
-// Exercise the real check with a statement that writes and returns invalid text.
 type writingTx struct{ pgx.Tx }
 
 func (tx writingTx) Begin(ctx context.Context) (pgx.Tx, error) {

@@ -132,7 +132,6 @@ func TestDarwinMovedProgram(t *testing.T) {
 }
 
 func TestDarwinSocketPath(t *testing.T) {
-	// sockaddr_un.sun_path on Darwin holds 104 bytes, including the NUL.
 	full := "/tmp/truss-" + nonce() + "/.s.PGSQL.5432"
 	if len(full) > 103 {
 		t.Fatalf("socket path length %d", len(full))

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-// Package localinstall connects local to the private Truss installer.
 package localinstall
 
 import (
@@ -16,6 +15,4 @@ type Binding struct {
 	Warm            func()
 }
 
-// Bind is installed when the truss package initializes. The catalog is opaque
-// here to avoid an import cycle.
 var Bind func(catalog any, cache string) (Binding, error)

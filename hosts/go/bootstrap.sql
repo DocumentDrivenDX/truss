@@ -1,4 +1,3 @@
--- Private cluster logins and memberships belong to the host.
 CREATE ROLE truss_local_registrar LOGIN;
 CREATE ROLE truss_local_graph LOGIN;
 CREATE ROLE truss_local_reader NOLOGIN;

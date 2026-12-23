@@ -186,8 +186,6 @@ func simultaneous(t *testing.T, ctx context.Context, o Options, bundle, boot str
 	if got := b.expect(t, "epoch "); got != epoch {
 		t.Fatalf("killing a client changed the surviving epoch: %s -> %s", epoch, got)
 	}
-	// Corrupt an unused file in the running archive. A rebuilt unpack must
-	// keep the original executable where the live launch recorded it.
 	g := all[0]
 	l, err := loadLaunch(g)
 	must(t, err)
@@ -268,8 +266,6 @@ func stopSeveral(t *testing.T, ctx context.Context, o Options, bundle, boot stri
 		return err
 	}))
 
-	// Kill the idle Stop operator immediately after the first generation.
-	// The previously selected generation must still serve its old epoch.
 	epoch := snapshot(t, ctx, s)
 	old := s.launch
 	must(t, s.Close())
@@ -328,7 +324,6 @@ func restartWithOldHandle(t *testing.T, ctx context.Context, o Options, bundle s
 	must(t, err)
 	defer s.Close()
 	before := snapshot(t, ctx, s)
-	// Simulate the postmaster ending outside a client lifecycle operation.
 	p, err := prove(ctx, s.launch, s.boot, s.pid)
 	must(t, err)
 	err = p.signal.fast()
@@ -349,7 +344,6 @@ func restartWithOldHandle(t *testing.T, ctx context.Context, o Options, bundle s
 		t.Fatal("an old handle connected to the new launch")
 	}
 	must(t, s.Close())
-	// Owner decision: a clean fast shutdown (SIGINT) keeps the graph epoch on reopen.
 	b.send(t, "read")
 	if got := b.expect(t, "epoch "); got != before.graph {
 		t.Fatalf("clean fast shutdown changed the graph epoch: %s -> %s", before.graph, got)

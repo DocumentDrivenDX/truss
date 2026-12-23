@@ -93,7 +93,6 @@ func values(fs []Field, bad ...string) (map[string]Value, []string) {
 	return fields, bad[:min(5, len(bad))]
 }
 
-// Replace checks the complete set and stores only differences. Versions are ignored.
 func (g *Graph) Replace(ctx context.Context, tx pgx.Tx, scopes []Scope, o ReplaceOptions) (*ReplaceResult, error) {
 	invalid := &ReplaceError{Reason: "invalid"}
 	valid := true
