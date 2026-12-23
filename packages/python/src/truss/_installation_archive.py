@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Private archive row correspondence; complete observation/authority external."""
 from dataclasses import dataclass
 from hashlib import sha256
 
@@ -28,7 +27,6 @@ def compare_archive_rows(columns, rows, installation, expected, maximum_rows,
     if type(columns) not in (tuple, list) or tuple(columns) != COLUMNS: refuse()
     if type(installation) is not str or not installation or type(rows) not in (tuple, list) or len(rows)>maximum_rows or type(expected) is not tuple or len(expected)>maximum_rows: refuse()
     total=0; originals=[]
-    # Preflight all retained rows before hashing any original bytes.
     for row in rows:
         if type(row) not in (tuple, list) or len(row)!=7: refuse()
         row_id, owner, role, identity, value, digest, identity_digest=row
@@ -56,5 +54,4 @@ def compare_archive_rows(columns, rows, installation, expected, maximum_rows,
         ids.add(row_id)
         if sha256(value).digest()!=digest or sha256(identity.encode('utf8')).digest()!=identity_digest: refuse()
         observed.append((role,identity,value))
-    # Sorting retains duplicate full identities and does not rely on route hashes.
     return ArchiveObservation(tuple(originals), sorted(observed)==sorted(registered))

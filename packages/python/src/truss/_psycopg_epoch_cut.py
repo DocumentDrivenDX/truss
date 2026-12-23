@@ -21,7 +21,6 @@ class _EpochComparison:
 
 
 def _run_fenced_epoch_operation(host, transaction, comparison, callback):
-    """Compare original selected bytes before private callback in one host scope."""
     if type(host) is not PsycopgHost or type(comparison) is not _EpochComparison:
         raise ValueError('Original selected host and exact comparison required')
     native_profile=host.profile
@@ -45,7 +44,6 @@ def _run_fenced_epoch_operation(host, transaction, comparison, callback):
 
     def execute(cursor, observed):
         from psycopg.types.string import StrDumper
-        # Toolkit comparison parameters must not use host custom string codecs.
         cursor.adapters.register_dumper(str, StrDumper)
         cursor.execute("SELECT pg_catalog.pg_current_xact_id()::pg_catalog.text,"
                        "(SELECT oid::pg_catalog.text FROM pg_catalog.pg_database WHERE datname OPERATOR(pg_catalog.=) pg_catalog.current_database()),"
@@ -75,8 +73,6 @@ def _run_fenced_epoch_operation(host, transaction, comparison, callback):
                 or len(rows) != 1 or len(rows[0]) != 12
                 or any(type(v) is not str for v in rows[0]) or tuple(rows[0]) != expected):
             raise ValueError('Exact original fenced epoch projection required')
-        # Callback has the original guarded cursor; no SQL/control/liveness token
-        # is exposed outside the host operation. Host confirms scope completion.
         return callback(cursor)
     return host._run_operation(transaction, execute)
 
@@ -225,7 +221,6 @@ def _run_set_role_excluded_ddl_fenced_epoch_operation(host, transaction, compari
 
 
 def _exclude_native_predefined_role_reachability(cursor):
-    """Actual native role snapshot only; neither authentication nor lifetime."""
     cursor.execute("SELECT p.oid::pg_catalog.text FROM pg_catalog.pg_roles r CROSS JOIN pg_catalog.pg_roles p "
                    "WHERE (pg_catalog.pg_has_role(session_user,r.oid,'SET') OR pg_catalog.pg_has_role(current_user,r.oid,'SET')) "
                    "AND pg_catalog.left(p.rolname::pg_catalog.text,3) OPERATOR(pg_catalog.=) 'pg_' "

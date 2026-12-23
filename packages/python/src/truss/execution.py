@@ -74,7 +74,6 @@ class _UnsupportedProfileIncompatibility(ValueError):
 
 @dataclass(frozen=True)
 class TransactionObservation:
-    """Original native identity supplied by a registered trusted driver port."""
     connection_identity: str
     transaction_identity: str
     isolation: Isolation
@@ -83,9 +82,7 @@ class TransactionObservation:
 
 class HostTransactionPort(Protocol):
     def observe(self) -> TransactionObservation:
-        """No begin/retry/commit. Observe the same original native connection."""
         ...
     def control(self, sql: str) -> None:
-        """Complete the supplied savepoint command or raise; no implicit retry."""
         ...
 

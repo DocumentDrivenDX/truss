@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Existing numeric-free wire → native tagged-tree protocol; no report authority."""
 from dataclasses import dataclass
 import json
 from ._acceptance_json import decode_acceptance_json
@@ -34,8 +33,6 @@ def prepare_canonical_wire_tree(original, *, maximum_carrier_bytes=4194304):
         if steps>32768:raise ValueError('Native canonical tree task capacity exceeded')
         if length>maximum_carrier_bytes:raise ValueError('Native canonical tree carrier capacity exceeded')
     def entries(node):
-        # ECMAScript Object.entries orders array-index keys first. Preserve the
-        # owner protocol even though the native codec independently sorts UTF-8.
         indexes=[key for key in node if len(key)<=10 and key.isascii() and key.isdecimal()
                  and str(int(key))==key and int(key)<4294967295]
         return [(key,node[key]) for key in sorted(indexes,key=int)]+[

@@ -46,8 +46,6 @@ class _BufferedIngress:
             raise NativeBoundaryRefusal('Single raw-stream ingress required')
         self.original = original
     def recv_into(self, view):
-        # One underlying raw-stream call at most, including buffered prefetch.
-        # This is not a syscall count or an absolute elapsed-time guarantee.
         if self.deadline is not None:
             return self.deadline.receive(self.original, view)
         return io.BufferedRWPair.readinto1(self.original, view)
@@ -70,7 +68,6 @@ class NativeResultCustody:
         self.receiver = BoundedReceiver(_BufferedIngress(self.original_sock, self.ingress_deadline),
             frame_bytes=limits.frame_bytes, total_bytes=limits.wire_bytes,
             messages=limits.messages, reads=limits.reads)
-        # Keep a separate cleanup lane so ordinary input cannot consume it.
         self.cleanup_receiver = BoundedReceiver(_BufferedIngress(self.original_sock, self.ingress_deadline),
             frame_bytes=limits.frame_bytes, total_bytes=limits.wire_bytes,
             messages=limits.messages, reads=limits.reads)
@@ -252,7 +249,6 @@ class NativeResultCustody:
                 valid = pattern is not None and re.fullmatch(pattern, tag) is not None
             if not valid: raise NativeBoundaryRefusal('Unregistered original command completion')
         elif code == b'E':
-            # Bounded raw original ErrorResponse stays in NativeCall evidence.
             if not data.endswith(b'\0\0'): raise NativeBoundaryRefusal('Invalid native error frame')
         elif code == b't':
             if len(data) < 2: raise NativeBoundaryRefusal('Invalid parameter description')
@@ -311,7 +307,6 @@ class NativeResultCustody:
         return tuple(created)
 
     def detach(self):
-        # Called after original native restoration, with ordinary admission shut.
         with self.boundary._lock:
             con = self.boundary._connection
             if (self.failed or self.pending_body is not None or self.boundary._calling
@@ -371,8 +366,6 @@ class NativeResultCustody:
             con.handle_messages = self.original_handle_messages
             con.message_types.update(self.original_handlers)
             con._sock = self.original_sock
-            # These were restoration custody, not operation result ownership.
-            # Retained completed gates must not pin historical host rows/errors.
             self.original_context = None
             self.original_ready_error = None
             self.detached = True

@@ -33,14 +33,12 @@ class CurrentQueryProtection:
 
 
 def register_current_query_sources_in_transaction(host,transaction,*,initialize_bytes,accepted_request_bytes,query_originals=None):
-    """Retain original sources through a trusted installer; caller settles."""
     from ._current_query_sources import register_current_query_sources_in_transaction as install
     return install(host,transaction,initialize_bytes=initialize_bytes,
                    accepted_request_bytes=accepted_request_bytes,query_originals=query_originals)
 
 
 def register_current_query_subjects_in_transaction(host,transaction,*,bindings):
-    """Enroll native Subjects through a trusted installer; caller settles."""
     from ._current_query_subjects import register_current_query_subjects_in_transaction as install
     return install(host,transaction,bindings=bindings)
 

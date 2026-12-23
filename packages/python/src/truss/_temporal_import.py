@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""PV1 explicit object import construction and shared original orchestrators."""
 import json
 from .contracts import ProfilePin,BooleanValue,TextValue,ObjectKeySelection,ObjectKeyComponent,ReadTypeReference,QualifiedOwner
 from .imports import ObjectImportRecord,OwnedObjectImportRecord,ImportCatalogPin,ImportInvalid
@@ -49,7 +48,6 @@ def execute_import(assembly,operation,args):
         cursor.execute('SELECT truss.person_temporal_import_key_selection(%s,%s,%s,%s,%s)',
                        (args['document_id'],args['module_id'],args['record_id'],manifest['releaseId'],digest),prepare=False)
         selection=json.loads(bytes(cursor.fetchone()[0]));components=[]
-        # Identity selection remains the existing accepted non-temporal key codec.
         for component in selection['components']:
             matching=tuple(v.value for v in args['values'] if v.name==component['name'])
             if len(matching)!=1 or not (type(matching[0]) is BooleanValue or type(matching[0]) is TextValue

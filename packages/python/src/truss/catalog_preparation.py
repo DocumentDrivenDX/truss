@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Public source-version-selected catalog preparation without a database."""
 import json
 from .preparation import CatalogDocument, PreparedAcceptance, PreparationRejected, _prepare_acceptance, MAX_DOCUMENT
 from ._installation_spec import installation_spec

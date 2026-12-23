@@ -38,16 +38,12 @@ from truss._bulk_load_driver import (preflight_installed_store, require_idle_con
 from truss._bulk_load_process import reserve_loader_sequences
 from truss._bulk_load_transport import CopyReceipt, stream_segment
 
-# A bounded queue default suitable for loader-rendered segments: a few megabytes of
-# encoded COPY text pending at most, whatever the segment source produces.
 DEFAULT_MAX_QUEUE_BYTES = 4 * 1024 * 1024
 DEFAULT_MAX_WORKERS = 4
 
 
 @dataclass(frozen=True, slots=True)
 class ParallelLoadReport:
-    """What one committed parallel load delivered: the publishing xid, per-table
-    receipts, the fenced generation and the observed concurrency and queue bounds."""
 
     xid: str
     receipts: dict[str, CopyReceipt]
@@ -131,18 +127,12 @@ class _UnitQueue:
                     return None
                 self._condition.wait()
             table, payloads, nbytes = self._units.pop(0)
-            # Free exactly the charge `put` booked, including the one-byte minimum.
             self._pending -= nbytes if nbytes else 1
-            # Every freed slot wakes a producer waiting on the byte bound.
             self._condition.notify_all()
             return table, payloads
 
 
 class _RunState:
-    """First-failure slot plus the receipt, concurrency and unit accounting the
-    report observes. Every mutation is serialized; the first recorded exception wins
-    and later ones (including cancellations of workers that were still streaming)
-    stay evidence, never replace the cause."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -270,13 +260,6 @@ def load_parallel(connection, worker_connections: Iterable,
     for worker in workers[:concurrency]:
         require_idle_connection(worker)
 
-    # Preflight outside the fence, like the H1 driver's inside its locked transaction:
-    # catalog digests, canary keys, installation marker and the compiled UMF pin, with
-    # the loader's Rust encoder standing in for app-side key derivation. It runs in its
-    # own committed transaction: on a non-autocommit controller a bare execute would
-    # open an implicit transaction that turns every later transaction() block into a
-    # savepoint, so `begin` would never commit, workers would never see the loading
-    # row, and the session would hold its locks until the caller rolled back.
     with connection.transaction():
         preflight_installed_store(connection, loader)
         guard = connection.execute(
@@ -307,14 +290,12 @@ def load_parallel(connection, worker_connections: Iterable,
                 for table, chunks in segments:
                     payloads = _encode(chunks)
                     if not queue.put((table, payloads, sum(map(len, payloads)))):
-                        break  # a worker already failed; stop feeding, join and abort
+                        break
                 queue.close()
             except BaseException as startup_or_producer_error:  # noqa: BLE001 -- first failure travels
                 state.fail(startup_or_producer_error)
                 queue.fail()
             if state.error is not None:
-                # Cancel and join before the abort: a worker still mid-COPY learns its
-                # statement was cancelled, rolls its transaction back and leaves.
                 for worker in workers[:len(threads)]:
                     try:
                         worker.cancel()
@@ -324,9 +305,6 @@ def load_parallel(connection, worker_connections: Iterable,
                 thread.join()
             if state.error is not None:
                 raise state.error
-            # A segment source carrying a parsed loader report (slice D2's LoaderRun)
-            # closes with its summary frame once fully consumed; validate the delivered
-            # receipts against it and reserve both sequences past its high-water marks.
             closing = getattr(segments, 'report', None)
             total_rows = sum(receipt.rows for receipt in state.receipts.values())
             if closing is not None and total_rows != closing.rows:
@@ -335,23 +313,13 @@ def load_parallel(connection, worker_connections: Iterable,
                     f'the loader report summarizes {closing.rows} rows; the transport delivered {total_rows}')
             if closing is not None:
                 reserve_loader_sequences(connection, closing)
-            # The same catalog multiplicity gate H1 runs before copy_end; the fast
-            # mode's surface is still down here, so the count query scans.
             verify_multiplicity(connection)
             connection.execute('SELECT truss.runtime_graph_bulk_end(%s)', (generation,), prepare=False)
-        # Only a COMMIT that landed publishes the generation: psycopg raises out of
-        # the block when the commit itself fails, leaving `published` false so the
-        # abort below runs. Marking published before the commit would skip the abort
-        # and leave the generation loading with the indexes dropped.
         published = True
     except BaseException as load_error:  # noqa: BLE001 -- abort, then propagate the first cause
         error = state.error if state.error is not None else load_error
     finally:
         if not published:
-            # The publication transaction above has either rolled back through its
-            # failure or died at COMMIT with the session still open; settle it so the
-            # abort runs in its own committed transaction. Abort from this session,
-            # which owns the generation, after every worker is cancelled and joined.
             _settle_failed_publication(connection)
             with connection.transaction():
                 connection.execute('SELECT truss.runtime_graph_bulk_abort(%s)', (generation,),

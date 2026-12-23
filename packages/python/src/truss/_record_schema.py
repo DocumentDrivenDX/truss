@@ -51,7 +51,6 @@ class ValueValidationResult:
 
 @dataclass(frozen=True, slots=True)
 class PreparedRecordPatch:
-    """Safe-to-use projected write values; ``eligible`` gates the fast path."""
     eligible: bool
     type_id: str
     definition_pin: str
@@ -62,7 +61,6 @@ class PreparedRecordPatch:
     violations: tuple[ValueViolation, ...]
 
     def wire_payload(self):
-        """Return an isolated native-wire copy, never the validated stored tree."""
         return {
             'propsSet': _thaw_json(self.props_set),
             'retainedSet': _thaw_json(self.retained_set),
@@ -265,11 +263,9 @@ class CompiledRecordSchemas:
         return _evaluate_values(record, values, mode)[0]
 
     def lookup_record(self, type_id, definition_pin):
-        """Return the immutable selected record index only for its exact pin."""
         return self._record(type_id, definition_pin)
 
     def lookup_record_by_pin(self, definition_pin):
-        """Resolve create operations that carry the exact type pin but no id."""
         if type(definition_pin) is not str or not re.fullmatch(r'[0-9a-f]{64}', definition_pin):
             raise ValueError('Exact current record definition pin required')
         record = self._records_by_pin.get(definition_pin)
@@ -316,7 +312,6 @@ class CompiledRecordSchemas:
             try:
                 encoded = json.dumps([props, retained], ensure_ascii=False, sort_keys=True,
                                      separators=(',', ':')).encode('utf-8')
-                # Leave headroom for PostgreSQL jsonb's expanded textual form.
                 eligible = len(encoded) <= _TOKEN_LIMIT // 2
             except (UnicodeError, TypeError, ValueError):
                 eligible = False
@@ -329,7 +324,6 @@ class CompiledRecordSchemas:
             tuple(violations))
 
     def validate_unsets(self, type_id, definition_pin, names):
-        """Check named removals; unknown names preserve retained-field behavior."""
         record = self._record(type_id, definition_pin)
         if type(names) not in (tuple, list):
             raise ValueError('Unset name sequence required')
@@ -374,8 +368,6 @@ def _evaluate_values(record, values, mode):
             continue
         seen.add(name)
         field = record.properties_by_name.get(name)
-        # Only a selected, known local property can encode this top-level
-        # carrier. Retained values and container descendants stay ordinary.
         if record.temporal and field is not None and field.family == 'localTimestamp' and type(entry.value) is LocalTimestampValue:
             try:cell = {'kind':'localTimestamp','text':validate_local_timestamp_text(entry.value.text)}
             except ValueError:cell = None
@@ -412,7 +404,6 @@ def _text_bytes(token):
 
 
 def _wire_cell(value, *, _depth=0, _count=None):
-    """Encode admitted scalar/container carriers without semantic conversion."""
     if _count is None:
         _count = [0]
     _count[0] += 1
@@ -506,8 +497,6 @@ def _scalar(value, family, facets, allow_null):
         if not facets:
             return True
         precision, scale = facets['precision'], facets['scale']
-        # Exact coefficient admission: no rounding; exponent expansion is never
-        # materialized, so large but bounded source tokens remain bounded work.
         mantissa, _, exponent_text = token.lower().partition('e')
         exponent_digits = exponent_text.lstrip('+-').lstrip('0')
         digits = mantissa.lstrip('-').replace('.', '')

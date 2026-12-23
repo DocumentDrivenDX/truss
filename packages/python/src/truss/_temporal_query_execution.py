@@ -104,7 +104,6 @@ def _artifact(program,request,binding,*,page=False):
 
 
 def _page_metadata(program):
-    """Compare closed owner metadata; never resolve a Key or parse ordering."""
     metadata=program['page'];outputs=program['outputs']
     if (type(metadata) is not dict or set(metadata)!={'version','selectedKey','visibleOutputPositions','keyOutputPositions','sort'}
             or metadata['version']!='weft.engine-temporal-page/0.2' or metadata['selectedKey']!=program['selectedKey']):
@@ -136,7 +135,6 @@ def _page_metadata(program):
 
 
 def _after(program,original,*,expected_values=None):
-    """Native-decoded packet framing and tuple custody; owner checks semantics."""
     value=decode_owner_evidence_json(original.encode());metadata=_page_metadata(program)
     if (type(value) is not dict or set(value)!={'version','selectedKey','sortValues','keyValues'}
             or value['version']!='weft.engine-temporal-after/0.2' or value['selectedKey']!=metadata['selectedKey']
@@ -219,14 +217,9 @@ def _run(host,transaction,*,engine_program,sql,document_ids,parameters,maximum_r
                     or type(page_cursor.original_bytes) is not bytes or not 1<=len(page_cursor.original_bytes)<=65536
                     or type(page_cursor.sort_values) is not tuple):
                 raise ValueError('Original opaque token and complete tuple required')
-        # All noncursor arguments plus whole original wrapper are native-bound.
-        # Opaque bytes are interpreted only by the native person-bound decoder.
         context=json.dumps({'originalSha256':sha256(engine_program.encode()).hexdigest(),
                             'currentRequest':current_json},ensure_ascii=False,separators=(',',':')).encode()
     except TemporalProgramRefused as error:
-        # Private SDK dispatch retains the actual refusal object, including
-        # .parsed diagnostics and .original raw response. No public query DTO
-        # is widened or used to discard original owner diagnostic members.
         return Ok(error)
     except TemporalProgramUnavailable:
         return Ok(QueryUnavailable(reason='compiler'))
@@ -296,8 +289,6 @@ def _run(host,transaction,*,engine_program,sql,document_ids,parameters,maximum_r
                     if type(canonical) is not str or not 1<=len(opaque)<=65536:
                         raise ValueError('Bounded original native cursor issuance required')
                     continuation=_after(checked,canonical)
-                    # The same owner checker validates native canonical tokens
-                    # and full tuple before any cursor or row is published.
                     try:next_checked=check_current(owner,original,current_json,page=True,after_json=canonical)
                     except TemporalProgramRefused as error:return error
                     except TemporalProgramUnavailable:return QueryUnavailable(reason='compiler')
@@ -311,10 +302,6 @@ def _run(host,transaction,*,engine_program,sql,document_ids,parameters,maximum_r
                 result=QueryPage(columns=tuple(result.columns[p-1] for p in visible),
                     rows=tuple(tuple(row[p-1] for p in visible) for row in retained),catalog_revision=result.catalog_revision,
                     next_cursor=next_cursor,next_sort_values=next_values,column_descriptors=result.column_descriptors)
-            # The actual business statement above already executes its complete
-            # guarded source in one snapshot. This separate final bounded scan
-            # releases NO rows: it checks current source/root authority after
-            # buffering and is never a preflight substitute for that statement.
             source=artifact['sourceDomainChecks']['sources'][0]
             records=[r for r in binding['records'] if r['identity']==source['record']]
             if len(records)!=1:raise ValueError('Unique original native source mapping required')

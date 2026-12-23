@@ -316,7 +316,6 @@ Response = TypeVar('Response', bound=InTransactionGroupResponse, covariant=True)
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class FrozenGroupRequest(_Carrier):
-    """Exact original native input, request and source frames; no authority/issuance claim."""
     input: ExactArtifact
     request: ExactArtifact
     documents: ExactArtifact
@@ -383,7 +382,6 @@ RequestFreeGroupApplicationResult: TypeAlias = GroupSuccess[AppliedPending] | Gr
 GroupApplicationResult: TypeAlias = GroupSuccess[InTransactionGroupResponse] | GroupFailed[GroupOperationFailure | InvalidGroupInput | RequestConflict | UnauthorizedPerson | PreconditionFailed] | GroupUnavailable[GroupUnavailableReason]
 
 class GroupCapability(Protocol):
-    """Contract only; providers require separate protected runtime qualification."""
     @property
     def selection(self) -> CapabilitySelection[Literal['group']]: ...
 

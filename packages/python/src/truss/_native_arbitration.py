@@ -36,7 +36,6 @@ class _OperationCallRoot:
 
     @classmethod
     def build(cls, calls, cleanup_calls, rollback_entry=None, release_entry=None):
-        # Allocate every possible containment publication before native send.
         rollback_root = ((*cleanup_calls, rollback_entry)
                          if rollback_entry is not None else ())
         rollback_release_root = ((*rollback_root, release_entry)
@@ -199,8 +198,6 @@ class NativeOperationSession:
                 raise NativeBoundaryRefusal('Native operation call custody exhausted')
 
     def _prepare_reserved_controls(self, attempt):
-        # Called by the original issuer under the shared native guard, before
-        # ordinal publication. No native invocation permit is supplied here.
         port = self.context.custody.port
         if (type(port) is not NativeTransactionPort or port._tracker._boundary is not self.boundary
                 or port._generation is not self.generation or port._token is not self.token
@@ -359,8 +356,6 @@ class NativeOperationSession:
         return permit.entry
 
     def _reserve_containment(self, rollback_entry, release_entry):
-        # Original enclosing producer must hold the boundary guard. These
-        # descriptors do not independently authorize native controls.
         previous = self._call_root
         if (type(rollback_entry) is not _OperationCall or type(release_entry) is not _OperationCall
                 or rollback_entry is release_entry or previous.held_cleanup
@@ -405,8 +400,6 @@ class NativeArbitration:
         self.registry = OperationArbitration(executor, self._verify)
 
     def bind(self, attempt):
-        # Service serializes bindings; registry and boundary locks are never
-        # held together. Original pending custody precedes registry acquisition.
         with self._lock:
             with self.registry._lock:
                 candidate = self.registry._root.entries.get(attempt) if type(attempt) is object else None
@@ -443,8 +436,6 @@ class NativeArbitration:
                     self._bindings = retained
                     boundary._native_arbitration_bindings = original_retained
                     boundary._pending_operation_ledger = binding
-                # Root allocation can fail after binding retention. Every retry
-                # must re-establish the exact pending guard before admission.
                 if binding.session is None:
                     if (boundary._operation is not binding.token or boundary._calling
                             or boundary._quarantined or binding.generation.ended
@@ -453,8 +444,6 @@ class NativeArbitration:
                             or boundary._pending_operation_ledger not in (None, binding)):
                         return Refused('invalid_transaction')
                     boundary._pending_operation_ledger = binding
-            # A lost acquire reply or allocation failure leaves the original
-            # pending guard held. Retry reconciles this exact original attempt.
             admitted = self.registry.acquire(attempt)
             with self.registry._lock:
                 entry = self.registry._root.entries[attempt]
@@ -503,8 +492,6 @@ class NativeArbitration:
         boundary._pending_operation_ledger = session
 
     def _verify(self, evidence, context):
-        # A locator identifies original custody, not a completion artifact.
-        # Completion attempts freeze ordinary admission even when invalid.
         with self._lock:
             session = next((s for s in self._sessions if s.context is context), None)
             if session is None:

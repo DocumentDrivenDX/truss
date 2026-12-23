@@ -93,7 +93,6 @@ class NativeHostSession:
     def _invoke(self,kind,callback,*,port=None):
         deadline = (NativeOperationDeadline(self._control_producer.limits.ordinary_ms,
                     self._control_producer.limits.settlement_ms) if self._control_producer else None)
-        # Cooperative serialized handback; busy never waits or retries.
         if not self._lock.acquire(blocking=False): return self._error('execution_obligation')
         record=None
         try:
@@ -170,7 +169,6 @@ class NativeHostSession:
                 if not record.original_frozen:
                     record.original=self._boundary.last_call
                     record.port_control=port._last_control if port is not None else None
-                # A lost release reply can reconcile only the exact known handback.
                 if record.release is not None and record.release.published and record.result is not None:
                     self._finish(record,'settled',record.result)
                     if not isinstance(error,Exception): raise
@@ -178,7 +176,6 @@ class NativeHostSession:
                 record.phase='unresolved'
                 if record.control_ledger is not None:record.control_ledger.admission_closed=True
                 self._closed=True
-                # Never release original token after an unknown Python/native window.
                 known=None
                 if type(record.result) is Ok and type(record.result.value) is _CONTROL_RESULT_TYPE:
                     known=record.result.value.state
@@ -247,7 +244,6 @@ class NativeHostSession:
         return record.settlements[state][0]
 
     def observe_host_resource_baseline(self):
-        # Explicit host-owned idle observation, never implicit adoption repair.
         if self._control_producer is None:return self._error('execution_obligation')
         return self._invoke('host_baseline',lambda token,record:
             self._control_producer.observe_baseline(self._boundary,record))
@@ -281,7 +277,6 @@ class NativeHostSession:
                         (kind=='rollback_to' or state.status==b'T'))
         if not admitted():return self._error('invalid_transaction')
         def invoke(token,record):
-            # Recheck after serialized scope acquisition, before any native send.
             if not admitted():return self._error('invalid_transaction')
             method={'savepoint':self.tracker.savepoint,
                     'rollback_to':self.tracker.rollback_to,
@@ -327,5 +322,4 @@ class NativeHostSession:
         return self._transaction_call('release_savepoint',transaction,savepoint)
 
     def dispose(self):
-        # Closes executor admission, never commits/rolls back/closes caller resources.
         self.executor.dispose()

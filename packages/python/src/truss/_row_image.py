@@ -1,12 +1,8 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Private PostgreSQL16.15 candidate binary image framing; no event authority."""
 from dataclasses import dataclass
 import struct
 
 MAXIMUM_BYTES = 8_388_608
-# Complete original ordered OIDs/nullability, separately checked natively before
-# encoding. Payload interpretation and installed profile/current authority remain
-# independent; these are PostgreSQL cells, not canonical logical UMF values.
 PROFILES = {
     'state': ((20,25,20,23,20,23,23,23,20,17,17,17,17),
               (True,True,False,False,False,False,True,True,True,True,True,True,True)),
@@ -31,7 +27,6 @@ class NativeRowImage:
     cells: tuple[NativeCell, ...]
 
     def payload(self, index):
-        """Read-only original span; NULL is None, present empty bytes is a view."""
         if type(index) is not int or not 0 <= index < len(self.cells):
             raise ValueError('Original native cell index required')
         cell = self.cells[index]
@@ -77,7 +72,6 @@ def decode_row_image(original: bytes) -> NativeRowImage:
         if oid == 16 and original[position] not in (0, 1):
             raise ValueError('Original native Boolean representation required')
         if oid == 25:
-            # Strict scalar UTF8 validation; the full original bytes stay intact.
             try:
                 memoryview(original)[position:position + length].tobytes().decode('utf8')
             except UnicodeError:

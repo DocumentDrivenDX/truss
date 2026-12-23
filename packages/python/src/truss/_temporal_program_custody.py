@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""F6 checker dispatch and complete response custody, without native admission."""
 from ._owner_evidence_json import decode_owner_evidence_json
 
 
@@ -37,7 +36,6 @@ def _checked_program(original):
 
 
 def check_shape(compiler, program_json, original_request_json, *, page) -> dict:
-    """Check original read/initial-page custody using the selected F6 checker."""
     if (type(page) is not bool or type(program_json) is not str
             or type(original_request_json) is not str):
         raise ValueError('Boolean route and original JSON text strings required')
@@ -49,7 +47,6 @@ def check_shape(compiler, program_json, original_request_json, *, page) -> dict:
 
 def check_current(compiler, original_program_json, current_request_json, *,
                   page, after_json='null') -> dict:
-    """Return the complete checked current program; shape grants no authority."""
     if (type(page) is not bool or type(original_program_json) is not str
             or type(current_request_json) is not str or page and type(after_json) is not str):
         raise ValueError('Boolean route and original JSON text strings required')

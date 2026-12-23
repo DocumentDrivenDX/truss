@@ -25,7 +25,6 @@ def _parse_release(version):
 
 
 def server_version_admitted(server_version_num, baseline=SERVER_VERSION_NUM):
-    """True for an exact ``server_version_num`` int/str of the baseline's major at or above it."""
     if isinstance(server_version_num, str):
         if not (server_version_num.isascii() and server_version_num.isdigit()):
             return False
@@ -38,7 +37,6 @@ def server_version_admitted(server_version_num, baseline=SERVER_VERSION_NUM):
 
 
 def runtime_version_admitted(version, floor=RUNTIME_VERSION):
-    """True for a ``pgserver-pg18`` release version of the floor's major at or above ``floor``."""
     parsed = _parse_release(version)
     minimum = _parse_release(floor)
     if parsed is None or minimum is None:

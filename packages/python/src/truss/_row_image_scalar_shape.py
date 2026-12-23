@@ -1,8 +1,6 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Private native scalar carrier shape; codec/domain/native value meaning external."""
 from ._row_image import NativeRowImage
 
-# Original scalar columns 3..10; timestamp instant is the sole optional payload.
 FAMILIES = {
     b'string': ({3}, set()),
     b'boolean': ({4}, set()),

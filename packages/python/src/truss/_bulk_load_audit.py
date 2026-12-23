@@ -61,38 +61,30 @@ def _missing_reader_gate() -> BulkLoadRefused:
 
 
 def _admit_reader(cursor) -> None:
-    """Check durable state in the snapshot opened under the session barrier."""
     try:
         cursor.execute('SELECT truss.runtime_bulk_reader_admit()').fetchone()
     except Exception as exc:
         state = getattr(exc, 'sqlstate', None)
-        if state == '55P03':  # lock_not_available
+        if state == '55P03':
             raise BulkLoadRefused('BULK_READ_BUSY', str(exc).strip()) from exc
-        if state in ('42883', '42P01'):  # undefined_function, undefined_table
+        if state in ('42883', '42P01'):
             raise _missing_reader_gate() from exc
         raise
 
 
 def require_idle_connection(connection) -> None:
-    """Raise unless the host-owned connection sits idle: the audit owns only its own
-    transaction and never settles or joins one the host left open."""
     from psycopg.pq import TransactionStatus
     if connection.info.transaction_status != TransactionStatus.IDLE:
         raise BulkLoadRefused(
             'BULK_AUDIT_CONNECTION_NOT_IDLE',
             'the audit requires an idle connection; close or commit any open transaction first')
 
-#: The ``records.read`` operation this entry point pages through.
 RECORDS_OPERATION = 'records.read'
 
-#: Page sizes admitted by Weft's reader: a bounded canonical decimal string, 1..=1024.
 DEFAULT_LIMIT = '128'
 MAX_LIMIT = '1024'
 _MAX_LIMIT_VALUE = 1024
 
-#: The five engine resources the pinned Weft revision prepares the audit against, in the
-#: order ``weft_runtime::truss_graph::record_check::ENGINE_RESOURCES`` declares them.
-#: Weft verifies each text's digest against its pinned revision; a mismatch refuses.
 ENGINE_RESOURCES = (
     'spec/core/schema.json',
     'spec/core/semantic-type-reference.schema.json',
@@ -103,7 +95,6 @@ ENGINE_RESOURCES = (
 
 _RECEIPT_TABLES = frozenset(WRITTEN_TABLES)
 
-#: The shared side of the worker barrier used by begin in graph-copy.sql.
 _WORKER_BARRIER = (1953658227, 1735549298)
 
 _READER_GATE_PROBE = """
@@ -180,10 +171,6 @@ def _check_limit(limit: str) -> None:
 
 
 def _validate_receipt(receipt: LoadReport | None) -> dict[str, Any] | None:
-    """Shape-check the caller-held receipt before any SQL: every receipt table one of
-    the five written tables, non-negative integer row counts, and a non-empty load xid.
-    A written table the receipt does not carry was never COPYed, so its expected row
-    count is zero."""
     if receipt is None:
         return None
     if not isinstance(receipt, LoadReport):
@@ -207,9 +194,6 @@ def _validate_receipt(receipt: LoadReport | None) -> dict[str, Any] | None:
 
 
 def _require_bridge():
-    """The installed Weft must carry the ``records.read`` program, the record-audit
-    bridge and the pure storage-fact checker, at the protocols they require. Checked
-    before any SQL is issued."""
     try:
         import weft
     except ImportError as exc:
@@ -257,8 +241,6 @@ def _read_engine_resources(umf_root: str | None) -> list[str]:
 
 
 def _refusal_from_weft(exc: ValueError) -> BulkLoadRefused:
-    """Weft surfaces its refusals as ``CODE: detail`` value errors; keep the code and
-    report it as Truss's own named refusal rather than letting it escape raw."""
     text = str(exc)
     code, _, detail = text.partition(':')
     code = code.strip()
@@ -276,10 +258,6 @@ def _end(cursor, type_id: int) -> dict[str, str]:
 
 
 def _catalog_context(cursor) -> dict[str, Any]:
-    """The Weft record-audit catalog context, read from the audit's own snapshot:
-    every live record type with its canary key (primary, else lowest key number -- the
-    same key the loader wrote bucket rows against), every relationship with its admitted
-    endpoint pairs, and the digest-verified stored document of every referenced type."""
     catalog = read_bulk_catalog(cursor)
     types, sources = [], {}
     for selected in catalog.types:
@@ -304,11 +282,6 @@ def _catalog_context(cursor) -> dict[str, Any]:
 
 
 def _page_or_refuse(outcome: dict[str, Any]) -> tuple[dict[str, Any], str]:
-    """One ``run_operation`` outcome is either a page envelope or a named refusal.
-    Refusals and native errors map to their own reasons, never to a dirty finding.
-    Returns the parsed page and its wire text, which is what the bridge consumes:
-    the executor hands the checked page back as JSON, so re-serializing canonically
-    reproduces exactly the text Weft's checker produced."""
     value = outcome.get('value')
     if isinstance(value, str):
         try:
@@ -364,7 +337,7 @@ def audit_bulk_load(connection, *, release_input: dict[str, str],
     """
     _check_limit(limit)
     expected = _validate_receipt(receipt)
-    prepare_audit, check_storage_facts = _require_bridge()   # refuse an unsupported bridge before any SQL
+    prepare_audit, check_storage_facts = _require_bridge()
     resources = _read_engine_resources(umf_root)
     if not isinstance(release_input, dict) or set(release_input) != {'manifest_base64'}:
         raise BulkLoadRefused('BULK_AUDIT_RELEASE_INVALID',
@@ -399,7 +372,6 @@ def audit_bulk_load(connection, *, release_input: dict[str, str],
                 check_storage_facts=check_storage_facts)
         finally:
             if gate and not acquired:
-                # A cancellation or transport error can hide a successful acquisition.
                 connection.close()
             elif acquired and not connection.closed:
                 try:
@@ -416,13 +388,9 @@ def audit_bulk_load(connection, *, release_input: dict[str, str],
 def _audit_snapshot(connection, *, gate, release_input, limit, expected, prepare_audit,
                     resources, check_storage_facts) -> BulkLoadAudit:
     with connection.transaction():
-        # One snapshot for context, every page and every count: the isolation level and
-        # read-only mode are set before any query, as Weft's snapshot gate requires.
         connection.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY', prepare=False)
         with connection.cursor() as cursor:
             if gate:
-                # Match the catalog's first privilege check before the definer gate
-                # can disclose a loading generation. This read also pins the snapshot.
                 cursor.execute('SELECT rev FROM truss.schema_head WHERE id=1')
                 _admit_reader(cursor)
             context = _catalog_context(cursor)
@@ -438,22 +406,15 @@ def _audit_snapshot(connection, *, gate, release_input, limit, expected, prepare
 
         continuation, pages, seen = None, 0, 0
         while True:
-            # The first page carries no continuation at all: Weft reads a missing field
-            # as the start cursor and refuses an empty-string token as invalid.
             operation_input = {'release': release_input, 'limit': limit}
             if continuation is not None:
                 operation_input['continuation'] = continuation
-            # Private module-level entry point: only this audit reaches it. The
-            # call runs inside the audit's own snapshot under the session barrier
-            # hold above, and the entry point re-applies catalog-head authorization
             # and reader admission inside that snapshot (CONTRACT-016).
             outcome = host_operations._audit_records_read(connection, operation_input)
             page, raw = _page_or_refuse(outcome)
             try:
                 scan.feed_page(raw)
             except ValueError as exc:
-                # A page the bridge refuses maps like prepare and finish do, so no
-                # Weft refusal escapes this entry point as a raw ValueError.
                 raise _refusal_from_weft(exc) from exc
             pages += 1
             seen += len(page['records'])
@@ -479,8 +440,6 @@ def _audit_snapshot(connection, *, gate, release_input, limit, expected, prepare
             storage = json.loads(check_storage_facts(
                 json.dumps(facts, separators=(',', ':'), sort_keys=True)))
         except ValueError as exc:
-            # The checker is pure over the projected document: only a malformed
-            # projection refuses here; dirty stores surface as findings, never exceptions.
             raise _refusal_from_weft(exc) from exc
 
         counts = {}

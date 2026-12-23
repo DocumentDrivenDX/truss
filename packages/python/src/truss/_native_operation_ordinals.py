@@ -96,7 +96,6 @@ class NativeOperationOrdinals:
                 raise NativeBoundaryRefusal('Issue before original business control submission')
             if any(a.session is session for a in self.attempts):
                 raise NativeBoundaryRefusal('Original operation already reserved; observe retained attempt')
-            # Count preflight only: actual attempt-owned call permits remain required.
             if (len(self.attempts)>=self.maximum_attempts
                 or session.call_limit-len(session.calls)<2
                 or session.cleanup_limit-len(session.cleanup_calls)<2):
@@ -258,8 +257,6 @@ class NativeOperationOrdinals:
 
 
     def _dispatch_candidate(self, request):
-        # Administrative original-driver composition only. No installed/artifact
-        # authority or public capability can be inferred from this result.
         if not original_control_profile(self.boundary):
             raise NativeBoundaryRefusal('Original admission driver profile required')
         symbols = original_admission_snapshot()
@@ -336,10 +333,8 @@ class NativeOperationOrdinals:
             return attempt.reservation.result
 
     def end_locked(self,generation):
-        # Called only while the original native guard is held.
         self.registry.end_if_bound(self,self.boundary,generation)
 
     def close_locked(self):
-        # Never infer transaction termination from closed admission.
         self.closed=True
         self.registry.close(self)

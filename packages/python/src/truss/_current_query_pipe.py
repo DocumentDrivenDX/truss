@@ -17,8 +17,6 @@ def _envelope(raw):
         return value
     def constant(_):
         raise CurrentQueryPipeError('Non-JSON computation value')
-    # Only the envelope ID is consumed here. Numeric tokens remain in raw bytes;
-    # float parsing is deliberately disabled rather than rounding owner content.
     try:
         value = json.loads(raw.decode('utf8', errors='strict'), object_pairs_hook=pairs,
                            parse_float=Decimal, parse_constant=constant)

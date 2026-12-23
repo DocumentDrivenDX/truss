@@ -117,7 +117,6 @@ def bootstrap_catalog_subjects_in_transaction(host,transaction,*,mapping,binding
 
 
 def snapshot_catalog_subjects(subjects):
- """Bounded original comparison carriers; not an authenticated issuer token."""
  if (type(subjects) is not PendingCatalogSubjects or type(subjects.installation_id) is not str
      or not 1<=len(subjects.installation_id.encode())<=1024 or type(subjects.source_sha256) is not str or type(subjects.status) is not str
      or subjects.status!='pending_commit' or subjects.security_ready is not False
@@ -129,20 +128,17 @@ def snapshot_catalog_subjects(subjects):
 
 
 def verify_registered_catalog_subjects_with_cursor(cursor,subjects,source):
- """Caller must hold qualified object/map cuts; no complete role lifetime proof."""
  subjects=snapshot_catalog_subjects(subjects)
  if type(source) is not bytes or sha256(source).hexdigest()!=subjects.source_sha256:raise ValueError('Original registered Subject helper bytes required')
  if _text_rows(cursor,'SELECT installation_id::pg_catalog.text FROM truss.catalog_runtime_installation WHERE singleton',limit=1)!=[(subjects.installation_id,)]:raise ValueError('Original registered Subject installation required')
  expected=tuple(oid for oid,key in subjects.bindings)
  verify_catalog_subject_helpers_with_cursor(cursor,source.decode(),expected_callers=expected)
- # Recheck current role flags/reachability; installation-time admission is stale after ALTER ROLE/GRANT.
  roles=_text_rows(cursor,"SELECT r.oid::pg_catalog.text,r.rolcanlogin::pg_catalog.text,r.rolsuper::pg_catalog.text,r.rolcreatedb::pg_catalog.text,r.rolcreaterole::pg_catalog.text,r.rolreplication::pg_catalog.text,r.rolbypassrls::pg_catalog.text,pg_catalog.pg_has_role(r.oid,c.relowner,'MEMBER')::pg_catalog.text FROM pg_catalog.pg_roles r CROSS JOIN pg_catalog.pg_class c WHERE c.oid OPERATOR(pg_catalog.=) 'truss.object'::pg_catalog.regclass AND r.oid OPERATOR(pg_catalog.=) ANY(%s::pg_catalog.oid[]) ORDER BY r.oid",(list(expected),),256)
  if roles!=[(str(oid),'true','false','false','false','false','false','false') for oid in expected]:raise ValueError('Original ordinary registered Subject principals required')
  if _text_rows(cursor,'SELECT role_oid::pg_catalog.text,staff_key::pg_catalog.text FROM ONLY truss.catalog_subject_map ORDER BY role_oid',limit=256)!=[(str(oid),key) for oid,key in subjects.bindings]:raise ValueError('Original registered Subject map changed')
 
 
 def acquire_registered_role_catalog_cut_with_cursor(cursor):
- """Privileged cluster-wide cut held by caller transaction; no issuer admission."""
  cursor.execute('LOCK TABLE pg_catalog.pg_authid,pg_catalog.pg_auth_members IN SHARE MODE NOWAIT',prepare=False)
  verify_held_registered_role_catalog_cut_with_cursor(cursor)
 
@@ -154,7 +150,6 @@ def verify_held_registered_role_catalog_cut_with_cursor(cursor):
 
 
 def verify_role_catalog_cut_issuer_with_cursor(cursor,*,owner_oid,caller_oid):
- """Exact original native issuer comparison; caller must hold its DDL/source cut."""
  if any(type(oid) is not int or not 1<=oid<=4294967295 for oid in (owner_oid,caller_oid)) or owner_oid==caller_oid:raise ValueError('Exact distinct role cut issuer identities required')
  source=files('truss').joinpath('_security_bootstrap','registered-role-catalog-cut.sql').read_bytes()
  body=source.decode().split('AS $$',1)[1].split('$$;',1)[0]
@@ -167,7 +162,6 @@ def verify_role_catalog_cut_issuer_with_cursor(cursor,*,owner_oid,caller_oid):
 
 
 def acquire_issued_registered_role_catalog_cut_with_cursor(cursor,*,owner_oid,caller_oid):
- """Verified fixed issuer; original owner/caller custody and held DDL cut required."""
  verify_role_catalog_cut_issuer_with_cursor(cursor,owner_oid=owner_oid,caller_oid=caller_oid)
  current=_text_rows(cursor,'SELECT oid::pg_catalog.text FROM pg_catalog.pg_roles WHERE rolname OPERATOR(pg_catalog.=) CURRENT_USER',limit=1)
  if current!=[(str(caller_oid),)]:raise ValueError('Original native role cut executor required')
@@ -188,7 +182,6 @@ class PendingRoleCatalogCutIssuer:
 
 
 def bootstrap_role_catalog_cut_issuer_in_transaction(host,transaction,*,executor_role):
- """Fresh trusted administrator install; caller owns commit and DDL quiescence."""
  if type(host) is not PsycopgHost or type(executor_role) is not str or not executor_role or '\0' in executor_role or len(executor_role.encode())>63:
   return Error(ExecutionFailure('execution_obligation','Original bounded role cut executor required'))
  executor_role=str(executor_role)
@@ -225,7 +218,6 @@ def bootstrap_role_catalog_cut_issuer_in_transaction(host,transaction,*,executor
 
 
 def verify_owned_action_role_cut_with_cursor(cursor,*,issuer_owner_oid,action_owner_oid):
- """Exact private action dependency; trusted DDL quiescence remains required."""
  if any(type(oid) is not int or not 1<=oid<=4294967295 for oid in (issuer_owner_oid,action_owner_oid)) or issuer_owner_oid==action_owner_oid:
   raise ValueError('Distinct original action cut owners required')
  source=files('truss').joinpath('_security_bootstrap','owned-action-role-catalog-cut.sql').read_bytes()
@@ -258,7 +250,6 @@ def verify_owned_action_role_cut_with_cursor(cursor,*,issuer_owner_oid,action_ow
 
 
 def bootstrap_owned_action_role_cut_in_transaction(host,transaction):
- """Quiescent action dependency install; no human permission or action provider."""
  if type(host) is not PsycopgHost:return Error(ExecutionFailure('execution_obligation','Original action cut host required'))
  source=files('truss').joinpath('_security_bootstrap','owned-action-role-catalog-cut.sql').read_bytes()
  source_sha=sha256(source).hexdigest()

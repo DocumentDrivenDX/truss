@@ -88,7 +88,6 @@ def _verify(cursor,sources,actor):
 def bootstrap_source_epoch_infrastructure_in_transaction(host,transaction,*,installation_identity):
  if type(host) is not PsycopgHost or type(installation_identity) is not bytes or not 1<=len(installation_identity)<=1024:
   return Error(ExecutionFailure('execution_obligation','Original bounded source epoch installation required'))
- # All original packaged source bytes are captured before host/native callbacks.
  try:sources,source_manifest_sha256=_sources()
  except ValueError:return Error(ExecutionFailure('execution_obligation','Original source epoch installation sources required'))
  def install(cursor,observed):

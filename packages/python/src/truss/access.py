@@ -32,7 +32,6 @@ class TrussReadRefused(ValueError):
 
 
 def _binary_sdk_value(value):
-    """Exact native binary output conversion; profile activation is separate."""
     if (type(value) is not TextValue or value.kind!='binary' or type(value.text) is not str
             or len(value.text)>1048576 or not value.text.isascii()):
         raise ValueError('Bounded exact native binary carrier required')
@@ -44,7 +43,6 @@ def _binary_sdk_value(value):
 
 
 def _read_profile(program, kind):
-    """Closed owner compiler/version pairs; binary streams remain separate."""
     return (program.get('compiler'),program.get('version')) in (
         ('truss-runtime','weft.engine-'+kind+'/0.1'),
         ('truss-runtime-binary','weft.engine-'+kind+'/0.2'),
@@ -52,7 +50,6 @@ def _read_profile(program, kind):
 
 
 def _related_key_models(value, decoder, key_model):
-    """Map admitted native occurrences to their original generated Key class."""
     from umf_access.codec_support import validate_graph
     from umf_access.dsl import RelatedKeys
     if (type(value) is not QueryRelatedKeys or type(value.items) is not tuple
@@ -72,14 +69,11 @@ def _related_key_models(value, decoder, key_model):
         if previous is not None and previous>row:
             raise ValueError('Original Truss related-Key ordering differs')
         previous=row
-        # Equal tuples are separate parallel-edge occurrences, not duplicates
-        # to discard. Generated validators retain the owner's field semantics.
         items.append(validate_graph(key_model,dict(zip(fields,row,strict=True))))
     return RelatedKeys(tuple(items),value.truncated)
 
 
 def _typed_rows(entry, program, native):
-    """Validate source correspondence even when the native result is empty."""
     if program.get('compiler')=='truss-runtime-temporal':
         from ._temporal_query_values import typed_rows
         return typed_rows(entry,program,native)
@@ -174,7 +168,6 @@ class TrussTarget:
                 or hashlib.sha256(target['bindingJson'].encode()).hexdigest()!=binding_sha256):
                 raise ValueError('complete original native target and binding required')
         if any(target!=targets[0] for target in targets[1:]):raise ValueError('native catalog targets differ')
-        # Inert complete metadata, never a native admission or current-policy permit.
         self.native_target_json=canonical_json(targets[0])
         self.catalog_sources=catalog_sources
         self._budget(None)
@@ -216,8 +209,6 @@ class TrussTarget:
             if program['compiler']=='truss-runtime-temporal' and isinstance(outcome,Ok):
                 owner_refusal=outcome.value
                 if isinstance(getattr(owner_refusal,'parsed',None),dict):
-                    # Preserve the whole parsed diagnostic envelope; the cause
-                    # retains its unchanged .original response JSON as well.
                     raise TrussReadRefused(owner_refusal.parsed) from owner_refusal
             if not isinstance(outcome,Ok) or not isinstance(outcome.value,QueryRows):raise TrussReadRefused(outcome)
             native=outcome.value
@@ -228,8 +219,6 @@ class TrussTarget:
     def verify(self)->None:
         if not self.catalog_entries:raise ValueError('explicit engine catalog entries required')
         for entry in self.catalog_entries:
-            # Verification runs the same original read and release path, never a
-            # metadata-only authority shortcut. Samples are compiler inputs.
             request=entry.artifact()['request'];sample={}
             from decimal import Decimal
             for name,p in request['parameters'].items():
@@ -319,12 +308,9 @@ class TrussTarget:
                         limit_reached=not batch.exhausted
                         break
                     yield from batch.items
-                    # Do not retain a delivered page while fetching the next one.
                     del batch
             finally:
                 assembly.query_stream_close_in_transaction(transaction,handle)
-        # Both portal close and owned rollback settled before this final page or
-        # normal completion becomes observable. Earlier pages remain a prefix.
         if monotonic()>=deadline:raise TimedOut('stream final page deadline expired during cleanup')
         yield from final
         if limit_reached:

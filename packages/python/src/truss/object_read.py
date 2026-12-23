@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Public logical identity reads with exact scalars and flat containers."""
 from dataclasses import dataclass, field
 from typing import Literal
 from .contracts import SequenceValue, MapValue, TextValue, TypedIdentity, QualifiedOwner
@@ -24,12 +23,10 @@ class ScalarObject:
 
     @property
     def ownership(self) -> RootlessOwnership:
-        """Ownership guaranteed by this rootless native read profile."""
         return RootlessOwnership()
 
     @property
     def identity(self) -> TypedIdentity:
-        """Current document-qualified identity usable by object and edge operations."""
         return TypedIdentity(id=str(self.id), type_id=str(self.type_id),
             definition_pin=self.definition_pin,
             owner=QualifiedOwner(document_id=self.document_id, module_id=self.module_id))
@@ -54,7 +51,6 @@ class LogicalObject:
 
     @property
     def identity(self) -> TypedIdentity:
-        """Current document-qualified identity usable by object and edge operations."""
         return TypedIdentity(id=str(self.id), type_id=str(self.type_id),
             definition_pin=self.definition_pin,
             owner=QualifiedOwner(document_id=self.document_id, module_id=self.module_id))

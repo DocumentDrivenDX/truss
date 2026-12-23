@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Import batches on a connection and outer transactions owned by Truss."""
 from __future__ import annotations
 from typing import Literal, overload
 from hashlib import sha256
@@ -37,7 +36,6 @@ class _EngineImportSession:
         if self.connection is None or self.connection.closed or self.connection.broken:
             self.connection=self._open_connection()
         if self.connection.info.transaction_status!=pq.TransactionStatus.IDLE:
-            # Only this runner owns the outer transaction, including readmission.
             _,error=self.control('ROLLBACK',None)
             if error is not None:raise ValueError('Engine transaction cleanup unresolved')
         _,error=self.control('BEGIN ISOLATION LEVEL '+isolation.replace('_',' ').upper()+' READ WRITE',None)
@@ -59,8 +57,6 @@ class _EngineImportSession:
             actual=cursor.statusmessage
             if (actual in ('COMMIT','ROLLBACK') and settlements is not None
                     and self.connection.info.transaction_status==pq.TransactionStatus.IDLE):
-                # The acknowledgement is captured before result construction,
-                # cancellation joining or cursor cleanup can fail.
                 observed=settlements[actual];self.last_settlement=observed
             expected='BEGIN' if command.startswith('BEGIN ') else command
             if actual!=expected or self.connection.info.transaction_status!=(pq.TransactionStatus.INTRANS if expected=='BEGIN' else pq.TransactionStatus.IDLE):
@@ -110,7 +106,6 @@ class _EngineImportSession:
         if self.host is not None:
             if not self.host.detach():
                 self.reconnect=True
-                # No new command can race an unresolved guarded cancellation.
                 unresolved=TransactionUnresolvedBatch(batch_id=batch.batch_id,input_indices=index,recovery_reference=batch.batch_id)
                 return unresolved,ExecutionFailure('transaction_unusable','Engine operation completion unresolved')
             self.host=None

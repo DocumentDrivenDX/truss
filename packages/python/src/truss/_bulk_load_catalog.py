@@ -1,7 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Truss bulk-load slice L1: generic installed-catalog reader, stored-document
-read with digest check and canary key derivation check. Read-only machinery
-for the load path in graph-bulk-load.md; nothing here admits rows."""
 from dataclasses import dataclass
 from hashlib import sha256
 import base64
@@ -11,7 +8,6 @@ _CANARY_STRING = 'truss-canary'
 
 
 class BulkLoadRefused(Exception):
-    """A named refusal; `reason` identifies the exact gate that refused."""
 
     def __init__(self, reason, detail=''):
         super().__init__(f'{reason}: {detail}' if detail else reason)
@@ -34,7 +30,6 @@ class CatalogType:
     keys: tuple[CatalogKey, ...]; properties: tuple[CatalogProperty, ...]
 
     def canary_key(self):
-        """One canary key per type: the primary key, else the lowest key number."""
         ordered = sorted(self.keys, key=lambda key: (not key.primary, key.key_num))
         return ordered[0] if ordered else None
 
@@ -53,27 +48,15 @@ class BulkCatalog: revision: int; types: tuple[CatalogType, ...]; relationships:
 
 @dataclass(frozen=True, slots=True)
 class LoaderBinding:
-    """What the canary check needs to ask the shipped loader binary itself: the UMF
-    resource root, the RecordLoader context (whose ``umf_marker`` pins the compiled
-    revision), and an optional binary override resolved like :func:`resolve_loader_binary`
-    in :mod:`_bulk_load_process`. Building one and running the canary live in the
-    process adapter; this module only carries the data."""
     umf_root: str
     context: dict
     binary: str | None = None
 
 
-# A placeholder timestamp: the loader validates its shape but a canary renders and
-# reserves nothing, so no wall-clock value ever reaches the database.
 _CONTEXT_TIMESTAMP = '2026-02-14T09:00:00+00:00'
 
 
 def loader_context(cursor, catalog: BulkCatalog, commit: str) -> dict:
-    """The loader context read from the installed catalog: every live record type with
-    its canary key, namespace bytes and declared properties, every relationship with its
-    assoc type and admitted endpoint pairs, and the marker pinning the compiled UMF
-    revision. The id bases and timestamp are placeholders -- a canary renders and
-    reserves nothing."""
     def end(type_id):
         if type_id is None:
             raise BulkLoadRefused('catalog_incomplete', 'relationship binds no endpoint type')
@@ -110,7 +93,6 @@ def _rows(cursor, statement, parameters=()):
 
 
 def read_bulk_catalog(cursor) -> BulkCatalog:
-    """Types, keys, properties and relationships from the installed catalog."""
     revision = _rows(cursor, 'SELECT rev FROM truss.schema_head WHERE id=1')[0][0]
     types, live = [], set()
     for type_id, document_id, module, element in _rows(
@@ -138,7 +120,6 @@ def read_bulk_catalog(cursor) -> BulkCatalog:
 
 
 def verified_document(document, content_sha256, umf_version, document_id) -> bytes:
-    """The stored document bytes only when their digest matches the receipt."""
     raw = document.encode('utf-8')
     if umf_version != '0.10.0':
         raise BulkLoadRefused('stored_document_umf_version', f'{document_id} at {umf_version}')
@@ -155,7 +136,6 @@ def read_stored_document(cursor, document_id) -> bytes:
 
 
 def _canary_cell(field, facet):
-    """One exact canary cell per admitted key family; unknown domains refuse."""
     family = field.get('scalarType')
     allowed = field.get('allowedValues')
     if isinstance(allowed, list) and allowed:
@@ -191,8 +171,6 @@ _CELL_CARRIER_FAMILY = {'string': 'string', 'integer': 'integerToken', 'decimal'
 
 
 def _cell_carrier(cell):
-    """One truss scalar cell back to the UMF dataset-value carrier shape the loader's
-    encoder consumes (records hand it their ``values`` entries as-is)."""
     kind = cell['kind']
     if kind == 'boolean':
         return {'boolean': cell['value']}
@@ -238,10 +216,6 @@ def _derive_pair(cursor, selected_type, key, metadata, sources, umf_key):
 
 
 def verify_canary_keys(cursor, catalog, documents: dict[str, bytes], *, umf_key) -> tuple[tuple[int, int], ...]:
-    """One canary key per type derived through the loader binary's Rust encoder and both
-    installed SQL derivations; refuses whenever they differ. ``umf_key(sources, module,
-    element, key_values)`` produces the loader leg's key bytes; the driver supplies it
-    from the host's :class:`LoaderBinding` via :mod:`_bulk_load_process`."""
     sources = {document_id: raw.decode('utf-8') for document_id, raw in documents.items()}
     checked = []
     for selected_type in catalog.types:

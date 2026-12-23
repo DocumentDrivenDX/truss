@@ -58,8 +58,6 @@ from psycopg.pq import TransactionStatus
 
 from truss._bulk_load_catalog import BulkLoadRefused
 
-#: The shared side of the worker barrier used by begin in graph-copy.sql; the
-#: same pair the audit entry point locks at session scope (F3a).
 WORKER_BARRIER = (1953658227, 1735549298)
 
 READER_GATE_PROBE = """
@@ -78,10 +76,6 @@ def _gate_missing() -> BulkLoadRefused:
 
 
 def _busy() -> BulkLoadRefused:
-    # Unlike the audit's busy refusal, this detail carries no generation number:
-    # a refused direct caller never learns which generation is active, and the
-    # server error is not chained either, so the refusal leaks nothing but the
-    # named reason.
     refused = BulkLoadRefused('BULK_READ_BUSY', _BUSY_DETAIL)
     refused.sqlstate = '55P03'
     return refused
@@ -97,14 +91,13 @@ def _barrier_required() -> BulkLoadRefused:
 
 
 def _admit(reader) -> None:
-    """Check durable state in the snapshot opened under the barrier hold."""
     try:
         reader.execute('SELECT truss.runtime_bulk_reader_admit()').fetchone()
     except Exception as exc:
         state = getattr(exc, 'sqlstate', None)
-        if state == '55P03':  # lock_not_available
+        if state == '55P03':
             raise _busy() from None
-        if state in ('42883', '42P01'):  # undefined_function, undefined_table
+        if state in ('42883', '42P01'):
             raise _gate_missing() from exc
         raise
 
@@ -134,9 +127,6 @@ def admit_open_snapshot(connection) -> None:
         raise ValueError('the records.read audit snapshot must be repeatable read and read only')
     with connection.transaction():
         with connection.cursor() as cursor:
-            # Authorization precedes admission: the catalog-head read runs under
-            # the caller's own privileges, so permission errors stay ordinary and
-            # disclose nothing about the gate state.
             cursor.execute('SELECT rev FROM truss.schema_head WHERE id=1')
             _admit(cursor)
 
@@ -160,23 +150,10 @@ def guard_records_read(connection, *, run):
     """
     status = connection.info.transaction_status
     if status == TransactionStatus.INERROR:
-        # PostgreSQL rejects SAVEPOINT and authorization SQL in this state.
-        # The refusal carries no catalog or generation information.
         raise _barrier_required()
     if status != TransactionStatus.IDLE:
-        # Caller-owned open transaction (bare connection or host custody).
-        # Every such call refuses after authorization. Nothing the session can
-        # express -- a GUC set by SQL or by the startup packet, an advisory hold
-        # visible in pg_locks -- proves the hold predates the pinned REPEATABLE
-        # READ snapshot, so admitting here could read write-surface rows on a
-        # stale snapshot. The savepoint keeps the catalog privilege error and the
-        # refusal from aborting the caller's transaction: the gate settles
-        # neither a transaction nor any lock.
         with connection.transaction():
             with connection.cursor() as cursor:
-                # Authorization precedes the refusal: the caller's own
-                # catalog-head read runs first, so permission errors stay
-                # ordinary catalog errors and disclose nothing about the gate.
                 cursor.execute('SELECT rev FROM truss.schema_head WHERE id=1')
             raise _barrier_required()
     autocommit = connection.autocommit
@@ -193,22 +170,14 @@ def guard_records_read(connection, *, run):
                     'SELECT pg_catalog.pg_advisory_lock_shared(%s, %s)', WORKER_BARRIER)
                 acquired = True
                 with connection.transaction():
-                    # The isolation level and read-only mode are set before any query,
-                    # as Weft's snapshot gate requires, and the snapshot pins after the
-                    # barrier hold: no statement of this transaction can observe rows
-                    # ahead of the gate.
                     connection.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY',
                                        prepare=False)
                     with connection.cursor() as cursor:
-                        # Match the catalog's first privilege check before the definer
-                        # gate can disclose a loading generation. This read also pins
-                        # the snapshot.
                         cursor.execute('SELECT rev FROM truss.schema_head WHERE id=1')
                         _admit(cursor)
                     return run()
             finally:
                 if not acquired:
-                    # A cancellation or transport error can hide a successful acquisition.
                     connection.close()
                 elif not connection.closed:
                     try:
@@ -220,5 +189,4 @@ def guard_records_read(connection, *, run):
     finally:
         if not autocommit and not connection.closed:
             connection.autocommit = False
-    # Pre-gate programs run with the caller's original transaction behavior.
     return run()

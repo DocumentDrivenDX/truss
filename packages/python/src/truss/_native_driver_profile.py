@@ -58,7 +58,6 @@ def original_admission_snapshot():
     return (core, context, context.__init__, context.__init__.__code__, flush, flush.__code__)
 
 def admission_snapshot_unchanged(snapshot):
-    """Pure in-memory recheck of the already source-qualified snapshot."""
     core, context, init, init_code, flush, flush_code = snapshot
     defaults = init.__defaults__
     return (core.Context is context and core._flush is flush
@@ -120,7 +119,6 @@ def original_control_profile(boundary):
         for name in ('execute_simple', 'send_QUERY', '_send_message'))
 
 def original_simple_source_profile(boundary):
-    """Nonlocking source predicate; caller holds the original native guard."""
     from pg8000.core import CoreConnection
     from pg8000.native import Connection
     con = boundary._connection

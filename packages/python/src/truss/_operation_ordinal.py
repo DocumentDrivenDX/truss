@@ -56,7 +56,6 @@ class OperationOrdinalIssuer:
             return result
 
     def reserve_into(self, original: object, reservation: OrdinalReservation) -> OrdinalResult:
-        """Original pre-retained slot preserves issuance after a lost reply."""
         if type(reservation) is not OrdinalReservation:
             raise ValueError('Exact original reservation required')
         with self._lock:
@@ -68,7 +67,6 @@ class OperationOrdinalIssuer:
             next_state=(self._next+1,(*self._state[1],reservation))
             reservation.candidate=result
             reservation.issuer=self
-            # One authoritative root simultaneously publishes consumption and issuance.
             self._publish_state(next_state)
             return result
 

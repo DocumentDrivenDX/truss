@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Private flat-table/graph-store fact cuts; no authority or public policy API."""
 from dataclasses import dataclass
 from ._psycopg_epoch_cut import _run_fenced_epoch_operation
 
@@ -125,7 +124,6 @@ def _prepare_fenced_fact_cut(relations, callback, *, existing_locks=False):
 
 
 def _run_fenced_fact_operation(host, transaction, epoch_comparison, relations, callback, *, ddl_barrier=None):
-    """Original epoch scope plus independently qualified per-table fact guards."""
     acquire=_prepare_fenced_fact_cut(relations,callback)
     if ddl_barrier is not None:
         from ._psycopg_epoch_cut import _run_ddl_fenced_epoch_operation

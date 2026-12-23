@@ -1,11 +1,9 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Public outcomes from accepted native UMF catalog operations."""
 from dataclasses import dataclass
 from typing import Literal
 
 @dataclass(frozen=True, slots=True)
 class CatalogDocumentExpectation:
-    """Expected accepted-source revision for one document; zero means absent."""
     document_id: str
     source_catalog_revision: int
 
@@ -19,7 +17,6 @@ class CatalogDocumentExpectation:
 
 @dataclass(frozen=True, slots=True)
 class RegistrarStatus:
-    """Advisory current registration capability; admission always reauthorizes."""
     can_register: bool
 
     def __post_init__(self):
@@ -28,7 +25,6 @@ class RegistrarStatus:
 
 @dataclass(frozen=True, slots=True)
 class ModuleAccessError:
-    """Index-only diagnostic for one rejected module-policy selection."""
     index: int
     code: Literal['duplicate_selection','unknown_module','unknown_role','unsafe_role']
 
@@ -112,7 +108,6 @@ class CatalogAcceptanceRefused:
 
 @dataclass(frozen=True,slots=True)
 class CatalogCASConflict:
-    """Expected accepted-source basis changed before publication."""
     code: Literal['revision_conflict'] = 'revision_conflict'
     outcome: Literal['conflict'] = 'conflict'
 

@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Actual-context/native identity join data; never a native authority witness."""
 from dataclasses import dataclass
 from hashlib import sha256
 import json
@@ -112,9 +111,6 @@ class NativeModelCorrespondence:
 
 
 def capture_native_model_correspondence_with_cursor(cursor,*,current,accepted_request):
-    # The optional compiler is imported only on explicit invocation. No supplied
-    # JSON, callback or metadata object supplies the native current argument.
-    # The returned dataclass is data, not an unforgeable witness/capability.
     from weft import weft as native
     cls=native.CurrentPresencePreparation
     if type(current) is not cls or not callable(getattr(cls,'model_requirements_json',None)):

@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Private ordinary caller/TEXT observation; not subject issuance or authority."""
 from dataclasses import dataclass
 from hashlib import sha256
 import inspect
@@ -34,7 +33,6 @@ class _SubjectObservation:
 
 
 def _prepare_subject_operation(host, selection, original_inspector, produce, profiles):
-    """Reacquire original host custody; output is immutable historical evidence."""
     if type(host) is not PsycopgHost or type(selection) is not _SubjectSelection:
         raise ValueError('Original host and immutable selection required')
     if (type(selection.original_request) is not bytes or not 1<=len(selection.original_request)<=4_000_000
@@ -82,7 +80,6 @@ def _prepare_subject_operation(host, selection, original_inspector, produce, pro
         statement=sql.SQL('SELECT * FROM {}(SESSION_USER::pg_catalog.{})').format(
             sql.Identifier(selection.schema,selection.routine),sql.SQL(selection.actor_carrier))
         cursor.execute(statement,prepare=False,binary=False)
-        # Refuse foreign OIDs before fetch can invoke caller-installed loaders.
         if (cursor.description is None or tuple(d.name for d in cursor.description)!=selection.columns
                 or any(d.type_code!=25 for d in cursor.description)):
             raise ValueError('Exact original native TEXT descriptors required')
@@ -118,7 +115,6 @@ class _ObservedSubjectKey:
 
 
 def _observe_ordinary_subject_key(host,transaction,selection,original_inspector,encodings,*,bun_executable='bun'):
-    """Original encoding inside native host custody, without issuing authority."""
     if (type(selection) is not _SubjectSelection or type(encodings) is not tuple or not 1<=len(encodings)<=32 or len(encodings)!=len(selection.columns)
             or any(type(v) is not str or v not in ('string','core-literal-json') for v in encodings)):
         raise ValueError('Exact ordered native-to-literal encoding selection required')
@@ -132,7 +128,6 @@ def _observe_ordinary_subject_key(host,transaction,selection,original_inspector,
 
 
 def _observe_fenced_subject_key(host,transaction,selection,original_inspector,encodings,epoch_comparison,relations,*,bun_executable='bun'):
-    """Fresh epoch plus declared fact cuts, not complete protected admission."""
     from ._psycopg_fact_cut import _run_fenced_fact_operation
     if (type(selection) is not _SubjectSelection or type(encodings) is not tuple or not 1<=len(encodings)<=32
             or len(encodings)!=len(selection.columns) or any(type(v) is not str or v not in ('string','core-literal-json') for v in encodings)):

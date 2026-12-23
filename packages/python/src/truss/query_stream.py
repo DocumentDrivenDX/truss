@@ -12,7 +12,6 @@ from .execution import Ok
 from .psycopg_host import adopt_psycopg_host
 
 class QueryStreamHandle:
-    """Opaque original portal custody; constructing one issues no native rights."""
     __slots__ = ('__weakref__',)
 
 @dataclass(frozen=True,slots=True)
@@ -56,8 +55,6 @@ def owned_stream_operation(connection_lease, *, configuration=None):
         with connection_lease() as connection:
             if type(connection) is not psycopg.Connection or connection.info.transaction_status != psycopg.pq.TransactionStatus.IDLE:
                 raise ValueError('Stream requires an exclusively leased idle connection')
-            # Attach first, so an existing original host/quarantine refuses before
-            # any BEGIN; the transaction belongs only to this stream context.
             host = adopt_psycopg_host(connection, statement_timeout_ms=milliseconds, operation_timeout_ms=milliseconds)
             entered = False
             try:
@@ -70,7 +67,6 @@ def owned_stream_operation(connection_lease, *, configuration=None):
                         yield assembly, transaction
                     finally:
                         assembly.dispose()
-                # Positive rollback and IDLE precede final page publication.
                 if connection.info.transaction_status != psycopg.pq.TransactionStatus.IDLE:
                     raise ValueError('Owned stream rollback did not settle')
             except BaseException:

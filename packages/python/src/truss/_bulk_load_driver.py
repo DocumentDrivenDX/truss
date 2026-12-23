@@ -24,18 +24,14 @@ from truss._bulk_load_process import (default_loader_binding, probe_loader_pin,
                                       reserve_loader_sequences, run_loader_canary)
 from truss._bulk_load_transport import CopyReceipt, stream_load
 
-# The same writer lock ApplyBatch and Replace take (graph-apply-batch.sql).
 WRITER_LOCK_KEY = (1953658227, 1735549296)
 
-# The five tables the loader writes, plus the reservation bucket the
-# emptiness check guards.
 WRITTEN_TABLES = ('object', 'edge', 'key_bucket_guard', 'object_key_bucket', 'graph_copy_item')
 RESERVATION_TABLE = 'object_key_reservation_bucket'
 
 
 @dataclass(frozen=True, slots=True)
 class LoadReport:
-    """What one committed load delivered: the publishing xid and per-table receipts."""
 
     xid: str
     receipts: dict[str, CopyReceipt]
@@ -62,7 +58,6 @@ def require_idle_connection(connection) -> None:
 
 
 def take_writer_lock(connection) -> None:
-    """The transaction-scoped writer gate; refuses when another writer holds it."""
     got = connection.execute('SELECT pg_catalog.pg_try_advisory_xact_lock(%s, %s)',
                              WRITER_LOCK_KEY, prepare=False).fetchone()[0]
     if not got:
@@ -70,7 +65,6 @@ def take_writer_lock(connection) -> None:
 
 
 def verify_empty_graph(connection) -> None:
-    """The five written tables and the reservation bucket must hold no rows."""
     occupied = [table for table in (*WRITTEN_TABLES, RESERVATION_TABLE)
                 if connection.execute(sql.SQL('SELECT EXISTS (SELECT 1 FROM truss.{})')
                                       .format(sql.Identifier(table))).fetchone()[0]]
@@ -79,8 +73,6 @@ def verify_empty_graph(connection) -> None:
 
 
 def verify_installation_marker(connection) -> None:
-    """The load writes through an installed store; the catalog runtime installation
-    record every install leaves behind (runtime.sql) must attest it."""
     row = connection.execute('SELECT installation_id::text FROM truss.catalog_runtime_installation '
                              'WHERE singleton', prepare=False).fetchone()
     if row is None:
@@ -89,19 +81,10 @@ def verify_installation_marker(connection) -> None:
 
 
 def _canary_producer(binding: LoaderBinding):
-    """The loader leg of the canary check: ask the spawned binary itself."""
     return lambda sources, module, element, key_values: run_loader_canary(binding, sources, module, element, key_values)
 
 
 def verify_loader_pin(binding: LoaderBinding, documents: dict[str, bytes]) -> None:
-    """The load records the dependency the binary actually runs, not one copied from a
-    manifest: the spawned binary answers a batch-less probe with the UMF revision and
-    resource digests embedded at build time (``loader/README.md``'s report frame), and
-    the installation marker the context carries -- what this release was qualified
-    against -- has to equal the revision it reports. A binary built from another pin
-    refuses here, inside the locked transaction and before copy_begin, instead of
-    rendering segments against a dependency nobody recorded.
-    """
     report = probe_loader_pin(binding, {doc_id: raw.decode('utf-8') for doc_id, raw in documents.items()})
     marker = (binding.context.get('umf_marker') or {}).get('commit')
     if marker != report.umf_rev:
@@ -121,7 +104,6 @@ def preflight_installed_store(connection, loader: LoaderBinding | None = None) -
     ``loader`` is the host's :class:`LoaderBinding` for the canary and pin legs; without
     one the default binding is built from the installed catalog and the loader crate's pin.
     """
-    # The canary context reads through the installation, so its attestation comes first.
     verify_installation_marker(connection)
     with connection.cursor() as cursor:
         catalog = read_bulk_catalog(cursor)
@@ -162,7 +144,6 @@ def capture_write_surface(connection) -> tuple[list[tuple[str, str, str]], list[
 
 
 def drop_write_surface(connection, plan) -> None:
-    """Drop the captured constraints then standalone indexes; locks hold until commit."""
     constraints, indexes = plan
     for relname, conname, _ in constraints:
         schema, table = relname.split('.')
@@ -174,15 +155,10 @@ def drop_write_surface(connection, plan) -> None:
 
 
 def build_write_surface(connection, plan) -> None:
-    """Fire the deferred commit checks, recreate indexes and constraints, ANALYZE."""
     constraints, indexes = plan
-    # CREATE INDEX refuses while trigger events are pending, so fire them now.
     connection.execute('SET CONSTRAINTS ALL IMMEDIATE')
     for _, index_def in indexes:
         connection.execute(index_def)
-    # Capture lists foreign keys first (for drop); add them back last so their
-    # targets' keys already exist. Named constraints recreate their backing index
-    # under the captured name.
     for relname, conname, condef in reversed(constraints):
         schema, table = relname.split('.')
         connection.execute(sql.SQL('ALTER TABLE {} ADD CONSTRAINT {} {}')

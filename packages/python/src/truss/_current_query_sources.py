@@ -60,13 +60,10 @@ def _initialize(raw):
     if type(sources) is not dict or set(sources) != {
             'policy', 'catalog', 'closure', 'ontology', 'associationBindings', 'extensionSelection'}:
         raise ValueError('Closed original initialize sources required')
-    # Only transport structure is inspected here. The original UMF producer
-    # must still admit all semantic content before any protected computation.
     return sha256(struct.pack('>I', len(raw)) + raw).hexdigest()
 
 
 def _inventory_digest(archives):
-    # Bind every original artifact, not merely the accepted-catalog assessment.
     inventory = [{'role':role, 'identity':name, 'sha256':sha256(raw).hexdigest(),
                   'bytes':len(raw)} for role,name,raw in sorted(archives, key=lambda row:row[1])]
     return sha256(json.dumps(inventory, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
@@ -111,7 +108,6 @@ def _capture_current_query_sources(cursor):
         raise ValueError('Original current-query source marker required')
     profile=markers[0][4]
     names=tuple(sorted(_NAMES+(_EXTRA_NAMES if profile in (_QUERY_PROFILE,_DISCLOSURE_PROFILE) else ())))
-    # Bound the complete physical census before retrieving bytea payloads.
     cursor.execute('SELECT count(*),coalesce(sum(octet_length(artifact_bytes)),0)::bigint FROM ONLY truss.installation_archive', prepare=False)
     if cursor.description is None or tuple(d.type_code for d in cursor.description) != (20,20):
         raise ValueError('Exact source census descriptors required')
@@ -144,7 +140,6 @@ def _capture_current_query_sources(cursor):
             originals['current-query:opaque-sources'],originals['current-query:consumer']),initialize,request)
     if capture_accepted_catalog(cursor, request, existing_source_cut=True) != assessment:
         raise ValueError('Current-query accepted catalog changed; re-registration required')
-    # Revision is read natively, never taken from a caller's assessment field.
     revision = _text_rows(cursor, 'SELECT rev::pg_catalog.text FROM truss.schema_head WHERE id=1', limit=1)
     if len(revision) != 1:
         raise ValueError('Original current-query catalog head required')
@@ -153,7 +148,6 @@ def _capture_current_query_sources(cursor):
 
 
 def capture_current_query_sources_with_cursor(cursor):
-    """Capture originals under native cuts; preserve the caller search path."""
     _pin_cursor(cursor)
     state = _text_rows(cursor, "SELECT pg_catalog.current_setting('server_version_num')::pg_catalog.text,pg_catalog.current_setting('transaction_isolation')::pg_catalog.text,pg_catalog.current_setting('transaction_read_only')::pg_catalog.text", limit=1)
     if len(state) != 1 or not server_version_admitted(state[0][0]) or state[0][1:] != ('read committed', 'off'):
@@ -170,7 +164,6 @@ def capture_current_query_sources_with_cursor(cursor):
 
 
 def _register_sources(host, transaction, *, initialize_bytes, accepted_request_bytes, query_originals=None, disclosure_originals=None):
-    """Fresh installer-only original-byte retention; caller owns commit/rollback."""
     if type(host) is not PsycopgHost:
         return Error(ExecutionFailure('execution_obligation', 'Original current-query installation host required'))
     try:
@@ -236,13 +229,11 @@ def _register_sources(host, transaction, *, initialize_bytes, accepted_request_b
 
 
 def register_current_query_sources_in_transaction(host,transaction,*,initialize_bytes,accepted_request_bytes,query_originals=None):
-    """Existing profiles stay explicit; new disclosure originals are refused."""
     return _register_sources(host,transaction,initialize_bytes=initialize_bytes,
         accepted_request_bytes=accepted_request_bytes,query_originals=query_originals)
 
 
 def register_current_disclosure_sources_in_transaction(host,transaction,*,initialize_bytes,accepted_request_bytes,disclosure_originals):
-    """Distinct reviewed presence cohort; no implicit migration from ABI2."""
     if type(disclosure_originals) is not CurrentDisclosureOriginals:
         return Error(ExecutionFailure('execution_obligation','Distinct original disclosure sources required'))
     return _register_sources(host,transaction,initialize_bytes=initialize_bytes,

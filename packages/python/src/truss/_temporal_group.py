@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Explicit PV1 group provider over the shared protected group engine."""
 import json
 from .contracts import ProfilePin
 from .execution import Error,Ok

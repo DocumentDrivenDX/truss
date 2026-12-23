@@ -34,8 +34,6 @@ def _run_dependency_fact_operation(host, transaction, epoch, original_bytes,
             if column is not None:raise ValueError('Association table presence comparison required')
         else:raise ValueError('Original dependency kind required')
         declarations.append(_FactBindingDeclaration(kind,reference,str(index)))
-        # Copy comparison primitives before any host/native invocation. No issuer
-        # or semantic relationship is inferred from relation/column names.
         base=(relation.schema,relation.name,relation.oid,relation.owner_oid,relation.guard_source)
         columns=relation.columns+((column,) if column is not None else ())
         copied=[]
@@ -120,8 +118,6 @@ def _epoch_dependency_recipe(epoch, expected_sha256, sources=None):
         if type(r['columns']) is not list or len(r['columns'])>1600:raise ValueError('Bounded original relation columns required')
         relation=_FactRelationComparison(*(r[k] for k in keys[:-1]),tuple(column(c) for c in r['columns']))
         providers.append(_DependencyFactProvider(value['kind'],tuple(reference),relation,None if value['column'] is None else column(value['column'])))
-    # The nested native epoch comparison must match these same exact selected
-    # bytes; a caller-supplied replacement cannot match the installed original.
     return selected,tuple(providers)
 
 

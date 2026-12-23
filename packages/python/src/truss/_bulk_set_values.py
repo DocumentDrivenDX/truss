@@ -13,7 +13,6 @@ class SetValueRefusal(ValueError):
 
 
 def _decimal_digits(digits):
-    """Exact balanced conversion without a process-global int-string override."""
     if len(digits)<=256:
         return int(digits or '0')
     middle=len(digits)//2
@@ -41,8 +40,6 @@ def _integer(token):
     else:
         if len(digits)+shift>4000000:
             raise SetValueRefusal('Original numeric expansion bound exceeded')
-    # Preserve compact exponents; Decimal.as_integer_ratio on millions of
-    # expanded digits can spend nearly the complete native operation deadline.
     value=_decimal_digits(digits)
     if shift>0:
         value*=10**shift
@@ -78,7 +75,6 @@ def _identity(family,literal):
 
 
 def check_set_literal(field,literal):
-    """No schema/model resolver: caller must supply the exact owner-prepared Field."""
     if type(field) is not dict or field.get('kind')!='field' or field.get('cardinality')!='one' or field.get('nullability')!='required':
         raise SetValueRefusal('Original required one-valued Field needed')
     family=field.get('scalarType')

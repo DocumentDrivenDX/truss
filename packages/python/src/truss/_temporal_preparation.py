@@ -24,12 +24,10 @@ def _reference(value):
 
 
 def _pointer(source, pointer):
-    """Dereference one retained JSON pointer; this performs no UMF resolution."""
     if type(pointer) is not str or not pointer.startswith('/'):
         raise ValueError('Original owner JSON pointer required')
     value = source
     for raw in pointer[1:].split('/'):
-        # Reject malformed escapes and noncanonical array positions.
         if '~' in raw.replace('~0', '').replace('~1', ''):
             raise ValueError('Valid JSON pointer escape required')
         key = raw.replace('~1', '/').replace('~0', '~')
@@ -60,7 +58,6 @@ def inspection_packet(document, *, selected, bindings, source_id, owner_profile,
             or len(owner_profile['sha256']) != 64
             or any(c not in '0123456789abcdef' for c in owner_profile['sha256'])):
         raise ValueError('Complete bounded original inspection invocation required')
-    # Retain the exact result text, including diagnostics and unknown members.
     result = decode_owner_evidence_json(result_bytes)
     if type(result) is not dict or type(result.get('records')) is not list or type(result.get('diagnostics')) is not list:
         raise ValueError('Complete original owner result required')
@@ -69,7 +66,6 @@ def inspection_packet(document, *, selected, bindings, source_id, owner_profile,
               'contentSha256': sha256(document.content).hexdigest(),
               'selected': selected, 'bindings': bindings, 'sourceId': source_id,
               'resultJson': result_bytes.decode('utf8'), 'resultSha256': sha256(result_bytes).hexdigest()}
-    # Issue only after the original declarations and selected coverage agree.
     temporal_declarations(document, packet)
     return json.loads(json.dumps(packet, ensure_ascii=True))
 
@@ -138,7 +134,6 @@ def _temporal_declarations(document, packet):
             if (original.get('scalarType') != 'timestamp' or original.get('cardinality') != 'one'
                     or view['field'] != field['ref'] or view['row'] != presence):
                 raise ValueError('Original local FieldView pointer and row presence required')
-            # Core declaration stays timestamp. This sibling selects native storage.
             native['nativeDescriptor'] = {'nativeScalarType': 'localTimestamp', 'nativeTemporal': {
                 'profile': LOCAL_PROFILE, 'kind': 'local', 'source': {
                     'documentId': document.document_id, 'sha256': packet['contentSha256'],

@@ -48,7 +48,6 @@ class FeedUnavailable:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class FeedAckReceipt:
-    """Exact source-retained evidence; destination commit is consumer-verified."""
     installation_id: str
     source_epoch: str
     consumer_id: str
@@ -71,7 +70,6 @@ class FeedReceiptAcknowledged:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class FeedAckReconciled:
-    """Missing is an observation, never proof of rollback or permission to republish."""
     checkpoint: FeedCursor
     outcome: Literal['matched', 'missing', 'conflicting']
     receipt: FeedAckReceipt | None

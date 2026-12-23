@@ -18,9 +18,6 @@ from .execution import (AccessMode, Error, ExecutionFailure, Isolation, Ok, Tran
 
 _registry_lock = Lock()
 _registry = WeakKeyDictionary()
-# Closed toolkit entry points only. Their installed source is VOLATILE, cannot
-# settle the caller transaction from SELECT, and restores function-local GUCs.
-# Keep the native source correspondence test when extending this inventory.
 _MANAGED_FUNCTIONS = frozenset(('accepted_document','acknowledge_feed','apply_group',
     'apply_group_prepared','catalog_report','catalog_revision','catalog_view_basis',
     'admin_install_recovery','batched_import_context','build_import_records',
@@ -42,8 +39,6 @@ _MANAGED_TABLE_FUNCTIONS = {
     'catalog_accept_with_keys': (('revision',25),('registration_id',25),('report_bytes',17),
                                  ('replayed',16),('unchanged',16),('actor_name',25),('violations_bytes',17)),
 }
-# Closed projections only; literal NULL/false remain SQL constants so borrowed
-# connection dumpers cannot change the selected acceptance mode.
 _MANAGED_TABLE_CALLS = {
     'SELECT * FROM truss.catalog_status()': ('catalog_status','truss.catalog_status()',None),
     'SELECT revision FROM truss.catalog_status()': ('catalog_status','truss.catalog_status()',('revision',)),
@@ -77,8 +72,6 @@ _IDENTITY_SELECT = "WITH truss_runtime_admission AS MATERIALIZED (SELECT pg_cata
 
 _IDENTITY_SQL = _IDENTITY_SELECT + "\n LIMIT 2"
 
-# Action transport leases can reuse a backend whose advisory locks are still
-# held. Filter the existing adoption row before admitting that transaction.
 _ACTION_IDENTITY_SQL = _IDENTITY_SELECT + """
  AND NOT EXISTS (
    SELECT FROM pg_catalog.pg_locks bulk
@@ -93,8 +86,6 @@ _ACTION_IDENTITY_SQL = _IDENTITY_SELECT + """
      AND bulk.mode OPERATOR(pg_catalog.=) 'ExclusiveLock'::pg_catalog.text AND bulk.granted)
  LIMIT 2"""
 
-# Same six facts, one row, so a single-statement call can carry its own admission
-# check. Evaluated after the payload so a write's assigned xid is visible.
 _ADMISSION_TAIL = """(SELECT pg_catalog.pg_backend_pid()::pg_catalog.text),
  (SELECT l.virtualtransaction::pg_catalog.text FROM pg_catalog.pg_locks l
    WHERE l.locktype OPERATOR(pg_catalog.=) 'virtualxid'::pg_catalog.text
@@ -125,7 +116,6 @@ def _parse_identity_row(row):
 
 
 def _fusable(query, kwargs):
-    """A single SELECT/WITH can sit in a subquery and carry the admission tail."""
     if type(query) is not str or kwargs.get('binary'):
         return False
     text = query.lstrip()
@@ -149,7 +139,6 @@ class PsycopgProfile:
     psycopg: str = '3.3.10'
     implementation: str = 'binary'
     libpq: int = 180007
-    # Qualified baseline: servers of this major at or above this minor are admitted.
     server: int = SERVER_VERSION_NUM
 
 
@@ -163,15 +152,11 @@ class _ConnectionCustody:
     reservation: object = None
     retry_identity: tuple | None = None
     semantic_issuers: dict = field(default_factory=dict)
-    # One random session marker is shared by this connection's source custody
-    # rows. It intentionally survives transaction rollback and host detach; the
-    # server releases it only when the borrowed connection ends.
     feed_source_lock_key: tuple[int, int] | None = None
     feed_source_session_token: str | None = None
 
 
 class _HostPairReservation:
-    """Private original two-host operation reservation; never an authority token."""
     def __init__(self, first, second):
         if type(first) is not PsycopgHost or type(second) is not PsycopgHost or first._custody is second._custody:
             raise ValueError('Two separate original hosts required')
@@ -200,7 +185,6 @@ class _HostPairReservation:
 
 
 class _HostOperationReservation(_HostPairReservation):
-    """Private exclusive caller-host scope for sequential contained operations."""
     def __init__(self,host):
         if type(host) is not PsycopgHost:raise ValueError('Original host required')
         self.hosts=(host,);self.thread=get_ident();self.active=False;self.custodies=(host._custody,)
@@ -226,7 +210,6 @@ class _Attempt:
 
 
 class _Deadline:
-    """Supported cancellation only; join before another command/cleanup scope."""
     def __init__(self, connection, milliseconds):
         self.end = monotonic() + milliseconds / 1000
         self.expired = Event()
@@ -252,7 +235,6 @@ class _Deadline:
 
 
 class _GuardedCursor:
-    """Check the original deadline before every supported SQL submission."""
     def __init__(self, cursor, deadline):
         self._cursor = cursor
         self._deadline = deadline
@@ -434,8 +416,6 @@ class _FunctionCursor(_AdmissionCursor):
         self._rows = None
         self._desc = None
         self._pos = 0
-        # Target expressions execute only for rows surviving the guard filter.
-        # Do not use an uncorrelated LATERAL subquery, which may run first.
         guard = ('WITH truss_guard(pid,vxid,isolation,readonly,xid,timeout) AS MATERIALIZED ('
                  + _IDENTITY_SQL + '), truss_payload AS MATERIALIZED ('
                  + payload_query + ' AS value FROM truss_guard WHERE '
@@ -476,8 +456,6 @@ class _FunctionCursor(_AdmissionCursor):
             self._rows = [rows[0][:payload_width]]
             self._desc = description[:payload_width]
             return self
-        # Identity failures raised above. Only a mismatching, bounded timeout
-        # reaches this branch; the guarded function has not executed at all.
         if int(observation[2]) == self._desired:
             raise ValueError('Guarded function execution inventory required')
         self._timeout_applied = False
@@ -500,7 +478,6 @@ def _failure(code, message, sql_state=None, retry_scope='none'):
 
 
 def _prepare_synchronous_publisher(publisher):
-    """Trusted sink shape/completion check, never delivery authentication."""
     import inspect
     call = getattr(publisher, '__call__', None)
     if (not callable(publisher) or any(check(value) for value in (publisher,call)
@@ -549,8 +526,6 @@ class PsycopgHost:
         self._timeout = statement_timeout_ms
         self._issuer = object()
         self._transactions = {}
-        # Per-adopted-handle cumulative ownership for source-owned batched imports.
-        # The import runtime updates this only while holding the original host reservation.
         self._batched_import_budget = {}
         self._closed = False
         self._admitted = None
@@ -576,7 +551,6 @@ class PsycopgHost:
         return self._profile
 
     def _feed_source_lock_marker(self, cursor):
-        """Acquire one random, session-scoped liveness marker for this connection."""
         if self._custody.feed_source_lock_key is not None:
             token=self._custody.feed_source_session_token
             if token is None:raise ValueError('Source custody session token unavailable')
@@ -596,8 +570,6 @@ class PsycopgHost:
             key=(randbelow(2147483647)+1,randbelow(2147483647)+1)
             cursor.execute('SELECT pg_catalog.pg_try_advisory_lock(%s,%s)',key,prepare=False)
             if cursor.fetchone()==(True,):
-                # Session locks survive caller rollback. The marker has no row
-                # authority by itself and is reused rather than leaked per retry.
                 self._custody.feed_source_lock_key=key
                 self._custody.feed_source_session_token=token
                 return key[0], key[1], token
@@ -622,7 +594,6 @@ class PsycopgHost:
         from psycopg.rows import tuple_row
         from psycopg.types.string import TextLoader
         cursor = Cursor(self.connection, row_factory=tuple_row)
-        # All observer columns are native text, independent of host loaders.
         cursor.adapters.register_loader(25, TextLoader)
         return cursor
 
@@ -637,8 +608,6 @@ class PsycopgHost:
         return _parse_identity_row(rows[0])
 
     def _observe(self, cursor):
-        # Admission may precede later callback SQL. Observe the actual final
-        # transaction and settings before validating and restoring the host.
         return self._read_identity(cursor)
 
     def _apply_admission(self, observation, custody, baseline):
@@ -646,9 +615,6 @@ class PsycopgHost:
         if not 1 <= int(timeout) <= 60000:
             raise ValueError('Host statement_timeout must be 1..60000 milliseconds')
         if baseline is not None and identity != baseline:
-            # The statement entered a transaction this handle did not adopt.
-            # Cleanup compares against this row: savepoint rollback restores
-            # that transaction, not the adopted generation.
             self._attempt_seen = observation
             if custody is not None:
                 custody.usable = False
@@ -688,7 +654,6 @@ class PsycopgHost:
             return False
 
     def _attempt(self, callback, custody=None, publish=None, *, semantic=False, parameter_producer=None, operation_deadline=None, operation_timeout_ms=None, parameter_limit=4194304, function_call=False, adoption=False, validation=False, attempt_capture=None, reject_bulk_owner=False):
-        """Retain one attempt before SQL; contain BaseException and cursor failures."""
         from psycopg import pq, sql
         if (operation_timeout_ms is not None
                 and (type(operation_timeout_ms) is not int
@@ -742,7 +707,6 @@ class PsycopgHost:
                     from ._operation_ordinal import OperationOrdinalIssuer, OrdinalReservation
                     if custody is None:
                         raise ValueError('Adopted transaction required for semantic operation')
-                    # Isolation/access mode are handle checks, not transaction identities.
                     key = custody.identity[:2]
                     binding = self._custody.semantic_issuers.get(key)
                     if binding is None:
@@ -772,8 +736,6 @@ class PsycopgHost:
                 if parameter_producer is not None:
                     from psycopg.types.string import (StrBinaryDumper, StrDumperUnknown,
                                                      BytesDumper, BytesBinaryDumper)
-                    # Retained semantic inputs use selected stock adapters, not
-                    # host custom dumpers. The caller connection is unchanged.
                     for kind, dumper in ((str, StrBinaryDumper), (str, StrDumperUnknown),
                                          (bytes, BytesDumper), (bytes, BytesBinaryDumper)):
                         cursor.adapters.register_dumper(kind, dumper)
@@ -781,9 +743,6 @@ class PsycopgHost:
                 semantic_preflight = False
                 self._admission_satisfied = None
                 self._attempt_seen = None
-                # Hosts may change session settings between completed calls. Read
-                # the current generation and timeout before setting the call budget;
-                # a cached timeout cannot establish either execution or restoration.
                 cursor.execute(sql.SQL('SAVEPOINT {}').format(name), prepare=False)
                 established = True
                 attempt.phase = 'savepoint'
@@ -828,8 +787,6 @@ class PsycopgHost:
                 attempt.phase = 'command_returned'
                 deadline.check()
                 if validation:
-                    # Namespace-qualified finite native inventory; never SET
-                    # CONSTRAINTS ALL, which would force unrelated host work.
                     cursor.execute("SELECT DISTINCT conname FROM pg_catalog.pg_constraint WHERE connamespace=pg_catalog.to_regnamespace('truss') AND condeferrable ORDER BY conname",prepare=False)
                     constraints=tuple(row[0] for row in cursor.fetchall())
                     if not constraints or len(constraints)>256:
@@ -855,7 +812,6 @@ class PsycopgHost:
                     raise ValueError('Original release completion required')
                 established = False
                 attempt.phase = 'released'
-                # No observer SQL after containment has been released.
                 joined = self._stop_deadline(deadline, attempt)
                 deadline.check()
                 if not joined or self._status() != pq.TransactionStatus.INTRANS:
@@ -871,8 +827,6 @@ class PsycopgHost:
                 attempt.error = error
                 if function_call and before is None and work is not None:
                     before = work.before
-                # Savepoint rollback undoes SET LOCAL. Keep the admitted timeout
-                # aligned with the caller's value when containment succeeds.
                 if before is not None and self._admitted is not None and self._admitted[2] != before[2]:
                     self._admitted = (self._admitted[0], self._admitted[1], before[2])
                 if not self._stop_deadline(deadline, attempt):
@@ -886,20 +840,10 @@ class PsycopgHost:
                         cursor.execute(sql.SQL('ROLLBACK TO SAVEPOINT {}').format(name), prepare=False)
                         attempt.phase = 'rolled_back'
                         restored = self._observe(cursor)
-                        # A closed SDK parameter producer can fail before its
-                        # first guarded SELECT. The unique savepoint still
-                        # proves containment in the caller's current transaction;
-                        # invalidate an older handle without quarantining that
-                        # untouched transaction. Arbitrary callbacks retain the
-                        # ordinary correspondence checks below.
                         if (function_call and before is None and self._attempt_seen is None
                                 and work is not None and work.executions == 0
                                 and custody is not None and restored[0] != custody.identity):
                             custody.usable = False
-                        # A fused check can be the first observation of a replacement
-                        # transaction. Rollback returns that transaction to the timeout
-                        # it had before this attempt's SET LOCAL, which the fused row
-                        # (taken after the SET) did not record.
                         seen = self._attempt_seen
                         anchor = seen if seen is not None else before
                         skip_timeout = seen is not None and work is not None and work.did_set
@@ -989,7 +933,6 @@ class PsycopgHost:
         return self._attempt(callback, custody, operation_deadline=operation_deadline, function_call=function_call)
 
     def _run_operation_with_attempt(self, transaction, callback, *, operation_timeout_ms=None):
-        """Private operation variant returning the exact attempt created by this call."""
         if (operation_timeout_ms is not None
                 and (type(operation_timeout_ms) is not int
                      or not 1 <= operation_timeout_ms <= _MAX_INSTALL_OPERATION_TIMEOUT_MS)):
@@ -1005,7 +948,6 @@ class PsycopgHost:
         return result, captured[0] if len(captured)==1 else None
 
     def _run_validation_operation(self, transaction, callback):
-        """Trusted Truss validation only; publish after checked host rollback."""
         custody = (self._transactions.get(transaction._key)
                    if type(transaction) is TransactionHandle and transaction._issuer is self._issuer else None)
         if (custody is None or custody.handle is not transaction
@@ -1061,9 +1003,6 @@ class PsycopgHost:
                     return False
             self._closed = True
             for custody in self._transactions.values(): custody.usable = False
-            # Do not unlock the source marker here: detach transfers no
-            # connection ownership, so the original session may still be live.
-            # The marker remains authoritative until PostgreSQL ends the session.
             with _registry_lock:
                 if self._custody.attached is not None and self._custody.attached() is self:
                     self._custody.attached = None
@@ -1076,5 +1015,4 @@ class PsycopgHost:
 
 
 def adopt_psycopg_host(connection, *, profile=PsycopgProfile(), statement_timeout_ms=2000, operation_timeout_ms=5000):
-    """Attach without beginning, committing, rolling back or closing a host connection."""
     return PsycopgHost(connection, profile=profile, statement_timeout_ms=statement_timeout_ms, operation_timeout_ms=operation_timeout_ms)

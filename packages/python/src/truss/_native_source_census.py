@@ -17,7 +17,6 @@ from ._native_deadline import NativeOperationDeadline
 MAXIMUM_IMAGE=16777216
 CHUNK_BYTES=4096
 SOURCE_SHA256='4d9e41e1dc2ab1237c840b98316a4522c018f6736b319de9e86501c0064e5466'
-# Separate explicit observer profile, never the ordinary/default text profile.
 CENSUS_LIMITS=NativeTextLimits(columns=3,rows=4096,cell_bytes=8192,
     result_bytes=41943040,wire_bytes=41943040,messages=8192,reads=32768,
     sql_bytes=32768)
@@ -110,7 +109,6 @@ class NativeSourceCensusCapture(NativeResultCustody):
                     or len(encoded)!=2*min(CHUNK_BYTES,size-self.offset)):
                 raise NativeBoundaryRefusal('Exact native chunk width required')
             if self.image is None:
-                # The validated complete image size bounds this buffer.
                 self.image=bytearray(size)
             if len(self.image)!=size or self.offset>=size:
                 raise NativeBoundaryRefusal('Consistent complete census size required')
@@ -161,7 +159,6 @@ class NativeSourceCensusCapture(NativeResultCustody):
             image=bytes(self.image)
             image.decode('utf-8','strict')
             observation=NativeSourceCensusObservation(call,image,request,tuple(self.frames))
-            # Retain before a reply can be lost; one original capture cannot replay.
             self._publish(observation)
             self.image=None
             return observation

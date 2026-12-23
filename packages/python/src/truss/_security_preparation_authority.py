@@ -36,7 +36,6 @@ class PendingPreparationDataAuthorityLock(PendingPreparationAuthorityLock):
 
 @dataclass(frozen=True, slots=True)
 class PreparationDataComparison:
-    """Native comparison copied inside original guarded engine cursor; no lease."""
     identity: tuple[str, ...]
     challenge: str
     previous_application_name: str
@@ -44,8 +43,6 @@ class PreparationDataComparison:
 
 
 def _native_path(cursor):
-    # The new engine-owned profile has no adopted caller/temp context. Reject a
-    # path that could shadow operators/types before evaluating private queries.
     if _text_rows(cursor, 'SELECT (pg_catalog.current_schemas(true))[1]::pg_catalog.text', limit=1) != [('pg_catalog',)]:
         raise ValueError('Original preparation native namespace required')
 
@@ -94,7 +91,6 @@ def _data_identity(cursor):
 
 
 def capture_preparation_data_with_cursor(cursor):
-    """Engine-only, bounded native capture; never accepts a claimed principal."""
     identity = _data_identity(cursor)
     previous = _text_rows(cursor, "SELECT pg_catalog.current_setting('application_name')::text", limit=1)
     if len(previous) != 1:
@@ -113,13 +109,11 @@ def verify_preparation_data_with_cursor(cursor, original):
 
 
 def verify_preparation_peer_with_cursor(cursor, original):
-    """Fresh original native peer comparison, not source/authority admission."""
     if type(original) is not PreparationDataComparison:
         raise ValueError('Original preparation data comparison required')
     _native_path(cursor)
     if _text_rows(cursor, "SELECT pg_catalog.current_setting('transaction_isolation')::text,pg_catalog.current_setting('transaction_read_only')::text", limit=1) != [('read committed', 'off')]:
         raise ValueError('Fresh preparation coordinator context required')
-    # Statistics snapshots must not hide an observed context/end change.
     cursor.execute('SELECT pg_catalog.pg_stat_clear_snapshot()', prepare=False)
     rows = _text_rows(cursor, """SELECT a.datid::text,a.usesysid::text,a.pid::text,
         a.backend_start::text,a.xact_start::text,a.application_name::text,
@@ -134,7 +128,6 @@ def verify_preparation_peer_with_cursor(cursor, original):
 
 @dataclass(frozen=True, slots=True)
 class PreparationOwnerObservation:
-    """Whole current catalog owner observation, not an admitted operation scope."""
     installation_id: str
     revision: str
     caller_oid: str
@@ -274,7 +267,6 @@ def _bootstrap_lock(host, transaction, executor_role, kind):
 
 
 def acquire_preparation_authority_lock_with_cursor(cursor, issuer):
-    """Locks authority inputs without granting freshness, scope or a lease."""
     _verify(cursor, issuer)
     if _text_rows(cursor, 'SELECT oid::text FROM pg_catalog.pg_roles WHERE rolname=CURRENT_USER AND rolname=SESSION_USER', limit=1) != [(str(issuer.caller_oid),)]:
         raise ValueError('Original preparation executor required')

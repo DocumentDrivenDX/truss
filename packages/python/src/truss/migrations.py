@@ -64,7 +64,6 @@ class RuntimeMigrations:
     def _connection(self):
         connection=self.connect()
         if not isinstance(connection,psycopg.Connection) or not connection.autocommit or connection.info.transaction_status!=psycopg.pq.TransactionStatus.IDLE:
-            # Never settle or close a caller's active transaction.
             raise ValueError('Owned idle autocommit psycopg connection required')
         return connection
 
@@ -125,7 +124,6 @@ class RuntimeMigrations:
                  'attemptId':attempt_id,'context':state['context'],
                  'resource':self._resources(),
                  'source':state['manifestSha256'],'target':manifest['target'],'recipe':digest}
-        # Same installed-target registry protocol and identity; no second recovery namespace.
         obligation={'obligationId':request['attemptId'],'assemblyId':'runtime-migrations',
                     'target':request['context'],'assemblyProfile':_PROFILE,
                     'observationProfile':_PROFILE,'ownership':'assembly_owned',
@@ -134,8 +132,6 @@ class RuntimeMigrations:
         return MigrationResult('prepared',reference,request['attemptId'],request['source'],request['target'])
 
     def _original(self,reference):
-        # Registry owns authorization and context association. Context must come from
-        # current independently observed installation, never from a caller JSON permit.
         with self._connection() as connection:
             self._begin(connection,read_only=True)
             with connection.cursor() as cursor:ctx,_,_,_=context(cursor)
@@ -174,7 +170,6 @@ class RuntimeMigrations:
             raise ValueError('Unsubmitted requests must be prepared for latest; no old target execution')
         if request['resource']!=self._resources():
             raise ValueError('Original resource profile required for execution')
-        # Durable submission intent precedes BEGIN/steps; restart never guesses permission to replay.
         connection=self._connection();committing=False
         try:
             row=connection.execute('SELECT pid,backend_start::text FROM pg_stat_activity WHERE pid=pg_backend_pid()').fetchone()
@@ -228,7 +223,6 @@ class RuntimeMigrations:
             raise ValueError('Original receipt correspondence failed')
 
     def receipt(self,reference):
-        """Read the complete immutable original body through the latest tool."""
         _,request,manifest,artifacts,_=self._original(reference)
         with self._connection() as connection:
             self._begin(connection,read_only=True)
@@ -248,8 +242,6 @@ class RuntimeMigrations:
 
     def reconcile(self,reference):
         retained,request,manifest,artifacts,digest=self._original(reference)
-        # Same exclusion used by apply: a still-running original transaction cannot
-        # be mistaken for an absent/rolled-back receipt under a concurrent snapshot.
         try:
             with self._connection() as connection:
                 self._begin(connection)

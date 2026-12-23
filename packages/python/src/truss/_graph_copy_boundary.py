@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Read-only inspection of the physical copy-store boundary: its write structures and the shared bulk reader gate body."""
 
 _COPY_WRITE_TABLES = frozenset({
     'graph_copy_state', 'graph_copy_item', 'object', 'edge', 'object_key_bucket', 'key_bucket_guard',

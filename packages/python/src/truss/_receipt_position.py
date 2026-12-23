@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Private candidate locator decoder, not receipt/commit/visibility authority."""
 import base64
 import binascii
 from dataclasses import dataclass
@@ -49,7 +48,6 @@ def _integer(value, maximum, positive):
 
 
 def decode_receipt_position(token: str) -> ReceiptPositionLocator:
-    """Validate syntax only; original resolver must independently admit all facts."""
     if type(token) is not str or not 1 <= len(token) <= 16384 or not re.fullmatch('[A-Za-z0-9_-]+', token):
         raise ValueError('Canonical bounded base64url required')
     try:

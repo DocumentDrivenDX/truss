@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Profile-bound PV1 reads; shared object/history native engines, no fallback."""
 import base64
 import json
 from .contracts import BooleanValue,TextValue,ProfilePin
@@ -15,7 +14,6 @@ _INT64_MAX=9223372036854775807
 
 
 def _decimal_string(value,maximum,field):
-    """Admit the exact native positive decimal string BEFORE conversion."""
     bound=str(maximum)
     if (type(value) is not str or not value or value[0]=='0' or not value.isascii() or not value.isdecimal()
             or len(value)>len(bound) or len(value)==len(bound) and value>bound):
@@ -35,8 +33,6 @@ def decode_cursor(value,manifest,digest):
     original=base64.b64decode(encoded,validate=True)
     if not 1<=len(original)<=65536 or base64.b64encode(original).decode('ascii')!=encoded:
         raise ValueError('Canonical lossless bounded native cursor base64 required')
-    # Custody comparison only: the native provider verifies its seal and person.
-    # Never regenerate these bytes from this metadata or claim Python admission.
     from ._owner_evidence_json import decode_owner_evidence_json
     envelope=decode_owner_evidence_json(original)
     metadata={k:v for k,v in value.items() if k!='originalCursorBase64'}
@@ -171,8 +167,6 @@ def _page(assembly,args,manifest,digest,pin_cursor):
             or value['profile']!='truss-python-temporal-object-page/0.1'
             or value['valueProfile']!=profiles()['valueProfile'] or value['queryAbi']!=abi()):
             raise ValueError('Closed actual temporal object page required')
-        # Unlike object/cursor wire fields, the frozen page envelope carries a
-        # JSON integer revision. Preserve that type and its actual native range.
         if type(value['catalogRevision']) is not int or not 1<=value['catalogRevision']<=_INT32_MAX:
             raise ValueError('Exact native page revision required')
         following=None if value['continuation'] is None else decode_cursor(value['continuation'],manifest,digest)

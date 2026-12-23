@@ -13,12 +13,10 @@ def decode_owner_evidence_json(original):
 
 
 def decode_issued_model_requirements_json(original):
-    """Exact issued-requirements scan; other owner surfaces retain 8 MiB."""
     return _decode_evidence_json(original, 16_000_000)
 
 
 def decode_catalog_source_json(original):
-    """Catalog source profile; ordinary evidence member bounds stay unchanged."""
     return _decode_evidence_json(original,4_194_304,65_536)
 
 
@@ -77,7 +75,6 @@ def _decode_evidence_json(original, max_bytes, max_members=4096):
 
 
 def same_owner_evidence(left, right):
-    """Compare parsed source meaning without Python bool/int coercion."""
     if type(left) is not type(right):
         return False
     if type(left) is dict:

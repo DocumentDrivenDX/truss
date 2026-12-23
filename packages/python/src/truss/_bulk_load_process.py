@@ -24,20 +24,14 @@ from psycopg import sql
 
 from truss._bulk_load_catalog import BulkLoadRefused, LoaderBinding, loader_context
 
-# Where a packaged payload build leaves the binary (setup.py ships the crate under
-# truss/_bulk_loader); an explicit argument or this environment variable wins.
 PAYLOAD_BINARY = Path(__file__).resolve().parent / '_bulk_loader' / 'target' / 'release' / 'truss-bulk-loader'
 
-# A repository checkout builds beside the crate instead; installed wheels only carry
-# the payload sources, so this candidate is absent there and the named refusal stands.
 _PARENTS = Path(__file__).resolve().parents
 REPO_BINARY = (_PARENTS[4] / 'loader' / 'target' / 'release' / 'truss-bulk-loader'
                if len(_PARENTS) > 4 else None)
 
 
 def resolve_loader_binary(binary=None) -> str:
-    """The binary path: an explicit argument, ``TRUSS_BULK_LOADER_BIN``, the payload,
-    then a repository checkout build."""
     candidates = [binary, os.environ.get('TRUSS_BULK_LOADER_BIN'), str(PAYLOAD_BINARY),
                   str(REPO_BINARY) if REPO_BINARY else None]
     for candidate in candidates:
@@ -53,8 +47,6 @@ _REV_MARKER = 'rev = "'
 
 
 def pinned_umf_revision() -> str:
-    """The UMF rev the loader crate compiles against, read from its Cargo.toml: the
-    packaged payload beside this module first, then the repository checkout."""
     candidates = [Path(__file__).resolve().parent / '_bulk_loader' / 'Cargo.toml']
     if REPO_BINARY is not None:
         candidates.append(_PARENTS[4] / 'loader' / 'Cargo.toml')
@@ -72,9 +64,6 @@ def pinned_umf_revision() -> str:
 
 
 def _default_umf_root() -> str:
-    """``TRUSS_BULK_LOADER_UMF_ROOT`` when set, otherwise the nearest ancestor's sibling
-    ``umf`` git checkout (the repository layout's own convention), and finally the
-    loader's own ``../umf`` default, which its named refusals police."""
     configured = os.environ.get('TRUSS_BULK_LOADER_UMF_ROOT')
     if configured:
         return configured
@@ -86,9 +75,6 @@ def _default_umf_root() -> str:
 
 
 def default_loader_binding(cursor, catalog) -> LoaderBinding:
-    """The binding the preflight builds when the host supplies none: the UMF root from
-    the environment (the loader's own default otherwise), the context read from the
-    installed catalog, and the pin from the loader crate's Cargo.toml."""
     return LoaderBinding(umf_root=_default_umf_root(),
                          context=loader_context(cursor, catalog, pinned_umf_revision()))
 
@@ -117,9 +103,6 @@ def run_loader_canary(binding: LoaderBinding, sources: dict, module: str, elemen
 
 @dataclass(frozen=True, slots=True)
 class LoaderReport:
-    """The final ``R`` frame: rendered row counts, both sequence high-water marks, and
-    the dependency this binary compiled -- the UMF revision embedded at build time and
-    the SHA-256 digests its engine resources were checked against."""
 
     rows: int
     id_high_water: int
@@ -132,9 +115,6 @@ class LoaderReport:
     def parse(cls, body: bytes) -> 'LoaderReport':
         try:
             report = json.loads(body)
-            # The binary's report frame carries the totals, both marks and the compiled
-            # dependency's pin and resource digests; the per-table counts ride along only
-            # when the host library renders them, so they stay optional.
             values = (int(report['rows']), int(report['id_high_water']),
                       int(report['key_storage_high_water']), dict(report.get('tables') or {}),
                       str(report['umf_rev']), str(report['resource_digests']))
@@ -176,7 +156,7 @@ def iter_frames(stdout):
     while True:
         header = _read_exactly(stdout, 4)
         if not header:
-            return  # clean EOF; the caller checks the report arrived
+            return
         if len(header) < 4:
             _refuse('LOADER_FRAME_INVALID', f'truncated frame header: {len(header)} trailing bytes')
         (length,) = struct.unpack('>I', header)
@@ -201,7 +181,6 @@ def iter_frames(stdout):
 
 
 def loader_request(umf_root: str, context: dict, sources: dict, xid: str, records: list) -> dict:
-    """Send one logical batch for the CLI to render in bounded chunks."""
     return {'umf_root': umf_root, 'context': context, 'sources': sources,
             'batches': [{'xid': xid, 'records': records, 'render_chunks': True}]}
 
@@ -233,7 +212,7 @@ class LoaderRun:
             try:
                 process.stdin.write(json.dumps(self.request).encode('utf-8'))
             except BrokenPipeError:
-                pass  # the loader may refuse before reading; its exit codes below name it
+                pass
             try:
                 process.stdin.close()
             except BrokenPipeError:
@@ -268,16 +247,10 @@ class LoaderRun:
 
 
 def probe_loader_pin(binding: LoaderBinding, sources: dict) -> LoaderReport:
-    """Spawn the binary with the preflight's context and stored documents but no batches,
-    and answer with its closing report frame. ``RecordLoader::open`` runs every gate first
-    (marker skew, resource digests, NUL scan), so the report names the UMF revision and
-    resource digests the binary actually compiled -- the pin a host binds its installation
-    record to, never one copied from a manifest (``loader/README.md``'s report frame).
-    """
     request = {'umf_root': binding.umf_root, 'context': binding.context,
                'sources': sources, 'batches': []}
     run = LoaderRun(request, binary=binding.binary)
-    list(run)  # no batches render no segments; the stream closes with the report
+    list(run)
     return run.report
 
 

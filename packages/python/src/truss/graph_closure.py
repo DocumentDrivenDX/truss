@@ -42,10 +42,6 @@ from .host_operations import run_operation
 from ._graph_copy_boundary import copy_write_boundary_problems, reader_gate_definition
 
 # CONTRACT-016 / CONTRACT-020 section 13 declarations: the release's entry
-# routines, the fixed body lists of the copy-store answer routine and the fixed
-# digest pin of the shared bulk reader gate, read from the integrity-pinned
-# runtime declaration. Every overload of each entry name is included; see the
-# declaration's notes for why each entry qualifies.
 def _declaration():
     from ._migration_recipe import load_runtime_declaration
     declaration = load_runtime_declaration('graph-closure.json')
@@ -77,7 +73,7 @@ def _gate_body_problems(connection):
     """
     try:
         definition = reader_gate_definition(connection)
-    except Exception as exc:  # missing routine or driver error: the pin cannot run
+    except Exception as exc:
         return [f'reader gate body unavailable for pin check: {exc}']
     if definition is None:
         return ['reader gate body unavailable for pin check: no function definition']
@@ -169,8 +165,6 @@ def inspect_graph_closure(connection, *, reader_roles: tuple[str, ...], writer_r
         problems.extend(copy_write_boundary_problems(connection, profile['inventory']))
 
     if reset:
-        # Weft has two role slots. Reuse one to check the registrar ACL for
-        # reset's explicit calls. The first inspection already checked the implicit routines.
         registrar_acl = sorted(name for kind, name, privilege, _ in profile['acl']['registrar']
                                if kind == 'routine' and privilege == 'EXECUTE')
         reset_report = _inspect(connection, {

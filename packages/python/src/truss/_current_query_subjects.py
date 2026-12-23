@@ -196,7 +196,6 @@ def register_current_query_subjects_in_transaction(host, transaction, *, binding
 
 
 def observe_current_query_subject_in_transaction(host, transaction, registration, *, bun_executable='bun'):
-    """Observe actual own-session key; detached output is not execution authority."""
     if type(host) is not PsycopgHost or type(registration) is not CurrentQuerySubjectRegistration:
         return Error(ExecutionFailure('execution_obligation','Original Subject observation inputs required'))
     registration = replace(registration)

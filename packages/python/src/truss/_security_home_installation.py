@@ -44,7 +44,6 @@ def bootstrap_security_homes_in_transaction(host, transaction, *, installation_i
         state=cursor.fetchone()
         if state is None or not server_version_admitted(state[0],manifest['postgresVersion']) or state[1:] != ('read committed','off'):
             raise ValueError('Original read-write read-committed supported server required')
-        # Serializes participating installation work; not a complete authority fence.
         cursor.execute('SELECT rev FROM truss.schema_head WHERE id=1 FOR UPDATE',prepare=False)
         if len(cursor.fetchall()) != 1:raise ValueError('Original installation head required')
         cursor.execute('SELECT installation_id::text,owner_oid,release_id,release_sha256 FROM truss.catalog_runtime_installation FOR SHARE',prepare=False)
@@ -69,7 +68,6 @@ def bootstrap_security_homes_in_transaction(host, transaction, *, installation_i
             raw=files('truss').joinpath('_security_bootstrap',name).read_bytes()
             cursor.execute(raw.decode('utf8'),prepare=False)
         for home in _HOMES:
-            # Default third-party grants are not erased to hide an unsafe setup.
             cursor.execute("SELECT a.grantee FROM pg_catalog.pg_class c CROSS JOIN LATERAL pg_catalog.aclexplode(c.relacl) a WHERE c.oid=%s::regclass",('truss.'+home,),prepare=False)
             if any(row[0] not in (0,actor[0]) for row in cursor.fetchall()):
                 raise ValueError('Third-party security-home grant refused')

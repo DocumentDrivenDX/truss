@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Private candidate address codec/correspondence; never transaction authority."""
 from dataclasses import dataclass
 import json
 from ._acceptance_json import decode_row_operation_json
@@ -36,8 +35,6 @@ def encode_row_operation_address(installation, writer_xid, operation_ordinal):
         raise ValueError('Original installation string required')
     _integer(writer_xid, 18446744073709551615)
     _integer(operation_ordinal, 9223372036854775807)
-    # Four quoted strings, three commas and two brackets. The other strings are
-    # bounded ASCII; count escaped scalar UTF-8 before constructing JSON output.
     size = 13 + len(DOMAIN) + len(writer_xid) + len(operation_ordinal)
     for char in installation:
         code = ord(char)

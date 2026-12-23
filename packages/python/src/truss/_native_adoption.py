@@ -67,7 +67,6 @@ class _Root:
 
 
 def _publish_root(generation, root):
-    """One original publication point, also used for deterministic fault tests."""
     generation.adoption = root
 
 
@@ -91,8 +90,6 @@ def _reserve(port, executor, custody, success, refusal):
                            cancelled=executor._error('cancelled','Original adoption cancellation latched'))
             native_retention = t._adoption_custody + (claim,)
             executor_retention = executor._native_claims + (claim,)
-            # Both stable owners retain original custody before observation,
-            # including a reservation whose root publication loses its reply.
             t._adoption_custody = native_retention
             executor._native_claims = executor_retention
         record = _Record(claim)
@@ -123,7 +120,6 @@ class _AdoptionCancelled(Exception):
     pass
 
 def check_cancellation(claim,port):
-    """Caller holds native guard; no Q cancellation or handle publication."""
     signal=claim.custody.cancellation
     if signal is None or not signal.requested():return
     root=_current(claim);b=port._tracker._boundary
@@ -197,7 +193,6 @@ def profile_precheck(claim, port):
 
 
 def start_probe(claim, port):
-    """One exact adoption probe capability consumed at native call admission."""
     from ._native_pg8000 import NativeBoundaryRefusal
     if type(claim) is not _Claim or claim.port is not port:
         raise NativeBoundaryRefusal('Original adoption probe capability required')
@@ -211,7 +206,6 @@ def start_probe(claim, port):
 
 
 def capture_original(claim, port, native):
-    """Exact probe handoff under native guard; generic observe has no claim."""
     from ._native_pg8000 import NativeBoundaryRefusal
     root = _current(claim)
     if not (root.current.phase == 'observing' and claim.port is port and
@@ -239,8 +233,6 @@ def _retain_unknown(claim):
                 _publish_root(claim.generation, replace(root, current=replace(root.current,
                               phase='unresolved', native_observation=claim.capture.native)))
                 return None
-        # Reservation publication failed before its root existed. No SQL was
-        # submitted; retain its stable owner record without altering a later owner.
         claim.custody.usable = False
         claim.capture.reservation_failed = True
         return None
@@ -255,8 +247,6 @@ def is_published(generation, custody):
 def adopt(executor, port, *, isolation, access_mode,cancellation=None):
     from ._host_contracts import TransactionHandle, _Adoption
     from ._native_pg8000 import NativeBoundaryRefusal
-    # Allocate the issued handle, original custody and success result before any
-    # native observation or final publication. Unpublished custody is inert.
     key = uuid4().hex
     handle = TransactionHandle(executor._issuer, key, isolation, access_mode)
     custody = _Adoption(port, None, handle,cancellation=cancellation)
@@ -272,8 +262,6 @@ def adopt(executor, port, *, isolation, access_mode,cancellation=None):
     except NativeBoundaryRefusal:
         return executor._error('invalid_transaction', 'Original native generation unavailable or already claimed')
     except BaseException as error:
-        # A reservation publisher can lose its reply after installing the root.
-        # Locate only this exact preallocated custody; never alter another owner.
         with port._tracker._boundary._lock:
             original_claim = next((item for item in port._tracker._adoption_custody
                                    if item.custody is custody), None)
@@ -302,16 +290,12 @@ def adopt(executor, port, *, isolation, access_mode,cancellation=None):
                            'read_only' if checks[1].value == 'on' else 'read_write')
                 if checked != (observed.isolation, observed.access_mode):
                     raise NativeBoundaryRefusal('Original checked profile changed')
-            # Retain original completed evidence before checking whether a later
-            # coordinated call has invalidated its admission revision.
             custody.observation = observed
             root = replace(root, current=replace(root.current, phase='observed', native_observation=native))
             _publish_root(claim.generation, root)
             if not _corresponds(claim, native):
                 raise NativeBoundaryRefusal('Original observation revision no longer owns publication')
             if observed.isolation != isolation or observed.access_mode != access_mode:
-                # Proven nonpublication + unchanged completed observation permits
-                # only this exact claim to refund; retain its refusal history.
                 refused = replace(root.current, phase='profile_refused')
                 _publish_root(claim.generation, _Root(None, root.retained + (refused,)))
                 return refusal
@@ -319,7 +303,6 @@ def adopt(executor, port, *, isolation, access_mode,cancellation=None):
                 if not _corresponds(claim, native):
                     raise NativeBoundaryRefusal('Original observation changed before publication')
                 executor._transactions[key] = custody
-                # This root, rather than the executor index, grants admission.
                 _publish_root(claim.generation, replace(root, current=replace(root.current, phase='published')))
         return success
     except BaseException as error:

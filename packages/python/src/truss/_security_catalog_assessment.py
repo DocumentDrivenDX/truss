@@ -18,7 +18,6 @@ SOURCE_TABLES=('schema_head','schema_rev','schema_doc','catalog_registration_req
 
 
 def verify_held_accepted_catalog_source_cut(cursor):
-    """Read-only capture requires original native table cuts, never a flag alone."""
     cursor.execute("SELECT c.relname::pg_catalog.text,c.relkind::pg_catalog.text,c.relpersistence::pg_catalog.text,c.relrowsecurity::pg_catalog.text,c.relforcerowsecurity::pg_catalog.text,EXISTS(SELECT 1 FROM pg_catalog.pg_inherits i WHERE i.inhrelid OPERATOR(pg_catalog.=) c.oid OR i.inhparent OPERATOR(pg_catalog.=) c.oid)::pg_catalog.text,EXISTS(SELECT 1 FROM pg_catalog.pg_locks l WHERE l.pid OPERATOR(pg_catalog.=) pg_catalog.pg_backend_pid() AND l.locktype OPERATOR(pg_catalog.=) 'relation' AND l.database OPERATOR(pg_catalog.=) (SELECT oid FROM pg_catalog.pg_database WHERE datname OPERATOR(pg_catalog.=) pg_catalog.current_database()) AND l.relation OPERATOR(pg_catalog.=) c.oid AND l.mode OPERATOR(pg_catalog.=) 'ShareLock' AND l.granted)::pg_catalog.text FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid OPERATOR(pg_catalog.=) c.relnamespace WHERE n.nspname OPERATOR(pg_catalog.=) 'truss' AND c.relname OPERATOR(pg_catalog.=) ANY(%s::pg_catalog.text[]) ORDER BY c.relname",(list(SOURCE_TABLES),),prepare=False,binary=False)
     if cursor.description is None or len(cursor.description)!=7 or any(d.type_code!=25 for d in cursor.description):raise ValueError('Exact held accepted source cut TEXT descriptors required')
     if cursor.fetchmany(len(SOURCE_TABLES)+1)!=[(n,'r','p','false','false','false','true') for n in sorted(SOURCE_TABLES)]:raise ValueError('Original held complete accepted catalog source cut required')
@@ -40,8 +39,6 @@ def capture_accepted_catalog(cursor,original_request,*,existing_source_cut=False
     cursor.execute('SELECT (SELECT max(revision) FROM truss.catalog_registration_request),(SELECT max(rev) FROM truss.schema_rev),EXISTS(SELECT 1 FROM truss.catalog_acceptance_report WHERE rev=%s)',(revision,),prepare=False)
     if cursor.fetchmany(2)!=[(revision,revision,True)]:
         raise ValueError('Exact current accepted revision history required')
-    # The trusted engine already accepted these definitions atomically. Current
-    # source capture does not replay every receipt or rebuild historical reports.
     retained=0
     cursor.execute('''SELECT doc_id,doc_revision,umf_version,content_sha256,document FROM
       (SELECT DISTINCT ON (doc_id) * FROM truss.schema_doc WHERE rev<=%s ORDER BY doc_id,rev DESC,ord DESC) d
@@ -57,7 +54,6 @@ def capture_accepted_catalog(cursor,original_request,*,existing_source_cut=False
             raise ValueError('Exact accepted compiler source correspondence required')
     inventory={}
     for key,table,order in (('types','type_def','type_id'),('properties','prop_def','prop_id'),('keys','key_def','type_id,key_num'),('relationships','rel_def','rel_type_id'),('endpoints','rel_endpoint','rel_type_id,source_type,target_type')):
-        # Fixed owner-controlled table/ordering constants, never request SQL.
         cursor.execute('SELECT to_jsonb(t)::text FROM truss.'+table+' t ORDER BY '+order,prepare=False)
         rows=cursor.fetchmany(65537)
         if len(rows)>65536 or any(len(row)!=1 or type(row[0]) is not str for row in rows):raise ValueError('Bounded native catalog inventory required')

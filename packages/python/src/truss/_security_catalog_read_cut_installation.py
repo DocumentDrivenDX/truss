@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Original selected read-table lock issuer; no complete source/backend admission."""
 from dataclasses import dataclass
 from hashlib import sha256
 from importlib.resources import files
@@ -20,7 +19,6 @@ def verify_held_catalog_read_table_cut_with_cursor(cursor):
 
 
 def verify_catalog_read_table_cut_issuer_with_cursor(cursor,*,owner_oid,caller_oid):
- """Exact original native issuer comparison; caller must hold its DDL/source cut."""
  if any(type(oid) is not int or not 1<=oid<=4294967295 for oid in (owner_oid,caller_oid)) or owner_oid==caller_oid:raise ValueError('Exact distinct catalog read table cut issuer identities required')
  source=files('truss').joinpath('_security_bootstrap','catalog-read-table-cut.sql').read_bytes()
  body=source.decode().split('AS $$',1)[1].split('$$;',1)[0]
@@ -33,7 +31,6 @@ def verify_catalog_read_table_cut_issuer_with_cursor(cursor,*,owner_oid,caller_o
 
 
 def acquire_issued_catalog_read_table_cut_with_cursor(cursor,*,owner_oid,caller_oid):
- """Verified fixed issuer; original owner/caller custody and held DDL cut required."""
  verify_catalog_read_table_cut_issuer_with_cursor(cursor,owner_oid=owner_oid,caller_oid=caller_oid)
  current=_text_rows(cursor,'SELECT oid::pg_catalog.text FROM pg_catalog.pg_roles WHERE rolname OPERATOR(pg_catalog.=) CURRENT_USER',limit=1)
  if current!=[(str(caller_oid),)]:raise ValueError('Original native catalog read table cut executor required')
@@ -54,7 +51,6 @@ class PendingCatalogReadTableCutIssuer:
 
 
 def bootstrap_catalog_read_table_cut_issuer_in_transaction(host,transaction,*,executor_role):
- """Fresh trusted administrator install; caller owns commit and DDL quiescence."""
  if type(host) is not PsycopgHost or type(executor_role) is not str or not executor_role or '\0' in executor_role or len(executor_role.encode())>63:
   return Error(ExecutionFailure('execution_obligation','Original bounded catalog read table cut executor required'))
  executor_role=str(executor_role)

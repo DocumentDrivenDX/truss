@@ -55,7 +55,6 @@ def _name(value):
 
 
 def _policy_names(names, *, reserved=()):
-    """Validate the bounded exact-name policy before issuing any database SQL."""
     if type(names) is not tuple or len(names) > _MAX_TOLERATED_GRANTEES:
         raise ValueError('At most 32 exact tolerated grantee names are allowed')
     blocked = set(reserved)
@@ -78,7 +77,6 @@ def _policy_names(names, *, reserved=()):
 
 
 def _canonical_evidence(policy, observations):
-    """Serialize only bounded native identities and ACL facts, never authority."""
     rows = sorted(observations, key=lambda row: json.dumps(
         row, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode('utf8'))
     if len(rows) > _MAX_GRANT_OBSERVATIONS:
@@ -123,7 +121,6 @@ def _role_name(cursor, oid):
 
 
 def _acl_observations(cursor, namespace, *, phase, installer_oid, tolerated_oids, admitted_oids=()):
-    """Classify a set-oriented ACL census and retain only selected-role evidence."""
     legacy_empty_preflight_order = (
         phase == 'pre_ownership' and not tolerated_oids and not admitted_oids
     )
@@ -224,7 +221,6 @@ def _tolerated_privileges(observations, identities):
 
 
 def finalize_installation_grants(cursor, report, roles, resolved_tolerated, installer_oid):
-    """Take the final ACL census after every install-generated GRANT/COMMENT."""
     cursor.execute('SELECT rolname::text FROM pg_catalog.pg_roles WHERE oid=%s',(installer_oid,),prepare=False)
     installer_row=cursor.fetchone()
     if installer_row is None:
@@ -270,7 +266,6 @@ def finalize_installation_grants(cursor, report, roles, resolved_tolerated, inst
 
 def _verify_final_acl_rows(cursor, namespace, owner, client, installer, public_routines,
                            client_routines, tolerated_oids):
-    """Require the final native ACL to equal the installer’s declared grants."""
     cursor.execute('''WITH objects AS (
         SELECT 'schema'::text kind,n.oid,n.nspname::text name,NULL::text detail,
             n.nspowner owner,n.nspacl acl,'n'::"char" acl_kind
@@ -316,7 +311,6 @@ def _verify_final_acl_rows(cursor, namespace, owner, client, installer, public_r
     cursor.execute('''SELECT oid FROM pg_catalog.pg_type
         WHERE typnamespace=%s AND typacl IS NULL''', (namespace,), prepare=False)
     for (oid,) in cursor.fetchall():
-        # PostgreSQL's native default type ACL exposes USAGE to PUBLIC.
         expected.add(('type', oid, 0, 'USAGE', False))
     for privilege in ('USAGE',):
         expected.add(('schema',namespace,0,privilege,False))
@@ -363,7 +357,6 @@ def _verify_final_acl_rows(cursor, namespace, owner, client, installer, public_r
 
 
 def installation_grant_policy_with_cursor(cursor):
-    """Read the one durable policy and reject role replacement or corruption."""
     cursor.execute("""SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_attribute a
         JOIN pg_catalog.pg_class c ON c.oid=a.attrelid JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
         WHERE n.nspname='truss' AND c.relname='catalog_runtime_installation'
@@ -450,14 +443,12 @@ def installation_grant_policy_with_cursor(cursor):
 
 
 def require_empty_managed_grants_with_cursor(cursor, profile):
-    """Refuse protected activation for profiles not yet qualified with policy."""
     managed = installation_grant_policy_with_cursor(cursor)
     if managed['roles']:
         raise _UnsupportedProfileIncompatibility(profile+' activation is incompatible with managed platform grants')
 
 
 class _ThirdPartyGrantRefusal(ValueError):
-    """Private marker translated only after PsycopgHost confirms rollback."""
     def __init__(self, role_name, object_class, phase):
         super().__init__('third-party installation grant')
         self.role_name = role_name
@@ -474,7 +465,6 @@ def _rows(cursor, query, params=()):
 
 
 def _exact_boolean_facts(cursor, query, params, expected_oids, refusal):
-    """Read one exact bounded OID inventory and reject missing/ambiguous facts."""
     expected = tuple(sorted(expected_oids))
     if len(expected) != len(set(expected)):
         raise ValueError('Installation object identities are duplicated')
@@ -490,7 +480,6 @@ def _exact_boolean_facts(cursor, query, params, expected_oids, refusal):
 
 
 def _resolve_signatures(cursor, signatures):
-    """Resolve a bounded ordered signature list without per-overload round trips."""
     signatures = tuple(signatures)
     if len(signatures) > 4096 or len(set(signatures)) != len(signatures):
         raise ValueError('Installation routine signatures are duplicated or exceed bounds')
@@ -537,7 +526,6 @@ def _objects(cursor, namespace):
 
 
 def _refuse_unsupported_classes(cursor, namespace):
-    """Check only the explicitly unsupported native classes in one catalog pass."""
     cursor.execute('''SELECT object_class,object_oid FROM (
         SELECT 'collation'::text object_class,oid object_oid
           FROM pg_catalog.pg_collation WHERE collnamespace=%s
@@ -560,7 +548,6 @@ def _refuse_unsupported_classes(cursor, namespace):
 
 
 def _refuse_extension_membership(cursor, namespace, relations, routines, types):
-    """Find extension membership for each explicitly captured object identity."""
     relation_oids = [row[0] for row in relations]
     routine_oids = [row[0] for row in routines]
     type_oids = [row[0] for row in types]
@@ -679,7 +666,6 @@ def installation_administrator_with_cursor(cursor, owner_oid=None):
 
 
 def protect_installation_with_cursor(cursor, roles, *, resolved_tolerated=None):
-    """Installer-only cursor body; caller supplies the existing guarded savepoint."""
     cursor.execute("SELECT pg_catalog.current_setting('search_path')", prepare=False)
     original_search_path = cursor.fetchone()[0]
     cursor.execute("SELECT pg_catalog.set_config('search_path','pg_catalog, pg_temp',true)", prepare=False)
@@ -728,9 +714,6 @@ def protect_installation_with_cursor(cursor, roles, *, resolved_tolerated=None):
     owner = _rows(cursor,'SELECT oid FROM pg_catalog.pg_roles WHERE rolname=%s',(roles.owner,))[0][0]
     client = _rows(cursor,'SELECT oid FROM pg_catalog.pg_roles WHERE rolname=%s',(roles.client,))[0][0]
     if not actor[2]:
-        # PostgreSQL already gives the role creator ADMIN authority. Enable
-        # only inherited ownership and SET for that trusted creator.
-        # None of these memberships is granted to a consumer or permission role.
         for option in ('INHERIT','SET'):
             cursor.execute(sql.SQL('GRANT {} TO {} WITH {} TRUE').format(sql.Identifier(roles.owner),sql.Identifier(actor[1]),sql.SQL(option)),prepare=False)
         cursor.execute('SELECT pg_catalog.current_database()',prepare=False);database=cursor.fetchone()[0]
@@ -790,7 +773,6 @@ def protect_installation_with_cursor(cursor, roles, *, resolved_tolerated=None):
 
 
 def verify_initialization_custody_privileges(cursor,owner_oid,ordinary_oids):
-    """Exact new private relation classification; no managed-role exception."""
     cursor.execute("""SELECT c.oid,c.relowner,c.relkind,c.relpersistence,c.relrowsecurity,c.relforcerowsecurity,c.relispartition,c.relhasrules,
         EXISTS(SELECT 1 FROM pg_catalog.aclexplode(coalesce(c.relacl,pg_catalog.acldefault('r',c.relowner))) a WHERE a.grantee=0)
         FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace

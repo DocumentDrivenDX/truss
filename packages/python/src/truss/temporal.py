@@ -375,7 +375,6 @@ class OwnedImportRuntimeContext(_Carrier):
 
 
 class TemporalValues:
-    """Inert facade over the temporal operation port owned by the assembly."""
 
     def __init__(self, assembly: object) -> None:
         self._assembly = assembly
@@ -525,12 +524,10 @@ def freeze_group_request(
     input: GroupSemanticInput, request: GroupRequestSelection, *,
     documents: tuple[CatalogDocument, ...],
 ) -> Outcome[FrozenGroupRequest | InvalidGroupInput]:
-    """Freeze only temporal group inputs through the temporal wire owner."""
     from ._temporal_runtime import freeze_group_request as freeze_temporal_group_request
     return freeze_temporal_group_request(input, request, documents=documents)
 
 
-# Public convenience reexports for signatures and annotations.
 __all__ = [
     "ABSENT", "Absent", "AliasObjectReference", "AuthoredValue", "CreateObject",
     "CurrentCatalog", "GroupOperation", "GroupPrecondition", "GroupRequestSelection",

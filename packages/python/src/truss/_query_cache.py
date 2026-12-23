@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Bounded pure compiler results. Contains no connection or authorization state."""
 from collections import OrderedDict
 import json
 import sys
@@ -15,7 +14,6 @@ _bundle_bytes = 0
 
 
 def binding_hint(key):
-    """A non-authoritative prior response; the native observer must validate it."""
     with _lock:
         entry = _bundles.get(key)
         if entry is not None:

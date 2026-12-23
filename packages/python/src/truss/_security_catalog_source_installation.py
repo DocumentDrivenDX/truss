@@ -58,7 +58,6 @@ def _catalog_source_archives(mapping,release):
 
 
 def verify_catalog_source_archive_with_cursor(cursor,mapping,installation):
- """Exact installed source comparison under a held cut, not issuer authentication."""
  mapping=_catalog_mapping_snapshot(mapping)
  release=files('truss').joinpath('_catalog_runtime','manifest.json').read_bytes()
  archives=_catalog_source_archives(mapping,release)

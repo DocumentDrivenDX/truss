@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Private adapter for the installed read-only condition preview routine."""
 from __future__ import annotations
 
 import json
@@ -96,7 +95,6 @@ def _decode_preview_result(raw: bytes, expected: GroupConditionPreviewInput) -> 
 
 
 def preview_group_conditions(host, transaction, input, documents, manifest, digest, pin_cursor):
-    """Issue one advisory native statement; never begin or settle the host transaction."""
     from .preparation import CatalogDocument
     from .psycopg_host import PsycopgHost
     if (type(host) is not PsycopgHost or type(input) is not GroupConditionPreviewInput
@@ -136,7 +134,6 @@ def preview_group_conditions(host, transaction, input, documents, manifest, dige
 
 
 def validate_completion(host,transaction,manifest,digest,pin_cursor,*,input=None,documents=(),schema_state=None,dry_run=False,temporal=False):
-    """Ordinary effects and native completion inside host-owned rollback custody."""
     from hashlib import sha256
     from .preview import ValidationObservationBasis,CompletionObserved,GroupValidationObserved
     from .groups import GroupSuccess,RequestNone
@@ -149,8 +146,6 @@ def validate_completion(host,transaction,manifest,digest,pin_cursor,*,input=None
         original,snapshot=cursor.fetchone();context=json.loads(bytes(original))
         input_digest=documents_digest=None
         if dry_run:
-            # Reuse ordinary validation, native mutations and result decoding.
-            # No nested host lease, callback savepoint or receipt publication.
             result=apply_group(host,transaction,input,RequestNone(),documents,manifest,digest,pin_cursor,
                 _cursor=cursor,_schema_state=schema_state,temporal=temporal)
             if not isinstance(result,Ok):raise ValueError('Original contained group result required')

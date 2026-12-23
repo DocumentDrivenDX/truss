@@ -31,7 +31,6 @@ class DocumentInterpretation:
     observation_bytes: bytes
 
     def observation(self) -> dict[str, object]:
-        """Fresh source and the exact current UMF validation result."""
         evidence=json.loads(self.observation_bytes)
         if evidence.get('interfaceVersion') in ('truss-registration-preparation/2.0','truss-registration-preparation/2.1'):
             entry=next(d for d in evidence['documents'] if d['documentId']==self.document.document_id)
@@ -45,7 +44,6 @@ class DocumentInterpretation:
         return evidence
 
     def source(self) -> dict[str,object]:
-        """Fresh original schema; no retained duplicate source representation."""
         return json.loads(self.document.content)
 
 @dataclass(frozen=True,slots=True)
@@ -67,7 +65,6 @@ class PreparedAcceptance:
 
     @property
     def declarations_bytes(self) -> bytes:
-        """Compatibility projection, derived on demand from the one original source."""
         summary=json.loads(self.report_evidence_bytes)
         if summary.get('interfaceVersion')=='truss-registration-preparation/2.1':
             from ._temporal_preparation import temporal_declarations, support_profile
@@ -95,10 +92,8 @@ class PreparedAcceptance:
             for d in self.documents])
 
     def input(self) -> dict[str, object]:
-        """Fresh AcceptanceInput dictionary; exact source remains in artifacts."""
         return json.loads(self.input_bytes)
 
-# Producer provenance only: these private records grant no database authority.
 _original_preparations = {}
 def _snapshot(prepared):
     if (type(prepared) is not PreparedAcceptance
@@ -184,7 +179,6 @@ def prepare_acceptance(documents: tuple[CatalogDocument, ...],configuration:byte
     return _prepare_acceptance(documents,configuration,bun_executable=bun_executable)
 
 def prepare_core10_acceptance(documents: tuple[CatalogDocument, ...],configuration:bytes | None=None,*,bun_executable: str='bun') -> PreparedAcceptance:
-    """Current UMF 0.10.0 preparation entrypoint."""
     return prepare_acceptance(documents,configuration,bun_executable=bun_executable)
 
 def _prepare_acceptance(documents: tuple[CatalogDocument, ...],configuration:bytes,*,bun_executable: str='bun') -> PreparedAcceptance:
@@ -267,9 +261,6 @@ def _prepare_acceptance(documents: tuple[CatalogDocument, ...],configuration:byt
         report_evidence={'interfaceVersion':'truss-registration-preparation/2.0','documents':[
             {'documentId':document.document_id,'contentSha256':sha256(document.content).hexdigest(),**validation}
             for document,validation in zip(documents,observed,strict=True)]}
-        # Truss's executable catalog needs names; UMF itself deliberately does
-        # not. Check only after original owner validation/correspondence, before
-        # issuing a preparation that can reach native catalog acceptance.
         name_diagnostics=[]
         for document in documents:
             source=json.loads(document.content)
@@ -300,7 +291,6 @@ def _prepare_acceptance(documents: tuple[CatalogDocument, ...],configuration:byt
 
 
 def _catalog_declarations(document_id,source):
-    """Truss storage references only; original UMF validation owns schema meaning."""
     index={(m['id'],e['id']):e for m in source['modules'] for e in m['elements']}
     records=[];relationships=[]
     for module in source['modules']:

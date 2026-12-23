@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Immutable application schema indexes; no retained authorization decisions."""
 from collections import OrderedDict
 from collections.abc import Mapping
 from dataclasses import dataclass, fields, is_dataclass
@@ -10,8 +9,6 @@ import json
 import sys
 import weakref
 
-# At most the current and one other recently used revision. This bounds retained
-# Python schema objects, not the process/driver/VM's total memory footprint.
 MAX_CACHE_BYTES = 128 * 1024 * 1024
 MAX_REVISIONS = 2
 _cache = OrderedDict()
@@ -126,8 +123,6 @@ def _resident_size(*roots):
         seen.add(identity); size += sys.getsizeof(value)
         if isinstance(value, Mapping):
             if isinstance(value, MappingProxyType):
-                # A proxy's shallow size excludes its backing dict. Account for
-                # it conservatively without retaining or cloning another map.
                 size += 64 + 72 * len(value)
             pending.extend(value.keys()); pending.extend(value.values())
         elif isinstance(value, (tuple, list)):

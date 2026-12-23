@@ -63,8 +63,6 @@ def evaluate_catalog_support(prepared):
                 for name in ('kind','nullability','cardinality'):
                     if type(source.get(name)) is not str or not 1<=len(source[name].encode('utf8'))<=4096:
                         raise ValueError('Selected Field requires explicit authored metadata')
-                # A Truss property binding is distinct from the optional UMF name.
-                # Preserve the declaration and bind unnamed fields by stable ID.
                 property_name=source['name'] if 'name' in source else source['id']
                 if (type(property_name) is not str or not 1<=len(property_name.encode('utf8'))<=4096
                         or '\0' in property_name):
@@ -76,9 +74,6 @@ def evaluate_catalog_support(prepared):
                 if 'scalarType' not in source:
                     unresolved.append({'documentId':identity[0],'moduleId':identity[1],'elementId':identity[2],'duty':'value_family_unresolved'})
     inventory=_storage_support(prepared)
-    # Ordinary reports describe the actual native catalog capability. The
-    # retained AcceptanceInput selector is not a claim that an older
-    # experimental subset describes this release's complete storage API.
     profiles=json.loads(files('truss').joinpath('_catalog_runtime/capability-profiles.json').read_bytes())
     capability=next(entry for entry in profiles['profiles'] if entry['name']=='catalog')
     definition=capability['definition'].encode('utf8')
@@ -95,7 +90,6 @@ def _whole_number(value):
 
 
 def _storage_support(prepared):
-    """Check storage capabilities once over the validated current schema."""
     unavailable={'state':'unavailable','reason':'unsupported_storage_definition'}
     scalar_families={'string','integer','decimal','boolean','timestamp','binary','date'}
     annotations={'title','description','aliases','examples','semanticTypes'}
@@ -172,6 +166,5 @@ def _storage_support(prepared):
                     if set(multiplicity)!={'min','max'} or not _whole_number(multiplicity['min']) or not 0<=multiplicity['min']<=2147483647:return unavailable
                     if multiplicity['max']!='*' and not (_whole_number(multiplicity['max']) and multiplicity['min']<=multiplicity['max']<=2147483647):return unavailable
         if not (owned|item_refs)<=fields:return unavailable
-        # Unowned declarations are metadata only; only singular scalars have a storage meaning.
         if any(elements[identity].get('cardinality')!='one' for identity in fields-(owned|item_refs)):return unavailable
     return {'state':'supported','scope':'validated_original_storage_definitions'}

@@ -50,7 +50,6 @@ class PendingPreparationSealStorage:
 
 
 def _private_acl(cursor, kind, oid, owner, privileges):
-    # Fixed catalog names only; all actual ACL entries must be original owner.
     relation = kind != 'type'
     catalog, acl, owner_column = ('pg_class','relacl','relowner') if relation else ('pg_type','typacl','typowner')
     default = 's' if kind == 'sequence' else 'r' if relation else 'T'
@@ -61,7 +60,6 @@ def _private_acl(cursor, kind, oid, owner, privileges):
 
 
 def verify_preparation_seal_storage_with_cursor(cursor, *, owner_oid):
-    """Installed storage comparison only, under original admin/DDL custody."""
     _pin_cursor(cursor)
     cursor.execute("SELECT c.oid,c.relname,c.relkind,c.relpersistence,c.relowner,c.relrowsecurity,c.relforcerowsecurity,c.reltype,EXISTS(SELECT 1 FROM pg_catalog.pg_inherits i WHERE i.inhrelid=c.oid OR i.inhparent=c.oid) FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='truss' AND c.relname=ANY(%s::pg_catalog.text[]) ORDER BY c.relname", ([_TABLE,_SEQUENCE],), prepare=False)
     rows = cursor.fetchmany(3)

@@ -31,8 +31,6 @@ def _decode(original, maximum, code):
         _refuse(code, 'Bounded immutable UTF-8 bytes required')
     try:
         text = original.decode('utf-8', errors='strict')
-        # Admit bounded nesting before recursive JSON materialization. Original
-        # owner grammar remains Rust's responsibility; this is no SQL parser.
         depth = 0
         quoted = escaped = False
         for character in text:
@@ -140,8 +138,6 @@ class CompilerBoundary:
             with self._lock:
                 if self._disposed: _refuse('disposed', 'Compiler boundary disposed')
             raw = self._compile(text)
-            # A synchronous wrapper can still return a coroutine. Close an
-            # unexecuted coroutine before disposal/refusal so it cannot leak.
             if inspect.iscoroutine(raw):
                 raw.close()
                 _refuse('compiler', 'Synchronous compiler text required')

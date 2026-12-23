@@ -90,7 +90,6 @@ class AdmissionCustody:
                     raise AdmissionRefusal('Admission custody closed')
             return _sync(self._admit(original,original_input))
         except BaseException:
-            # Escaped port failure supplies no safe continuation evidence.
             with self._lock:
                 self._closed = True
             raise

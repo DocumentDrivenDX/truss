@@ -158,8 +158,6 @@ class NativeBoundary:
                 attachment.install()
 
     def _resource_name(self, kind, name):
-        # Original driver argument retained before native submission; no inferred
-        # name from set differences or caller-created statement inventory.
         with self._lock:
             descriptor = self._active_resource
             if not self._calling or descriptor is None:
@@ -214,8 +212,6 @@ class NativeBoundary:
                         self._complete = False
                         self._quarantined = True
                         raise
-            # Capture precedes delegation: a synthesized driver exception cannot
-            # erase a CommandComplete already returned by the original server.
             return original(data, context)
         return capture
 
@@ -324,8 +320,6 @@ class NativeBoundary:
                 self._ready_error = None
                 self._events, self._bytes, self._complete = [], 0, True
             except BaseException:
-                # A lost publication reply may retain an unsent entry. Never let
-                # a later call borrow that entry's cleanup correspondence.
                 if before_root is not None and ledger._call_root is not before_root:
                     self._quarantined = True
                     ledger.admission_closed = True
@@ -339,15 +333,11 @@ class NativeBoundary:
             raised = False
             return result
         except BaseException as error:
-            # pg8000 raises the exact Context.error after its final Ready.
-            # A transport/conversion failure after an earlier Ready is unknown.
             native_error = error is self._ready_error
             raise
         finally:
             with self._lock:
                 events = tuple(self._events)
-                # Every extended-query Ready belongs to this original call;
-                # only return/raise settles the call, never the first Ready.
                 ready = bool(events) and events[-1].code == b'Z'
                 complete = self._complete and ready and not self._quarantined and (not raised or native_error)
                 self.last_call = NativeCall(events, raised, complete, self._connection._transaction_status, self._active_control, self._revision, self._active_resource, cleanup, simple_witness)
@@ -376,14 +366,12 @@ class NativeBoundary:
                     self._calling = False
 
     def _run_simple(self, sql):
-        # Only fixed native control/observation producers use this entry.
         ledger = self._operation_ledger
         if ledger is not None and getattr(ledger, 'simple_query', None) is not None:
             return ledger.simple_query(sql)
         return self._connection.run(sql)
 
     def run(self, sql, *, token=None, cleanup=None, **params):
-        """Trusted host SQL; lifecycle classification is not provided here."""
         simple = (type(sql) is str and all(key in ('stream','types') for key in params)
                   and params.get('stream') is None)
         invocation = _HostSimpleInvocation(sql,params.get('types')) if simple else None

@@ -31,7 +31,6 @@ class _Factory(Protocol):
     def close_host(self, boundary: _Boundary, *, retry: bool = False) -> bool: ...
 
 class HostSession(Protocol):
-    """Selected host lifecycle surface; this is not the complete Executor."""
     @property
     def recovery(self) -> HostRecovery: ...
     @property
@@ -79,13 +78,11 @@ class ConnectedHost:
     _factory: _Factory
 
     def close(self, *, retry: bool = False) -> bool:
-        """Explicit host discard; true means original stream/socket closed."""
         return self.connection.close(retry=retry)
 
 
 def connect_pg8000_host(*, user: str, database: str, unix_sock: str,
                        timeout: float = 2.0) -> ConnectedHost:
-    """Explicit I/O; create one fresh selected connection, never install Truss."""
     from ._native_bootstrap import NativeConnectionFactory
     from ._host_execution import HostExecutor
     from ._native_transactions import NativeTransactions
@@ -119,7 +116,6 @@ def connect_pg8000_host(*, user: str, database: str, unix_sock: str,
         raise
 
 class HostCompositionFailure(RuntimeError):
-    """Construction and cleanup failed; original host resource is retained."""
     def __init__(self,primary: BaseException,cleanup: BaseException,connection: _Boundary,factory: _Factory) -> None:
         super().__init__('Host composition failed; connection cleanup unconfirmed')
         self.primary_failure=primary

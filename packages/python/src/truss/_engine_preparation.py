@@ -83,8 +83,6 @@ class _EnginePreparationSession(_EngineImportSession):
             self._original_connection=self.connection
             self._backend_pid=self.connection.info.backend_pid
             self._idle_original()
-            # Constructor validates the original driver/libpq/server tuple before
-            # any trusted native capture dispatch. No adoption/snapshot yet.
             checked=adopt_psycopg_host(self.connection,statement_timeout_ms=self.statement_timeout_ms,
                 operation_timeout_ms=self.operation_timeout_ms)
             if not checked.detach():raise ValueError('Preparation connection profile custody unresolved')

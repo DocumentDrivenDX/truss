@@ -17,7 +17,6 @@ _SEPARATOR = "\n;\n"
 
 
 def execute_ordered_ddl(cursor, units: Iterable[str | sql.Composable]) -> None:
-    """Execute original units in order, retaining every driver error unchanged."""
     pending: list[str] = []
     pending_bytes = 0
 

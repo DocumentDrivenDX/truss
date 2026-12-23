@@ -73,7 +73,6 @@ class _EpochRequest:
 
 
 def _capture_profile(gate):
-    # Concrete implementation choice, never a caller-provided authority/profile.
     if type(gate) is NativeFreshEpochCapture:return _ROW_PROFILE
     if type(gate) is NativeFencedFreshEpochCapture:return _FENCED_PROFILE
     raise NativeBoundaryRefusal('Original concrete epoch capture required')

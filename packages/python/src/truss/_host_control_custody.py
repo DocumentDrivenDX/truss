@@ -152,7 +152,6 @@ class _Ledger:
             raise NativeBoundaryRefusal('Reserved control Context capacity exhausted')
         gate.contexts[gate.context_count]=context;gate.context_count+=1
         con=self.boundary._connection
-        # Original Context is retained before send/flush, including a failed send.
         con.send_QUERY(sql);_flush(con._sock);con.handle_messages(context)
         con._context=context
         return context.rows
@@ -242,8 +241,6 @@ class HostControlCustody:
             ledger.deadline.check()
             ledger.completion=completion
             b._publish_ownership(ledger.original_root)
-            # Simple-query Ready confirms this scope's unnamed retirement. The
-            # baseline is host-requested inventory, never an implicit repair.
             b._unnamed_pending=False
             if ledger.record.kind=='host_baseline':b._resource_baseline=ledger.baseline
             if ledger.calls:b._control_outbound_witness=witness

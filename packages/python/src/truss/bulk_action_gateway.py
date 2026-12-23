@@ -98,8 +98,6 @@ class ActionRegistration:
                 raise GatewayRefusal('Original immutable owner preparation required')
             expected = _artifact(returned)
             supplied = _artifact(preparation)
-            # Outer Artifact JSON formatting is transport; original payload bytes
-            # and their media/digest remain exact owner correspondence.
             if supplied != expected:
                 raise GatewayRefusal('Preparation differs from original owner output')
             registered = RegisteredAction(model, action_pin, preparation)

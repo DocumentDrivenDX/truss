@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Public compiled-query results. Numbers remain exact Python values."""
 from decimal import Decimal
 from datetime import datetime
 from dataclasses import dataclass, field
@@ -17,13 +16,10 @@ class QueryRelatedKeys:
     truncated: bool
 
 _OrdinaryQueryValue: TypeAlias = str | bool | int | Decimal | TextValue | None | QueryAbsent | QueryRelatedKeys | tuple['_OrdinaryQueryValue', ...] | Mapping[str, '_OrdinaryQueryValue']
-# The selected temporal route adds a top-level carrier only. Ordinary recursive
-# containers do not acquire local timestamp descendants through this annotation.
 QueryValue: TypeAlias = _OrdinaryQueryValue | LocalTimestampValue
 
 @dataclass(frozen=True, slots=True)
 class QueryReadPosition:
-    """Committed lower bound captured before a query; separate from receipt tokens."""
     value: str
     at: datetime
     caller_xid_assigned: bool
@@ -31,7 +27,6 @@ class QueryReadPosition:
 
 @dataclass(frozen=True, slots=True)
 class QueryColumnDescriptor:
-    """Original immutable compiler metadata; no row-sampled type inference."""
     position: int
     output_name: str
     representation: Mapping[str, object]
@@ -58,7 +53,6 @@ class QueryRows:
 
 @dataclass(frozen=True, slots=True)
 class QueryDocument:
-    """Original admitted source and digest; no separate catalog-source call."""
     document_id: str
     document_revision: str
     umf_version: str

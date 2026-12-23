@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Private complete image correspondence/attribution; no original event authority."""
 from dataclasses import dataclass
 import struct
 from ._row_image import NativeRowImage
@@ -82,8 +81,6 @@ def _attribute(image, originals):
     property_owner, property_id = _integer(state, 6, 4), _integer(state, 7, 4)
     if kind == 'object' and property_owner != discriminator:
         raise ValueError('Original object property owner mismatch')
-    # Preserve signed native owner/catalog identities. Edge association meaning
-    # is independently admitted; its property owner is not its discriminator.
     return OwnerProperty(kind,str(owner),str(discriminator),str(property_owner),str(property_id))
 
 

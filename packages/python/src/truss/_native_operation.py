@@ -56,8 +56,6 @@ class _Completion:
     deadline_basis: tuple
 
 class NativeOperationRunner:
-    # Individually qualified fixture definitions only. Arbitrary registered SQL
-    # can change unobserved settings, invoke functions or fire unknown triggers.
     QUALIFIED_STATEMENTS = {
         'SELECT :value::pg_catalog.text': 'SELECT',
     }
@@ -88,7 +86,6 @@ class NativeOperationRunner:
             service._completion_producer = self
 
     def register(self, sql, command):
-        # Trusted composition/qualification registration, never a public SQL API.
         if type(sql) is not str or self.QUALIFIED_STATEMENTS.get(sql) != command:
             raise ValueError('Selected physical text statement required')
         if len(sql) > self.limits.sql_bytes or len(sql.encode('utf-8')) > self.limits.sql_bytes:
@@ -274,7 +271,6 @@ class NativeOperationRunner:
                         'whole_transaction', state))
                 else:
                     failure = self._error('execution_obligation', 'Original statement failure contained')
-                # Original ErrorResponse bytes remain in bounded native custody.
                 error.__traceback__ = None
                 error.__cause__ = None
                 error.__context__ = None
@@ -336,16 +332,11 @@ class NativeOperationRunner:
             return self._error('transaction_unusable', 'Original operation requires recovery')
         finally:
             if cancellation is not None:
-                # A setup failure after acquiring the original token can retain
-                # transaction custody, but an unused cancel channel still belongs
-                # to this runner. Reserved dispatches remain protected by
-                # _close_channel's in-flight check and their dispatcher owns close.
                 cancellation._close_channel()
                 cancellation._finish()
 
     def _state(self, run, *, cleanup):
         session = run.session
-        # A dummy unused parameter selects extended protocol for zero-param SQL.
         rows = self._probe(run, self.STATE_SQL, cleanup=cleanup)
         if (type(rows) is not list or len(rows) != 1 or len(rows[0]) != 12
                 or any(type(v) is not str for v in rows[0])):
@@ -446,18 +437,13 @@ class NativeOperationRunner:
                 raise NativeBoundaryRefusal('Original native handback unconfirmed')
             result = completion.run.result
             if type(result) is Error and result.error.code == 'retry':
-                # Original disposition precedes atomic handback, including a
-                # lost publication reply. Later callers cannot reuse this G.
                 session.context.custody.usable = False
             root = _Ownership(None, None, None, (*boundary._ownership.completed, session))
-            # Only the original verified cleanup retires this runner's resources.
             boundary._unnamed_pending=False
             boundary._publish_ownership(root)
             return 'released'
 
     def reconcile(self, run):
-        # Original terminal observation only; never replay statements or acquire
-        # a new token. Caller can identify this retained run through its host.
         if not any(r is run for r in self._runs):
             return self._error('transaction_unusable', 'Original completion unavailable')
         with self._lock:

@@ -1,12 +1,10 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Minimal runtime status and trusted installation role recovery carriers."""
 import re
 from dataclasses import dataclass, field
 from typing import Literal, TypeAlias
 
 from .contracts import _Carrier
 
-# A qualified catalog object name (schema.object at most), never caller data.
 _OBJECT_NAME = re.compile(r'[A-Za-z_][A-Za-z0-9_$]*(?:\.[A-Za-z_][A-Za-z0-9_$]*)?')
 
 
@@ -32,7 +30,6 @@ class LifecycleRefused(_Carrier):
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class InstallRefused(_Carrier):
-    """A known fresh-install refusal, including confirmed contained grant refusal."""
     code: Literal['busy', 'invalid_roles', 'unsupported_postgres', 'already_installed',
                   'incompatible', 'unauthorized', 'role_exists', 'read_only',
                   'third_party_grant']

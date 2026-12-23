@@ -14,7 +14,6 @@ from psycopg import sql
 
 from truss._bulk_load_catalog import BulkLoadRefused
 
-# The loader's wire contract: table name -> the COPY column order of its rows.
 LOAD_COLUMNS = {
     'object': ('id', 'type_id', 'props', 'retained', 'root_id', 'root_type', 'rev', 'ver',
                'created_at', 'updated_at'),
@@ -30,7 +29,6 @@ LOAD_COLUMNS = {
 
 @dataclass(frozen=True, slots=True)
 class CopyReceipt:
-    """Rows and payload bytes one streamed run delivered to one table."""
 
     table: str
     rows: int
@@ -38,7 +36,6 @@ class CopyReceipt:
 
 
 def copy_statement(table: str) -> sql.Composed:
-    """The fixed-column ``COPY ... FROM STDIN`` statement for one loader table."""
     columns = LOAD_COLUMNS.get(table)
     if columns is None:
         raise BulkLoadRefused('BULK_TABLE_UNKNOWN', table)
@@ -50,8 +47,6 @@ def copy_statement(table: str) -> sql.Composed:
 def _payload(table: str, data: str | bytes) -> bytes:
     payload = data.encode('utf-8') if isinstance(data, str) else bytes(data)
     if b'\x00' in payload:
-        # The loader refuses NUL before rendering (L3b); the transport checks again because
-        # COPY text cannot carry it either way and a silent truncation would lose meaning.
         raise BulkLoadRefused('LOADER_NUL_REFUSED', table)
     return payload
 
@@ -76,7 +71,7 @@ def stream_segment(connection, table: str, chunks: Iterable[str | bytes]) -> Cop
             rows += payload.count(b'\n')
             open_row = not payload.endswith(b'\n')
     if open_row:
-        rows += 1  # COPY accepts the last row without its newline
+        rows += 1
     return CopyReceipt(table, rows, nbytes)
 
 
@@ -90,8 +85,6 @@ def stream_load(connection, segments: Iterable[tuple[str, Iterable[str | bytes]]
     copy_error = None
     for table, chunks in segments:
         if copy_error is not None:
-            # Finish the loader stream so a later loader refusal keeps its original
-            # precedence over an earlier database COPY error. The transaction rolls back.
             continue
         try:
             receipt = stream_segment(connection, table, chunks)

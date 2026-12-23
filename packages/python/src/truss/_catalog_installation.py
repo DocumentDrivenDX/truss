@@ -124,7 +124,6 @@ _OBSERVATION="""SELECT pg_catalog.jsonb_build_object(
 
 
 def prepare_provisional_catalog_construction(connection,recovery,*,metadata=False):
-    """Retain original attempt and return its handle before any BEGIN submission."""
     recovery.check_available(connection)
     if type(metadata) is not bool:raise ValueError('Exact metadata branch selection required')
     original,statements=_statements()
@@ -145,7 +144,6 @@ def construct_provisional_catalog_layout(connection,*,metadata=False):
         reference=prepare_provisional_catalog_construction(connection,recovery,metadata=metadata)
         return execute_provisional_catalog_construction(recovery,reference)
     except BaseException as error:
-        # The exception retains custody even when ordinary result publication fails.
         references=recovery.references()
         if references:
             error.recovery=recovery;error.recovery_reference=references[-1]
@@ -185,7 +183,6 @@ def execute_provisional_catalog_construction(recovery,reference):
         if acquired:recovery.fail_preflight(reference,error)
         raise
     try:
-        # Treat an uncertain BEGIN as cleanup-required as well.
         begun=True;attempt['phase']='begin_submitted';connection.run('BEGIN')
         connection.run('SET LOCAL search_path = pg_catalog, pg_temp')
         attempt['phase']='construction'
@@ -219,7 +216,6 @@ def execute_provisional_catalog_construction(recovery,reference):
                 connection.run('ROLLBACK')
                 attempt['rollback_reply_observed']=True
                 if getattr(connection,'_transaction_status',None)!=b'I':raise ValueError('Original idle rollback completion required')
-                # A preexisting namespace refusal must preserve that namespace.
                 restored=prior_namespace is not None and _native_text(connection,_NAMESPACE)==prior_namespace
                 if not restored:raise ValueError('Original namespace prestate not restored')
             except BaseException as error:cleanup=error
@@ -232,7 +228,6 @@ def execute_provisional_catalog_construction(recovery,reference):
 
 
 def compare_source_membership(expected,observed):
-    """Original declaration membership only; definitions and authority unresolved."""
     relations=observed['relations']
     if any(r['relkind'] not in ('r','p','S','i','I') for r in relations):
         raise ValueError('Unaccounted original relation kind')

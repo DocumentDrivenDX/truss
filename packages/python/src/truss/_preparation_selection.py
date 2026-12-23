@@ -33,7 +33,6 @@ def _parameters(statement):
                 or set(value) != {'string'} or type(value['string']) is not str
                 or '\x00' in value['string']):
             raise ValueError('Selected original string parameter profile required')
-        # str is encoded by psycopg's text dumper, never numeric conversion.
         value['string'].encode('utf8')
         result.append(value['string'])
     return tuple(result)

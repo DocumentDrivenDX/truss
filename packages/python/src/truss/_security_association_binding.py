@@ -21,7 +21,6 @@ def _fail(reason):
 
 @dataclass(frozen=True)
 class _OriginalNumber:
-    # Preserve uninterpreted JSON number spelling; do not impose Decimal/int ranges.
     text: str
 
 

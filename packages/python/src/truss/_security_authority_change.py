@@ -50,7 +50,6 @@ def change_authority_in_transaction(host, transaction, *, installation_identity,
         cursor.execute('SELECT installation_identity_bytes,policy_profile_bytes,generation FROM truss.policy_generation_guard WHERE singleton=1 FOR UPDATE',prepare=False)
         if cursor.fetchmany(2)!=[(installation_identity,authored_profile,expected_generation)]:
             raise ValueError('Original exclusive authority guard required')
-        # Separate fresh statement after draining original guard-share holders.
         cursor.execute('SELECT 1 FROM truss.policy_publication_claim WHERE NOT settled LIMIT 1',prepare=False)
         if cursor.fetchall():raise ValueError('Original publication operations remain unsettled')
         raw=files('truss').joinpath('_security_bootstrap','advance.sql').read_bytes()

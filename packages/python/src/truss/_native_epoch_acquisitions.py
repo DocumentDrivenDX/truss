@@ -84,7 +84,6 @@ class NativeEpochAcquisitions:
             self.records=(*self.records,record);gate.original_acquisition=record
             return record
     def before(self,control):
-        # No arbitrary SQL can change source while retaining a live record.
         if control is None:self.invalidate('unqualified-ordinary-call')
     def after(self,control,call,before):
         if (not call.capture_complete or call.driver_raised or call.final_status!=b'T'

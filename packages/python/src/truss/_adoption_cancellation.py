@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Private executor-issued persistent adoption signal; no native outcome claims."""
 from threading import RLock
 
 class AdoptionCancellation:
@@ -13,7 +12,6 @@ class AdoptionCancellation:
         with self._lock:
             self._requested=True
             child=self._active
-        # Never hold the context lock while entering native dispatch locks.
         return child.request() if child is not None else 'latched'
     def requested(self):
         with self._lock:return self._requested

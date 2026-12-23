@@ -78,7 +78,6 @@ class ReferenceAssembly:
     def _select(self,selection: CapabilitySelection,family: str) -> CapabilityUnavailable:
         with self._lock:
             if self._disposed:return CapabilityUnavailable(reason='disposed')
-            # No registered graph provider is shipped by this inert profile.
             return CapabilityUnavailable(reason='selection')
     def direct_reads(self,selection: CapabilitySelection) -> CapabilityUnavailable:return self._select(selection,'direct_read')
     def catalog(self,selection: CapabilitySelection) -> CapabilityUnavailable:return self._select(selection,'catalog')
@@ -99,7 +98,6 @@ class ReferenceAssembly:
     def dispose(self) -> AssemblyDisposed:
         with self._lock:
             self._disposed=True
-            # Inert assembly owns no native resources. Never dispose its executor.
             return AssemblyDisposed()
 
 @dataclass(frozen=True,slots=True,kw_only=True)
@@ -123,7 +121,6 @@ def create_reference_assembly(configuration: InstallationInspectionConfiguration
 def create_reference_assembly(configuration: CatalogRuntimeConfiguration,executor: PsycopgHost,host_services: None = None) -> Ok[CatalogReferenceAssembly] | AssemblyConstructionError: ...
 
 def create_reference_assembly(configuration: ReferenceAssemblyConfiguration | InstallationInspectionConfiguration | CatalogRuntimeConfiguration,executor: object,host_services: HostServices | None = None) -> Ok[ReferenceAssembly | InstallationInspectionAssembly | CatalogReferenceAssembly] | AssemblyConstructionError:
-    """Construct the selected assembly without opening or settling a connection."""
     if type(configuration) is CatalogRuntimeConfiguration and host_services is None:
         try:return Ok(CatalogReferenceAssembly(configuration,executor))
         except ValueError:return _error('incompatible_selection','catalog_runtime')

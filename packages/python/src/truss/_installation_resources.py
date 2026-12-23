@@ -26,7 +26,6 @@ def capture_resource(resource, expected_length, expected_sha256, maximum_length)
     if (type(expected_sha256) is not str or len(expected_sha256) != 64
             or any(c not in '0123456789abcdef' for c in expected_sha256)):
         raise ValueError('Independent exact resource digest required')
-    # One sentinel byte distinguishes exact EOF from an appended payload.
     bound = expected_length + 1
     with resource.open('rb') as stream:
         original = stream.read(bound)
@@ -65,8 +64,6 @@ def decode_resource_index(original, expected_sha256, expected_release,
     if (not _text(expected_release) or type(expected_entries) is not tuple
             or len(expected_entries)>maximum_entries):
         raise ValueError('Original release registration required')
-    # Dataclass equality alone would equate True/1 and 1.0/1. Independently
-    # registered lengths must preserve the same exact integer carrier as input.
     registered_total=0
     for entry in expected_entries:
         if (type(entry) is not ResourceEntry

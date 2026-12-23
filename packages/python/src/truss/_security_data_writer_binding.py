@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Selected native writer metadata checks, not an issuer or DDL lifetime proof."""
 from hashlib import sha256
 
 _BODY_SHA256='f1068acd04315ad42daafbea05620e160d008e4a534a439bbb35d9a8866bec06'

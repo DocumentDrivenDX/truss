@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Read-only native inventories and bounded preservation census for migrations."""
 import json
 from hashlib import sha256
 from psycopg import sql
@@ -13,7 +12,6 @@ def canonical(value):
     return json.dumps(value,sort_keys=True,separators=(',',':'),ensure_ascii=True).encode()
 
 
-# pg_get_* definitions resolve native identities independently of source SQL formatting.
 _STRUCTURE = {
  'relations': installation_spec()['relations'],
  'inheritance': """SELECT cn.nspname,c.relname,pn.nspname,p.relname,i.inhseqno,i.inhdetachpending
@@ -71,9 +69,6 @@ _STRUCTURE = {
 
 def structure(cursor):
     result={}
-    # Native timestamptz deparse depends on the observing session. A scoped
-    # transaction/savepoint gives even an idle autocommit observer a stable cut;
-    # restore its timezone before returning to an existing caller transaction.
     with cursor.connection.transaction():
         cursor.execute("SELECT current_setting('TimeZone')",prepare=False)
         original_zone=cursor.fetchone()[0]
@@ -84,7 +79,6 @@ def structure(cursor):
                 result[key]=[list(row) for row in cursor.fetchall()]
         finally:
             cursor.execute("SELECT set_config('TimeZone',%s,true)",(original_zone,),prepare=False)
-    # Internal FK trigger names embed OIDs; constraint definitions already account for them.
     result['triggers']=[row for row in result['triggers'] if not row[3]]
     return result
 
@@ -186,11 +180,6 @@ def verify(cursor,expected,acl_profiles,*,full_names=False):
             raise ValueError('Unexpected native owner or grant: '+kind+' '+name)
         if grantee in managed_oids:
             continue
-        # A selected platform identity may have issued a duplicate, otherwise
-        # profile-exact ordinary grant when PostgreSQL resolves inherited
-        # grant-option paths.  The complete ACL set comparison below still
-        # requires the exact ordinary grantee, object, privilege and option;
-        # this does not admit additional authority.
         if grantee not in mapping or (grantor not in (owner,grantee)
                 and grantor not in managed_oids):
             raise ValueError('Unexpected native owner or grant: '+kind+' '+name)
@@ -203,9 +192,6 @@ def verify(cursor,expected,acl_profiles,*,full_names=False):
         elif actual[oid]!=wanted:
             raise ValueError('Installed privileges drifted: '+','.join(sorted(kinds)))
     cursor.execute("SELECT d.defaclobjtype,d.defaclnamespace,a.grantee,a.privilege_type,a.is_grantable FROM pg_default_acl d CROSS JOIN LATERAL aclexplode(d.defaclacl) a WHERE d.defaclrole=%s ORDER BY d.defaclobjtype",(owner,),prepare=False)
-    # Managed-grantee policy covers retained object ACL observations, not
-    # default ACLs: those affect future objects and are not represented in the
-    # bounded installation evidence. Keep the original exact default check.
     defaults=set(cursor.fetchall())
     if defaults!={('f',0,owner,'EXECUTE',False),('T',0,owner,'USAGE',False)}:raise ValueError('Private default grants drifted')
     if any(r[0]=='runtime_initialization_custody' for r in expected['relations']):
@@ -239,7 +225,6 @@ def matches_inventory(observed,profile,*,initialization_custody=None):
 
 
 def require_preserved_initialization(source,target):
-    """Qualified source variants are distinct native instants, never conversions."""
     for rule in [*source.get('initializationAlternatives',[]),*source.get('initializationPolicies',[])]:
         identity=rule['identity'][0]
         before=[r for r in source['inventory']['relations'] if r[0]==identity]
@@ -263,7 +248,6 @@ def verify_artifact(cursor,profile):
 
 
 def profile_for(manifest,artifacts,digest):
-    """Original immutable profile plus separately pinned exact ACL admission evidence."""
     profile=json.loads(artifacts[digest+'.json'])
     supplement=manifest.get('exactAclProfiles',{}).get(digest)
     if supplement is not None:
@@ -275,7 +259,6 @@ def profile_for(manifest,artifacts,digest):
 
 
 def installed_profile(cursor,manifest,artifacts):
-    """Classify catalog definitions before calling any installation routine."""
     observed=structure(cursor)
     for digest in [manifest['target'],*manifest['sources']]:
         expected=profile_for(manifest,artifacts,digest)
@@ -301,8 +284,6 @@ def preservation(cursor,expected,max_bytes=268435456):
             cursor.execute(sql.SQL('SELECT last_value::text,is_called FROM truss.{}').format(sql.Identifier(name)),prepare=False)
             result[name]=list(cursor.fetchone());continue
         digest=sha256();count=0
-        # A named portal prevents psycopg buffering the entire table before the
-        # byte limit can be checked. One row is bounded by the admitted source.
         source_columns=[row[2] for row in expected.get('columns',[])
             if row[0]==name and not row[7]]
         projection=(sql.SQL('row_to_json(ROW({}))').format(sql.SQL(',').join(

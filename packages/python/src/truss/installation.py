@@ -25,7 +25,6 @@ _TEXT_OID = 25
 @dataclass(frozen=True,slots=True)
 class InstallationRelationObservation:
     name: str
-    # None means the catalog contained no relation of this exact name.
     kind: str | None
 
 @dataclass(frozen=True,slots=True)
@@ -41,7 +40,6 @@ def _failure(message: str) -> Error:
 
 
 def _weft():
-    """The Weft binding providing the truss-host operation pair, or None."""
     try:
         import weft
     except ImportError:
@@ -58,7 +56,6 @@ def _compile(weft) -> dict:
 
 
 def _statement(program: dict) -> tuple[str, list[str], int] | None:
-    """The program's single statement, after the host's obligation check."""
     if not set(program.get('obligations', ())) <= _KNOWN_OBLIGATIONS:
         return None
     statements = program.get('statements')
@@ -80,7 +77,6 @@ def _outcome(weft, program: dict, rows: list) -> Outcome[InstallationObservation
 
 
 def _text_rows(rows: object, columns: int) -> list | None:
-    """Host-side shape guard: Weft's check owns validation of the values."""
     if type(rows) is not list:
         return None
     out = []
@@ -91,7 +87,6 @@ def _text_rows(rows: object, columns: int) -> list | None:
     return out
 
 
-# Any non-text cell is passed on as a non-string so Weft's check rejects it.
 _NOT_TEXT = 0
 
 
@@ -118,9 +113,7 @@ def inspect_installation(connection: HostConnection) -> Outcome[InstallationObse
     sql, params, columns = statement
     if params:
         return _failure('Unsupported Weft program')
-    # The pg8000 boundary refuses raw savepoint SQL, and this path's contract
     # predates CONTRACT-015: Weft's single read statement runs directly and a
-    # native failure propagates for the host to roll back, as before.
     rows = connection.run_non_lifecycle(sql)
     checked = _text_rows(rows, columns)
     if checked is None:

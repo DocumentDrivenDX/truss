@@ -55,7 +55,6 @@ def _binary(value, maximum):
 
 
 def encode_admission_request(value, ordinal, *, maximum_sql_bytes=1_048_576):
-    """Encode only; a valid decimal is never an original issuance witness."""
     if (type(value) is not NativeAdmissionInput or type(value.family) is not str
             or value.family not in _FUNCTIONS or type(value.artifacts) is not tuple
             or len(value.artifacts) != 6):
@@ -95,7 +94,6 @@ def encode_admission_request(value, ordinal, *, maximum_sql_bytes=1_048_576):
               + _FUNCTIONS[value.family] + '(')
     ordinal_sql = ordinal + '::pg_catalog.int8'
     def size(kind, data):
-        # ASCII grammar and hexadecimal output: exact preflight before hex allocation.
         binary_size = len("pg_catalog.decode('', 'hex')") + 2 * len(data)
         return binary_size if kind == 'binary' else len("pg_catalog.convert_from(, 'UTF8')") + binary_size
     encoded_size = len(prefix) + len(ordinal_sql) + sum(size(k, b) + 2 for k, b in arguments) + 1

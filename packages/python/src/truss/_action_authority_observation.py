@@ -24,7 +24,6 @@ class ActionAuthorityObservation:
 
 
 def observe_current_action_authority_with_cursor(cursor, *, original, registration, ticket, store_context):
-    """Requires both original mapping SHARE cuts before native role cuts."""
     store_context = _capture_action_store_context(store_context)
     if (type(registration) is not ActionRegistration or type(store_context) is not ActionStoreObservation
             or store_context.authority is not False or not store_context.binding_matches):

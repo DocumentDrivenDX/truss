@@ -65,7 +65,6 @@ def extract_definitions(original: bytes, pointers) -> dict[str, bytes]:
 
 
 def extract_definition_locations(original: bytes,pointers):
-    """One bounded walk; callers can share the source without retained slices."""
     decode_catalog_source_json(original)
     requested={}
     prefixes={()}

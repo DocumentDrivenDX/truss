@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Private physical row-home forest check; original scope/meaning/authority external."""
 from ._row_image_capture import RowImageCapture
 from ._row_event_attribution import _index, _integer
 
@@ -13,7 +12,6 @@ def check_row_image_tree(capture):
     """
     def refuse(): raise ValueError('row-image-tree:unavailable')
     if type(capture) is not RowImageCapture: refuse()
-    # Constructor equality is not original custody; correspondence precedes use.
     try:
         index = _index(capture.images)
         states = {key[1]: image for key, image in index.items() if key[0] == 'state'}
@@ -59,7 +57,6 @@ def check_row_image_tree(capture):
             if (identity in scalars) != (kind == b'scalar'): refuse()
         if any(identity not in nodes for identity in scalars): refuse()
         for values in sequences.values():
-            # Nonnegative unique n slots are contiguous iff each is less than n.
             if any(value >= len(values) for value in values): refuse()
         pending = list(roots); seen = set()
         while pending:

@@ -81,7 +81,6 @@ class HostCallRecovery:
                 entry=_Entry(self,reference,boundary,record,slots,slots[0],slots[0])
                 retained=(*self._entries,entry)
                 native_retained=(*boundary._host_call_records,entry)
-                # Both owners retain every preallocated fact slot before acquisition.
                 self._entries=retained
                 boundary._host_call_records=native_retained
                 record.recovery_entry=entry
@@ -109,8 +108,6 @@ class HostCallRecovery:
             if type(record.result) is Ok and type(record.result.value) is record.control_type:
                 facts.settlement=record.result.value.state
                 facts.sql_state=record.result.value.evidence.sql_state
-            # No summary/snapshot construction after native effects. Inspection
-            # projects this sealed slot; failed publication cannot erase it.
             entry.frozen=facts
 
     def publish(self,record,phase):
@@ -138,7 +135,6 @@ class HostCallRecovery:
                 boundary=None
                 return self._errors['execution_obligation']
             facts=entry.frozen
-            # The same original boundary lock synchronizes this historical receipt.
             released=facts.release is not None and facts.release.published
             phase='settled' if released else facts.phase
             custody='released' if released else 'unresolved' if phase=='acquiring' else 'not_acquired' if not facts.acquired else 'held' if phase=='in_flight' else 'unresolved'
@@ -153,7 +149,6 @@ class HostCallRecovery:
                     handback=('released' if released else 'unresolved') if facts.settlement is not None else None)
             return Ok(CallObservation(entry.record.kind,phase,custody,outcome,facts.native_complete,facts.native_revision))
         except Exception:
-            # Failed diagnostic allocation/projection changes no native facts.
             return self._errors['execution_obligation']
         finally:
             if boundary is not None:boundary._lock.release()

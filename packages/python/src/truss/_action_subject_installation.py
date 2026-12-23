@@ -27,7 +27,6 @@ class PendingActionSubjects:
 
 
 def bootstrap_action_subjects_in_transaction(host, transaction, *, bindings, with_action_roles=False):
-    """Explicit native LOGIN→opaque identity/kind association, not a login API."""
     if (type(host) is not PsycopgHost or type(bindings) is not tuple or type(with_action_roles) is not bool
             or not 1 <= len(bindings) <= 256
             or any(type(row) is not tuple or len(row) != 3

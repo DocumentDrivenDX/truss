@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Explicit selected temporal transport; ordinary ExactValue stays unchanged."""
 from .contracts import LocalTimestampValue, validate_local_timestamp_text
 from ._record_schema import _wire_cell
 

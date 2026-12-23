@@ -35,7 +35,6 @@ class NativeRuntimeOperations(Protocol):
 
     def renew_feed_source_custody_in_transaction(self, transaction: TransactionHandle,
             handle: FeedSourceCustodyHandle, *, phase: Literal['before_ack','ack_unresolved']) -> Outcome[FeedSourceObservation | FeedUnavailable]:
-        """Recheck and persist custody phase in a writable transaction."""
         ...
 
     def acknowledge_feed_under_source_custody_in_transaction(self, transaction: TransactionHandle,
@@ -43,7 +42,6 @@ class NativeRuntimeOperations(Protocol):
 
     def reconcile_feed_ack_under_source_custody_in_transaction(self, transaction: TransactionHandle,
             handle: FeedSourceCustodyHandle, selection: FeedSourceSelection, *, receipt_bytes: bytes) -> Outcome[FeedAckReconciled | FeedUnavailable]:
-        """Observe an uncertain ACK in a fresh read-only, unassigned transaction."""
         ...
 
     def close_feed_source_custody_in_transaction(self, transaction: TransactionHandle,

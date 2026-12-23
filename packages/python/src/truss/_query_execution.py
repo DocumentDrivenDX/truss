@@ -55,8 +55,6 @@ class _SynchronousContext:
         try:
             return _synchronous(entered)
         except BaseException as error:
-            # Original entry completed: cleanup belongs to this wrapper even
-            # though Python will not call __exit__ after a rejected entry.
             self.__exit__(type(error), error, error.__traceback__)
             raise
 
@@ -68,7 +66,6 @@ class _SynchronousContext:
 
 
 def _freeze_result(value):
-    # Private development profile bounds, not shared semantic/product ceilings.
     nodes, text = 4096, 1048576
     ancestors = set()
     def visit(value, depth):
@@ -93,14 +90,12 @@ def _freeze_result(value):
         identity = id(value)
         if identity in ancestors:
             raise CompileRefusal('decoder', 'Cyclic decoded result refused')
-        # Bound cardinality before scanning/allocating or inspecting every key.
         if len(value) > nodes:
             raise CompileRefusal('decoder', 'Decoded result exceeds admitted bounds')
         ancestors.add(identity)
         try:
             if type(value) in (tuple, list):
                 return tuple(visit(child, depth + 1) for child in value)
-            # Only this producer creates proxies; input proxies can hide callbacks.
             frozen = {}
             for key, child in value.items():
                 if type(key) is not str:
@@ -114,7 +109,6 @@ def _freeze_result(value):
 
 
 def _validate_transport_rows(rows, column_count):
-    # Local buffered profile: bound work before original decoder invocation.
     if type(rows) not in (tuple, list) or len(rows) > 4096:
         raise CompileRefusal('transport', 'Bounded complete row sequence required')
     cells, text = 4096, 1048576

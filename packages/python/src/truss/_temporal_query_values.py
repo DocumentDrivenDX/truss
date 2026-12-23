@@ -86,8 +86,6 @@ carrier through its existing temporal_token entrypoint before model release.
     if program['version']=='weft.engine-page/0.4':
         from ._temporal_query_execution import _page_metadata
         positions=_page_metadata(program)['visibleOutputPositions']
-        # Full descriptors still include every hidden ordering/Key column.
-        # Only the explicitly selected visible outputs reach the public model.
         outputs=[outputs[p-1] for p in positions]
     if (native.columns!=tuple(entry.result.model_fields)
             or native.columns!=tuple(o['name'] for o in outputs)

@@ -43,11 +43,8 @@ from __future__ import annotations
 
 from typing import Any
 
-#: The wire-spec token of the closed normalized document W3s checks.
 STORAGE_FACTS_SPEC = 'weft-storage-facts/0.1'
 
-#: The ten companion relations in Weft's canonical finding order
-#: (``record_check::COMPANION_RELATIONS``); every document enumerates each once.
 STORAGE_FACT_COMPANIONS = (
     'item_without_object',
     'object_without_item',
@@ -61,17 +58,13 @@ STORAGE_FACT_COMPANIONS = (
     'edge_without_link_item',
 )
 
-#: The bounded number of identity digests one companion group may name.
 MAX_COMPANION_EXAMPLES = 8
 
-# Id-only examples: the digest names the affected row without carrying key bytes,
-# documents or any other store payload out of the store.
 _OBJECT_ID_DIGEST = "encode(sha256(convert_to(o.id::text, 'UTF8')), 'hex')"
 _EDGE_ID_DIGEST = "encode(sha256(convert_to(e.id::text, 'UTF8')), 'hex')"
 
 
 _COMPANION_QUERIES: dict[str, tuple[str, str]] = {
-    # (count query, bounded example query naming affected row identities)
     'item_without_object': (
         'SELECT count(*) FROM truss.graph_copy_item i WHERE NOT EXISTS '
         '(SELECT 1 FROM truss.object o WHERE o.id = i.object_id)',
@@ -156,8 +149,6 @@ _DUPLICATE_QUERIES: dict[str, str] = {
                 'GROUP BY kind, type_id, key_bytes HAVING count(*) > 1) d',
 }
 
-# The digest-pair predicate of the loader-rendered guard rows: a guard matches a bucket
-# exactly when both stored digests equal sha256() of the bucket's original bytes.
 _GUARD_MATCHES_BUCKET = (
     'EXISTS (SELECT 1 FROM truss.object_key_bucket b '
     'WHERE g.namespace_sha256 = sha256(b.namespace_bytes) '
@@ -168,8 +159,6 @@ _GUARD_HASH_MISMATCH_QUERY = (
     f'SELECT count(*) FROM truss.key_bucket_guard g WHERE NOT {_GUARD_MATCHES_BUCKET}'
 )
 
-# Object columns PR 99 always writes in a known shape: ver 1, NULL retained/root,
-# equal created/updated timestamps, rev at the schema head.
 _OBJECT_COLUMNS_QUERY = (
     'SELECT count(*) FROM truss.object o WHERE o.ver <> 1 '
     'OR o.retained IS NOT NULL OR o.root_id IS NOT NULL OR o.root_type IS NOT NULL '
@@ -177,8 +166,6 @@ _OBJECT_COLUMNS_QUERY = (
     'OR o.rev <> (SELECT rev FROM truss.schema_head)'
 )
 
-# Item columns PR 99 always writes in a known shape; the xid disjunct exists only when
-# the receipt supplies the load transaction id (no receipt, no independent expectation).
 _ITEM_COLUMNS_BASE = (
     'NOT i.live OR i.object_id IS NULL OR i.version IS DISTINCT FROM 1 '
     "OR (i.kind = 'node' AND i.edge_id IS NOT NULL) "
@@ -190,15 +177,12 @@ _ITEM_COLUMNS_WITH_XID = (
     f'WHERE {_ITEM_COLUMNS_BASE} OR i.xid <> %s::xid8'
 )
 
-# Every loaded item joins its bucket through the object row it names, so its spelling must
-# equal the canonical umf-key-tuple-v1 form of its own key bytes.
 _KEY_SPELLINGS_QUERY = (
     'SELECT count(*) FROM truss.graph_copy_item i JOIN truss.object_key_bucket b '
     'ON b.object_id = i.object_id WHERE b.key_bytes <> convert_to('
     "'umf-key-tuple-v1:hex:' || encode(i.key_bytes, 'hex'), 'UTF8')"
 )
 
-# An edge's endpoint types must agree with the object rows sitting at its ends.
 _EDGE_END_TYPES_QUERY = (
     'SELECT count(*) FROM truss.edge e JOIN truss.object s ON s.id = e.source_id '
     'JOIN truss.object t ON t.id = e.target_id '

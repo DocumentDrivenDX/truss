@@ -13,7 +13,6 @@ from types import UnionType
 from typing import Generic, Literal, TypeAlias, TypeVar, Union, Unpack, get_args, get_origin, get_type_hints
 
 class Absent(Enum):
-    """Optional omission; distinct from both present null and an empty string."""
     ABSENT = 'absent'
 
 ABSENT = Absent.ABSENT
@@ -95,7 +94,6 @@ _LOCAL_TIMESTAMP_TEXT = re.compile(
 
 
 def validate_local_timestamp_text(text: str) -> str:
-    """Validate Truss's canonical local carrier without inferring a timezone."""
     if type(text) is not str or len(text) != 26 or not text.isascii() or not _LOCAL_TIMESTAMP_TEXT.fullmatch(text):
         raise ValueError('Canonical local timestamp text required')
     try:
@@ -110,7 +108,6 @@ def validate_local_timestamp_text(text: str) -> str:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class LocalTimestampValue(_Carrier):
-    """Canonical civil text; existing ExactValue/native profiles do not admit it."""
     text: str
     kind: Literal['localTimestamp'] = field(default='localTimestamp', init=False)
 

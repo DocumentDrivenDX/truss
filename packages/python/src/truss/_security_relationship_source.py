@@ -21,10 +21,10 @@ def capture_relationship_source_comparison(request,output):
 
 @dataclass(frozen=True,slots=True)
 class PreparedRelationshipSecuritySource:
- original_request:bytes # physical original catalog request
+ original_request:bytes
  accepted_catalog_assessment:bytes
- native_dependencies:bytes # original authored relationship compiler request
- original_response:bytes # original separate relationship producer output
+ native_dependencies:bytes
+ original_response:bytes
  native_guard:tuple[bytes,bytes,int]|None=None
  security_ready:bool=field(default=False,init=False)
 

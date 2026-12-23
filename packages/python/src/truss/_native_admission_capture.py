@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Private bounded admission result capture; never artifact authority or readiness."""
 from dataclasses import dataclass
 import struct
 import re
@@ -98,8 +97,6 @@ class NativeAdmissionCapture(NativeResultCustody):
             raise NativeBoundaryRefusal('Exactly one admitted response row required')
 
     def observe(self, rows, call, issued_ordinal):
-        # The enclosing original dispatcher must additionally bind this call to
-        # its retained request/entry; this capture does not register any authority.
         if (type(call) is not NativeCall or call is not self.boundary.last_call
                 or not call.capture_complete or call.driver_raised
                 or call.final_status != b'T' or self.failed or self.response_stage != 4

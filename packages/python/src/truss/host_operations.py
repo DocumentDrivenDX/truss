@@ -25,11 +25,8 @@ import json
 PROTOCOL = 'truss-host/0.1'
 PROTOCOL_GRAPH = 'truss-host/0.2'
 PROTOCOL_V3 = 'truss-host/0.3'
-# Operations that require the truss-host/0.3 protocol: the copy-store writers, and
-# records.read, whose Weft program admits 0.3 only (it refuses 0.2 as unsupported).
 _V3_OPERATIONS = frozenset({'graph.replace', 'graph.apply_batch', 'graph.changes',
                             'graph.reset_positions', 'records.read'})
-#: The record-reading operation whose direct surface passes the bulk-load reader
 #: gate (CONTRACT-016 post-F3v follow-on) before any program statement runs.
 RECORDS_OPERATION = 'records.read'
 _KNOWN_OBLIGATIONS = frozenset({
@@ -138,7 +135,6 @@ def _host_outcome(connection, error):
 
 
 def _rollback(control, connection, name):
-    """Roll back and release. False when both steps are not confirmed."""
     if connection is not None and connection.info.transaction_status not in _ready():
         return False
     try:
@@ -153,7 +149,6 @@ def _rollback(control, connection, name):
 
 
 def _finish(control, connection, name, result, release):
-    """End the savepoint. The first cause stays; cleanup failure adds transaction_unusable."""
     if release:
         try:
             control(f'RELEASE SAVEPOINT {name}')
@@ -175,13 +170,11 @@ def _finish(control, connection, name, result, release):
 
 
 def _pull(connection):
-    """Read one libpq result, waiting until the socket has it. Does not block inside the lock."""
     from psycopg.generators import fetch
     return connection.wait(fetch(connection.pgconn))
 
 
 def _abandon(connection):
-    """Cancel a query that is still running and read until the driver reports it is done."""
     try:
         cancel = connection.pgconn.get_cancel()
         try:
@@ -264,7 +257,6 @@ class _RowStop(Exception):
 
 
 class _CallerStop(Exception):
-    """The caller's own function failed. The cause is that exception object."""
     def __init__(self, error):
         super().__init__('caller stopped the operation')
         self.error = error
@@ -280,7 +272,6 @@ def _deliver(on_item):
 
 
 def _setup(program, statement, control, propagate, connection):
-    """Run ``setup`` in its own savepoint and release it before the round. The row is ignored."""
     import psycopg
     setup = program['setup']
     control('SAVEPOINT truss_setup')
@@ -304,7 +295,6 @@ def _setup(program, statement, control, propagate, connection):
 
 
 def _checked(program, statement, control, propagate, check, row_check, on_item, connection):
-    """Run the statements and the check while ``truss_operation`` is still open."""
     obligations, statements = program['obligations'], program['statements']
     streaming = 'stream_rows' in obligations
     control('SAVEPOINT truss_operation')
@@ -390,7 +380,6 @@ def _stream_round(program, statements, connection, row_check, on_item, check, pr
 
 
 def _legacy(statements, statement, control, propagate):
-    """The ``truss-host/0.2`` loop: savepoint, record errors, roll back, release. Check stays outside."""
     import psycopg
     results = []
     control('SAVEPOINT truss_operation')
@@ -466,7 +455,6 @@ def _execute(connection, program: dict, *, check=None, row_check=None, on_item=N
 
 
 def _reported_protocol(compile_):
-    """What this binding says it speaks. A stand-in with no mark is not an older Weft."""
     reported = getattr(compile_, 'truss_host_protocol', None)
     if type(reported) is str:
         return reported
@@ -478,7 +466,6 @@ def _reported_protocol(compile_):
 
 
 def _drive(operation: str, input, pair, execute):
-    """compile, then execute and check until Weft returns an outcome envelope."""
     compile_, check = pair[0], pair[1]
     needed = _protocol(operation, input)
     reported = _reported_protocol(compile_)
@@ -492,7 +479,6 @@ def _drive(operation: str, input, pair, execute):
         results = execute(program)
         if 'outcome' in results:
             return results
-        # A checked savepoint already called check. A continuation is the next program.
         if 'program' in results:
             response = results
             continue
@@ -541,7 +527,6 @@ def run_operation(connection, operation: str, input: dict | None = None, *, pair
 
     if operation == RECORDS_OPERATION:
         # CONTRACT-016 post-F3v follow-on: this module stays thin -- the gate
-        # module owns barrier ordering, admission and the sanitized refusal.
         from truss._bulk_read_gate import guard_records_read
         return guard_records_read(connection, run=drive)
     return drive()
@@ -574,15 +559,10 @@ def _audit_records_read(connection, operation_input, *, pair=None, on_item=None)
             raise stop.error
 
     from truss._bulk_read_gate import admit_open_snapshot
-    # Preconditions are enforced here rather than assumed by a flag: the
-    # connection must sit inside the audit's repeatable-read read-only snapshot,
-    # and authorization plus admission run inside it before the program does.
     admit_open_snapshot(connection)
     return drive()
 
 
-# SQLSTATEs the host classifies (cancellation, whole-transaction retry) rather than
-# a Weft program recording them as a native statement error.
 _HOST_CLASSIFIED = frozenset({'57014', '40001', '40P01'})
 
 
@@ -625,7 +605,6 @@ def run_operation_in_transaction(host, transaction, operation: str, input: dict 
     def execute(program):
         caller, kept = [], []
         def run(work, observed):
-            # Old callers replace _execute_program and accept only the four positional arguments.
             obligations = program.get('obligations') if type(program) is dict else None
             inside = type(obligations) is list and bool({'checked_savepoint', 'stream_rows'} & set(obligations))
             extra = {'check': check, 'row_check': row_check, 'on_item': on_item, 'connection': work.connection} if inside else {}
@@ -633,7 +612,6 @@ def run_operation_in_transaction(host, transaction, operation: str, input: dict 
                 result = _execute_program(program, work.execute_server_bound, lambda command: work.execute(command, prepare=False),
                                           _HOST_CLASSIFIED, **extra)
             except _CallerStop as stop:
-                # Keep it out of the host's classifier. The same object is raised after custody returns.
                 caller.append(stop.error)
                 return None
             if isinstance(result, dict) and result.get('transaction_unusable'):
@@ -658,9 +636,6 @@ def run_operation_in_transaction(host, transaction, operation: str, input: dict 
 
     if operation == RECORDS_OPERATION:
         # CONTRACT-016 post-F3v follow-on (review fix): the custody surface is
-        # the same direct adapter path as run_operation and passes the same
-        # gate; this module stays thin -- the gate module owns barrier ordering,
-        # authorization, admission and the sanitized refusal.
         from truss._bulk_read_gate import guard_records_read
         return guard_records_read(host.connection, run=dispatch)
     return dispatch()

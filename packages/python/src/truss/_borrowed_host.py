@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Selected idle connection attachment; never creates or settles a connection."""
 from importlib.metadata import version
 from ._native_attachment import DriverAttachment
 from .host import HostConnection,HostSession
@@ -85,8 +84,6 @@ class BorrowedHost:
 
 
 def original_control_profile_unlocked(boundary):
-    # The profile acquires boundary._lock. Detach already holds that lock, so
-    # verify the exact retained driver pointers here without nested acquisition.
     con=boundary._connection
     return (con._sock is boundary._original_stream and con._usock is boundary._original_socket
         and set(con.message_types)==set(boundary._original_handlers)

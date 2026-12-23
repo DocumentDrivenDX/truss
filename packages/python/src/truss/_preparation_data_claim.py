@@ -49,7 +49,6 @@ def _current_data(cursor, observed):
 
 
 def capture_preparation_claim_data(session):
-    """Retain actual original engine session/handle association, not a PID claim."""
     if type(session) is not _EnginePreparationSession:
         return Error(ExecutionFailure('execution_obligation', 'Original engine preparation session required'))
     def capture(cursor, observed):
@@ -78,8 +77,6 @@ def issue_preparation_data_claim_in_transaction(host, transaction, *, anchor_id,
     except (ValueError, TypeError, AttributeError):
         return Error(ExecutionFailure('execution_obligation', 'Original retained data claim input required'))
 
-    # Observe through the same original handle again; no replacement connection
-    # or caller-supplied tuple is promoted to captured engine custody.
     current = data._session.run_operation(_current_data)
     if isinstance(current, Error): return current
     if current.value != (data.data_pid, data.data_xid):

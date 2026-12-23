@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Private structural registry decoding; no producer/cut/authority admission."""
 COLUMNS = ('original_writer_xid','operation_ordinal','operation_kind','phase',
            'effect_generation','readiness_generation','sealed_generation','application_generation',
            'original_context_bytes_hex','original_definition_bytes_hex','original_input_bytes_hex',
@@ -41,8 +40,6 @@ def decode_operation_registry(actual_xid, columns, rows, command, affected_rows,
                 if i not in (5,6,7,15): refuse()
             else:
                 if type(value) is not str or len(value)>maximum_bytes-total: refuse()
-                # Every supported integer/kind/phase/hex carrier is ASCII.
-                # Check the bound before scanning; never allocate encoded copies.
                 if not value.isascii(): refuse()
                 total+=len(value)
         if values[0]!=actual_xid: refuse()
