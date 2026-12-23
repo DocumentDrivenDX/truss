@@ -37,7 +37,6 @@ def expect(value, kind):
 
 @contextmanager
 def adopted(connection, *, commit=True):
-    """Confirm host release before settlement; close an unusable owned connection."""
     connection.execute('BEGIN')
     host = adopt_psycopg_host(connection, statement_timeout_ms=10000, operation_timeout_ms=30000)
     try:
@@ -66,7 +65,6 @@ def adopted(connection, *, commit=True):
 
 def original_sources():
     request = json.loads(Path(__file__).with_name('current-query-model-request.json').read_bytes())
-    # Keep the exact derived current-format inner strings and pins; do not reserialize models.
     modules = [{'pin': m['pin'], 'documentJson': m['documentJson']} for m in request['modules']]
     documents = tuple(CatalogDocument(m['pin']['documentId'], m['pin']['revision'],
                                      m['documentJson'].encode('utf8')) for m in modules)
@@ -96,8 +94,6 @@ def run_workflow(directory, *, bun_executable='bun'):
         with psycopg.connect(**params, autocommit=True, options='-c statement_timeout=10000') as admin:
             with adopted(admin) as (_, tx, assembly):
                 installed = success(assembly.install_in_transaction(tx))
-            # Local development roles only. Production identity/bootstrap setup
-            # remains the host's responsibility; no administrative data seeding.
             admin.execute('CREATE ROLE policy_person LOGIN')
             admin.execute('CREATE ROLE policy_reader NOLOGIN')
             admin.execute('CREATE ROLE policy_writer NOLOGIN')
@@ -140,8 +136,6 @@ def run_workflow(directory, *, bun_executable='bun'):
                     expect(success(assembly.apply_in_transaction(tx,
                         context.input(tuple(operations), MapValue(entries=())), RequestNone(),
                         documents=documents, bun_executable=bun_executable)), GroupSuccess)
-            # The ordinary connection is closed. The host must keep all other
-            # ordinary traffic/new connections stopped until activation commits.
             with adopted(admin) as (installer, tx, _):
                 success(register_current_query_sources_in_transaction(installer, tx,
                     initialize_bytes=initialize, accepted_request_bytes=accepted, query_originals=originals))
@@ -149,8 +143,6 @@ def run_workflow(directory, *, bun_executable='bun'):
                     bindings=(('policy_person', 'alice'),)))
                 success(activate_current_query_protection_in_transaction(installer, tx,
                     subject_registration=subjects))
-            # Begin a fresh dedicated private transaction after committed
-            # activation. It has no previous business operation or assigned xid.
             with psycopg.connect(**person_params, autocommit=True, options='-c statement_timeout=10000') as person:
                 with adopted(admin, commit=False) as (worker, worker_tx, _):
                     with adopted(person) as (_, tx, assembly):
@@ -161,8 +153,6 @@ def run_workflow(directory, *, bun_executable='bun'):
                             document_ids=('domain',), parameters={'minimum': 9007199254740993})), QueryRows)
                         if rows.columns != ('salary',) or rows.rows != (('[private]',),):
                             raise RuntimeError(f'Unexpected policy query result: {rows!r}')
-            # Both transaction hosts are confirmed detached and settled before connections
-            # or the owned local server close. Only the allowed public row leaves.
             return {'columns': list(rows.columns), 'rows': [list(row) for row in rows.rows]}
 
 

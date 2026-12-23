@@ -69,7 +69,6 @@ def run_reads(corpus_path, directory, *, bun='bun', case_ids=CASES):
             admin.execute(psycopg.sql.SQL('CREATE ROLE {} LOGIN').format(psycopg.sql.Identifier(user)))
             people[user] = stack.enter_context(psycopg.connect(**dict(params, user=user), autocommit=True, options='-c statement_timeout=10000'))
             if grant.get('admin'):
-                # Catalog administration does not make this person a database superuser.
                 admin.execute(psycopg.sql.SQL('GRANT {} TO {} WITH SET FALSE').format(
                     psycopg.sql.Identifier(installed.registrar_role), psycopg.sql.Identifier(user)))
         registrar = next(g['user'] for g in grants if g.get('admin'))
@@ -130,7 +129,6 @@ def run_reads(corpus_path, directory, *, bun='bun', case_ids=CASES):
         with transaction(people[seed['as']], read_only=True) as (assembly, tx):
             if not expect(success(assembly.reached_in_transaction(tx, token)), ReceiptIncluded).included:
                 raise AssertionError('Original fixture commit is not source-visible')
-        # The original sync has authority inclusion evidence; no replica sync is claimed.
         for case in selected:
             case_input = case_request = case_actor = None
             cursors = {}
@@ -170,7 +168,6 @@ def run_reads(corpus_path, directory, *, bun='bun', case_ids=CASES):
                             results=applied.response.semantic.results
                             if len(results)!=len(items) or any(not isinstance(result,Created) or result.operation!='create_object' or result.alias!=f'batch:{index}' for index,result in enumerate(results)):
                                 raise AssertionError('Atomic batch requires two actual native object creations')
-                    # Counts/tokens are exposed only after the caller's known commit.
                     if 'error' in step['expect']:continue
                     if saved is not None:
                         committed=expect(applied.response,CommittedReceiptReplay)
@@ -227,8 +224,6 @@ def run_reads(corpus_path, directory, *, bun='bun', case_ids=CASES):
                             if archived.content!=source or visible is None or visible['documentSha256']!=sha256(source).hexdigest() or current_type is None or not any(k['typeId']==current_type['typeId'] and k['keyId']==solution_key['id'] for k in visible['keys']):
                                 raise ValueError('Current authorized source/catalog/key required for host endpoint rejection')
                             host_rejections.append((3,'relationship','missing_endpoint'))
-                    # The original consumer summary combines actual native results and
-                    # a separately identified host rejection, only after host commit.
                     counts={'created':int(native.counts.created_pending),'skipped':int(native.counts.skipped),'rejected':int(native.counts.rejected)+len(host_rejections)}
                     wanted=step['expect']['import']
                     kinds=['entity' for result in native.outcomes if isinstance(result,ImportRejected)]+[kind for _,kind,_ in host_rejections]
@@ -269,8 +264,6 @@ def run_reads(corpus_path, directory, *, bun='bun', case_ids=CASES):
                         if edge_report.status!='processed' or edge_report.unprocessed_indices or len(edge_report.outcomes)!=1 or not isinstance(edge_report.outcomes[0],ImportCreated) or len(edge_report.batches)!=1 or not isinstance(edge_report.batches[0],PendingBatch):
                             raise AssertionError('Selected edge import must complete with one pending created result')
                         reports.append(edge_report)
-                    # Keep native reports pending as returned; only the host knows its
-                    # outer commit. No combined report, commit evidence or token is invented.
                     imported={'created':sum(int(report.counts.created_pending) for report in reports),'skipped':sum(int(report.counts.skipped) for report in reports),'rejected':sum(int(report.counts.rejected) for report in reports)}
                     if imported!=step['expect']['import']:raise AssertionError('Original import counts differ')
                     continue
@@ -351,8 +344,6 @@ def run_reads(corpus_path, directory, *, bun='bun', case_ids=CASES):
                             if validation!=step['expect']['validation']:raise AssertionError('Original rollback preview differs')
                             continue
                         invocations[invocation]=(step['action'],dict(inputs),case_input,case_request)
-                    # Retain the original request: obtain a committed receipt by retrying
-                    # only after the caller's known successful outer commit.
                     with transaction(people[case_actor]) as (assembly,tx):
                         replay=expect(success(assembly.apply_in_transaction(tx,case_input,case_request,documents=documents,bun_executable=bun)),GroupSuccess)
                         committed=expect(replay.response,CommittedReceiptReplay)
@@ -461,9 +452,6 @@ def run_reads(corpus_path, directory, *, bun='bun', case_ids=CASES):
                         raise AssertionError('Original required whole-object metadata missing')
                 expected = step['expect']
                 actual_rows = [{name: list(value) if type(value) is tuple else value for name, value in zip(rows.columns, row, strict=True)} for row in rows.rows]
-                # The original consumer _check_rows requires equal row count and
-                # compares every authored expected field; whole-object expectations
-                # deliberately omit other returned fields. Never trim actual rows.
                 row_match='rows' not in expected or len(actual_rows)==len(expected['rows']) and all(all(name in actual and actual[name]==value for name,value in wanted.items()) for actual,wanted in zip(actual_rows,expected['rows'],strict=True))
                 if not row_match or ('row_count' in expected and len(actual_rows)!=expected['row_count']) or ('columns' in expected and list(rows.columns) != expected['columns']):
                     raise AssertionError(f'Original expected read differs: {case["id"]}; columns={rows.columns!r}; actual={actual_rows!r}; expected={expected!r}')
