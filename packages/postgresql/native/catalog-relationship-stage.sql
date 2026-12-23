@@ -1,5 +1,3 @@
--- Internal already-resolved authored relationship persistence, not public acceptance.
--- Candidate lineage is derived from the archived original authored declaration.
 CREATE FUNCTION truss.runtime_stage_new_relationship(revision int,document_id text,module_id text,
   relationship jsonb,source_ids int[],target_ids int[])
 RETURNS text LANGUAGE plpgsql VOLATILE SECURITY INVOKER
@@ -75,8 +73,6 @@ BEGIN
     RAISE EXCEPTION 'relationship does not match original declaring module source' USING ERRCODE='55000';
   END IF;
   identity_bytes:=truss.runtime_catalog_lineage(revision,'authored',document_id,module_id,relationship->>'id');
-  -- This JSON-source profile resolves UMF module/element references inside their
-  -- original document. Cross-document resolution requires an explicit later profile.
   FOR endpoint_ordinal IN 1..cardinality(source_ids) LOOP
     original_endpoint:=relationship->'source'->(endpoint_ordinal-1);
     PERFORM 1 FROM truss.type_def t WHERE t.type_id=source_ids[endpoint_ordinal]
@@ -102,7 +98,6 @@ BEGIN
     PERFORM 1 FROM truss.type_def t WHERE t.type_id=endpoint AND t.kind='record' AND NOT t.provisional AND t.retired_rev IS NULL;
     IF NOT FOUND THEN RAISE EXCEPTION 'missing active original endpoint' USING ERRCODE='55000'; END IF;
   END LOOP;
-  -- Baseline storage has one target-key column; heterogeneous authored keys refuse.
   IF (SELECT count(DISTINCT coalesce(value->>'key','')) FROM jsonb_array_elements(relationship->'target'))>1 THEN
     RAISE EXCEPTION 'heterogeneous target keys require another admitted storage profile' USING ERRCODE='0A000';
   END IF;

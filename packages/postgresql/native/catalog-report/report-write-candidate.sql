@@ -1,6 +1,3 @@
--- Administrative rollback-only construction/write algorithm. Not installed
--- report authority and not called by the configured acceptance route.
--- Logical host strings remain tagged UTF8 throughout construction and encoding.
 CREATE FUNCTION truss.runtime_catalog_report_native_tree(value jsonb, depth int DEFAULT 0)
 RETURNS jsonb LANGUAGE plpgsql IMMUTABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE children jsonb:='[]'::jsonb; entry record; kind text;
@@ -32,9 +29,6 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_catalog_report_native_tree(jsonb,int) FROM PUBLIC;
 
--- Decode original numeric-free JSON lexically into tagged UTF8. PostgreSQL text
--- never holds logical string/key NUL. Syntax, escapes and surrogate pairs are
--- checked before any report write; duplicate logical keys are rejected by codec.
 CREATE FUNCTION truss.runtime_catalog_report_parse_value(original bytea, start_at int, depth int)
 RETURNS TABLE(tree jsonb,next_at int,node_count int)
 LANGUAGE plpgsql IMMUTABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
@@ -158,8 +152,6 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_catalog_report_map_origin_tree(jsonb,int) FROM PUBLIC;
 
--- Selected Draft2020-12 structural vocabulary over tagged values. This is
--- private shape checking against exact archived schemas, not semantic admission.
 CREATE FUNCTION truss.runtime_catalog_report_shape_matches(node jsonb, rule jsonb,
  registry jsonb, base_uri text, depth int DEFAULT 0) RETURNS boolean
 LANGUAGE plpgsql IMMUTABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
@@ -207,8 +199,6 @@ BEGIN
   END LOOP;
   FOR member IN SELECT value FROM jsonb_array_elements(node->'members') LOOP
    raw:=decode(member->>'keyUtf8Hex','hex');
-   -- Schema property names are textual. An unmatched logical NUL key is an
-   -- additional property; it is never decoded into PostgreSQL text.
    IF position(decode('00','hex') IN raw)>0 THEN
     IF rule->'additionalProperties'='false'::jsonb THEN RETURN false; END IF;CONTINUE;
    END IF;
@@ -270,8 +260,6 @@ BEGIN
  IF context->>'interfaceVersion' IS DISTINCT FROM 'truss-native-operation-context/0.4' THEN
   RAISE EXCEPTION 'original configured candidate context required' USING ERRCODE='55000'; END IF;
  SELECT * INTO STRICT before_graph FROM truss.runtime_collect_configured_catalog_graph();
- -- This registration is explicitly candidate-only. It is NOT one of the four
- -- original production authority sources, even when all profile pins match.
  PERFORM truss.runtime_require_unique_source_json(convert_from(original_registration,'UTF8')::json);
  registration:=convert_from(original_registration,'UTF8')::jsonb;
  IF jsonb_typeof(registration) IS DISTINCT FROM 'object'
@@ -345,7 +333,6 @@ BEGIN
   schema_registry:=schema_registry||jsonb_build_object(schema_value->>'$id',schema_value);
   identities:=array_append(identities,selected_artifact_identity);
  END LOOP;
- -- The revision composition is independently selected source semantics, not authority.
  selected_artifact_identity:='packages/python/src/truss/_profiles/catalog-revision-composition-candidate.json';
  IF (SELECT count(*) FROM truss.installation_archive a WHERE a.installation_id=context->>'installationId'
   AND a.artifact_role='input' AND a.artifact_identity=selected_artifact_identity)<>1 THEN
@@ -437,16 +424,12 @@ BEGIN
  IF NOT truss.runtime_catalog_report_shape_matches(report_tree,schema_registry->'urn:truss:proposal:acceptance-report:0.3.0',
   schema_registry,'urn:truss:proposal:acceptance-report:0.3.0') THEN
   RAISE EXCEPTION 'complete selected candidate report shape required' USING ERRCODE='22023'; END IF;
- -- Only an administrative algorithm fixture calls this. No public assembly
- -- selection, accepted result, head transition or commit seal is issued here.
  INSERT INTO truss.catalog_acceptance_report(rev,report_bytes) VALUES(revision,original_report)
   RETURNING report_bytes INTO STRICT returned_report;
  IF returned_report IS DISTINCT FROM original_report OR NOT EXISTS(
   SELECT 1 FROM truss.catalog_acceptance_report r WHERE r.rev=revision AND r.report_bytes=original_report)
   OR (SELECT count(*) FROM truss.catalog_acceptance_report)<>1 THEN
   RAISE EXCEPTION 'original report insert and independent byte readback required' USING ERRCODE='55000'; END IF;
- -- Build the revision wire from the same retained originals, never a later
- -- caller-supplied report or a fresh acceptance clock.
  SELECT r.* INTO STRICT revision_row FROM truss.schema_rev r WHERE r.rev=revision;
  IF truss.runtime_canonical_tree_bytes(truss.runtime_catalog_report_native_tree(revision_row.origin))
   IS DISTINCT FROM truss.runtime_canonical_tree_bytes(origin) THEN

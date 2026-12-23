@@ -1,4 +1,3 @@
--- Unadopted fixed native capacity memo. Original profile/ACL/account closure remains external.
 CREATE TABLE truss.capacity_check_memo (
   singleton_id smallint PRIMARY KEY REFERENCES truss.row_home_capacity(singleton_id),
   writer_xid xid8,
@@ -32,7 +31,6 @@ BEGIN
     END IF;
     next_generation:=memo.dirty_generation+1;
   END IF;
-  -- Even equal counter images invalidate. Memo updates do not change the ledger.
   UPDATE truss.capacity_check_memo SET writer_xid=actual_xid,
     dirty_generation=next_generation,verified_generation=NULL WHERE singleton_id=1;
   RETURN NEW;
@@ -56,7 +54,6 @@ BEGIN
   IF memo.verified_generation IS NOT DISTINCT FROM memo.dirty_generation THEN RETURN NULL; END IF;
   SELECT c.original_layout_bytes,c.original_resource_profile_bytes INTO STRICT layout_bytes,resource_bytes
     FROM truss.row_home_capacity c WHERE c.singleton_id=1;
-  -- Stored profile equality is not independently registered profile authority.
   PERFORM truss.capacity_commit_check_original(layout_bytes,resource_bytes);
   UPDATE truss.capacity_check_memo SET verified_generation=dirty_generation WHERE singleton_id=1;
   RETURN NULL;

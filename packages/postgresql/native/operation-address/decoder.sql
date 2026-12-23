@@ -1,4 +1,3 @@
--- Private candidate exact address decoding; not original registry authority.
 CREATE OR REPLACE FUNCTION truss.operation_address_decode_original(original bytea)
 RETURNS TABLE(installation text,writer_xid xid8,operation_ordinal bigint)
 LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE CALLED ON NULL INPUT SECURITY INVOKER
@@ -23,7 +22,6 @@ BEGIN
   EXCEPTION WHEN invalid_text_representation OR character_not_in_repertoire THEN
     RAISE EXCEPTION 'original address syntax refused' USING ERRCODE='22023';
   END;
-  -- Objects, including duplicate-key objects, can never become accepted scalars.
   IF jsonb_typeof(parsed) IS DISTINCT FROM 'array' THEN
     RAISE EXCEPTION 'original address array required' USING ERRCODE='22023';
   END IF;

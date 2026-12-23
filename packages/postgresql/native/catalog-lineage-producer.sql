@@ -1,4 +1,3 @@
--- Candidate lineage codec, private component only; not a general canonical report encoder.
 CREATE FUNCTION truss.runtime_lineage_quote(value text) RETURNS text
 LANGUAGE plpgsql IMMUTABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE result text := '"'; ch text; point int; i int;

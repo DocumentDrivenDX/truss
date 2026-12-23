@@ -1,5 +1,3 @@
--- Fixed reference decimal(21,3) candidate, matching the pinned owner procedure.
--- Does not issue authored/native/resource/codec admission authority.
 CREATE FUNCTION truss.reference_decimal_coefficient_original(token text) RETURNS text
 LANGUAGE plpgsql IMMUTABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE parts text[] COLLATE pg_catalog."C"; fraction text COLLATE pg_catalog."C";
@@ -12,12 +10,10 @@ BEGIN
  IF parts IS NULL OR token COLLATE pg_catalog."C" ~ '[^0-9eE+.-]' THEN
   RAISE EXCEPTION 'complete reference JSON numeric grammar required' USING ERRCODE='22023';END IF;
  fraction:=coalesce(parts[3],'');digits:=ltrim(parts[2]||fraction,'0');
- -- Owner reference semantics: complete valid zero before nonzero exponent bound.
  IF digits='' THEN RETURN '0';END IF;
  exponent_text:=coalesce(parts[4],'0');
  IF length(exponent_text)>32 THEN
   RAISE EXCEPTION 'reference nonzero exponent subset exceeded' USING ERRCODE='54000';END IF;
- -- Exact bounded exponent counter only; no native cast of the original value.
  shift:=exponent_text::numeric-length(fraction)+3;
  IF shift<0 THEN
   IF -shift>length(digits) THEN RAISE EXCEPTION 'reference decimal rounding refused' USING ERRCODE='22023';END IF;

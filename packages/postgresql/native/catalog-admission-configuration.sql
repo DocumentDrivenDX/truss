@@ -1,4 +1,3 @@
--- Original pre-effect bytes under live operation custody; profile meaning remains unadmitted.
 CREATE FUNCTION truss.runtime_collect_catalog_admission_configuration(
  expected_writer_xid text,expected_operation_ordinal text,expected_effect_generation text,
  expected_configuration_profile_hex text)

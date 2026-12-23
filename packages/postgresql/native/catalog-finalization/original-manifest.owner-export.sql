@@ -11,7 +11,6 @@ BEGIN
  IF NOT (convert_from(original_input_bytes,'UTF8') IS JSON OBJECT WITH UNIQUE KEYS)
   OR NOT (convert_from(configuration_bytes,'UTF8') IS JSON OBJECT WITH UNIQUE KEYS) THEN
   RAISE EXCEPTION 'duplicate-preserving original input/configuration admission required' USING ERRCODE='22023'; END IF;
- -- JSONB conversion explicitly refuses NUL rather than silently normalizing it.
  original_input:=convert_from(original_input_bytes,'UTF8')::jsonb;
  configuration:=convert_from(configuration_bytes,'UTF8')::jsonb;
  IF revision_text IS NULL OR revision_text !~ '^[1-9][0-9]*$' OR length(revision_text)>10

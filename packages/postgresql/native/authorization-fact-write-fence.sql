@@ -1,5 +1,3 @@
--- Private installed per-relation fact guard; not complete authority admission.
--- Installer supplies/qualifies exact bindings and ALWAYS triggers separately.
 CREATE FUNCTION truss.runtime_fence_authorization_fact_write() RETURNS trigger
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 BEGIN

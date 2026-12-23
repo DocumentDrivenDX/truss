@@ -1,5 +1,3 @@
--- Internal whole-key batch; original source interpretation remains the UMF producer's.
--- A failing declaration rolls back every effect of this native statement.
 CREATE FUNCTION truss.runtime_stage_new_keys(revision int,candidates jsonb)
 RETURNS TABLE(owner_type_id text,key_id text,key_number text)
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER
@@ -41,7 +39,6 @@ BEGIN
   IF (SELECT count(*) FROM (SELECT DISTINCT value->>'ownerTypeId',value->>'keyId' FROM jsonb_array_elements(candidates)) q)<>jsonb_array_length(candidates) THEN
     RAISE EXCEPTION 'duplicate owner key declaration' USING ERRCODE='22023';
   END IF;
-  -- Resolve/check every owner through the scalar producer; never drop a missing owner in a join.
   FOR candidate IN SELECT value FROM jsonb_array_elements(candidates)
       ORDER BY (value->>'ownerTypeId')::int,(value->>'keyId') COLLATE "C" LOOP
     SELECT array_agg(p.value::int ORDER BY p.ordinality) INTO components

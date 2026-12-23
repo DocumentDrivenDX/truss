@@ -1,5 +1,3 @@
--- PostgreSQL16 numeric_send candidate finite mathematical decoder.
--- Original producer/descriptor/facets/resources remain independently admitted.
 CREATE FUNCTION truss.numeric_binary_witness_original(original bytea)
 RETURNS TABLE(negative boolean,digits text,exponent bigint)
 LANGUAGE plpgsql IMMUTABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$

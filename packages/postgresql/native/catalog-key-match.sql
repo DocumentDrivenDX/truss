@@ -1,4 +1,3 @@
--- Private owner-local authored key classification, not complete key migration admission.
 CREATE FUNCTION truss.runtime_match_key_identity(revision int,owner_id int,key_identity text)
 RETURNS TABLE(match_state text,owner_type_id text,key_number text,creation_revision text,retirement_revision text)
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$

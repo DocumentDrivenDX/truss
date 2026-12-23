@@ -1,5 +1,3 @@
--- Private native property prestate capture. Not a complete operation admission.
--- Retains deleted-parent attribution for the later original OLD/NEW observer.
 CREATE FUNCTION truss.runtime_capture_row_prestate(kind text,owner_id bigint,discriminator_id int,
   property_owner_id int,property_id int)
 RETURNS bytea LANGUAGE plpgsql VOLATILE SECURITY INVOKER
@@ -47,8 +45,6 @@ BEGIN
     FROM truss.row_home_node n WHERE n.state_id=native_state_id;
   SELECT coalesce(jsonb_agg(to_jsonb(s) ORDER BY s.node_id),'[]'::jsonb) INTO scalar_snapshot
     FROM truss.row_home_scalar s WHERE s.state_id=native_state_id;
-  -- Native JSON is an opaque snapshot codec, not the canonical report encoder.
-  -- All original native cells remain inside these exact bytes; host numeric parsing is forbidden.
   captured:=convert_to(jsonb_build_object('interfaceVersion','truss-native-row-prestate/0.1',
     'writerXid',op.original_writer_xid::text,'operationOrdinal',op.operation_ordinal::text,
     'effectGeneration',op.effect_generation::text,'operationKind',op.operation_kind,

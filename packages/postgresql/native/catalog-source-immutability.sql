@@ -1,4 +1,3 @@
--- Private component only: original archive custody; no insertion or retention authority.
 CREATE FUNCTION truss.runtime_immutable_catalog_source() RETURNS trigger
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 BEGIN

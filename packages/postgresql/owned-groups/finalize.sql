@@ -1,7 +1,4 @@
 -- SPDX-License-Identifier: MIT OR Apache-2.0
--- The trusted engine has already planned and written the group. Settlement
--- checks current custody, completeness and authority; it does not execute a
--- second semantic/history program over private immutable plans and effects.
 CREATE FUNCTION truss.runtime_owned_group_validate(selected_attempt uuid,check_final boolean) RETURNS void
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp SET TimeZone='UTC' SET bytea_output=hex AS $$
 DECLARE attempt truss.runtime_object_attempt%ROWTYPE;current_actor oid;initial_scope jsonb;
@@ -20,12 +17,8 @@ BEGIN
   RAISE EXCEPTION 'complete owned operation results required' USING ERRCODE='55000';END IF;
  SELECT plan->'initialScope',(plan->>'catalogRevision')::int INTO STRICT initial_scope,selected_revision
  FROM truss.runtime_owned_operation WHERE attempt_id=selected_attempt AND operation_index=0;
- -- At finish this is the executing revision. A later accepted revision in the
- -- same outer transaction may supersede it; commit retains historical readers.
  IF check_final AND selected_revision IS DISTINCT FROM (SELECT rev FROM truss.schema_head WHERE id=1) THEN
   RAISE EXCEPTION 'current finishing catalog revision required' USING ERRCODE='55000';END IF;
- -- Include original component owners and actual selected resources. No-op
- -- results have no transition but still require their original current writer.
  FOR owner IN
   SELECT DISTINCT document_id,module_id FROM (
    SELECT r.value->'identity'->'owner'->>'documentId' document_id,r.value->'identity'->'owner'->>'moduleId' module_id
@@ -46,8 +39,6 @@ BEGIN
   IF NOT truss.runtime_can_read_qualified(owner.document_id,owner.module_id,current_actor) THEN
    RAISE EXCEPTION 'current boundary reader required' USING ERRCODE='42501';END IF;
  END LOOP;
- -- Executed object types (including no-ops) use the compiled dependency
- -- union once per revision/type, rather than one authorization program per row.
  FOR owner IN
   WITH selected_types AS (
    SELECT DISTINCT (r.value->'identity'->>'typeId')::int type_id FROM jsonb_array_elements(attempt.results) r
@@ -60,8 +51,6 @@ BEGIN
   IF NOT truss.runtime_can_read_qualified(owner.document_id,owner.module_id,current_actor) THEN
    RAISE EXCEPTION 'current executed property/item reader required' USING ERRCODE='42501';END IF;
  END LOOP;
- -- Check historical property/item dependencies from actual captured images,
- -- including no-op sources, without reconstructing any history payload.
  FOR source_cut IN
   WITH selected_types AS MATERIALIZED (
    SELECT DISTINCT (r.value->'identity'->>'typeId')::int type_id FROM jsonb_array_elements(attempt.results) r
@@ -91,7 +80,6 @@ BEGIN
     RAISE EXCEPTION 'current historical property/item readers required' USING ERRCODE='42501';END IF;
   END LOOP;
  END LOOP;
- -- Root identity authorization is independent of reading an endpoint's type.
  FOR root_type IN
   SELECT DISTINCT roots.root_type FROM (
    SELECT (value->>'root_type')::int root_type FROM jsonb_each(initial_scope->'nodes')

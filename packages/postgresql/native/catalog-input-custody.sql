@@ -1,4 +1,3 @@
--- Private full-byte operation input comparison. Original issuer/security remains separate.
 CREATE FUNCTION truss.runtime_require_catalog_input(original_input bytea) RETURNS void
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE op truss.row_home_operation%ROWTYPE;

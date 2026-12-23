@@ -1,4 +1,3 @@
--- Private current-operation source observation, not registered binding authority.
 CREATE FUNCTION truss.runtime_collect_original_catalog_binding(original_revision int)
 RETURNS TABLE(binding_hex text,input_hex text,binding_sha256 text,writer_xid text,operation_ordinal text,effect_generation text)
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$

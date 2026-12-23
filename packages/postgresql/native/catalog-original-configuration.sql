@@ -1,6 +1,3 @@
--- Private current-configuration observation under original operation custody.
--- It does not prove the configuration present when operation admission began.
--- No committed installation, policy, binding or inventory meaning is admitted.
 CREATE FUNCTION truss.runtime_collect_catalog_original_configuration(
  expected_writer_xid text,expected_operation_ordinal text,expected_effect_generation text)
 RETURNS TABLE(context_hex text,configuration_generation text,key_reuse text,journal_mode text,
@@ -12,14 +9,10 @@ DECLARE original_context record;
  sizes record;
  captured truss.installation_admission%ROWTYPE;
 BEGIN
- -- The context collector independently checks original invoker, transaction,
- -- writer/ordinal/generation, actual epoch lock and registry correspondence.
  SELECT * INTO STRICT original_context
   FROM truss.runtime_collect_catalog_epoch_context(expected_writer_xid,
    expected_operation_ordinal,expected_effect_generation);
  context := convert_from(decode(original_context.context_hex,'hex'),'UTF8')::jsonb;
- -- Existing schema_head is the configuration lock home. Do not introduce a
- -- second installation_admission-row lock or claim this replaces full admission.
  PERFORM 1 FROM truss.schema_head h WHERE h.id=1 FOR SHARE;
  IF NOT FOUND THEN
   RAISE EXCEPTION 'original configuration head unavailable' USING ERRCODE='55000';

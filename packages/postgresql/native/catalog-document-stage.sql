@@ -1,5 +1,3 @@
--- Internal document persistence phase. No head/report/acceptance publication.
--- Caller must be the original protected acceptance producer; ordinary EXECUTE is revoked.
 CREATE FUNCTION truss.runtime_stage_catalog_document(
   document_id text, document_revision text, umf_version text,
   original_document text, original_validation jsonb, original_origin jsonb
@@ -29,7 +27,6 @@ BEGIN
       OR original_origin IS NULL OR jsonb_typeof(original_origin)<>'object' THEN
     RAISE EXCEPTION 'original catalog artifact shape' USING ERRCODE='22023';
   END IF;
-  -- Genesis and head transitions share this exclusion; current head alone does not allocate type/property IDs.
   LOCK TABLE truss.schema_head IN EXCLUSIVE MODE;
   SELECT coalesce(max(r.rev)::bigint,0)+1 INTO revision FROM truss.schema_rev AS r;
   IF revision>2147483647 THEN

@@ -1,5 +1,3 @@
--- Private component. Original family/guard/allocation admission remains required.
--- Install after event-frame.sql, row-touch custody and capacity observation.
 CREATE FUNCTION truss.edge_limit_observe() RETURNS trigger
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp SET timezone='UTC' SET datestyle='ISO, YMD' SET bytea_output='hex' AS $$
 DECLARE op truss.row_home_operation%ROWTYPE; planned truss.row_home_operation%ROWTYPE;
@@ -187,7 +185,6 @@ ALTER TABLE truss.edge ENABLE ALWAYS TRIGGER edge_limit_edge_observe;
 CREATE TRIGGER edge_limit_marker_observe AFTER INSERT OR UPDATE OR DELETE ON truss.edge_limit
  FOR EACH ROW EXECUTE FUNCTION truss.edge_limit_observe();
 ALTER TABLE truss.edge_limit ENABLE ALWAYS TRIGGER edge_limit_marker_observe;
--- Explicitly replace the existing relationship generation observer.
 DROP TRIGGER IF EXISTS runtime_catalog_generation ON truss.rel_def;
 CREATE TRIGGER edge_limit_catalog_observe AFTER INSERT OR UPDATE OR DELETE ON truss.rel_def
  FOR EACH ROW EXECUTE FUNCTION truss.edge_limit_catalog_observe();

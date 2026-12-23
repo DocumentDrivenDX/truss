@@ -1,6 +1,3 @@
--- Unadopted complete-row custody accounting codec, not storage/authority proof.
--- Original raw carriers remain unchanged. Physical tuple/index/WAL and native
--- work/allocator budgets require independent profile admission.
 CREATE FUNCTION truss.custody_codec_columns_original(kind text)
 RETURNS void LANGUAGE plpgsql VOLATILE SECURITY INVOKER
 SET search_path=pg_catalog,pg_temp AS $$
@@ -37,8 +34,6 @@ BEGIN
   ELSE
     RAISE EXCEPTION 'original custody kind required' USING ERRCODE='22023';
   END IF;
-  -- Include dropped/user columns: new, removed or replaced fields cannot vanish
-  -- from accounting. This does not verify CHECKs/defaults/triggers/ACL/authority.
   SELECT array_agg(a.attname::text ORDER BY a.attnum),array_agg(a.atttypid ORDER BY a.attnum),
     array_agg(a.attnotnull ORDER BY a.attnum),array_agg(a.atttypmod ORDER BY a.attnum)
   INTO names,types,required,modifiers FROM pg_attribute a WHERE a.attrelid=target AND a.attnum>0;
@@ -74,8 +69,6 @@ BEGIN
     total:=total+9+coalesce(octet_length(item),0)::bigint;
     IF total>8388608 THEN RAISE EXCEPTION 'complete custody row bound' USING ERRCODE='54000'; END IF;
   END LOOP;
-  -- Complete size preflight precedes frame construction. This bounds output,
-  -- not native composite argument materialization or repeated copy work.
   result:=prefix;
   FOREACH item IN ARRAY cells LOOP
     IF item IS NULL THEN result:=result||decode('00','hex')||int8send(0);

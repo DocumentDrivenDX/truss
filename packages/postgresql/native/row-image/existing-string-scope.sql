@@ -1,8 +1,3 @@
--- Complete selected object/property scope for the pending string writer.
--- Caller owns catalog/owner exclusions and complete integrity visibility. INVOKER
--- observations do not establish RLS completeness, authority, readiness or seals.
--- Length checks bound selected retained images, not detoast/allocator/deadline
--- costs or the complete operation resource account.
 CREATE FUNCTION truss.row_image_existing_string_scope_original(
  selected_owner bigint, selected_discriminator int, selected_property_owner int,
  selected_property int, selected_state bigint)
@@ -18,7 +13,6 @@ BEGIN
     OR selected_state IS NULL OR selected_state<=0 THEN
   RAISE EXCEPTION 'complete original object property tuple required' USING ERRCODE='22023';
  END IF;
- -- Enumerate the full tuple first; selected_state is not a completeness filter.
  SELECT count(*),coalesce(sum(truss.row_image_state_length_original(s)),0)
   INTO state_count,state_size FROM truss.row_home_state s
   WHERE s.owner_kind='object' AND s.object_id=selected_owner
@@ -54,7 +48,6 @@ BEGIN
  state_image:=truss.row_image_state_original(state_row);
  node_image:=truss.row_image_node_original(node_row);
  scalar_image:=truss.row_image_scalar_original(scalar_row);
- -- Reuse attribution, exclusive-column and OLD/NEW exact-token checks.
  SELECT a.* INTO STRICT images FROM truss.row_image_existing_string_candidate_original(
   state_row,node_row,scalar_row,state_image,node_image,scalar_image,
   scalar_row.text_value,scalar_row.original_source_bytes) a;

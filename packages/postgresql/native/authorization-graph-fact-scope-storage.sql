@@ -1,4 +1,3 @@
--- Private projection-scope adjunct, not an installed/accepted authority profile.
 CREATE TABLE truss.authorization_graph_fact_scope (
  original_writer_xid xid8 NOT NULL,
  rel_type_id integer NOT NULL REFERENCES truss.rel_def(rel_type_id),

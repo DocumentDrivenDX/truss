@@ -1,5 +1,3 @@
--- Private fresh registration extension selects the separate wide-report chain.
--- Historical pending revision producer stays exact.
 CREATE FUNCTION truss.runtime_register_catalog_prerequisites_candidate(
  w text,o text,g text,registration_identity text,original_registration bytea,lifecycle_policy bytea,index_policy bytea)
 RETURNS TABLE(writer_xid text,operation_ordinal text,effect_generation text,report_utf8_hex text,
@@ -43,7 +41,6 @@ BEGIN
  PERFORM truss.runtime_require_catalog_input(op.original_input_bytes);
  IF jsonb_array_length(original_input->'documents') NOT BETWEEN 1 AND 512 THEN RAISE EXCEPTION 'bounded original document inventory required' USING ERRCODE='54000'; END IF;
  configuration_profile:=truss.runtime_canonical_tree_bytes(truss.runtime_catalog_report_native_tree(recipe->'configurationProfile'));
- -- The unchanged producer supplies originals and validates the first-use empty cut.
  SELECT * INTO STRICT report FROM truss.runtime_write_report_register_revision_wide_candidate(w,o,g,registration_identity,original_registration,lifecycle_policy,index_policy);
  revision:=(convert_from(decode(report.revision_payload_utf8_hex,'hex'),'UTF8')::jsonb->>'revision')::int;
  SELECT t.* INTO STRICT parent FROM truss.feed_tx t;
@@ -51,7 +48,6 @@ BEGIN
  SELECT c.* INTO STRICT cfg FROM truss.operation_configuration c WHERE c.original_writer_xid=op.original_writer_xid AND c.operation_ordinal=op.operation_ordinal;
  before_state:=truss.runtime_capture_configured_prerequisite_state_candidate(w,o,report.effect_generation);
  IF (SELECT count(*) FROM truss.schema_doc d WHERE d.rev=revision) NOT BETWEEN 1 AND 512 THEN RAISE EXCEPTION 'complete bounded document prerequisites required' USING ERRCODE='54000'; END IF;
- -- Generation content excludes operation xid/ordinal/context digest and clocks.
  artifact:=truss.runtime_canonical_tree_bytes(truss.runtime_catalog_report_native_tree(jsonb_build_object(
   'installation',cfg.installation_id,'sourceEpoch',cfg.source_epoch,'targetIncarnation',cfg.target_incarnation,
   'generation',cfg.configuration_generation::text,'keyReuse',cfg.key_reuse,'journalMode',cfg.journal_mode,

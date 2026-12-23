@@ -153,7 +153,6 @@ export class NativeVectorError extends Error {
     super(code); this.name = 'NativeVectorError';
   }
 }
-/** ASCII grammar makes admitted byte count equal to code-unit count. No normalization. */
 export function decodeNativeVector(family: NativeVectorFamily, text: string,
   limits: NativeVectorLimits, declaredCount?: string): NativeVector {
   if (family !== 'oidvector' && family !== 'int2vector') throw new NativeVectorError('output-grammar');
@@ -192,7 +191,6 @@ export type NativeArray = {readonly kind: 'native-null'; readonly originalText: 
   {readonly kind: 'array'; readonly originalText: string; readonly bounds: readonly (readonly [string,string])[];
    readonly elements: readonly NativeArrayElement[]};
 export interface NativeArrayLimits {readonly maxBytes: number; readonly maxNodes: number; readonly maxDepth: number; readonly ledger?: NativeDecodeBudget}
-/** Selected comma-delimited text element output. Type/ACL authority is independently admitted. */
 export function decodeNativeTextArray(text: string | null, dimensions: string | null,
   limits: NativeArrayLimits): NativeArray {
   const refuse = (reason: string): never => {throw new Error('native-array:' + reason);};
@@ -361,7 +359,6 @@ export interface NativeRoutineCarrier {
   readonly modes: {readonly text: string|null; readonly dimensions: string|null; readonly rawJson: string};
   readonly settings: {readonly text: string|null; readonly dimensions: string|null; readonly rawJson: string};
 }
-/** Composition of selected carrier codecs; full raw row is opaque custody, not accepted semantics. */
 export function decodeNativeRoutineCarriers(input: NativeRoutineCarrier,
   limits: NativeArrayLimits & {readonly maxTokens:number}): {
     readonly originalCatalogRowJson:string; readonly inputTypes:NativeVector;
@@ -390,7 +387,6 @@ export function decodeNativeRoutineCarriers(input: NativeRoutineCarrier,
 }
 
 
-/** Aggregate decode-accounting subset; transport/deadline/containment remain separate. */
 export class NativeDecodeBudget {
   #remainingBytes: number; #remainingNodes: number; #exhausted = false;
   constructor(readonly maxBytes: number, readonly maxNodes: number) {
@@ -421,7 +417,6 @@ function nativeScalarByteLength(text:string):number {
   return bytes;
 }
 
-/** Host must retain original native attempt and quarantine uncertain resources. */
 export interface NativeConnection {
   begin(options:TransactionOptions):Promise<void>;
   execute(statement:Statement):Promise<StatementResult>;
@@ -434,7 +429,6 @@ export interface NativeConnection {
 export interface NativeConnectionSource {acquire():Promise<NativeConnection>}
 type Entry={connection:NativeConnection;live:boolean;busy:boolean;failed:boolean;nativeFailure?:ExecutionFailure;savepoints:SavepointHandle[]};
 const failure=(code:ExecutionFailure['code']):Outcome<never>=>({status:'error',error:code==='retry'?{code,message:code,retryScope:'whole_transaction'}:{code,message:code,retryScope:'none'}});
-/** Engine-owned executor composition. Caller adoption deliberately refuses until native custody is implemented. */
 export function createEngineExecutor(source:NativeConnectionSource):Executor<never> {
   const entries=new WeakMap<TransactionHandle,Entry>();
   const points=new WeakMap<SavepointHandle,{entry:Entry;name:string}>();
@@ -554,7 +548,6 @@ export function createEngineExecutor(source:NativeConnectionSource):Executor<nev
 }
 
 export const OPERATION_REGISTRY_COLUMNS = Object.freeze(['original_writer_xid','operation_ordinal','operation_kind','phase','effect_generation','readiness_generation','sealed_generation','application_generation','original_context_bytes_hex','original_definition_bytes_hex','original_input_bytes_hex','original_prestate_bytes_hex','admitted_candidate_bytes_hex','effect_obligation_bytes_hex','original_group_custody_bytes_hex','application_result_bytes_hex']);
-/** Structural original-row interpretation only; native completeness/producer authority remain mandatory. */
 export function decodeOperationRegistry(actualXid:string|null,result:StatementResult,
   limits:{readonly maxRows:number;readonly maxBytes:number}):readonly (readonly (string|null)[])[] {
   const refuse=():never=>{throw Error('operation-registry:unavailable');};
@@ -590,7 +583,6 @@ export type {ExactArtifact} from '../../../docs/helix/02-design/contracts/bindin
 
 /** CONTRACT-003 ingress primitive only: integrity is not UMF validity or native acceptance. */
 export interface ArtifactIngressLimits {readonly maxArtifacts:number;readonly maxSingleBytes:number;readonly maxTotalBytes:number;}
-/** Snapshot and bound all original bytes before async hashing. No parsing, conversion or SQL. */
 export async function verifyExactArtifacts(input:readonly ExactArtifact[],limits:ArtifactIngressLimits):Promise<readonly ExactArtifact[]> {
  for(const value of [limits.maxArtifacts,limits.maxSingleBytes,limits.maxTotalBytes])if(!Number.isSafeInteger(value)||value<0)throw Error('Exact artifact limits required');
  if(!Array.isArray(input)||input.length>limits.maxArtifacts)throw Error('Artifact count limit');

@@ -1,7 +1,3 @@
--- Connected administrative effects candidate. Not the installed writer or the
--- full row_touch_observe body. No ordinary grant, readiness or finalization.
--- Actual context below is native0.2 actor observation, never row-context0.1.
--- The unconditional commit barrier must remain in the eventual composition.
 CREATE FUNCTION truss.runtime_existing_string_pending_observer() RETURNS trigger
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE op truss.row_home_operation%ROWTYPE; before_scope jsonb; after_scope jsonb;
@@ -30,7 +26,6 @@ BEGIN
     OR truss.row_image_scalar_original(NEW) IS DISTINCT FROM decode(after_scope->>'scalarHex','hex') THEN
   RAISE EXCEPTION 'original pending event correspondence required' USING ERRCODE='55000';
  END IF;
- -- Parent corroboration is additional to the complete retained OLD/NEW images.
  IF (SELECT count(*) FROM truss.row_home_node n WHERE n.state_id=NEW.state_id)<>1
     OR (SELECT count(*) FROM truss.row_home_scalar c WHERE c.state_id=NEW.state_id)<>1
     OR NOT EXISTS(SELECT 1 FROM truss.row_home_state s WHERE s.state_id=NEW.state_id
@@ -75,19 +70,14 @@ BEGIN
  token:=convert_from(replacement_token,'UTF8')::jsonb;
  IF jsonb_typeof(token)<>'string' OR (token#>>'{}') COLLATE pg_catalog."C" IS DISTINCT FROM replacement COLLATE pg_catalog."C" THEN
   RAISE EXCEPTION 'lossless original string token required' USING ERRCODE='22023';END IF;
- -- Do not layer this candidate over the old generation observer.
  IF EXISTS(SELECT 1 FROM pg_catalog.pg_trigger t WHERE t.tgrelid='truss.row_home_scalar'::regclass
     AND NOT t.tgisinternal AND t.tgname='runtime_scalar_generation') THEN
   RAISE EXCEPTION 'competing generation observer' USING ERRCODE='55000';END IF;
  SELECT h.rev INTO STRICT head_revision FROM truss.schema_head h WHERE h.id=1 FOR SHARE;
- -- This candidate lacks the complete capacity/authority producer. It acquires
- -- no capacity lock after an owner lock and cannot issue ready/finalized state.
  SELECT s.* INTO STRICT state_row FROM truss.row_home_state s WHERE s.state_id=selected_state;
  IF state_row.owner_kind<>'object' THEN RAISE EXCEPTION 'existing object state required' USING ERRCODE='22023';END IF;
  SELECT p.* INTO STRICT property_row FROM truss.prop_def p WHERE p.prop_id=state_row.property_id FOR SHARE;
  SELECT t.* INTO STRICT type_row FROM truss.type_def t WHERE t.type_id=state_row.object_type_id FOR SHARE;
- -- Closed native document-source branch. Binding/report sources need their
- -- actual producer; never replace them with historical since_rev/doc_ord.
  IF property_row.definition_source_kind IS DISTINCT FROM 'accepted_document'
     OR type_row.definition_source_kind IS DISTINCT FROM 'accepted_document'
     OR EXISTS(SELECT 1 FROM truss.key_def k WHERE k.type_id=state_row.object_type_id
@@ -172,8 +162,6 @@ BEGIN
  original_input:=convert_to(jsonb_build_object('expectedVersion',expected_version::text,
   'replacementTokenHex',encode(replacement_token,'hex'))::text,'UTF8');
  definition:=convert_to(pg_get_functiondef('truss.runtime_write_existing_string_pending(bigint,bigint,bigint,text,bytea)'::regprocedure),'UTF8');
- -- Pending obligations make incompleteness explicit; these are not registered
- -- family artifacts, row-context0.1, or effects-ready/application proof.
  obligations:=convert_to('{"pending":["registered-source-meaning","capacity","touch-contributions","key-parity","journal","feed","authority","finalization"]}','UTF8');
  original_group:=convert_to('{"scope":"administrative-pending-effects-only","requestParticipation":"none"}','UTF8');
  SELECT a.* INTO STRICT admitted FROM truss.runtime_admit_operation(issued_ordinal,'mutation',definition,

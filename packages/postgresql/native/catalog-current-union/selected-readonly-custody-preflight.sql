@@ -1,4 +1,3 @@
--- Administrative candidate: pending feed registration from immutable original custody.
 CREATE FUNCTION truss.runtime_require_current_union_custody_preflight(w text,o text,g text)
 RETURNS void
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER
@@ -85,7 +84,6 @@ BEGIN
   'profile',profile->'clockProfile','originalWriteAt',to_char(custody.original_write_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'))));
  IF clock_bytes IS DISTINCT FROM custody.original_fact_clock_bytes THEN
   RAISE EXCEPTION 'original retained clock profile and timestamp correspondence required' USING ERRCODE='55000'; END IF;
- -- Read-only independent correspondence; the registered bytes remain custody originals.
  SELECT * INTO STRICT revision_row FROM truss.schema_rev r WHERE r.rev=revision;
  SELECT r.report_bytes INTO STRICT original_report FROM truss.catalog_acceptance_report r WHERE r.rev=revision;
  IF (SELECT count(*) FROM truss.catalog_acceptance_report)<>1

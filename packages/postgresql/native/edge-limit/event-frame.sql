@@ -1,4 +1,3 @@
--- Complete JSONB row-image shape; numeric casts occur only after bounds checks.
 CREATE FUNCTION truss.edge_limit_image_original(relation_name text,image jsonb) RETURNS void
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE names text[]; types text[]; nullable text[]; i int; value jsonb; text_value text;
@@ -60,7 +59,6 @@ BEGIN
 END;
 $$;
 REVOKE ALL ON FUNCTION truss.edge_limit_image_original(text,jsonb) FROM PUBLIC;
--- Retained before/after facts; these are not proof that native guards were acquired.
 CREATE FUNCTION truss.edge_limit_scope_original(original bytea,event jsonb) RETURNS void
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE scope jsonb; member text; side jsonb; image jsonb; edge_image jsonb; definition jsonb;
@@ -115,8 +113,6 @@ BEGIN
 END;
 $$;
 REVOKE ALL ON FUNCTION truss.edge_limit_scope_original(bytea,jsonb) FROM PUBLIC;
--- Component projection only: this decoder does not confer admission authority.
--- Requires row-touch/observe.sql original JSON and artifact decoders.
 CREATE FUNCTION truss.edge_limit_frame_original(original bytea,generation bigint) RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE plan jsonb; frame jsonb; selected jsonb; counter text;
@@ -174,8 +170,6 @@ BEGIN
     PERFORM truss.edge_limit_image_original(event->>'relation',event->member);
    END IF;
   END LOOP;
-  -- Scope bytes retain deleted-parent attribution independently of later reads.
-  -- The family producer and trigger must validate their semantic correspondence.
   PERFORM truss.edge_limit_scope_original(truss.row_touch_artifact_original(frame->'scope'),event);
   IF counter=generation::text THEN selected:=frame;END IF;
  END LOOP;
