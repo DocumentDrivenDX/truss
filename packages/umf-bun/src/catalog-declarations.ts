@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-/** Source correspondence after owner validation. No storage IDs or binding choices. */
 type SourceObject = Record<string, unknown>;
 function object(value: unknown): SourceObject {
  if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error('Original catalog object required');
@@ -37,8 +36,6 @@ export function collectCatalogDeclarations(documentId:string,source:unknown){
    });
    const keys=declaration.keys===undefined?[]:array(declaration.keys).map(value=>{
     const key=object(value);identity(key.id);
-    // Preserve order and full reference content. Native component IDs are resolved
-    // only after actual owner/property allocation; no inferred primary key.
     for(const value of array(key.fields)){const reference=object(value);if(!fields.some(field=>field.fieldModule===reference.module&&field.fieldId===reference.element))throw Error('Original key member correspondence unavailable')}
     return key;
    });

@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-/** Versioned Truss wrapper references; original UMF producer results remain upstream. */
 import type {createCatalogInputPreparation} from './catalog-input';
 type Prepared=ReturnType<Awaited<ReturnType<typeof createCatalogInputPreparation>>['prepare']>;
 export const SOURCE_REFERENCE_FORMAT='truss-catalog-source-reference/0.1';
@@ -17,7 +16,6 @@ export function compactCatalogObservation(prepared:Prepared,index:number,basis:'
  const document=prepared.documents[index]!;
  const expected=basis==='original'?document.interpretation.source:document.interpretation.target;
  if(!observation||JSON.stringify(observation.source)!==JSON.stringify(expected))throw Error('Captured original owner source correspondence required');
- // Only the documented observation.source position is interpreted as a reference.
  return {...observation,source:catalogSourceReference(prepared,index,basis)};
 }
 export function resolveCatalogObservation(prepared:Prepared,observed:{documentId:string;basis:'original'|'reversible_target';result:unknown}):any{

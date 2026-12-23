@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-/** Exact original producer validation observations; no accepted report or support claim. */
 import {createHash} from 'node:crypto';
 import {requireOriginalCatalogPreparation,type createCatalogInputPreparation} from './catalog-input';
 type Prepared=ReturnType<Awaited<ReturnType<typeof createCatalogInputPreparation>>['prepare']>;
@@ -18,8 +17,6 @@ export function collectCatalogValidationEvidence(prepared:Prepared){
    for(let di=0;di<validation.diagnostics.length;di++){
     if(++diagnosticCount>4096)throw Error('Validation diagnostic component capacity exceeded');
     const diagnostic=artifact(`truss.original-umf-diagnostic/${index}/${basis}/${di}`,{profile,producer:prepared.umfProfile,documentId:document.documentId,contentSha256:source.sha256,basis,diagnostic:validation.diagnostics[di]});
-    // Target paths stay inside their target-basis artifact, never relabeled as
-    // an authored source node. The carrier source references the whole original.
     diagnostics.push(Object.freeze({classification:'upstream_validation',source:Object.freeze({kind:'document',artifact:source,sourcePointer:''}),diagnosticProfile:profile,diagnostic}));
    }
   }

@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-/** Original owner interpretation before native catalog effects. No acceptance authority. */
 import {createAcceptanceInputInspector} from './acceptance-input';
 import {loadCore10CatalogOwner} from './index';
 import {collectCatalogDeclarations} from './catalog-declarations';
@@ -8,7 +7,6 @@ export class CatalogDocumentRejected extends Error {
  constructor(readonly documentId:string,readonly documentRevision:string,readonly originalError:unknown,readonly observation?:unknown){super('invalid_document');}
 }
 const originalPreparations=new WeakSet<object>();
-/** Private validated preparation recognition, not operation or acceptance authority. */
 export function requireOriginalCatalogPreparation(prepared:object):void{
  if(!originalPreparations.has(prepared))throw Error('Original validated catalog preparation required');
 }
@@ -41,7 +39,6 @@ async function createPreparation(directory:string,dependenciesPackage:string,sch
     dddProfile?:NonNullable<ReturnType<typeof owner.inspect>['dddProfile']>;
     dddValidation?:NonNullable<ReturnType<typeof owner.inspect>['dddValidation']>}={sourceValidation:observation.sourceValidation};
    if(observation.dddProfile&&observation.dddValidation){validation.dddProfile=observation.dddProfile;validation.dddValidation=observation.dddValidation;}
-   // Preserve the actual current source and its original validation result.
    documents.push(Object.freeze({documentId:source.documentId,revision:source.documentRevision,umfVersion:observation.source.umf,
     originalText:source.originalText,validation,
     interpretation:observation}));
