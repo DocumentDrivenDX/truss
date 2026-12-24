@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Bounded, whole-load-authorized audit page carriers."""
 from dataclasses import dataclass, field
 from typing import Literal
 from .contracts import _Carrier
@@ -18,7 +17,6 @@ class LoadAuditEntry(_Carrier):
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class LoadAuditCursor(_Carrier):
-    """Invocation-bound continuation for one sequential load-audit page."""
     invocation_id: str
     chunk_index: str
     interface_version: Literal['truss-load-audit-cursor/0.1.0'] = field(
@@ -27,7 +25,6 @@ class LoadAuditCursor(_Carrier):
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class LoadAuditListingCursor(_Carrier):
-    """Opaque continuation for snapshot-bounded discovery across invocations."""
     installation_id: str
     source_epoch: str
     release_id: str
@@ -51,7 +48,6 @@ class LoadAuditChunkSummary(_Carrier):
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class LoadAuditInvocationSummary(_Carrier):
-    """Metadata-only summary of one visible committed import invocation."""
     invocation_id: str
     load_id: str
     asserted_origin_sha256: str
@@ -110,7 +106,6 @@ class LoadAuditUnavailable(_Carrier):
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class LoadAuditListingEnd(_Carrier):
-    """The frozen listing frontier has no further visible chunks."""
     interface_version: Literal['truss-load-audit-listing-end/0.1.0'] = field(
         default='truss-load-audit-listing-end/0.1.0', init=False)
 
@@ -145,7 +140,6 @@ class MutationGroupAuditEntry(_Carrier):
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class MutationGroupAuditListingCursor(_Carrier):
-    """Opaque continuation for snapshot-bounded mutation group discovery."""
     installation_id: str
     source_epoch: str
     release_id: str
@@ -177,7 +171,6 @@ class MutationGroupAuditPage(_Carrier):
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class MutationGroupAuditListingEnd(_Carrier):
-    """The frozen mutation audit frontier has no further visible groups."""
     interface_version: Literal['truss-mutation-group-audit-listing-end/0.1.0'] = field(
         default='truss-mutation-group-audit-listing-end/0.1.0', init=False)
 

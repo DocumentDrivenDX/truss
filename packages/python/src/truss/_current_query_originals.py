@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Static original query-source correspondence, never consumer admission."""
 from dataclasses import dataclass
 from hashlib import sha256
 import json
@@ -18,20 +17,15 @@ def _actual_consumer_json():
 
 
 def _actual_consumer():
-    # The selected native module and installed UMF assets are immutable for
-    # this process. Return a fresh mapping so callers cannot mutate the cache.
     return decode_owner_evidence_json(_actual_consumer_json())
 
 
 def _match_consumer(consumer):
-    # Compare the whole retained selection with the actual module's exact
-    # cohort. Another known wheel still requires explicit source migration.
     if not same_owner_evidence(consumer,_actual_consumer()):
         raise ValueError('Unsupported exact query consumer selection')
 
 
 def prepare_current_query_originals(opaque_sources_bytes):
-    """Select known installed computation bytes; native registration validates sources."""
     if type(opaque_sources_bytes) is not bytes or not 1<=len(opaque_sources_bytes)<=4194304:
         raise ValueError('Bounded immutable original opaque source bytes required')
     consumer=_actual_consumer()
@@ -81,7 +75,6 @@ def require_current_model_correspondence(initialize_bytes,accepted_request_bytes
 
 
 def check_query_originals(originals, initialize_bytes, accepted_request_bytes):
-    """Check retained transport and source correspondence; owners check semantics."""
     if type(originals) is not CurrentQueryOriginals:
         raise ValueError('Immutable original query sources required')
     for raw in (originals.opaque_sources_bytes, originals.consumer_bytes):
@@ -130,6 +123,4 @@ def check_query_originals(originals, initialize_bytes, accepted_request_bytes):
         raise ValueError('Original static Weft binding correspondence required')
     consumer=decode_owner_evidence_json(originals.consumer_bytes)
     _match_consumer(consumer)
-    # Exact installed computation bytes do not authenticate a native query,
-    # admit the policy, or qualify a private executor's result release.
     return originals

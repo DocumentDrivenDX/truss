@@ -1,6 +1,4 @@
 -- SPDX-License-Identifier: MIT OR Apache-2.0
--- Private selected-literal execution component, not production admission.
--- Original immutable producer/source enrollment and excluded owner are premises.
 CREATE FUNCTION truss.preparation_literal_parameters(statement pg_catalog.jsonb)
 RETURNS pg_catalog.text[] LANGUAGE plpgsql SECURITY DEFINER
 SET search_path=pg_catalog,pg_temp AS $$
@@ -23,9 +21,6 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.preparation_literal_parameters(jsonb) FROM PUBLIC;
 
--- Leaves enforce positional native types even for empty results. RETURN QUERY
--- buffers internally: packet limits below do not bound scratch/temp allocation.
--- No ordinary caller receives these raw-SQL leaves.
 CREATE FUNCTION truss.execute_preparation_literal_preflight(original_sql pg_catalog.text,original_parameters pg_catalog.text[])
 RETURNS TABLE(violations pg_catalog.text) LANGUAGE plpgsql SECURITY DEFINER
 SET search_path=pg_catalog,pg_temp AS $$
@@ -99,7 +94,6 @@ BEGIN
  IF key_field->>'scalarType' IS DISTINCT FROM 'string' OR key_field->>'cardinality' IS DISTINCT FROM 'one'
   OR key_field->>'nullability' IS DISTINCT FROM 'required' THEN
   RAISE EXCEPTION 'original required scalar String key required' USING ERRCODE='0A000';END IF;
- -- Original frozen binding, including active release (not genesis alone).
  SELECT * INTO STRICT installation FROM truss.runtime_current_installation();
  IF binding->>'installationId' IS DISTINCT FROM installation.installation_id::text
   OR binding->>'releaseId' IS DISTINCT FROM installation.release_id
@@ -115,7 +109,6 @@ BEGIN
    OR source.content_sha256 IS DISTINCT FROM selected_document->>'sha256' THEN
    RAISE EXCEPTION 'original frozen document binding required' USING ERRCODE='55000';END IF;
  END LOOP;
- -- Every actual original population preflight precedes any selector submission.
  FOR preflight IN SELECT value FROM jsonb_array_elements(lowering->'preflight') LOOP
   preflight_rows:=0;
   FOR preflight_row IN SELECT * FROM truss.execute_preparation_literal_preflight(

@@ -1,5 +1,4 @@
 -- SPDX-License-Identifier: MIT OR Apache-2.0
--- Caller predicates observe the locked group prestate, before effects.
 CREATE FUNCTION truss.runtime_relationship_pin(selected_relationship int,historical_revision int DEFAULT NULL) RETURNS text
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE relation truss.rel_def%ROWTYPE;archive truss.schema_doc%ROWTYPE;module_json json;fragment json;mi int;ri int;pointer text;original bytea;pin_input text;
@@ -62,9 +61,6 @@ BEGIN
   objects:='[]';scope_entries:='{}';entry:=jsonb_build_object('index',index,'condition',condition);
   IF condition->>'condition' IN ('object_exists','property_equals') THEN
    IF condition-(CASE condition->>'condition' WHEN 'object_exists' THEN ARRAY['condition','id','reason','target'] ELSE ARRAY['condition','id','reason','target','name','value'] END)<>'{}'::jsonb THEN RAISE EXCEPTION 'closed object condition required' USING ERRCODE='22023';END IF;
-   -- Repeated exact targets share immutable type metadata within this one
-   -- inventory pass. Full identity equality retains the ID/owner/pin checks;
-   -- authority is still checked for every condition below.
    IF last_target_valid AND last_target IS NOT DISTINCT FROM condition->'target' THEN selected:=last_target_type;
    ELSE
     selected:=truss.runtime_condition_type(condition->'target');last_target:=condition->'target';last_target_type:=selected;last_target_valid:=true;
@@ -108,9 +104,6 @@ BEGIN
    END LOOP;
    entry:=entry||jsonb_build_object('typeId',selected.type_id::text,'documentId',selected.document_id,'moduleId',selected.module,'recordId',selected.element,'keyId',key_row.key_id,'keyNumber',key_row.key_num::text,'values',condition->'values');
   ELSIF condition->>'condition' IN ('relationship_absent','relationship_count') THEN
-   -- Select the exact source pin before joining native coordinates. Evaluating
-   -- the pin function for every unrelated relationship made bounded condition
-   -- batches grow with the complete catalog instead of their selected pins.
    WITH pinned AS MATERIALIZED (
     SELECT rev,ord,doc_id,module_id,element_id FROM truss.runtime_definition_source
     WHERE definition_pin=condition->>'relationshipDefinitionPin' AND kind='relationship' AND key_id='')
@@ -171,8 +164,6 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.group_condition_key_metadata(bytea,bytea,text,text) FROM PUBLIC;
 
--- Preview-only exact bucket observation. It has no lock or guard-row side
--- effect and refuses an unbounded routed collision bucket before disclosure.
 CREATE FUNCTION truss.runtime_peek_string_key_bucket(original_namespace bytea,canonical_key bytea) RETURNS bigint[]
 LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp SET row_security=off AS $$
 DECLARE namespace_route bytea;key_route bytea;candidate_count bigint;candidate_bytes bigint;members bigint[];
@@ -211,7 +202,6 @@ BEGIN
  IF convert_from(original_keys,'UTF8')::jsonb<>'[]'::jsonb THEN RAISE EXCEPTION 'client predicate key encoding is no longer accepted' USING ERRCODE='22023';END IF;
  IF jsonb_array_length(inventory)>0 THEN key_tuples:=array_fill(NULL::bytea,ARRAY[jsonb_array_length(inventory)]);ELSE key_tuples:=ARRAY[]::bytea[];END IF;
  SELECT * INTO STRICT installation FROM truss.runtime_current_installation();
- -- Acquire the complete object cut before evaluating any predicate.
  IF lock_state THEN
   FOR target IN SELECT DISTINCT (o.value->>'id')::bigint AS id,(o.value->>'typeId')::int AS type_id FROM jsonb_array_elements(inventory) e CROSS JOIN LATERAL jsonb_array_elements(e.value->'objects') o ORDER BY id,type_id LOOP
    PERFORM 1 FROM truss.object WHERE id=target.id AND type_id=target.type_id FOR UPDATE NOWAIT;
@@ -246,8 +236,6 @@ BEGIN
     SELECT * INTO STRICT observed FROM truss.lock_string_key_bucket(ns,transport);
     passed:=cardinality(observed.member_ids)=0; -- Live absence; reservations remain an independent write rule.
    ELSE
-    -- Advisory preview observes exact full bytes in the routed bucket without
-    -- creating a generation row, taking an advisory lock or reserving a key.
     passed:=cardinality(truss.runtime_peek_string_key_bucket(ns,transport))=0;
    END IF;
   ELSIF condition->>'condition'='relationship_absent' THEN
@@ -256,7 +244,6 @@ BEGIN
     AND NOT EXISTS(SELECT 1 FROM truss.edge WHERE rel_type_id=(entry->>'relationshipId')::int AND source_id=(condition->'source'->>'id')::bigint AND source_type=(condition->'source'->>'typeId')::int AND target_id=(condition->'target'->>'id')::bigint AND target_type=(condition->'target'->>'typeId')::int);
   ELSE
    IF EXISTS(SELECT 1 FROM truss.object WHERE id=(condition->'anchor'->>'id')::bigint AND type_id=(condition->'anchor'->>'typeId')::int) THEN
-    -- Keep predicate witnesses bounded and each endpoint probe indexable.
     IF condition->>'direction'='outgoing' THEN
      SELECT count(*) INTO counted FROM (
       SELECT 1 FROM truss.edge WHERE rel_type_id=(entry->>'relationshipId')::int
@@ -276,7 +263,6 @@ BEGIN
   condition_buffer:=array_append(condition_buffer,jsonb_build_object('conditionId',condition->>'id','rule',condition->>'condition','passed',passed IS TRUE));
   IF passed IS NOT TRUE THEN failure_buffer:=array_append(failure_buffer,jsonb_build_object('conditionId',condition->>'id','reason',condition->>'reason','rule',condition->>'condition'));END IF;
  END LOOP;
- -- A lost predicate authority never returns a partial or complete failure list.
  PERFORM truss.runtime_condition_inventory(input);
  failures:=to_jsonb(failure_buffer);
  RETURN jsonb_build_object('conditions',to_jsonb(condition_buffer),'failures',failures);

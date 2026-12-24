@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Pure original source binding; no native authority or policy interpretation."""
 from dataclasses import replace
 import hashlib,json
 from ._security_mapping import PreparedSecurityMapping
@@ -8,7 +7,6 @@ from ._security_graph_source import PreparedGraphSecuritySource,snapshot_graph_s
 from ._security_source_epoch_installation import _sources
 
 def _snapshot_source_binding(mapping,fact_relations,barrier):
-    """Private byte/recipe binding packet; not an authenticated issuer artifact."""
     from ._psycopg_fact_cut import _prepare_fenced_fact_cut,_FactRelationComparison,_FactColumnComparison
     if type(mapping) not in (PreparedSecurityMapping,PreparedGraphSecuritySource,PreparedRelationshipSecuritySource):raise ValueError('Exact bounded catalog source binding bytes required')
     mapping=snapshot_relationship_security_source(mapping) if type(mapping) is PreparedRelationshipSecuritySource else snapshot_graph_security_source(mapping) if type(mapping) is PreparedGraphSecuritySource else replace(mapping)

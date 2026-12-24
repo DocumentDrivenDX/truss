@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Transactional migration effects; public tool owns settlement and recovery."""
 import json
 from hashlib import sha256
 from time import monotonic
@@ -8,7 +7,6 @@ from ._migration_verify import verify,verify_artifact,verify_profile,preservatio
 
 
 class MigrationCursor:
-    """Bound each native statement by the remaining whole-operation deadline."""
     def __init__(self,cursor,timeout_ms,statement_timeout_ms=10000):
         self.cursor=cursor;self.deadline=monotonic()+timeout_ms/1000;self.statement_timeout=statement_timeout_ms
 
@@ -30,16 +28,9 @@ def exclude(cursor):
     cursor.execute("SELECT relname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='truss' AND c.relkind IN ('r','p') ORDER BY relname",prepare=False)
     names=[r[0] for r in cursor.fetchall()]
     if not names:raise ValueError('Original installation missing')
-    # One deterministic acquisition order, no internal retries or temporary bypass grants.
     cursor.execute(sql.SQL('LOCK TABLE {} IN ACCESS EXCLUSIVE MODE NOWAIT').format(sql.SQL(',').join(sql.Identifier('truss',n) for n in names)),prepare=False)
-    # Check only after locking. This closes the open/check race: an open that
-    # committed before the locks is visible here; an open still in flight
-    # prevents the NOWAIT locks; a later open cannot pass its consumer-row lock.
     cursor.execute("SELECT pg_catalog.to_regclass('truss.runtime_feed_source_custody') IS NOT NULL",prepare=False)
     if cursor.fetchone()[0]:
-        # Only exact dead backend identities are removable. This owner-controlled
-        # routine runs after relation locks so a live open cannot be mistaken
-        # for stale between the check and deletion.
         cursor.execute('SELECT truss.runtime_feed_custody_prune_stale()',prepare=False)
         cursor.fetchone()
         cursor.execute('SELECT EXISTS(SELECT 1 FROM truss.runtime_feed_source_custody)',prepare=False)
@@ -89,10 +80,6 @@ def execute(cursor,request,manifest,artifacts,recipe_digest,max_bytes,route):
         for (role,) in cursor.fetchall():
             for signature in recipe['moduleGrants']:
                 submit(sql.SQL('GRANT EXECUTE ON FUNCTION truss.{} TO {}').format(sql.SQL(signature),sql.Identifier(role)),'module_grant')
-        # Feed consumers are independently enrolled and may not appear in
-        # module_access. New exact feed capability signatures must therefore
-        # be granted to every retained consumer role by the versioned edge.
-        # Registration already installs these same grants for fresh consumers.
         if recipe.get('feedGrants'):
             cursor.execute('''SELECT DISTINCT r.rolname FROM truss.runtime_feed_consumer c
                 JOIN pg_roles r ON r.oid=c.reader_oid ORDER BY r.rolname''',prepare=False)
@@ -102,12 +89,8 @@ def execute(cursor,request,manifest,artifacts,recipe_digest,max_bytes,route):
                         sql.SQL(signature),sql.Identifier(role)),'feed_grant')
         intermediate=profile_for(manifest,artifacts,edge['target'])
         verify_artifact(cursor,intermediate)
-    # All predecessor tables/sequences, including immutable genesis, remain exact.
     after=preservation(cursor,source['inventory'],max_bytes)
     if before!=after:raise ValueError('Migration changed retained data or sequence state')
-    # Each immutable edge declares its exact target privilege profile. Obsolete
-    # facades may be retired by a future reviewed edge; preserving old runtime
-    # grants forever would violate latest-only support. Retain both observations.
     target=profile_for(manifest,artifacts,manifest['target'])
     _,target=verify_artifact(cursor,target)
     require_preserved_initialization(source,target)

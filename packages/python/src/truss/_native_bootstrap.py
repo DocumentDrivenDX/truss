@@ -1,9 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Private factory bootstrap; startup/auth accounting and public C02 remain open.
-
-Creation cleanup owns only unexposed resources. Successful exposure transfers
-lifetime to the host; later transaction failures cannot invoke factory cleanup.
-"""
 from dataclasses import replace
 from ._native_pg8000 import NativeBoundary, NativeBoundaryRefusal
 from ._host_control_custody import _Ledger, _ControlGate
@@ -106,11 +101,6 @@ class NativeConnectionFactory:
         return record.witness.boundary
 
     def close_host(self,boundary,*,retry=False):
-        """Explicit host-owned discard; original stream/socket cleanup only.
-
-        No transaction durability inference. A returned false requires retained
-        custody and an explicit retry; no internal cleanup loop is performed.
-        """
         if type(retry) is not bool:raise NativeBoundaryRefusal('Exact retry selection required')
         record=next((r for r in self._records if r.exposed and r.witness.boundary is boundary),None)
         if record is None:raise NativeBoundaryRefusal('Original host-owned connection required')

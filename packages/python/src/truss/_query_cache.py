@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Bounded pure compiler results. Contains no connection or authorization state."""
 from collections import OrderedDict
 import json
 import sys
@@ -15,7 +14,6 @@ _bundle_bytes = 0
 
 
 def binding_hint(key):
-    """A non-authoritative prior response; the native observer must validate it."""
     with _lock:
         entry = _bundles.get(key)
         if entry is not None:
@@ -41,12 +39,6 @@ def remember_binding(key, validator, raw):
 
 
 def compile_response(compiler, request, page_size=None, after=None):
-    """Exact inputs include model bytes/pins, binding, values, profiles and limits.
-
-    Retain serialized successes only; every caller receives a fresh decoded
-    artifact. Changing compiler identity or any input misses. Native scope and
-    engine-program correspondence are still checked by the execution boundary.
-    """
     global _bytes
     key = (compiler, request, page_size, None if after is None else tuple(after))
     with _lock:

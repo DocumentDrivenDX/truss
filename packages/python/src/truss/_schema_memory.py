@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Immutable application schema indexes; no retained authorization decisions."""
 from collections import OrderedDict
 from collections.abc import Mapping
 from dataclasses import dataclass, fields, is_dataclass
@@ -10,8 +9,6 @@ import json
 import sys
 import weakref
 
-# At most the current and one other recently used revision. This bounds retained
-# Python schema objects, not the process/driver/VM's total memory footprint.
 MAX_CACHE_BYTES = 128 * 1024 * 1024
 MAX_REVISIONS = 2
 _cache = OrderedDict()
@@ -37,21 +34,11 @@ class RecordSchemaSelection:
 
 
 def record_state(connection):
-    """Keep selection keys across facades without retaining their connection.
-
-    The state contains no schema or authority; the bounded revision cache owns
-    schema retention and native write admission owns current authorization.
-    """
     with _lock:
         return _record_states.setdefault(connection, {})
 
 
 def record_schemas(key, records=None, basis=None, *, temporal=False):
-    """Share the bounded revision cache with production record preparation.
-
-    A warm lookup has no native observation or authorization meaning. Admission
-    must check the retained installation/revision/source identity on every write.
-    """
     global _cache_bytes
     if type(temporal) is not bool:raise ValueError('Explicit value profile required')
     cache_key = ('temporal-records' if temporal else 'records', key)
@@ -126,8 +113,6 @@ def _resident_size(*roots):
         seen.add(identity); size += sys.getsizeof(value)
         if isinstance(value, Mapping):
             if isinstance(value, MappingProxyType):
-                # A proxy's shallow size excludes its backing dict. Account for
-                # it conservatively without retaining or cloning another map.
                 size += 64 + 72 * len(value)
             pending.extend(value.keys()); pending.extend(value.values())
         elif isinstance(value, (tuple, list)):
@@ -138,11 +123,6 @@ def _resident_size(*roots):
 
 
 def cached_catalog_view(raw, layout, *, expected_release, expected_digest):
-    """Caller first obtains/authorizes a fresh native basis, including its identity.
-
-    A rolled-back revision reused with different sources has a different basis
-    digest. Cache hits never replace native current-context or permission checks.
-    """
     global _cache_bytes
     key = (sha256(raw).digest(), layout, expected_release, expected_digest)
     with _lock:

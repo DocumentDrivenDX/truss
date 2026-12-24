@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Private complete image correspondence/attribution; no original event authority."""
 from dataclasses import dataclass
 import struct
 from ._row_image import NativeRowImage
@@ -82,20 +81,11 @@ def _attribute(image, originals):
     property_owner, property_id = _integer(state, 6, 4), _integer(state, 7, 4)
     if kind == 'object' and property_owner != discriminator:
         raise ValueError('Original object property owner mismatch')
-    # Preserve signed native owner/catalog identities. Edge association meaning
-    # is independently admitted; its property owner is not its discriminator.
     return OwnerProperty(kind,str(owner),str(discriminator),str(property_owner),str(property_id))
 
 
 def attribute_row_event(event, old_image, new_image, prestate, candidate,
                         maximum_images, maximum_bytes):
-    """Match complete supplied side images, then project event-local touch owners.
-
-    Original relation/event/cut/prestate/candidate/allocation completeness, scope,
-    current authority and held guards must be admitted independently before use.
-    A matching projection grants no semantic contribution permission. Bounds cover
-    supplied count/bytes, not full host/native allocation/work/deadline accounting.
-    """
     if type(event) is not str or event not in ('INSERT','UPDATE','DELETE'):
         raise ValueError('Original row event required')
     for bound in (maximum_images, maximum_bytes):

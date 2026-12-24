@@ -1,10 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Process-lifetime original construction custody; not qualified bootstrap recovery.
-
-The trusted caller owns the administrative connection exclusively. Calls retained
-here are driver facts, not wire-completion proofs. There is no replay, eviction,
-weak retention, COMMIT, durable registry or installation-readiness claim.
-"""
 from dataclasses import dataclass
 from threading import Lock
 
@@ -90,7 +84,6 @@ class ProvisionalConstructionRecovery:
             raise ValueError('Unresolved original construction on connection')
 
     def check_available(self, connection):
-        # Gate before native access; exclusive caller ownership still applies.
         with self._lock:self._available(connection)
 
     def reserve(self, original):
@@ -108,7 +101,6 @@ class ProvisionalConstructionRecovery:
         with self._lock:
             self._available(original.connection)
             reference = ConstructionReference(self._issuer, len(self._entries))
-            # 128 ordinary calls plus two slots solely for rollback/restoration.
             entry = _Attempt(reference, original, tuple(_Call() for _ in range(original.ordinary_call_limit+2)))
             self._entries = (*self._entries, entry)
             return reference
@@ -141,7 +133,6 @@ class ProvisionalConstructionRecovery:
             return tuple(e.reference for e in self._entries)
 
     def inspect(self, reference):
-        """Historical retained facts only; never accesses the connection."""
         with self._lock:
             entry = self._entry(reference)
             limit=entry.original.ordinary_call_limit
@@ -201,9 +192,8 @@ class _ConstructionPort:
             with self._owner._lock:
                 slot.exception = error
             try:self._status(slot)
-            except BaseException:pass  # Preserve the original run failure.
+            except BaseException:pass
             raise
-        # Preserve return facts before any subsequent status/property/projection.
         with self._owner._lock:
             slot.result = result
             slot.returned = True

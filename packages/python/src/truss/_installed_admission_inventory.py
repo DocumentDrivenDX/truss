@@ -1,10 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Private PG16.15 installed correspondence; never readiness or protected cut.
-
-The trusted administrative port materializes before admission. Limits bound only
-retained results. Exact owner SQL comes from pinned PG17 observation proposals;
-the exercised PG16.15 subset excludes MAINTAIN and other PG17 privilege meaning.
-"""
 from dataclasses import dataclass
 import hashlib
 import json
@@ -116,9 +110,6 @@ ROLE_REACHABILITY = """SELECT r.oid::text AS oid,r.rolname::text AS name,
  WHERE pg_catalog.pg_has_role(:role,r.oid,'MEMBER') ORDER BY r.oid"""
 
 
-# Fixed invoker profile: no EXECUTE-accessible definer in any native namespace.
-# Namespace USAGE is retained but cannot exclude previously resolved calls.
-# This is a conservative elevation census, not a routine dependency resolver.
 CALLABLE_DEFINERS = """SELECT p.oid::text AS oid,n.oid::text AS namespace_oid,
  n.nspname::text AS namespace,p.proname::text AS name,
  p.proargtypes::text AS argument_oids,p.proowner::text AS owner_oid,
@@ -141,7 +132,6 @@ def collect_inventory(port: InventoryPort, *, ordinary_role: str,
     row_budget = maximum_rows
     def read(name: str, sql: str, parameters: dict[str, object]) -> QueryResult:
         nonlocal budget,row_budget
-        # Overflow row is retained only as a refusal, never a complete prefix.
         result=port.query('SELECT * FROM ('+sql+') AS inventory_read LIMIT :row_ceiling',
                           dict(parameters,row_ceiling=row_budget+1))
         if type(result) is not QueryResult or type(result.columns) is not tuple or type(result.rows) is not tuple:
@@ -206,7 +196,6 @@ def collect_inventory(port: InventoryPort, *, ordinary_role: str,
 
 def _reconcile_inventory(inventory: Inventory, declarations: tuple[RoutineDeclaration,...], *,
                         ordinary_execute: tuple[str,...], expected: Inventory) -> Correspondence:
-    """Scoped source and deny-policy match; never complete access closure."""
     reasons=[]
     sections={section.name:section.result for section in inventory.sections}
     if set(sections)!=set(('context','routines','relations','routine-acl','relation-acl','column-acl','namespace-acl','dependency','effective','roles','role-reachability','callable-definers')):
@@ -258,8 +247,6 @@ def _reconcile_inventory(inventory: Inventory, declarations: tuple[RoutineDeclar
     if not sections['effective'].rows: reasons.append('missing_effective_privileges')
     if sections['callable-definers'].rows:
         reasons.append('callable_definer_privilege')
-    # This fixed invoker profile selects no distinct SET/ADMIN role route.
-    # Compare policy as well as baseline: matching unsafe snapshots cannot pass.
     if any(row[1]!=inventory.ordinary_role and (row[4] or row[5])
            for row in sections['role-reachability'].rows):
         reasons.append('role_transition_privilege')

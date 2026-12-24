@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Private flat-table/graph-store fact cuts; no authority or public policy API."""
 from dataclasses import dataclass
 from ._psycopg_epoch_cut import _run_fenced_epoch_operation
 
@@ -27,11 +26,6 @@ class _FactRelationComparison:
 
 
 def _prepare_fenced_fact_cut(relations, callback, *, existing_locks=False):
-    """Copy/qualify selected table cuts; source/authority fencing is separate.
-
-    Independent admitted mapping and installed-trigger lifetime are premises.
-    Excludes selected table DML only, not role/grant/config/source changes.
-    """
     if type(existing_locks) is not bool:
         raise ValueError('Exact fact lock acquisition mode required')
     if type(relations) is not tuple or not 1 <= len(relations) <= 32:
@@ -125,7 +119,6 @@ def _prepare_fenced_fact_cut(relations, callback, *, existing_locks=False):
 
 
 def _run_fenced_fact_operation(host, transaction, epoch_comparison, relations, callback, *, ddl_barrier=None):
-    """Original epoch scope plus independently qualified per-table fact guards."""
     acquire=_prepare_fenced_fact_cut(relations,callback)
     if ddl_barrier is not None:
         from ._psycopg_epoch_cut import _run_ddl_fenced_epoch_operation

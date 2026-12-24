@@ -1,7 +1,4 @@
 -- SPDX-License-Identifier: MIT OR Apache-2.0
--- F8 noncompact2.1 inverse correspondence. Unenrolled until native0.76 closure.
--- UMF owns access meaning: this consumes the retained owner result, never
--- resolves extensions or infers temporal kind from a timestamp declaration.
 CREATE FUNCTION truss.catalog_temporal_pointer(source jsonb,pointer text) RETURNS jsonb
 LANGUAGE plpgsql IMMUTABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE part text;value jsonb:=source;decoded text;

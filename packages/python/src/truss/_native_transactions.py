@@ -1,12 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Private coordinated native lifecycle; not public E06/protected admission.
-
-Install before host BEGIN. Typed controls retain original generation and ordered
-savepoint custody. A port requires an explicit original operation token held
-through the COMPLETE HostExecutor call, including its Python publication.
-Ordinary SQL is a trusted non-lifecycle assertion; unexpected native lifecycle
-completion quarantines after effects. No SQL parser or raw-alias safety claim.
-"""
 from dataclasses import dataclass, replace
 import re
 from uuid import uuid4
@@ -155,7 +147,6 @@ class NativeTransactions:
             raise
 
     def _after_original(self, control, call):
-        # Called with the shared native guard held, before releasing call custody.
         if not call.capture_complete:
             self._boundary._quarantined = True
             self._operation_ordinals.close_locked()
@@ -179,9 +170,6 @@ class NativeTransactions:
                 self._state = replace(state, status=status)
             return
         if not tags:
-            # A native error can terminate the transaction (e.g. deferred COMMIT
-            # failure), or retain the failed original generation. It creates no
-            # successful savepoint/lifecycle transition.
             if not any(e.code == b'E' for e in call.events):
                 raise NativeBoundaryRefusal('Missing original control completion')
             if status == b'I':
@@ -242,7 +230,7 @@ class NativeTransactions:
                 if self._next_epoch > 18446744073709551615:
                     raise NativeBoundaryRefusal('Original positive uint64 epoch capacity exhausted')
                 epoch = self._next_epoch
-                self._next_epoch += 1  # Reservations never rewind on refusal/uncertainty.
+                self._next_epoch += 1
                 candidate = _Generation(str(epoch))
             control = _Control(kind, state, candidate, savepoint, chain)
             if call_permit is not None:
@@ -421,7 +409,6 @@ class NativeTransactionPort:
             return self._reserve_savepoint_name_locked(executor)
 
     def _reserve_savepoint_name_locked(self,executor):
-        # Original enclosing producer already holds the native guard.
         t=self._tracker
         if not t._mediated_namespace:return None
         self._require_scope()

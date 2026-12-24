@@ -15,7 +15,6 @@ LANGUAGE plpgsql VOLATILE STRICT SET search_path=pg_catalog,pg_temp AS $$
 BEGIN
  RETURN truss.derive_catalog_key_tuple(record_type,key_number,cells);
 EXCEPTION WHEN invalid_parameter_value OR program_limit_exceeded THEN
- -- PL/pgSQL also matches class 54 subclasses here. Only the tuple and transport budgets are input refusals.
  IF SQLSTATE NOT IN ('22023','54000') THEN RAISE; END IF;
  RETURN NULL;
 END;
@@ -46,8 +45,6 @@ LANGUAGE sql IMMUTABLE SET search_path=pg_catalog,pg_temp AS $$
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_graph_replace_refusal(text) FROM PUBLIC;
 
--- The owner supplies the actor obtained by the public replace routine. This
--- routine takes locks and computes a plan. It never opens the write guard.
 CREATE FUNCTION truss.runtime_graph_replace_check(original_set bytea,original_options bytea,actor oid,
  expected_release text,expected_digest text) RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,pg_temp SET row_security=off SET TimeZone='UTC' SET bytea_output=hex AS $$
@@ -197,7 +194,6 @@ BEGIN
  ), eligible AS MATERIALIZED (
   SELECT * FROM items WHERE NOT EXISTS(SELECT FROM basic) AND NOT EXISTS(SELECT FROM unlisted)
  ), matched AS MATERIALIZED (
-  -- One join for the complete incoming set. Tombstones also own a key spelling.
   SELECT i.*,o.live,o.object_id,o.edge_id,o.version AS old_version,
    o.key_bytes IS DISTINCT FROM i.key_bytes AND o.key_sha256 IS NOT NULL AS collision,
    o.item::jsonb->CASE WHEN o.live THEN i.kind WHEN i.kind='node' THEN 'deletedNode' ELSE 'deletedLink' END AS previous
@@ -295,7 +291,6 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_graph_replace_check(bytea,bytea,oid,text,text) FROM PUBLIC;
 
--- Read only the differences prepared by graph_replace; no schema objects for the work set.
 CREATE FUNCTION truss.runtime_graph_replace_delta(changes jsonb) RETURNS TABLE (
  kind text, change text, type_id int, record_type int, key_num smallint, key_bytes bytea, object_id bigint,
  edge_id bigint, source_id bigint, source_type int, target_id bigint, target_type int,
@@ -308,7 +303,6 @@ LANGUAGE sql IMMUTABLE SET search_path=pg_catalog,pg_temp AS $$
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_graph_replace_delta(jsonb) FROM PUBLIC;
 
--- Reconstruct a link end from the object row and the current source definition.
 CREATE FUNCTION truss.runtime_graph_replace_node_ref(node_type int, props jsonb) RETURNS jsonb
 LANGUAGE sql STABLE STRICT SET search_path=pg_catalog,pg_temp AS $$
  SELECT jsonb_build_object('type',jsonb_build_array(t.document_id,t.module,t.element),
@@ -495,13 +489,11 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_graph_copy_write_items(jsonb,xid8) FROM PUBLIC;
 
--- Keep joins set-based even when ANALYZE saw an empty or much smaller store.
 CREATE FUNCTION truss.runtime_graph_replace_write(items jsonb, revision int, writer_xid xid8)
 RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SET search_path=pg_catalog,pg_temp SET enable_nestloop=off AS $$
 DECLARE changes jsonb;
 BEGIN
- -- Allocate both ids before writing. Ends route to newly allocated nodes or to the current live rows.
  WITH delta AS MATERIALIZED (
   SELECT i.*,decode(i."keyBytes",'hex') AS bytes,
    CASE WHEN i.change='created' THEN nextval('truss.id_seq') ELSE i."objectId" END AS object_id,
@@ -511,11 +503,9 @@ BEGIN
    "targetTypeId" int,"targetKeyBytes" text,version bigint,item text,props jsonb)
   WHERE change<>'unchanged'
  ), new_nodes AS MATERIALIZED (
-  -- Type ids and hex keys cannot contain the separator.
   SELECT jsonb_object_agg("typeId"::text||':'||"keyBytes",object_id) AS ids
   FROM delta WHERE kind='node' AND change='created'
  ), resolved AS MATERIALIZED (
-  -- Keep the id map out of the rows that reach the joins.
   SELECT d.*,(nn.ids->>(d."sourceTypeId"::text||':'||d."sourceKeyBytes"))::bigint AS new_source,
    (nn.ids->>(d."targetTypeId"::text||':'||d."targetKeyBytes"))::bigint AS new_target
   FROM delta d CROSS JOIN new_nodes nn
@@ -544,7 +534,6 @@ BEGIN
  PERFORM truss.runtime_graph_copy_write_items(changes,writer_xid);
  RETURN changes;
 EXCEPTION WHEN integrity_constraint_violation THEN
-  -- A checked plan must fit immediate storage constraints, including when called in a savepoint.
   RAISE EXCEPTION 'copy-store writes violate storage constraints' USING ERRCODE='55000',DETAIL=SQLERRM;
 END;
 $$;

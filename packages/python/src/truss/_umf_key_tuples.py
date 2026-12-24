@@ -26,8 +26,6 @@ class OriginalKeyTuple:
 
 
 def _same_json_meaning(left,right):
-    # The owner's JSON parser may normalize 1.0 to 1, but boolean is never a
-    # number. Original source bytes remain independently retained and hashed.
     if type(left) in (int,Decimal) and type(right) in (int,Decimal):return left==right
     if type(left) is not type(right):return False
     if type(left) is dict:return left.keys()==right.keys() and all(_same_json_meaning(left[key],right[key]) for key in left)
@@ -36,7 +34,6 @@ def _same_json_meaning(left,right):
 
 
 def key_value_from_cell(cell):
-    """Carry native exact cells to UMF without interpreting numeric tokens."""
     if type(cell) is not dict:raise ValueError('Exact key cell required')
     if set(cell)=={'kind','value'} and cell['kind']=='boolean' and type(cell['value']) is bool:
         return BooleanValue(value=cell['value'])
@@ -101,7 +98,6 @@ class OriginalLiteralKeyTuple:
 
 
 def encode_literal_key_tuple(original_document:bytes,identity:tuple[str,str,str],literal_texts:tuple[str,...],*,bun_executable:str='bun')->OriginalLiteralKeyTuple:
-    """Actual UMF 0.10 validates source; Truss realizes the native UMFK1 subset."""
     if type(original_document) is not bytes or not 1<=len(original_document)<=1048576:
         raise ValueError('Bounded original source required')
     source_text=original_document.decode('utf8',errors='strict')
@@ -118,7 +114,6 @@ def encode_literal_key_tuple(original_document:bytes,identity:tuple[str,str,str]
     from ._umf_validation import read_document
     values=[read_document(text) for text in literal_texts]
     raw,key=_encode_receipts(original_document,[{'identity':selected,'values':values}])[0]
-    # This is a Truss codec carrier, not a version-specific UMF owner receipt.
     return OriginalLiteralKeyTuple(original_document,identity,literal_texts,raw,key)
 
 

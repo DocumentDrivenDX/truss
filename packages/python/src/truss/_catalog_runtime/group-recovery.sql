@@ -1,5 +1,4 @@
 -- SPDX-License-Identifier: MIT OR Apache-2.0
--- Receipt observation never executes a missing original request.
 CREATE FUNCTION truss.runtime_authorize_retained_request(selected_receipt bigint) RETURNS uuid
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE receipt truss.request_receipt%ROWTYPE;writer jsonb;attempt truss.runtime_object_attempt%ROWTYPE;actor oid;owner record;
@@ -64,8 +63,6 @@ BEGIN
   attempt_id:=truss.runtime_authorize_retained_request(receipt.storage_row_id);
   IF receipt.payload_state='complete' THEN
    SELECT * INTO STRICT attempt FROM truss.runtime_object_attempt WHERE id=attempt_id;
-   -- Semantic input equality remains the original request-conflict rule.
-   -- Separate source/request bytes establish the frozen frame's original custody.
    IF attempt.documents_bytes IS DISTINCT FROM original_documents OR attempt.request_bytes IS DISTINCT FROM original_request THEN
     PERFORM truss.runtime_authorize_retained_request(receipt.storage_row_id);
     RAISE EXCEPTION 'original frozen source and request frame required' USING ERRCODE='22023';END IF;

@@ -1,9 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Stock-cursor native source observation; data, never an authority witness.
-
-Original host ownership, source/routine/authority fencing and final release remain
-separate obligations. Selected relation SHARE cuts last until caller settlement.
-"""
 from dataclasses import dataclass
 from hashlib import sha256
 from importlib.resources import files
@@ -50,11 +45,6 @@ def _bounded(raw):
 
 
 def _exact_assessment(cursor,request,installation,revision):
-    """Reuse original verifier, preserve fresh native JSON fragments after scanning.
-
-    No native JSON number passes through Python float. PostgreSQL JSONB's own
-    canonical output is observed; original authored documents remain separate.
-    """
     legacy=capture_accepted_catalog(cursor,request,existing_source_cut=True)
     source=decode_owner_evidence_json(request);parts=[];retained=0
     for name,table,order in CATALOGS:
@@ -99,7 +89,6 @@ def capture_native_source_observation_with_cursor(cursor,accepted_request):
     prior=_text_rows(cursor,"SELECT current_setting('search_path')::text",limit=1)
     if len(prior)!=1:raise ValueError('Original observation search path required')
     cursor.execute("SELECT pg_catalog.set_config('search_path','pg_catalog, pg_temp',true)",prepare=False)
-    # Fixed original owner tables only; no request-selected SQL or population.
     for name in sorted(set(SOURCE_TABLES)|set(HOMES)):
         cursor.execute('LOCK TABLE ONLY truss.'+name+' IN SHARE MODE NOWAIT',prepare=False)
     verify_held_accepted_catalog_source_cut(cursor)
@@ -125,7 +114,6 @@ def capture_native_source_observation_with_cursor(cursor,accepted_request):
             raise ValueError('Complete original unfiltered native source home required')
         oid=_uint(rows[0][0]);columns=[];constraints=[]
         column_sql="SELECT a.attnum::text,a.attname::text,a.atttypid::text,a.atttypmod::text,a.attcollation::text,a.attnotnull::text,a.attisdropped::text,a.attgenerated::text,a.attidentity::text,(d.oid IS NOT NULL)::text,coalesce(pg_catalog.pg_get_expr(d.adbin,d.adrelid),'')::text FROM pg_catalog.pg_attribute a LEFT JOIN pg_catalog.pg_attrdef d ON d.adrelid=a.attrelid AND d.adnum=a.attnum WHERE a.attrelid=%s::oid AND a.attnum>0 ORDER BY a.attnum"
-        # Budget expression text before stock-driver row materialization.
         budget=_text_rows(cursor,"SELECT count(*)::text,coalesce(sum(octet_length(coalesce(pg_catalog.pg_get_expr(d.adbin,d.adrelid),''))),0)::text FROM pg_catalog.pg_attribute a LEFT JOIN pg_catalog.pg_attrdef d ON d.adrelid=a.attrelid AND d.adnum=a.attnum WHERE a.attrelid=%s::oid AND a.attnum>0",(oid,),1)
         if len(budget)!=1 or not 1<=int(_uint(budget[0][0]))<=1600 or int(_uint(budget[0][1],64,True))>MAX_BYTES:
             raise ValueError('Bounded complete native source columns required')

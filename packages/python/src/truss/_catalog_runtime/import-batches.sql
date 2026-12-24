@@ -1,5 +1,4 @@
 -- SPDX-License-Identifier: MIT OR Apache-2.0
--- Explicit chunked profile. Legacy import functions and settlement stay intact.
 CREATE FUNCTION truss.runtime_batched_import_profile() RETURNS jsonb
 LANGUAGE sql IMMUTABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
  SELECT jsonb_build_object('identity','truss-batched-scalar-import','version','0.1','sha256',
@@ -73,7 +72,6 @@ BEGIN
   records:=array_append(records,jsonb_build_object('kind',draft->>'kind','identity',identity,'payloadProfile',context->'importPayloadProfile',
    'payload',jsonb_build_object('identity',encode(sha256(payload_bytes),'hex'),'bytesBase64',replace(encode(payload_bytes,'base64'),E'\n',''),'sha256',encode(sha256(payload_bytes),'hex'))));
  END LOOP;
- -- Repeat each cached definition's original authority proof before publishing.
  FOR draft IN SELECT DISTINCT ON (value->>'kind',value->>'documentId',value->>'moduleId',value->>'recordId',value->>'relationshipId') value FROM jsonb_array_elements(drafts) LOOP
   cache_key:=jsonb_build_array(draft->>'kind',draft->>'documentId',draft->>'moduleId',draft->>'recordId',draft->>'relationshipId')::text;
   IF draft->>'kind'='object' THEN
@@ -87,7 +85,6 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.build_import_records(bytea,text,text) FROM PUBLIC;
 
--- One payload interpreter for both independent batch and per-record paths.
 CREATE FUNCTION truss.runtime_import_operation(record jsonb,metadata jsonb) RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE payload_bytes bytea;payload jsonb;operation jsonb;source_at text;
@@ -178,8 +175,6 @@ BEGIN
  IF jsonb_array_length(documents)>512 OR EXISTS(SELECT 1 FROM jsonb_array_elements(documents) d WHERE d.value-ARRAY['documentId','sourceText']<>'{}'::jsonb OR jsonb_typeof(d.value->'sourceText') IS DISTINCT FROM 'string')
   OR (SELECT count(*)<>count(DISTINCT d.value->>'documentId') FROM jsonb_array_elements(documents) d) THEN RAISE EXCEPTION 'complete unique original documents required' USING ERRCODE='22023';END IF;
  SELECT coalesce(jsonb_object_agg(d.value->>'documentId',d.value->>'sourceText'),'{}') INTO source_map FROM jsonb_array_elements(documents) d;
- -- Byte/hash admission precedes identity routing, including skipped records.
- -- Payload interpretation remains after the native live/reserved-identity skip.
  FOR record IN SELECT value FROM jsonb_array_elements(input->'records') LOOP
   IF jsonb_typeof(record) IS DISTINCT FROM 'object' OR record-ARRAY['kind','identity','payload','payloadProfile']<>'{}'::jsonb
    OR (record->>'kind' IN ('object','edge')) IS NOT TRUE OR record->'payloadProfile' IS DISTINCT FROM context->'importPayloadProfile'
@@ -187,8 +182,6 @@ BEGIN
   payload_bytes:=decode(record->'payload'->>'bytesBase64','base64');
   IF record->'payload'->>'identity' IS DISTINCT FROM record->'payload'->>'sha256' OR payload_bytes IS NULL OR octet_length(payload_bytes) NOT BETWEEN 1 AND 1048576 OR encode(sha256(payload_bytes),'hex') IS DISTINCT FROM record->'payload'->>'sha256' THEN RAISE EXCEPTION 'original payload byte integrity required' USING ERRCODE='22023';END IF;
  END LOOP;
- -- Only finished transactions below every active snapshot are eligible; cleanup
- -- is bounded independently of this call's admitted work.
  DELETE FROM truss.runtime_import_budget WHERE writer_xid IN
   (SELECT writer_xid FROM truss.runtime_import_budget WHERE writer_xid<pg_snapshot_xmin(pg_current_snapshot()) ORDER BY writer_xid LIMIT 128);
  INSERT INTO truss.runtime_import_budget VALUES(pg_current_xact_id(),least(chunk_size,greatest(0,counted-chunk_index*chunk_size)),octet_length(original_input)+octet_length(original_documents))
@@ -196,10 +189,6 @@ BEGIN
  WHERE truss.runtime_import_budget.records+EXCLUDED.records<=4096 AND truss.runtime_import_budget.submitted_bytes+EXCLUDED.submitted_bytes<=268435456;
  GET DIAGNOSTICS budget_rows=ROW_COUNT;IF budget_rows<>1 THEN RAISE EXCEPTION 'cumulative import work budget exceeded' USING ERRCODE='54000';END IF;
  group_context:=convert_from(truss.group_context(expected_release,expected_digest),'UTF8')::jsonb;
- -- Independent new rootless objects can share the existing set-based group
- -- writer. A contained eligibility/constraint failure falls through to the
- -- original per-record semantics; stale admission, resource, cancellation and
- -- transaction-retry failures are never retried here.
  IF least(chunk_size,greatest(0,counted-chunk_index*chunk_size))>1 THEN
   BEGIN
    FOR selected IN SELECT value AS record,(ordinality-1)::int AS input_index FROM jsonb_array_elements(input->'records') WITH ORDINALITY
@@ -230,8 +219,6 @@ BEGIN
    END LOOP;
    original_records:=batch_records;outcomes:=batch_outcomes;batch_done:=true;
   EXCEPTION WHEN SQLSTATE 'TRB01' OR SQLSTATE '22023' OR SQLSTATE '23505' OR SQLSTATE 'P1403' OR SQLSTATE '0A000' OR SQLSTATE 'P1004' OR SQLSTATE 'P1005' OR SQLSTATE 'P1405' THEN
-   -- This entire block's database effects have rolled back. Nothing from the
-   -- rejected group may enter the original-record/outcome/provenance report.
    batch_done:=false;
   END;
  END IF;

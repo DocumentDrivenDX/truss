@@ -1,9 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Private one-use prepared-Execute cancellation; not public adoption.
-
-Cancel transport completion is distinct from the original native response and
-operation savepoint containment. Only the selected original Unix peer is used.
-"""
 import socket
 import struct
 from threading import Event, Lock
@@ -106,8 +101,6 @@ class NativeCancellation:
             return self._requested
 
     def _admit(self):
-        # Single pre-effect admission/intent arbitration. Request after this
-        # point is active cancellation, even before physical token acquisition.
         with self._boundary._lock:
             with self._lock:
                 if self._requested:
@@ -120,7 +113,6 @@ class NativeCancellation:
         session.cancellation = self
 
     def _reserve_call(self, boundary, revision, call, resource):
-        # Caller holds the original boundary lock, before native invocation.
         if (boundary is not self._boundary or boundary._operation_ledger is not self._session
                 or self._entry is not None or resource[0] != 'execute'):
             raise CancellationUnavailable('Original cancellation execution correspondence required')
@@ -129,7 +121,6 @@ class NativeCancellation:
         return entry
 
     def _reserve_dispatch(self, entry):
-        # Publication precedes connect/send. No other call may use this backend.
         entry.deadline = monotonic() + 2.0
         entry.reserved = True
         entry.boundary._cancel_pending = entry
@@ -184,7 +175,6 @@ class NativeCancellation:
             self._send(entry)
             eof = True
         except BaseException as error:
-            # No secret-bearing exception/transport object crosses this boundary.
             if not isinstance(error, Exception):
                 raise
         finally:
@@ -203,8 +193,6 @@ class NativeCancellation:
             entry.finished.set()
 
     def _drained(self, entry, native):
-        # Original call finalizer holds boundary lock. Preserve native facts even
-        # when dispatch fails; cancellation does not manufacture a native error.
         entry.native = native
         if not entry.reserved or entry.eof or entry.failed:
             self._reconcile(entry)
@@ -253,6 +241,5 @@ class NativeCancellation:
             return False
 
     def _finish(self):
-        # No native/transport effects after original handback.
         with self._lock:
             self._ended = True

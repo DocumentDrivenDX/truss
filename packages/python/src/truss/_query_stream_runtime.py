@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Original Truss portal execution; compiler owns SQL, native scope owns admission."""
 from dataclasses import dataclass
 from decimal import Decimal
 from hashlib import sha256
@@ -34,7 +33,6 @@ def _value(outcome,deadline=None):
     return outcome.value
 
 def _current(cursor, state, pin_cursor):
-    """One guarded native call retains complete original request correspondence."""
     pin_cursor(cursor)
     request=state.request
     binding=json.loads(request['target']['bindingJson'])
@@ -71,7 +69,6 @@ def _capture_path(cursor, pin_cursor):
 
 def _restore_path(cursor, pin_cursor, original_path):
     # Successful operations leave the caller's setting in place (CONTRACT-007);
-    # a raised error rolls back to the operation savepoint instead.
     pin_cursor(cursor)
     cursor.execute("SELECT pg_catalog.set_config('search_path',%s,true)", (original_path,), prepare=False)
     if cursor.fetchone() != (original_path,):
@@ -164,9 +161,6 @@ def fetch_stream(assembly,transaction,handle,*,count,validate,operation_deadline
                 if cursor.description is None or [(c.name,c.type_code) for c in cursor.description] != [(c['outputName'],25) for c in artifact['columns']]:
                     raise ValueError('Complete native cursor text signature required')
                 raw_rows=tuple(cursor.fetchmany(native_count+1))
-            # A retained lookahead is the original text row, so its bytes and
-            # codecs count again in the complete next-page validation. FETCH0
-            # is deliberately absent: PostgreSQL would return its current row.
             combined_raw=state.pending+raw_rows
             result=_decode_rows(combined_raw,artifact,count+(0 if final_bound else 1),json.loads(state.request['target']['bindingJson'])['maximumBytes'])
             if not isinstance(result,QueryRows):raise QueryStreamRefused(result)
@@ -194,8 +188,6 @@ def fetch_stream(assembly,transaction,handle,*,count,validate,operation_deadline
         result=_value(assembly._host._run_operation(transaction,execute,operation_deadline=operation_deadline),operation_deadline)
         return result
     except BaseException:
-        # The cursor position is not rewound by host savepoint rollback. Its
-        # transaction must be terminal; the explicit lease owns outer cleanup.
         state.active=False
         raise
 

@@ -1,9 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Select exact UTF-8 definition bytes from an accepted JSON archive.
-
-JSON interpretation remains with the owner. This helper only locates a source
-slice at an explicit JSON pointer after strict archive validation.
-"""
 import json
 from decimal import Decimal
 from ._owner_evidence_json import decode_owner_evidence_json,decode_catalog_source_json
@@ -65,7 +60,6 @@ def extract_definitions(original: bytes, pointers) -> dict[str, bytes]:
 
 
 def extract_definition_locations(original: bytes,pointers):
-    """One bounded walk; callers can share the source without retained slices."""
     decode_catalog_source_json(original)
     requested={}
     prefixes={()}

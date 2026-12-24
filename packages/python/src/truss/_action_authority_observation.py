@@ -1,10 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Fresh native Subject/action-role observations, never a permit.
-
-Original source/DDL/role lifecycle, authenticated engine peer capture and complete
-mapping cuts remain premises. Direct privileged collector is diagnostic/private;
-there is no enrolled production SECURITY DEFINER admission surface here.
-"""
 from dataclasses import dataclass
 import json
 from .bulk_action_gateway import ActionRegistration
@@ -24,7 +18,6 @@ class ActionAuthorityObservation:
 
 
 def observe_current_action_authority_with_cursor(cursor, *, original, registration, ticket, store_context):
-    """Requires both original mapping SHARE cuts before native role cuts."""
     store_context = _capture_action_store_context(store_context)
     if (type(registration) is not ActionRegistration or type(store_context) is not ActionStoreObservation
             or store_context.authority is not False or not store_context.binding_matches):

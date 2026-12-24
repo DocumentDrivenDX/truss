@@ -1,10 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Trusted engine preparation over an immutable, revision-bound value schema.
-
-Only closed object create/update groups select this route. The original native
-writer remains the fallback and owns diagnostic/condition precedence. Warm
-preparation performs no database query; native admission checks its basis again.
-"""
 from hashlib import sha256
 import json
 
@@ -49,16 +43,11 @@ def prepare_records(cursor, state, input, original_input, original_documents, re
             if (identity.get('valueProfile')!=profiles()['valueProfile'] or identity.get('queryAbi')!=abi()
                     or identity.get('inputProfile')!='truss-group-temporal-input/0.1.0'):
                 raise ValueError('Exact selected temporal native writer basis required')
-        # The native basis binds exact supplied documents before its metadata is
-        # compiled. Installation identity separates databases sharing revisions.
         if identity['documentsSha256'] != documents_digest or identity['releaseSha256'] != digest:
             raise ValueError('Exact native writer schema source identity required')
         records = basis.get('records', basis.get('schemas'))
         if type(records) is dict:
             records = list(records.values())
-        # A basis can expose different authorized Record subsets to different
-        # actors. Cache immutable meaning for the exact returned subset, never
-        # treat one actor's partial index as a complete revision for another.
         selection = sorted((str(r['typeId']), r['definitionPin']) for r in records)
         key = sha256(json.dumps([identity, selection], sort_keys=True,
                                separators=(',', ':')).encode('utf8')).digest()
@@ -84,8 +73,6 @@ def prepare_records(cursor, state, input, original_input, original_documents, re
             unset = operation.unset
         if type_id is None or cached.pins_by_type.get(str(type_id)) != pin:
             if warm and _refresh:
-                # A newly granted type can be absent from a previously loaded
-                # subset. Refresh metadata once before any write is dispatched.
                 state.clear()
                 return prepare_records(cursor, state, input, original_input, original_documents,
                                        release, digest, _refresh=False, temporal=temporal)

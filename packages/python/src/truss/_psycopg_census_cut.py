@@ -1,10 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Private original source comparison inside the selected epoch-state fence.
-
-Expected image and epoch comparison are independently selected premises, not
-issuer authentication. Six-tag administrative fencing does not cover all source
-writers. No retained authority lease, SQL emitter or policy activation.
-"""
 import inspect
 from ._psycopg_epoch_cut import _run_fenced_epoch_operation
 from ._psycopg_source_census import _capture_census

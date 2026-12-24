@@ -1,6 +1,4 @@
 -- SPDX-License-Identifier: MIT OR Apache-2.0
--- Native61 candidate: storage prefix is retained source; install uses the UMF owner export.
--- Registration-owned retained-value transitions; never ordinary mutation attempts.
 CREATE TABLE truss.runtime_catalog_rebind_transition (
  transition_id bigint PRIMARY KEY DEFAULT nextval('truss.runtime_object_transition_seq'),
  registration_id uuid NOT NULL REFERENCES truss.catalog_registration_request(registration_id) DEFERRABLE INITIALLY DEFERRED,
@@ -16,7 +14,6 @@ CREATE TRIGGER runtime_catalog_rebind_immutable BEFORE UPDATE OR DELETE OR TRUNC
  FOR EACH STATEMENT EXECUTE FUNCTION truss.catalog_immutable();
 REVOKE ALL ON TABLE truss.runtime_catalog_rebind_transition FROM PUBLIC;
 
--- Planned basis is produced and checked within native acceptance. No consumer grant.
 CREATE FUNCTION truss.catalog_rebind_definition(selected_kind text,selected_type int,selected_number int,planned_basis jsonb)
 RETURNS TABLE(definition_pin text,original_fragment bytea,original_pointer text,document_id text,module_id text,element_id text)
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
@@ -195,15 +192,11 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.catalog_rebind_objects(truss.catalog_registration_request,jsonb) FROM PUBLIC;
 
--- Check retained candidates against the actual native planned property definition.
 CREATE FUNCTION truss.catalog_rebind_violations(planned_basis jsonb,revision int,declarations_bytes bytea) RETURNS bytea
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE property truss.prop_def%ROWTYPE;owner truss.type_def%ROWTYPE;object_row truss.object%ROWTYPE;affected bigint;missing bigint;violations jsonb;violation_buffer jsonb[]:=ARRAY[]::jsonb[];owner_index jsonb;paired_fields jsonb;paired_required boolean;
 BEGIN
  SELECT coalesce(jsonb_object_agg(t.value->>'type_id',t.value),'{}'::jsonb) INTO owner_index FROM jsonb_array_elements(planned_basis->'type_def') t;
- -- Original source/declaration correspondence and known DDD evolution were
- -- admitted by the caller. Keep the empty-only paired addition distinct from
- -- the existing independently qualified retained-value core rebind route.
  SELECT coalesce(jsonb_object_agg(jsonb_build_array(r.value->>'documentId',r.value->>'moduleId',r.value->>'elementId')::text,
   r.value->'declaration'->'extensions'->'umf.ddd'->'fields'),'{}'::jsonb) INTO paired_fields
  FROM jsonb_array_elements(convert_from(declarations_bytes,'UTF8')::jsonb) d
@@ -272,8 +265,6 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.catalog_rebind_violations(jsonb,int,bytea) FROM PUBLIC;
 
--- Reports now contain original data: registrar authority alone cannot disclose it.
--- Original definitions survive object deletion and later catalog evolution.
 CREATE FUNCTION truss.catalog_rebind_transition_reader(transition truss.runtime_catalog_rebind_transition,planned_basis jsonb DEFAULT NULL) RETURNS void
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE owner truss.type_def%ROWTYPE;property truss.prop_def%ROWTYPE;basis jsonb;property_id text;image jsonb;
@@ -359,7 +350,6 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.catalog_rebind_history_group(jsonb,xid8,bigint) FROM PUBLIC;
 
--- Derive semantic selection from retained bytes, never the current engine version.
 CREATE FUNCTION truss.catalog_rebind_profile(journal jsonb) RETURNS text
 LANGUAGE plpgsql IMMUTABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE entry jsonb;event jsonb;original bytea;selected text;candidate text;

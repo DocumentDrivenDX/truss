@@ -1,7 +1,4 @@
 -- SPDX-License-Identifier: MIT OR Apache-2.0
--- Private native opaque continuation custody. Reuses the installed reader
--- validator's secret + fixed payload digest construction; no cursor registry
--- writes, extension, data authority or cross-page snapshot is introduced.
 CREATE FUNCTION truss.query_temporal_cursor_encode(binding jsonb,original_context bytea,original_after text,sort_kinds jsonb)
 RETURNS TABLE(cursor_bytes bytea,after_json text)
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET row_security=off AS $$

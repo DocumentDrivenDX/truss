@@ -1,9 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Private counter component; not original transaction/driver/native admission.
-
-One instance belongs to the qualified shared physical-connection/epoch issuer.
-Reserve enclosing control/account permits first; submit savepoint after issuance.
-"""
 from dataclasses import dataclass
 from threading import Lock
 
@@ -56,7 +51,6 @@ class OperationOrdinalIssuer:
             return result
 
     def reserve_into(self, original: object, reservation: OrdinalReservation) -> OrdinalResult:
-        """Original pre-retained slot preserves issuance after a lost reply."""
         if type(reservation) is not OrdinalReservation:
             raise ValueError('Exact original reservation required')
         with self._lock:
@@ -68,7 +62,6 @@ class OperationOrdinalIssuer:
             next_state=(self._next+1,(*self._state[1],reservation))
             reservation.candidate=result
             reservation.issuer=self
-            # One authoritative root simultaneously publishes consumption and issuance.
             self._publish_state(next_state)
             return result
 
@@ -80,12 +73,6 @@ class OperationOrdinalIssuer:
 
 
 class OperationOrdinalRegistry:
-    """Trusted adapter registry for original physical connection/transaction tokens.
-
-    Bindings are cumulative and retained, including ended transactions. The host
-    must construct one registry per original connection custody; this component
-    does not discover native connections, authenticate tokens or reserve accounts.
-    """
     def __init__(self, producer, connection, maximum_bindings, maximum_ordinal):
         if producer is None or connection is None or type(maximum_bindings) is not int or maximum_bindings < 1:
             raise ValueError('Original producer, connection and finite binding capacity required')

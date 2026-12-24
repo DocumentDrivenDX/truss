@@ -1,12 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Admission of PostgreSQL server and embedded runtime versions (ADR-012).
-
-The qualified floor is PostgreSQL 18.6 (``180006``) and ``pgserver-pg18>=18.6.1,<19``.
-PostgreSQL minor releases of one major version are binary and catalog compatible, so any
-server of the floor's major at or above the floor is admitted. A minor is *tested*
-only where CI ran it; admission is not a claim that every minor was exercised. A
-different major, or an older minor than the floor, is refused.
-"""
+"""Admission of PostgreSQL server and embedded runtime versions (ADR-012)."""
 import re
 from ._runtime_profile import RUNTIME_VERSION, SERVER_VERSION_NUM
 
@@ -25,7 +18,6 @@ def _parse_release(version):
 
 
 def server_version_admitted(server_version_num, baseline=SERVER_VERSION_NUM):
-    """True for an exact ``server_version_num`` int/str of the baseline's major at or above it."""
     if isinstance(server_version_num, str):
         if not (server_version_num.isascii() and server_version_num.isdigit()):
             return False
@@ -38,7 +30,6 @@ def server_version_admitted(server_version_num, baseline=SERVER_VERSION_NUM):
 
 
 def runtime_version_admitted(version, floor=RUNTIME_VERSION):
-    """True for a ``pgserver-pg18`` release version of the floor's major at or above ``floor``."""
     parsed = _parse_release(version)
     minimum = _parse_release(floor)
     if parsed is None or minimum is None:

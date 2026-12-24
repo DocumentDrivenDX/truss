@@ -1,5 +1,4 @@
 -- SPDX-License-Identifier: MIT OR Apache-2.0
--- Person status omits installation identifiers and native role names.
 CREATE FUNCTION truss.person_runtime_status(expected_release text, expected_digest text,
  expected_layout jsonb) RETURNS bytea
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp
@@ -41,8 +40,6 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.person_runtime_status(text,text,jsonb) FROM PUBLIC;
 
--- Direct installation administrators may recover role names separately from
--- the minimal person status response. No ordinary person route calls this.
 CREATE FUNCTION truss.admin_install_recovery() RETURNS bytea
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp
  SET row_security=off SET TimeZone='UTC' AS $$

@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Exact packaged forward recipes; no historical runtime imports or SQL inference."""
 from hashlib import sha256
 from importlib.resources import files
 import json
@@ -70,7 +69,6 @@ def load_recipe():
 
 
 def load_runtime_declaration(name):
-    """Read one digest-pinned _catalog_runtime declaration; hand-written host data, never migration state."""
     root = files('truss').joinpath('_catalog_runtime')
     manifest = json.loads(root.joinpath('manifest.json').read_bytes())
     raw = root.joinpath(name).read_bytes()
@@ -80,7 +78,6 @@ def load_runtime_declaration(name):
 
 
 def plan_route(manifest,source):
-    """Select a declared forward path; intermediate application runtimes never run."""
     edges=manifest.get('edges',[])
     if len(edges)>4096:raise ValueError('Migration graph exceeds bounded profile')
     graph={}
@@ -88,7 +85,6 @@ def plan_route(manifest,source):
         if edge.get('direction')!='forward' or edge['source']==edge['target']:
             raise ValueError('Explicit forward edge required')
         graph.setdefault(edge['source'],[]).append(edge)
-    # Validate all routes, even unselected ones, so a hidden cycle cannot ship.
     visiting=set();visited=set()
     def visit(node):
         if node in visiting:raise ValueError('Migration cycle')

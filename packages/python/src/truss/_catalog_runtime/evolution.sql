@@ -1,5 +1,4 @@
 -- SPDX-License-Identifier: MIT OR Apache-2.0
--- Real-data validation before compatible catalog publication.
 CREATE FUNCTION truss.catalog_scalar_violations(declarations_bytes bytea) RETURNS bytea
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE rec jsonb;field jsonb;node jsonb;selected_type int;property_id int;missing_count bigint;family_count bigint;retained_count bigint;facet_count bigint;
@@ -8,7 +7,6 @@ DECLARE rec jsonb;field jsonb;node jsonb;selected_type int;property_id int;missi
  field_checks jsonb[];field_ordinal int;candidate_name text;check_required boolean;check_family boolean;check_facets boolean;check_name boolean;counts record;
  stored_values_bytes bigint:=0;remaining_stored_values_bytes bigint;
 BEGIN
- -- The caller holds the exclusive head lock, excluding supported graph writers.
  FOR rec IN SELECT r.value FROM jsonb_array_elements(convert_from(declarations_bytes,'UTF8')::jsonb) d
   CROSS JOIN LATERAL jsonb_array_elements(d.value->'records') r LOOP
   SELECT type_id INTO selected_type FROM truss.type_def t WHERE t.document_id=rec->>'documentId'
@@ -39,17 +37,12 @@ BEGIN
     END LOOP;
    END IF;
    candidate_name:=coalesce(field->'declaration'->>'name',field->'declaration'->>'id');
-   -- Existing-property tightening counts canonical cells here. New-property
-   -- requiredness is checked once by catalog_rebind_violations against the
-   -- admitted retained-value destination under the same exclusive head gate.
    check_required:=property_id IS NOT NULL AND field->'declaration'->>'nullability'='required' AND property_meta.nullability IS DISTINCT FROM 'required';
    check_family:=property_id IS NOT NULL AND field->'declaration'->>'cardinality'='one'
     AND (property_meta.cardinality IS DISTINCT FROM 'one' OR property_meta.scalar_type IS DISTINCT FROM coalesce(field->'nativeDescriptor'->>'nativeScalarType',field->'declaration'->>'scalarType'));
    check_facets:=property_id IS NOT NULL AND field->'declaration'->>'cardinality'='one'
     AND property_meta.facets IS DISTINCT FROM field->'declaration'->'facets';
    check_name:=property_id IS NOT NULL AND property_meta.name IS DISTINCT FROM candidate_name;
-   -- Unchanged native constraints and names cannot invalidate existing rows;
-   -- only changed fields enter the one per-type data census below.
    IF check_required OR check_family OR check_facets OR check_name THEN
     field_checks:=array_append(field_checks,jsonb_build_object('ordinal',field_ordinal,'propertyId',property_id,
      'name',candidate_name,'scalarType',coalesce(field->'nativeDescriptor'->>'nativeScalarType',field->'declaration'->>'scalarType'),'facets',field->'declaration'->'facets',
@@ -137,7 +130,6 @@ BEGIN
    END LOOP;
   END IF;
  END LOOP;
- -- Existing independent relationship bounds are checked before publication.
  FOR rel IN SELECT r.value FROM jsonb_array_elements(convert_from(declarations_bytes,'UTF8')::jsonb) d
   CROSS JOIN LATERAL jsonb_array_elements(d.value->'relationships') r LOOP
   SELECT * INTO selected_relation FROM truss.rel_def WHERE document_id=rel->>'documentId' AND module=rel->>'moduleId'
@@ -169,7 +161,6 @@ BEGIN
       AND (maximum IS NULL OR selected_relation.target_max IS NOT NULL AND maximum>=selected_relation.target_max)
     OR side='target' AND minimum<=selected_relation.source_min
       AND (maximum IS NULL OR selected_relation.source_max IS NOT NULL AND maximum>=selected_relation.source_max) THEN CONTINUE;END IF;
-   -- Bound each degree probe while retaining exact violation totals.
    IF side='source' THEN
     SELECT count(*) FILTER(WHERE degree<minimum),count(*) FILTER(WHERE maximum IS NOT NULL AND degree>maximum) INTO low_count,high_count FROM (
      SELECT (SELECT count(*) FROM (
@@ -203,7 +194,6 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.catalog_scalar_violations(bytea) FROM PUBLIC;
 
--- The current acceptance route supplies exact original candidate documents.
 CREATE FUNCTION truss.catalog_scalar_violations_with_sources(declarations_bytes bytea,documents_bytes bytea) RETURNS bytea
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE rec jsonb;field jsonb;item jsonb;node jsonb;source_indexes jsonb;
@@ -243,7 +233,6 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.catalog_scalar_violations_with_sources(bytea,bytea) FROM PUBLIC;
 
--- Classify each active declaration by the constraint that actually rejects it.
 CREATE FUNCTION truss.catalog_enforcement(selected_revision int) RETURNS jsonb
 LANGUAGE sql STABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
  SELECT coalesce(jsonb_agg(entry ORDER BY entry->>'rule',entry->>'documentId',entry->>'moduleId',entry->>'elementId',coalesce(entry->>'keyId',''),coalesce(entry->>'side','')),'[]'::jsonb)

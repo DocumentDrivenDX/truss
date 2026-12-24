@@ -1,9 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Private numeric-free wire decoder; not operation or native admission.
-
-Uses byte, tree-depth, member-count and node-count limits.
-Only individual already-scanned string tokens use the standard JSON decoder.
-"""
 import json
 
 
@@ -14,12 +9,10 @@ class AcceptanceJsonError(ValueError):
 
 
 def decode_acceptance_json(original: bytes):
-    """Strict numeric-free acceptance JSON with a 16-MiB byte limit."""
     return _decode_numeric_free(original, 16_777_216)
 
 
 def decode_row_operation_json(original: bytes):
-    """Numeric-free row operation JSON with an 8-MiB byte limit."""
     return _decode_numeric_free(original, 8_388_608)
 
 

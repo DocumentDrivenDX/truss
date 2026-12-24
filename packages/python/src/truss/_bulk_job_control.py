@@ -1,12 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Pure bulk job-control core (UMF CONTRACT-904 / Truss CONTRACT-013); no I/O, no native custody.
-
-It evaluates control-state transitions, fences, item tokens, the delegation -> guard -> tx/1 decision
-order and the CONTRACT-013 capacity rule from supplied facts only. It reads no clock, opens no
-connection, authenticates nobody and attests nothing about native locks or PostgreSQL commit.
-States are plain dicts shaped like the UMF owner fixture. The native executor must call this and
-persist the result under the job lock; this module is not that executor.
-"""
+"""Pure bulk job-control core (UMF CONTRACT-904 / Truss CONTRACT-013); no I/O, no native custody."""
 import copy
 import re
 
@@ -31,7 +24,6 @@ def _accept(state, basis=None):
 
 
 def next_fence(fence):
-    """Exact unsigned decimal text incremented without wrap; anything else refuses."""
     if not isinstance(fence, str) or not _FENCE.match(fence):
         raise BulkRefusal('PAP_FENCE', 'fence must be exact unsigned decimal text')
     return str(int(fence) + 1)
@@ -42,14 +34,11 @@ def _advance(s):
     s['nextBatch'] = nxt
     s['committedBatches'] += 1
     s['claim'] = None
-    # Nothing remains to cancel once every batch is committed, so completed wins over a pending cancel
-    # (matches BulkUpdate.tla TerminalPreserved: cancelled implies fewer than all batches committed).
     s['status'] = 'completed' if nxt == s['batchCount'] else ('cancelled' if s['cancelRequested'] else 'queued')
     return s
 
 
 def apply_event(state, event):
-    """Apply one event to a job state (None before submit); never mutates its inputs."""
     kind = event.get('kind')
     if state is None:
         if kind != 'submit':
@@ -119,12 +108,11 @@ def apply_event(state, event):
             s['status'], s['claim'] = 'stopped', None
             s['stop'] = {'batch': claim['batch'], 'code': 'PAP_ABORT_DISPOSITION_UNKNOWN'}
             return _accept(s)
-        return _accept(s, 'unresolved')  # not-found, null status, expired lease etc. never prove rollback
+        return _accept(s, 'unresolved')
     return _refuse()
 
 
 def decision_order(delegation, guards, tx1=None, guard_item=None):
-    """Delegation, then batch guards, then tx/1; guard conflicts are never translated to tx/1 codes."""
     if delegation != 'valid':
         return {'status': 'denied', 'code': 'AUTHORIZATION', 'tx1Invoked': False, 'itemOutcome': False}
     if guards != 'pass':
@@ -148,7 +136,6 @@ def _ordinal(v):
 
 
 def item_token(namespace, id_, batch, item):
-    """`pap1/<namespace>/<id>/<batch>/<item>`; restricted ASCII segments make it injective."""
     if not (isinstance(namespace, str) and _SEGMENT.match(namespace) and isinstance(id_, str) and _SEGMENT.match(id_)):
         raise BulkRefusal('PAP_INVALID', 'JobRef segments must match [A-Za-z0-9_-]{1,128}')
     if not (_ordinal(batch) and _ordinal(item)):
@@ -169,7 +156,6 @@ def is_reserved_key(key):
 
 
 def check_key_use(key, via_bulk):
-    """Reserved keys are valid only on the registered bulk path."""
     return {'ok': False, 'code': 'PAP_RESERVED'} if is_reserved_key(key) and not via_bulk else {'ok': True}
 
 

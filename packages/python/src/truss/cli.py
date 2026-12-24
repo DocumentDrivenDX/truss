@@ -11,7 +11,6 @@ import threading
 
 @contextmanager
 def _without_postgres_environment():
-    """Keep inherited libpq defaults from changing the owned install session."""
     saved = {name: value for name, value in os.environ.items() if name.startswith('PG')}
     for name in saved:
         os.environ.pop(name, None)
@@ -22,7 +21,6 @@ def _without_postgres_environment():
 
 
 class _InstallRefusalError(RuntimeError):
-    """A typed, contained refusal from the fresh-install operation."""
 
     def __init__(self, refusal):
         self.refusal = refusal
@@ -50,13 +48,10 @@ def _required(result, *, install_result=False):
 
 
 def _installation(connection_uri, tolerated_grantees=()):
-    """The CLI owns fresh installation and status-confirmation settlement."""
     import psycopg
     from truss import (CatalogRuntimeConfiguration, CatalogRuntimeStatus,
                        adopt_psycopg_host, create_reference_assembly)
 
-    # The URI carries the owned socket/database/user; the CLI has removed
-    # inherited PG* settings for this one-shot connection.
     with psycopg.connect(connection_uri, autocommit=True,
                          options='-c statement_timeout=10000') as connection:
         pending = None
@@ -83,7 +78,6 @@ def _installation(connection_uri, tolerated_grantees=()):
                     raise RuntimeError('Exact installed status required')
             finally:
                 host.detach()
-        # The first caller transaction committed. Confirm through a fresh one.
         with connection.transaction():
             host = adopt_psycopg_host(connection, statement_timeout_ms=10000,
                                      operation_timeout_ms=30000)
@@ -130,9 +124,6 @@ def main():
         with LocalPostgres(args.data_dir) as runtime:
             info = runtime.info
             if args.install:
-                # This executable handles a single owned server in its own
-                # process, so temporarily remove libpq's process environment
-                # while creating its explicit host connection.
                 try:
                     with _without_postgres_environment():
                         installation = _installation(info.connection_uri, args.tolerated_grantee)

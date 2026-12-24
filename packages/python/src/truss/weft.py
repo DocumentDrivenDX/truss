@@ -1,9 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Experimental compiler boundary. No database execution or authority issuance.
-
-The trusted host supplies the original Weft compile_json function. The frozen
-source/build must be verified separately; a callable or artifact cannot prove it.
-"""
+"""Experimental compiler boundary. No database execution or authority issuance."""
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 import hashlib
@@ -31,8 +27,6 @@ def _decode(original, maximum, code):
         _refuse(code, 'Bounded immutable UTF-8 bytes required')
     try:
         text = original.decode('utf-8', errors='strict')
-        # Admit bounded nesting before recursive JSON materialization. Original
-        # owner grammar remains Rust's responsibility; this is no SQL parser.
         depth = 0
         quoted = escaped = False
         for character in text:
@@ -92,13 +86,7 @@ class CompiledQuery:
 
 
 class CompilerBoundary:
-    """Synchronous embedded compiler; no SQL execution, retry or native permit.
-
-    Input is the complete original owner request, not a Python model translation.
-    The original callback is captured once. Disposal withholds pending publication.
-    Compiler response limits are component bounds, not original operation-account
-    or native heap qualification. Do not turn a CompiledQuery into a SQL authority.
-    """
+    """Synchronous embedded compiler; no SQL execution, retry or native permit."""
     def __init__(self, compile_json: Callable[[str], str]):
         if (not callable(compile_json) or inspect.iscoroutinefunction(compile_json)
             or inspect.isasyncgenfunction(compile_json)
@@ -140,8 +128,6 @@ class CompilerBoundary:
             with self._lock:
                 if self._disposed: _refuse('disposed', 'Compiler boundary disposed')
             raw = self._compile(text)
-            # A synchronous wrapper can still return a coroutine. Close an
-            # unexecuted coroutine before disposal/refusal so it cannot leak.
             if inspect.iscoroutine(raw):
                 raw.close()
                 _refuse('compiler', 'Synchronous compiler text required')

@@ -1,5 +1,4 @@
 -- SPDX-License-Identifier: MIT OR Apache-2.0
--- Public scalar object operations. Progress is internal to one host savepoint.
 CREATE TABLE truss.runtime_object_attempt (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),writer_xid xid8 NOT NULL,actor_oid oid NOT NULL,
  input_bytes bytea NOT NULL,documents_bytes bytea NOT NULL,request_bytes bytea NOT NULL,
@@ -37,8 +36,6 @@ BEGIN
    pin:=creation->>'typeDefinitionPin';
   ELSE RAISE EXCEPTION 'stored or prior alias target required' USING ERRCODE='22023';END IF;
  ELSE RAISE EXCEPTION 'selected object operation required' USING ERRCODE='0A000';END IF;
- -- Stored targets already carry their exact native type coordinate. Resolve
- -- that candidate before deriving pins for unrelated catalog records.
  IF identity IS NOT NULL THEN
   WITH pinned AS MATERIALIZED (
    SELECT rev,ord,doc_id,module_id,element_id FROM truss.runtime_definition_source
@@ -50,7 +47,6 @@ BEGIN
     AND t.kind='record' AND NOT t.provisional AND t.retired_rev IS NULL;
  END IF;
  IF selected.type_id IS NULL THEN
-  -- Preserve original CREATE/alias lookup and stored-identity refusal precedence.
   WITH pinned AS MATERIALIZED (
    SELECT rev,ord,doc_id,module_id,element_id FROM truss.runtime_definition_source
    WHERE definition_pin=pin AND kind='element' AND key_id='')
@@ -80,7 +76,6 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_operation_type(jsonb,jsonb,int) FROM PUBLIC;
 
--- Edge identities are relationship-qualified, never record-type-qualified.
 CREATE FUNCTION truss.runtime_operation_relationship(operation jsonb,operations jsonb,operation_index int) RETURNS truss.rel_def
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE pin text;identity jsonb;creation jsonb;selected truss.rel_def%ROWTYPE;
@@ -104,9 +99,6 @@ BEGIN
    pin:=creation->>'relationshipDefinitionPin';
   ELSE RAISE EXCEPTION 'stored or prior edge alias target required' USING ERRCODE='22023';END IF;
  ELSE RAISE EXCEPTION 'selected edge operation required' USING ERRCODE='22023';END IF;
- -- Resolve the exact pin before joining source coordinates. Without this
- -- boundary a cold catalog plan can scan every relationship and repeatedly
- -- probe all source rows from the same document for each candidate.
  WITH pinned AS MATERIALIZED (
   SELECT rev,ord,doc_id,module_id,element_id FROM truss.runtime_definition_source
   WHERE definition_pin=pin AND kind='relationship' AND key_id='')
@@ -159,8 +151,6 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_operation_owner(jsonb,jsonb,int) FROM PUBLIC;
 
--- Original completed results retain operation ownership across definition updates.
--- Invocation-local decoded replay frame; no retained authority or public input.
 CREATE FUNCTION truss.runtime_owned_retained_operation_frame(operation jsonb,result jsonb,original_revision text,original_basis jsonb,qualified_actor oid)
 RETURNS TABLE(document_id text,module text,historical_basis jsonb)
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
@@ -184,7 +174,6 @@ BEGIN
  ELSE RAISE EXCEPTION 'retained operation category required' USING ERRCODE='55000';END IF;
  IF identity->'owner' IS DISTINCT FROM jsonb_build_object('documentId',owner_document,'moduleId',owner_module) THEN
   RAISE EXCEPTION 'retained owner correspondence required' USING ERRCODE='55000';END IF;
- -- Preserve the private compatibility column without rebuilding a whole catalog.
  RETURN QUERY SELECT owner_document,owner_module,original_basis;
 END;
 $$;
@@ -334,10 +323,6 @@ BEGIN
  END IF;
  IF input->'layoutProfile' IS DISTINCT FROM context->'layoutProfile' OR input->'mutationProfile' IS DISTINCT FROM context->'mutationProfile' OR input->'valueProfile' IS DISTINCT FROM context->'valueProfile' THEN RAISE EXCEPTION 'current group profile required on receipt miss' USING ERRCODE='0A000';END IF;
  IF replay_only THEN RETURN convert_to('{"outcome":"miss"}','UTF8');END IF;
- -- Build one exact document-ID slot index for this immutable input. The slot
- -- list preserves strict missing/duplicate source failures at first use; the
- -- byte and verification arrays avoid rescanning or recopying source JSON per
- -- owner. This memo is local to the current admission call only.
  WITH docs AS MATERIALIZED (
   SELECT value,ordinality::int slot,value->>'documentId' document_id
   FROM jsonb_array_elements(documents) WITH ORDINALITY d(value,ordinality)),
@@ -348,17 +333,11 @@ BEGIN
   coalesce(array_agg(convert_to(value->>'sourceText','UTF8') ORDER BY slot),'{}'::bytea[]),
   coalesce(array_agg(false ORDER BY slot),'{}'::boolean[])
  INTO source_slots,source_bytes_by_slot,source_verified FROM docs;
- -- Index original alias owners once; an alias target must not rescan all
- -- earlier operations for every owner/type/relationship lookup.
  SELECT coalesce(jsonb_object_agg(o.value->>'alias',jsonb_build_object('operation',o.value->>'operation',
   'typeDefinitionPin',o.value->'typeDefinitionPin','relationshipDefinitionPin',o.value->'relationshipDefinitionPin',
   'operationIndex',o.ordinal-1)),'{}'::jsonb) INTO admission_aliases
  FROM jsonb_array_elements(input_operations) WITH ORDINALITY o(value,ordinal) WHERE o.value ? 'alias';
- -- Authorize the full original owner inventory without requiring live targets.
  person:=truss.runtime_person(false);
- -- CREATE source/owner meaning is constant for each exact definition pin
- -- during this read-only admission phase. Retain every original ordinal for
- -- alias-dependent operations; value/shape admission still checks every row.
  FOR admission IN
   SELECT * FROM (
    SELECT value operation,(ordinal-1)::int operation_index
@@ -397,13 +376,9 @@ BEGIN
   END IF;
   index:=index+1;
  END LOOP;
- -- Predicate owners can differ from all operation owners. Preserve exact
- -- original-source correspondence inside the database before evaluating them.
  IF input ? 'preconditions' THEN
   PERFORM truss.group_condition_key_metadata(original_input,original_documents,expected_release,expected_digest);
  END IF;
- -- Conditions observe the locked prestate before operation planning can fail.
- -- Receipt replay and complete owner/source admission above retain their order.
  IF truss.runtime_is_owned_profile(input->'mutationProfile') THEN
   IF NOT pg_try_advisory_xact_lock(1953658227,1735549296) THEN
    RAISE EXCEPTION 'graph writer in flight' USING ERRCODE='55P03';END IF;
@@ -414,8 +389,6 @@ BEGIN
   LOCK TABLE truss.edge IN SHARE ROW EXCLUSIVE MODE NOWAIT;
  END IF;
  PERFORM truss.runtime_evaluate_preconditions(input,original_condition_keys);
- -- Preserve precondition outcome precedence; a stale cache identity is checked
- -- only after the native group has completed the same current admission steps.
  IF app_prepared IS NOT NULL THEN
   SELECT * INTO STRICT installation FROM truss.runtime_current_installation();
   SELECT rev INTO STRICT head_revision FROM truss.schema_head WHERE id=1;
@@ -452,7 +425,6 @@ BEGIN
  RETURN convert_to(jsonb_build_object('outcome','execute','attemptId',attempt.id::text)::text,'UTF8');
 EXCEPTION WHEN SQLSTATE 'P1006' THEN
  GET STACKED DIAGNOSTICS failure_detail=PG_EXCEPTION_DETAIL;
- -- The function subtransaction rolls back guard setup and all other effects.
  RETURN convert_to(failure_detail,'UTF8');
 END;
 $$;
@@ -478,8 +450,6 @@ BEGIN
  IF operation->>'operation' IN ('create_edge','update_edge','delete_edge') THEN RETURN truss.runtime_edge_metadata(attempt_id,operation_index);END IF;
  selected:=truss.runtime_operation_type(operation,input->'operations',operation_index);PERFORM truss.runtime_module_writer(selected.document_id,selected.module);
  IF operation->>'operation'='create_object' THEN
-  -- Reject malformed key cells natively before calling the external UMF
-  -- producer, so caller input failures remain GroupFailed rather than host errors.
   IF jsonb_typeof(operation->'values') IS DISTINCT FROM 'array' OR jsonb_array_length(operation->'values')>1024 THEN RAISE EXCEPTION 'bounded authored create values required' USING ERRCODE='22023';END IF;
   FOR property IN SELECT DISTINCT p.* FROM truss.key_def k CROSS JOIN LATERAL unnest(k.prop_ids) i(prop_id)
    JOIN truss.prop_def p ON p.type_id=k.type_id AND p.prop_id=i.prop_id WHERE k.type_id=selected.type_id AND k.retired_rev IS NULL LOOP
@@ -633,10 +603,6 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_owned_history_record_in_metadata(jsonb,jsonb,jsonb) FROM PUBLIC;
 
--- Compile complete before/after history records for a bounded object batch.
--- The caller supplies the same metadata dictionary already used for event
--- construction; property order and pins are expanded once per catalog key,
--- then shared across both images for every operation in the batch.
 CREATE FUNCTION truss.runtime_owned_history_records_in_metadata(object_batch jsonb,metadata_dictionary jsonb) RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp SET TimeZone='UTC' AS $$
 DECLARE projection jsonb;has_missing_pin boolean;has_invalid_metadata boolean;
@@ -823,8 +789,6 @@ BEGIN
    RAISE EXCEPTION 'create operation refused' USING ERRCODE=native_state;
   END IF;
   result:=raw->'semantic'->'results'->0;
-  -- The leaf advances the indexed slot and ordinal atomically. Group finish
-  -- performs the one complete inventory check; no immediate progress readback.
   RETURN convert_to(result::text,'UTF8');
  END IF;
  metadata:=truss.runtime_object_metadata(attempt_id,operation_index);
@@ -902,8 +866,6 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.object_group_step(uuid,int,bytea) FROM PUBLIC;
 
--- Legacy0.1 creation evidence remains in the inner group. Atomic0.2 retains
--- its actual journal in the transition; both formats preserve original history.
 CREATE FUNCTION truss.runtime_create_transition_validate_qualified(selected_transition bigint,qualified_actor oid,prepared_input jsonb DEFAULT NULL,source_bytes bytea DEFAULT NULL,prepared_attempt truss.runtime_object_attempt DEFAULT NULL,compiled_metadata jsonb DEFAULT NULL) RETURNS void
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE transition truss.runtime_object_transition%ROWTYPE;attempt truss.runtime_object_attempt%ROWTYPE;
@@ -958,7 +920,6 @@ BEGIN
   FOR key_expected IN SELECT value FROM jsonb_array_elements(transition.after_keys) LOOP
    SELECT convert_from(r.original_reservation_bytes,'UTF8')::jsonb INTO STRICT actual
     FROM truss.object_key_reservation_bucket r
-    -- Generated hashes route the lookup; original bytes establish equality.
     WHERE r.namespace_sha256=decode(substring(key_expected->>'namespace_sha256' FROM 3),'hex')
      AND r.key_sha256=decode(substring(key_expected->>'key_sha256' FROM 3),'hex')
      AND r.namespace_bytes=decode(substring(key_expected->>'namespace_bytes' FROM 3),'hex')
@@ -1009,8 +970,6 @@ BEGIN
  SELECT coalesce(jsonb_agg(k.value->'membership' ORDER BY (k.value->'membership'->>'key_num')::int),'[]'::jsonb)
   INTO keys FROM jsonb_array_elements(expected->'keys') k;
  IF transition.after_keys IS DISTINCT FROM keys THEN RAISE EXCEPTION 'original creation key image required' USING ERRCODE='55000';END IF;
- -- Validate original reservations even if later same-transaction changes/deletes
- -- have superseded the original live key memberships and object image.
  FOR key_expected IN SELECT value FROM jsonb_array_elements(expected->'keys') LOOP
   SELECT to_jsonb(r) INTO actual FROM truss.object_key_reservation_bucket r
    WHERE storage_row_id=(key_expected->'reservation'->>'storage_row_id')::bigint;
@@ -1033,11 +992,6 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_create_transition_validate(bigint) FROM PUBLIC;
 
--- Reuse plans for repeated private point lookups; function-local settings
--- restore the caller policy on return, including exceptional return.
--- Independent value-update transitions retain references to the one immutable
--- physical journal payload. The producer verifies actual INSERT bytes before
--- issuing these references; digest fields here do not authorize raw SQL writes.
 CREATE FUNCTION truss.runtime_owned_journal_reference(physical truss.journal) RETURNS jsonb
 LANGUAGE sql IMMUTABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp SET TimeZone='UTC' SET bytea_output=hex AS $$
  SELECT jsonb_build_object('referenceProfile','truss-native-journal-reference/0.1',
@@ -1048,8 +1002,6 @@ LANGUAGE sql IMMUTABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp SET T
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_owned_journal_reference(truss.journal) FROM PUBLIC;
 
--- Only semantic history consumers materialize payloads. Native settlement
--- compares compact references, while old full-row transition arrays stay valid.
 CREATE FUNCTION truss.runtime_owned_journal_materialize(entries jsonb) RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp SET TimeZone='UTC' SET bytea_output=hex AS $$
 DECLARE entry jsonb;physical truss.journal%ROWTYPE;resolved jsonb[]:='{}';
@@ -1083,9 +1035,6 @@ LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp SE
 DECLARE latest record;rebind record;actual jsonb;keys jsonb;entry jsonb;current_actor oid;creation_transition bigint;owned_transition record;owner record;root_type int;physical_journal truss.journal%ROWTYPE;
 BEGIN
  current_actor:=qualified_actor;
- -- Owned creation semantics settle with the complete group and mandatory
- -- attempt trigger. Keep the legacy creation path; current owned authority and
- -- actual row/key closure are independently checked below on every row event.
  FOR creation_transition IN SELECT t.transition_id FROM truss.runtime_object_transition t
   JOIN truss.runtime_object_attempt a ON a.id=t.attempt_id
   WHERE t.object_id=selected_id AND t.type_id=selected_type AND t.writer_xid=pg_current_xact_id()
@@ -1093,8 +1042,6 @@ BEGIN
    AND NOT truss.runtime_is_owned_profile(a.context->'mutationProfile') LOOP
   PERFORM truss.runtime_create_transition_validate(creation_transition);
  END LOOP;
- -- Immutable transition semantics are checked at final group settlement and
- -- attempt commit. Row settlement independently rechecks current authority.
  FOR owned_transition IN
   SELECT t.operation_index,t.before_object,t.after_object,
    a.actor_oid AS original_actor,a.writer_xid AS original_writer,
@@ -1122,7 +1069,6 @@ BEGIN
    IF NOT truss.runtime_can_read_qualified(owner.document_id,owner.module,current_actor) THEN RAISE EXCEPTION 'current historical root reader required' USING ERRCODE='P1403';END IF;
   END LOOP;
  END LOOP;
- -- Later ordinary mutations cannot suppress original registration dependencies.
  FOR rebind IN SELECT * FROM truss.runtime_catalog_rebind_transition t WHERE t.object_id=selected_id AND t.type_id=selected_type AND t.writer_xid=pg_current_xact_id() LOOP
   IF rebind.actor_oid IS DISTINCT FROM current_actor OR NOT EXISTS(SELECT 1 FROM truss.catalog_registration_request r
    WHERE r.registration_id=rebind.registration_id AND r.revision=rebind.revision AND r.writer_xid=rebind.writer_xid
@@ -1149,8 +1095,6 @@ BEGIN
    PERFORM truss.catalog_key_backfill_transition_reader((SELECT t FROM truss.runtime_catalog_key_backfill t WHERE t.transition_id=latest.transition_id));
   ELSE PERFORM truss.catalog_rebind_transition_reader((SELECT t FROM truss.runtime_catalog_rebind_transition t WHERE t.transition_id=latest.transition_id));END IF;
  ELSIF NOT EXISTS(SELECT 1 FROM truss.runtime_object_attempt WHERE id=latest.attempt_id AND writer_xid=latest.writer_xid AND actor_oid=current_actor) THEN RAISE EXCEPTION 'current mutation owner required' USING ERRCODE='55000';END IF;
- -- Current owned writes settle once at their mandatory attempt boundary.
- -- Their private transition carries no second physical key-row image.
  IF latest.transition_kind='ordinary' AND EXISTS(SELECT 1 FROM truss.runtime_object_attempt a
   WHERE a.id=latest.attempt_id AND a.complete AND truss.runtime_is_owned_profile(a.context->'mutationProfile')) THEN RETURN;END IF;
  SELECT to_jsonb(o) INTO actual FROM truss.object o WHERE id=selected_id AND type_id=selected_type;
@@ -1163,10 +1107,6 @@ BEGIN
    ELSE entry IS DISTINCT FROM to_jsonb(physical_journal) END) THEN
    RAISE EXCEPTION 'exact mutation journal required' USING ERRCODE='55000';END IF;
  END LOOP;
- -- Key encoding belongs to the trusted producer. Its exact checked rows are
- -- retained in after_keys and compared with current native membership above.
- -- Re-encoding every key at finish and again for each deferred row event repeats
- -- the producer's semantic work without adding a new relational guarantee.
 END;
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_owned_row_validate_qualified(bigint,int,oid) FROM PUBLIC;
@@ -1221,8 +1161,6 @@ BEGIN
  IF NOT truss.runtime_is_owned_profile(input->'mutationProfile') THEN
   PERFORM truss.runtime_edge_authorize(attempt_id);
  END IF;
- -- Marker refresh above can fire triggers. Recheck mutable progress before
- -- reusing the already closed immutable owned result-slot census.
  IF truss.runtime_is_owned_profile(input->'mutationProfile') AND NOT EXISTS(
   SELECT 1 FROM truss.runtime_object_attempt a WHERE a.id=attempt.id
    AND a.actor_oid=attempt.actor_oid AND a.writer_xid=attempt.writer_xid
@@ -1231,9 +1169,6 @@ BEGIN
    AND (SELECT count(*) FROM truss.runtime_owned_operation p
     WHERE p.attempt_id=a.id AND p.result IS NOT NULL)=a.next_index) THEN
   RAISE EXCEPTION 'original unfinished owned settlement progress required' USING ERRCODE='55000';END IF;
- -- Marker refresh and authorization above may execute write triggers. Issue
- -- identity only after them, for this read-only final-edge validation phase.
- -- Each edge still resolves live module policy/membership independently.
  current_actor:=truss.runtime_person(false);
  IF current_actor IS DISTINCT FROM attempt.actor_oid THEN RAISE EXCEPTION 'original current finishing actor required' USING ERRCODE='P1403';END IF;
  IF NOT truss.runtime_is_owned_profile(input->'mutationProfile') THEN
@@ -1273,8 +1208,6 @@ BEGIN
   END LOOP;
  END IF;
  IF truss.runtime_is_owned_profile(input->'mutationProfile') THEN
-  -- Group settlement rechecks the complete distinct owner/type set. Repeating
-  -- the same policy/schema lookup for every operation adds no authority.
   PERFORM truss.runtime_owned_group_validate(attempt.id,true);
  ELSE
   FOR operation IN SELECT value FROM jsonb_array_elements(input_operations) LOOP
@@ -1306,11 +1239,6 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET row_sec
 DECLARE attempt truss.runtime_object_attempt%ROWTYPE;actual jsonb;expected jsonb;endpoint record;selected_edge bigint;selected_relation int;journal_kind text;journal_id bigint;journal_type int;current_actor oid;journal_problem boolean;expected_count bigint;distinct_expected bigint;actual_count bigint;owned_resource_kind text;owned_resource_type int;owner_document text;owner_module text;
 BEGIN
  IF truss.runtime_is_copy_store() THEN RETURN NULL; END IF;
- -- One fresh actor per constraint-trigger event. Resource authorization stays
- -- live below; this identity is never retained across events or commands.
- -- A completed native attempt owns its exact transition callback. Its mandatory
- -- attempt constraint performs the single current-authority/effect settlement;
- -- legacy and catalog-owned transitions retain their row validator.
  IF TG_TABLE_NAME IN ('runtime_object_transition','runtime_edge_transition') THEN
   IF EXISTS(SELECT 1 FROM truss.runtime_object_attempt a WHERE a.id=NEW.attempt_id
     AND a.writer_xid=pg_current_xact_id() AND a.complete
@@ -1322,9 +1250,6 @@ BEGIN
    END IF;
   END IF;
  END IF;
- -- For an entity INSERT/UPDATE, tie the queued row image to the owned transition
- -- header. A later same-owner legacy/rebind write has a different version or
- -- catalog revision and must keep the ordinary row/graph/journal checks.
  IF TG_TABLE_NAME='object' AND TG_OP IN ('INSERT','UPDATE') THEN
   IF EXISTS(
    SELECT 1 FROM truss.runtime_object_transition t JOIN truss.runtime_object_attempt a ON a.id=t.attempt_id
@@ -1338,7 +1263,6 @@ BEGIN
    owned_resource_kind:='object';owned_resource_type:=NEW.type_id;
   END IF;
  END IF;
- -- Deleted objects are attributed to the owned deletion's before header.
  IF TG_TABLE_NAME='object' AND TG_OP='DELETE' THEN
   IF EXISTS(SELECT 1 FROM truss.runtime_object_transition t JOIN truss.runtime_object_attempt a ON a.id=t.attempt_id
    WHERE t.writer_xid=pg_current_xact_id() AND t.object_id=OLD.id AND t.type_id=OLD.type_id
@@ -1349,8 +1273,6 @@ BEGIN
    owned_resource_kind:='object';owned_resource_type:=OLD.type_id;
   END IF;
  END IF;
- -- Match each queued edge header to its completed owned effect. Later legacy
- -- writes have a different header and retain their legacy validator.
  IF TG_TABLE_NAME='edge' THEN
   IF TG_OP='DELETE' THEN
    IF EXISTS(SELECT 1 FROM truss.runtime_edge_transition t JOIN truss.runtime_object_attempt a ON a.id=t.attempt_id
@@ -1372,12 +1294,7 @@ BEGIN
    END IF;
   END IF;
  END IF;
- -- A completed owned callback still rechecks current caller identity and writer
- -- authority for the row's exact owning module before taking its cheap path.
  IF owned_resource_type IS NOT NULL THEN
-  -- The completed attempt already passed full actor qualification. Refresh
-  -- only direct session safety flags and the exact module-writer membership;
-  -- do not rescan installation privileges and every catalog table per row.
   SELECT r.oid INTO current_actor FROM pg_roles r
    WHERE r.rolname=session_user AND current_setting('role')='none' AND r.rolcanlogin
     AND NOT r.rolsuper AND NOT r.rolcreaterole AND NOT r.rolcreatedb AND NOT r.rolreplication AND NOT r.rolbypassrls;
@@ -1391,8 +1308,6 @@ BEGIN
   RETURN NULL;
  END IF;
  IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname=session_user AND rolsuper) THEN RETURN NULL;END IF;
- -- A completed owned attempt requalifies actor and dependencies once in its
- -- mandatory settlement. Issue current identity here only for the legacy paths.
  IF TG_TABLE_NAME IN ('object','runtime_object_transition','runtime_catalog_rebind_transition','runtime_catalog_key_backfill','edge','runtime_edge_transition') THEN
   current_actor:=truss.runtime_person(false);END IF;
  IF TG_TABLE_NAME='runtime_object_attempt' THEN
@@ -1422,17 +1337,12 @@ BEGIN
   IF TG_OP='DELETE' THEN PERFORM truss.runtime_owned_edge_validate_in_input_qualified(OLD.id,OLD.rel_type_id,NULL,NULL,NULL,current_actor);ELSE PERFORM truss.runtime_owned_edge_validate_in_input_qualified(NEW.id,NEW.rel_type_id,NULL,NULL,NULL,current_actor);END IF;
  ELSIF TG_TABLE_NAME='runtime_edge_transition' THEN PERFORM truss.runtime_owned_edge_validate_in_input_qualified(NEW.edge_id,NEW.rel_type_id,NULL,NULL,NULL,current_actor);
  ELSE RAISE EXCEPTION 'registered mutation commit event required' USING ERRCODE='55000';END IF;
- -- Attempt and catalog settlement still validate the complete affected graph.
- -- Row events recheck every endpoint they can change, avoiding a complete
- -- transaction scan for each row. No validation cache survives later writes.
  IF TG_TABLE_NAME='runtime_object_attempt' THEN
   IF truss.runtime_is_owned_profile(attempt.context->'mutationProfile') THEN
    PERFORM truss.runtime_owned_graph_validate_attempt(attempt.id,false);
    RETURN NULL;
   ELSE PERFORM truss.runtime_graph_validate(false);END IF;
  ELSIF TG_TABLE_NAME='object' THEN
-  -- Values/version/timestamps cannot change topology or multiplicity. Every
-  -- actual edge/ownership/catalog change still queues its own structural check.
   IF TG_OP='DELETE' THEN PERFORM truss.runtime_graph_validate_object_qualified(OLD.id,OLD.type_id,false,current_actor);
   ELSIF TG_OP<>'UPDATE' OR ROW(OLD.id,OLD.type_id,OLD.root_id,OLD.root_type,OLD.rev)
     IS DISTINCT FROM ROW(NEW.id,NEW.type_id,NEW.root_id,NEW.root_type,NEW.rev) THEN
@@ -1444,9 +1354,6 @@ BEGIN
  ELSIF TG_TABLE_NAME IN ('runtime_catalog_rebind_transition','runtime_catalog_key_backfill') THEN
   PERFORM truss.runtime_graph_validate_object_qualified(NEW.object_id,NEW.type_id,false,current_actor);
  ELSE
-  -- Include old and new endpoints of every transition for this edge in this
-  -- transaction, including retargets and deletion. Final-edge endpoints alone
-  -- would miss a formerly connected object's minimum multiplicity.
   IF TG_TABLE_NAME='runtime_edge_transition' THEN selected_edge:=NEW.edge_id;selected_relation:=NEW.rel_type_id;
   ELSIF TG_OP='DELETE' THEN selected_edge:=OLD.id;selected_relation:=OLD.rel_type_id;
   ELSE selected_edge:=NEW.id;selected_relation:=NEW.rel_type_id;END IF;
@@ -1460,8 +1367,6 @@ BEGIN
    PERFORM truss.runtime_graph_validate_object_qualified(endpoint.id,endpoint.type_id,false,current_actor);
   END LOOP;
  END IF;
- -- Ordinary entity events compare the complete journal for their typed owner.
- -- Mandatory attempt, catalog and legacy settlement keep transaction closure.
  IF TG_TABLE_NAME='object' THEN
   journal_kind:='o';
   IF TG_OP='DELETE' THEN journal_id:=OLD.id;journal_type:=OLD.type_id;
@@ -1475,9 +1380,6 @@ BEGIN
  ELSIF TG_TABLE_NAME='runtime_edge_transition' THEN
   journal_kind:='e';journal_id:=NEW.edge_id;journal_type:=NEW.rel_type_id;
  END IF;
- -- Match each claim to its indexed physical row without aggregating event
- -- payloads. Keep entity and transaction statements separate so generic plans
- -- retain the entity index instead of scanning the whole xid for every object.
  IF journal_kind IS NOT NULL THEN
   WITH expected(value) AS MATERIALIZED (
    SELECT g.expected_members->m.operation_index->'journal'
@@ -1532,7 +1434,6 @@ ALTER TABLE truss.object ENABLE ALWAYS TRIGGER runtime_object_changed_commit;
 ALTER TABLE truss.runtime_object_attempt ENABLE ALWAYS TRIGGER runtime_object_attempt_commit;
 ALTER TABLE truss.runtime_object_transition ENABLE ALWAYS TRIGGER runtime_object_transition_commit;
 
--- Resolve endpoints as objects, retaining the object/edge alias category.
 CREATE FUNCTION truss.runtime_edge_endpoint(reference jsonb,attempt_id uuid,operation_index int) RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE attempt truss.runtime_object_attempt%ROWTYPE;operations jsonb;identity jsonb;selected truss.type_def%ROWTYPE;object_row truss.object%ROWTYPE;
@@ -1648,13 +1549,11 @@ CREATE SEQUENCE truss.runtime_edge_transition_seq;
 CREATE TABLE truss.runtime_edge_transition (transition_id bigint PRIMARY KEY DEFAULT nextval('truss.runtime_edge_transition_seq'), attempt_id uuid NOT NULL REFERENCES truss.runtime_object_attempt (id), operation_index int NOT NULL, writer_xid xid8 NOT NULL, edge_id bigint NOT NULL, rel_type_id int NOT NULL, before_edge jsonb, after_edge jsonb, journal jsonb NOT NULL, old_source jsonb, old_target jsonb, source_identity jsonb NOT NULL, target_identity jsonb NOT NULL, UNIQUE (attempt_id, operation_index, edge_id, rel_type_id), endpoint_ownership jsonb);
 CREATE INDEX runtime_edge_transition_owner ON truss.runtime_edge_transition(edge_id,rel_type_id,transition_id DESC);
 CREATE INDEX runtime_edge_transition_writer ON truss.runtime_edge_transition(writer_xid);
--- Generic endpoint-definition lookup; no per-catalog or per-type DDL.
 CREATE INDEX runtime_rel_endpoint_source ON truss.rel_endpoint(source_type,rel_type_id);
 CREATE INDEX runtime_rel_endpoint_target ON truss.rel_endpoint(target_type,rel_type_id);
 CREATE TRIGGER runtime_edge_transition_immutable BEFORE UPDATE OR DELETE ON truss.runtime_edge_transition
  FOR EACH ROW EXECUTE FUNCTION truss.catalog_immutable();
 
--- Stored history defaults to its last-written catalog; direct reads pass their current read catalog.
 CREATE FUNCTION truss.runtime_edge_history(image jsonb,identity jsonb,source_identity jsonb,target_identity jsonb,interpretation_revision int DEFAULT NULL) RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE selected_revision int:=coalesce(interpretation_revision,(image->>'rev')::int);pin record;
@@ -1775,7 +1674,6 @@ BEGIN
   ELSE result:=jsonb_build_object('outcome','deleted','operation','delete_edge','identity',identity,'deletionVersion',version::text,
    'deleted',jsonb_build_array(jsonb_build_object('identity',identity,'deletionVersion',version::text)),'events',event_refs);END IF;
  END IF;
- -- The legacy route settles itself; owned groups settle distinct authority once.
  IF advance THEN
  current_actor:=truss.runtime_person(false);
  PERFORM truss.runtime_module_writer_qualified(metadata->>'documentId',metadata->>'moduleId',current_actor);
@@ -1792,7 +1690,6 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_edge_effect(uuid,int,jsonb,text,boolean,oid,jsonb,bytea) FROM PUBLIC;
 
--- Historical three-argument edge path retains its original one-step progress.
 CREATE FUNCTION truss.runtime_edge_step(attempt_id uuid,operation_index int,metadata jsonb) RETURNS bytea
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp SET TimeZone='UTC' SET bytea_output=hex AS $$
 DECLARE operation text;
@@ -1814,18 +1711,11 @@ BEGIN
  current_actor:=qualified_actor;
  IF NOT EXISTS(SELECT 1 FROM truss.runtime_object_attempt WHERE id=latest.attempt_id AND writer_xid=latest.writer_xid AND actor_oid=current_actor) THEN
   RAISE EXCEPTION 'registered current edge mutation required' USING ERRCODE='55000';END IF;
- -- Row/transition events remain queued after an early attempt-constraint flush.
  SELECT document_id,module INTO STRICT owner FROM truss.rel_def WHERE rel_type_id=selected_type;
  PERFORM truss.runtime_module_writer_qualified(owner.document_id,owner.module,current_actor);
  FOR selected_transition,transition_attempt_id IN SELECT t.transition_id,t.attempt_id FROM truss.runtime_edge_transition t JOIN truss.runtime_object_attempt a ON a.id=t.attempt_id
   WHERE t.edge_id=selected_id AND t.rel_type_id=selected_type AND t.writer_xid=pg_current_xact_id()
    AND truss.runtime_is_owned_profile(a.context->'mutationProfile') LOOP
-  -- The sole non-NULL caller is object_group_finish, after its complete
-  -- runtime_edge_authorize pass following marker refresh. That pass already
-  -- reconstructed every current-attempt transition, including ordinal bounds.
-  -- This loop has no writes. Keep current module and physical checks here;
-  -- standalone calls and other attempts still reconstruct their transitions.
-  -- Mandatory owned-group finish and commit reconstruction remain independent.
   IF prepared_attempt.id IS NULL OR transition_attempt_id IS DISTINCT FROM prepared_attempt.id THEN
    PERFORM truss.runtime_owned_edge_transition_validate(selected_transition,false,current_actor);
   END IF;
@@ -1840,7 +1730,6 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_owned_edge_validate_in_input_qualified(bigint,int,jsonb,bytea,truss.runtime_object_attempt,oid) FROM PUBLIC;
 
--- Standalone and deferred settlement always issue a fresh native actor.
 CREATE FUNCTION truss.runtime_owned_edge_validate_in_input(selected_id bigint,selected_type int,prepared_input jsonb,source_bytes bytea,prepared_attempt truss.runtime_object_attempt) RETURNS void
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp SET TimeZone='UTC' SET bytea_output=hex AS $$
 BEGIN
@@ -1857,8 +1746,6 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_edge_validate(bigint,int) FROM PUBLIC;
 
--- Reuse plans for repeated private point lookups; function-local settings
--- restore the caller policy on return, including exceptional return.
 CREATE FUNCTION truss.runtime_graph_validate_object_qualified(selected_id bigint,selected_type int,refresh_markers boolean,qualified_actor oid) RETURNS void
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp SET plan_cache_mode='force_generic_plan' AS $$
 DECLARE phase int;relation truss.rel_def%ROWTYPE;owner record;outgoing bigint;incoming bigint;expected jsonb;actual jsonb;
@@ -1884,7 +1771,6 @@ BEGIN
   FOR relation IN SELECT r.* FROM (
    SELECT DISTINCT rel_type_id FROM truss.rel_endpoint WHERE source_type=selected_type OR target_type=selected_type
   ) selected JOIN truss.rel_def r USING(rel_type_id) WHERE r.retired_rev IS NULL ORDER BY r.rel_type_id LOOP
-   -- A threshold verdict needs only minimum witnesses or maximum + 1 rows.
    outgoing:=NULL;incoming:=NULL;
    IF (relation.target_min>0 OR relation.target_max IS NOT NULL)
     AND EXISTS(SELECT 1 FROM truss.rel_endpoint WHERE rel_type_id=relation.rel_type_id AND source_type=selected_type) THEN
@@ -1958,8 +1844,6 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_graph_validate(boolean) FROM PUBLIC;
 
--- Group and deferred settlement recheck actual current state for this attempt,
--- including every old/new edge endpoint. Catalog-wide evolution remains global.
 CREATE FUNCTION truss.runtime_owned_graph_validate_attempt(selected_attempt uuid,refresh_markers boolean) RETURNS void
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE affected record;current_actor oid;affected_members jsonb;owner record;phase int;
@@ -1978,10 +1862,6 @@ BEGIN
      jsonb_array_elements(jsonb_build_array(t.old_source,t.old_target,t.source_identity,t.target_identity)) i
     WHERE t.attempt_id=selected_attempt AND i.value<>'null'::jsonb) members) m;
  IF affected_members='[]'::jsonb THEN RETURN;END IF;
- -- No per-object count can constrain an entirely unbounded incident graph.
- -- Qualify that case as a set, retaining live row locks, both current-reader
- -- phases, and exact empty-marker effects. Any bounded relation stays on the
- -- original per-object path, including bounds on the opposite endpoint side.
  PERFORM 1 FROM truss.object o
   JOIN jsonb_to_recordset(affected_members) a(object_id bigint,type_id int)
    ON o.id=a.object_id AND o.type_id=a.type_id
@@ -2044,10 +1924,7 @@ BEGIN
  IF NOT truss.runtime_can_read(selected_document,selected_module) THEN RETURN NULL;END IF;
  SELECT * INTO relation FROM truss.rel_def WHERE document_id=selected_document AND module=selected_module AND rel_id=selected_relationship AND retired_rev IS NULL;
  IF NOT FOUND THEN RETURN NULL;END IF;
- -- F3v reader gate: after module/relation admission, before the frozen edge
- -- read. A durable loading generation refuses every reader with 55P03.
  PERFORM truss.runtime_bulk_reader_admit();
- -- Freeze the edge, endpoint rows and their aggregate roots in one statement snapshot.
  SELECT e AS edge,s AS source,t AS target,st AS source_definition,tt AS target_definition,
   sr AS source_root,tr AS target_root,srt AS source_root_definition,trt AS target_root_definition
  INTO frozen FROM truss.edge e
@@ -2123,9 +2000,6 @@ BEGIN
  IF relation.lifecycle NOT IN ('independent','owned') OR NOT relation.directed OR relation.composition OR relation.assoc_type_id IS NOT NULL AND relation.lifecycle<>'independent' THEN RAISE EXCEPTION 'selected directed scalar relationship required' USING ERRCODE='0A000';END IF;
  selected:=truss.runtime_condition_type(anchor);
  IF NOT truss.runtime_can_read(selected.document_id,selected.module) THEN RETURN NULL;END IF;
- -- F3v reader gate: after relationship/anchor-type admission, before any
- -- retained anchor or edge row is read. A durable loading generation refuses
- -- every reader with 55P03 BULK_READ_BUSY.
  PERFORM truss.runtime_bulk_reader_admit();
  SELECT o AS object,ro AS root,rt AS root_definition INTO frozen FROM truss.object o
  LEFT JOIN truss.object ro ON ro.id=o.root_id AND ro.type_id=o.root_type
@@ -2217,8 +2091,6 @@ BEGIN
  SELECT * INTO STRICT attempt FROM truss.runtime_object_attempt WHERE id=selected_attempt;
  IF truss.runtime_is_owned_profile(attempt.context->'mutationProfile') THEN
   IF NOT attempt.complete THEN RETURN false;END IF;
-  -- Read the retained indexed results and compiled historical dependencies once.
-  -- Receipt/source observation must not decode the entire group for each member.
   FOR owner IN
    WITH selected_types AS MATERIALIZED (
     SELECT DISTINCT (p.plan->>'catalogRevision')::int rev,(p.result->'identity'->>'typeId')::int type_id
@@ -2249,8 +2121,6 @@ BEGIN
  IF attempt.expected_receipt IS NOT NULL THEN
   original_revision:=(convert_from(decode(substr(attempt.expected_receipt->>'original_receipt_bytes',3),'hex'),'UTF8')::jsonb)->'semantic'->>'executedCatalogRevision';
  END IF;
- -- Legacy rows have no indexed operation ledger. Decode their bounded input
- -- once, then use the same retained frame with indexed revision/type readers.
  FOR retained_frame IN
   SELECT o.value original_operation,r.value original_result
   FROM jsonb_array_elements(input->'operations') WITH ORDINALITY o(value,ordinal)
@@ -2317,14 +2187,10 @@ BEGIN
  IF installation.release_id IS DISTINCT FROM expected_release OR installation.release_sha256 IS DISTINCT FROM expected_digest
   OR locator->>'installationId' IS DISTINCT FROM installation.installation_id::text OR locator->>'sourceEpoch' IS DISTINCT FROM installation.source_epoch::text
   OR locator->'positionProfile' IS DISTINCT FROM truss.runtime_group_profiles()->'positionProfile' THEN RETURN convert_to('{"outcome":"unavailable","reason":"epoch_profile"}','UTF8');END IF;
- -- Admit original retained scope before any receipt-derived disclosure.
  SELECT * INTO attempt FROM truss.runtime_object_attempt WHERE receipt_id=(locator->>'receiptStorageRowId')::bigint;
- -- A well-formed token whose rows are not in this snapshot is not yet included.
- -- Rollback leaves it that way; the caller supplies its own wait bound.
  IF NOT FOUND THEN RETURN convert_to('{"outcome":"unavailable","reason":"not_yet"}','UTF8');END IF;
  IF attempt.position_bytes IS DISTINCT FROM original_position THEN RETURN convert_to('{"outcome":"unavailable","reason":"observation_integrity"}','UTF8');END IF;
  IF NOT truss.runtime_receipt_can_read(attempt.id) THEN RETURN convert_to('{"outcome":"unavailable","reason":"observation_integrity"}','UTF8');END IF;
- -- Receipt and snapshot come from one original native statement.
  SELECT r AS receipt_row,pg_visible_in_snapshot(r.original_writer_xid,pg_current_snapshot()) AS is_included
   INTO observed_receipt FROM truss.request_receipt r WHERE storage_row_id=attempt.receipt_id;
  IF NOT FOUND THEN RETURN truss.runtime_receipt_refusal(attempt.id,'retention');END IF;
@@ -2355,9 +2221,6 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.reached(bytea,int,text,text) FROM PUBLIC;
 
--- The ordinary SQL write boundary accepts one entire group. Helpers are private;
--- a caller cannot leave execution between begin/step/finish. The caller still
--- owns the outer transaction and decides whether to commit or roll back.
 CREATE FUNCTION truss.apply_group_prepared_at_profile(original_input bytea,original_documents bytea,original_request bytea,expected_release text,expected_digest text,app_prepared jsonb,temporal_profile boolean) RETURNS bytea
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET row_security=off SET TimeZone='UTC' SET bytea_output=hex AS $$
 DECLARE opened jsonb;attempt_id uuid;operation_index int:=0;operation_count int;result jsonb;failure_result jsonb;input_text text;
@@ -2375,10 +2238,6 @@ BEGIN
  ELSIF jsonb_path_exists(convert_from(original_input,'UTF8')::jsonb,'$.** ? (@.kind == "localTimestamp")') THEN
   RAISE EXCEPTION 'ordinary value profile refuses local input' USING ERRCODE='0A000';
  END IF;
- -- Read only a guarded count hint before admission so a trusted conflict
- -- ordinal raised during group-begin can be bounded. The original bytes still
- -- enter the normal admission function unchanged; malformed input leaves the
- -- hint unset and receives its established admission outcome.
  BEGIN
   IF original_input IS NOT NULL AND octet_length(original_input) BETWEEN 1 AND 1048576 THEN
    input_text:=convert_from(original_input,'UTF8');
@@ -2429,17 +2288,12 @@ BEGIN
  operation_local_failure:=false;
  operation_index:=operation_count-1;
  result:=convert_from(truss.object_group_finish(attempt_id),'UTF8')::jsonb;
- -- Internal import provenance attaches to the same completed attempt. This field
- -- is outside the public semantic result and does not alter receipt bytes.
  RETURN convert_to((result||jsonb_build_object('attemptId',attempt_id::text))::text,'UTF8');
 EXCEPTION WHEN SQLSTATE '22023' OR SQLSTATE '23505' OR SQLSTATE 'P1001' OR SQLSTATE 'P1003'
  OR SQLSTATE 'P1004' OR SQLSTATE 'P1005' OR SQLSTATE 'P1405' OR SQLSTATE 'P1403' OR SQLSTATE '0A000'
  OR SQLSTATE '54000' OR SQLSTATE '55P03' THEN
  GET STACKED DIAGNOSTICS native_state=RETURNED_SQLSTATE,native_detail=PG_EXCEPTION_DETAIL;
  IF operation_local_failure THEN failure_operation_index:=operation_index;END IF;
- -- Batched key preflight reports the original colliding operation in the
- -- exception raised while the graph writer gate is still held. Keep this
- -- mapping in the same native decision; never guess by rereading catalog rows.
  IF native_state='23505' AND native_detail IS NOT NULL
   AND native_detail IS JSON OBJECT WITH UNIQUE KEYS THEN
   native_detail_json:=native_detail::jsonb;
@@ -2452,8 +2306,6 @@ EXCEPTION WHEN SQLSTATE '22023' OR SQLSTATE '23505' OR SQLSTATE 'P1001' OR SQLST
    END IF;
   END IF;
  END IF;
- -- This exception block has rolled back admission, every step and finalization.
- -- Cancellation, deadlock and serialization errors propagate to host settlement.
  unavailable_reason:=CASE native_state WHEN '0A000' THEN 'profile' WHEN '54000' THEN 'resource' WHEN '55P03' THEN 'observation' END;
  IF unavailable_reason IS NOT NULL THEN
   RETURN convert_to(jsonb_build_object('outcome','unavailable','reason',unavailable_reason)::text,'UTF8');END IF;
@@ -2494,8 +2346,6 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.apply_group(bytea,bytea,bytea,text,text) FROM PUBLIC;
 
--- Each physical journal insert queues its own check, including after earlier
--- attempt/row constraints have already fired. No validation state is cached.
 CREATE FUNCTION truss.runtime_owned_journal_insert_check() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET row_security=off SET TimeZone='UTC' SET bytea_output=hex AS $$
 DECLARE physical truss.journal%ROWTYPE;claims bigint;matching bigint;

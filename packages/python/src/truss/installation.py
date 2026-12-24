@@ -1,14 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Public installation footprint observation, without readiness authority.
-
-The statement and its decoding belong to Weft (ADR-010, CONTRACT-015
-``installation.inspect``). This host module only runs Weft's statement inside
-an operation savepoint on the caller's transaction and returns Weft's outcome.
-Only PostgreSQL system catalogs are read. No Truss relation body, report,
-revision, lifecycle control or installer is invoked. A present namespace is not
-proof of an installed runtime. The observation belongs to the caller's current
-snapshot and is not a stable installation marker.
-"""
+"""Public installation footprint observation, without readiness authority."""
 from dataclasses import dataclass
 import json
 from typing import Literal
@@ -25,7 +16,6 @@ _TEXT_OID = 25
 @dataclass(frozen=True,slots=True)
 class InstallationRelationObservation:
     name: str
-    # None means the catalog contained no relation of this exact name.
     kind: str | None
 
 @dataclass(frozen=True,slots=True)
@@ -41,7 +31,6 @@ def _failure(message: str) -> Error:
 
 
 def _weft():
-    """The Weft binding providing the truss-host operation pair, or None."""
     try:
         import weft
     except ImportError:
@@ -58,7 +47,6 @@ def _compile(weft) -> dict:
 
 
 def _statement(program: dict) -> tuple[str, list[str], int] | None:
-    """The program's single statement, after the host's obligation check."""
     if not set(program.get('obligations', ())) <= _KNOWN_OBLIGATIONS:
         return None
     statements = program.get('statements')
@@ -80,7 +68,6 @@ def _outcome(weft, program: dict, rows: list) -> Outcome[InstallationObservation
 
 
 def _text_rows(rows: object, columns: int) -> list | None:
-    """Host-side shape guard: Weft's check owns validation of the values."""
     if type(rows) is not list:
         return None
     out = []
@@ -91,18 +78,11 @@ def _text_rows(rows: object, columns: int) -> list | None:
     return out
 
 
-# Any non-text cell is passed on as a non-string so Weft's check rejects it.
 _NOT_TEXT = 0
 
 
 def inspect_installation(connection: HostConnection) -> Outcome[InstallationObservation]:
-    """Observe the fixed Truss namespace through the public host mediator.
-
-    Never begin, settle, retry or close the host transaction. Exceptions from
-    the host mediator propagate; this diagnostic issues no recovery reference
-    or transaction-usability guarantee. A malformed completed response yields an Error,
-    never an absent-installation claim. No application data is disclosed.
-    """
+    """Observe the fixed Truss namespace through the public host mediator."""
     if type(connection) is not HostConnection:
         return _failure('Public HostConnection required')
     weft = _weft()
@@ -118,9 +98,7 @@ def inspect_installation(connection: HostConnection) -> Outcome[InstallationObse
     sql, params, columns = statement
     if params:
         return _failure('Unsupported Weft program')
-    # The pg8000 boundary refuses raw savepoint SQL, and this path's contract
     # predates CONTRACT-015: Weft's single read statement runs directly and a
-    # native failure propagates for the host to roll back, as before.
     rows = connection.run_non_lifecycle(sql)
     checked = _text_rows(rows, columns)
     if checked is None:
@@ -131,13 +109,7 @@ def inspect_installation(connection: HostConnection) -> Outcome[InstallationObse
 def inspect_installation_in_transaction(
     host: PsycopgHost, transaction: TransactionHandle,
 ) -> Outcome[InstallationObservation]:
-    """Observe the footprint inside the caller's adopted psycopg transaction.
-
-    Uses the host's guarded operation boundary (its operation savepoint). The
-    host retains connection and transaction ownership. This snapshot observation
-    never establishes readiness, validates installation definitions, or reads
-    Truss application records.
-    """
+    """Observe the footprint inside the caller's adopted psycopg transaction."""
     if type(host) is not PsycopgHost:
         return _failure('Public PsycopgHost required')
     weft = _weft()

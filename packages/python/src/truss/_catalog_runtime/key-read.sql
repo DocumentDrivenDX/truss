@@ -1,5 +1,4 @@
 -- SPDX-License-Identifier: MIT OR Apache-2.0
--- Authored-key reads over the writer's active exact key memberships. No route writes.
 CREATE FUNCTION truss.key_read_selection(selected_document text,selected_module text,selected_record text,selected_key text,original_document bytea,expected_release text,expected_digest text) RETURNS bytea
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET row_security=off AS $$
 DECLARE installation truss.catalog_runtime_installation%ROWTYPE;record_type truss.type_def%ROWTYPE;key_definition truss.key_def%ROWTYPE;archive truss.schema_doc%ROWTYPE;component record;counted int:=0;revision int;
@@ -14,9 +13,6 @@ BEGIN
  ELSE SELECT rev INTO STRICT revision FROM truss.schema_head WHERE id=1 FOR SHARE NOWAIT;END IF;
  IF revision<1 THEN RAISE EXCEPTION 'accepted key catalog required' USING ERRCODE='0A000';END IF;
  IF NOT truss.runtime_can_read(selected_document,selected_module) THEN RETURN NULL;END IF;
- -- F3 reader gate: keyed reads (string and temporal profiles alike) refuse a
- -- durable loading generation here, before any route reaches the write surface;
- -- unauthorized selections keep their quiet NULL refusal ahead of the gate.
  PERFORM truss.runtime_bulk_reader_admit();
  SELECT * INTO record_type FROM truss.type_def WHERE document_id=selected_document AND module=selected_module AND element=selected_record AND kind='record' AND NOT provisional AND retired_rev IS NULL AND since_rev<=revision;
  IF NOT FOUND THEN RETURN NULL;END IF;
@@ -57,7 +53,6 @@ BEGIN
  IF maximum_bytes IS NULL OR maximum_bytes NOT BETWEEN 1 AND 16777216 OR values_bytes IS NULL OR octet_length(values_bytes) NOT BETWEEN 1 AND 1048576 OR tuple_bytes IS NOT NULL THEN RAISE EXCEPTION 'bounded key values required' USING ERRCODE='22023';END IF;
  values_json:=convert_from(values_bytes,'UTF8')::jsonb;
  IF jsonb_typeof(values_json) IS DISTINCT FROM 'array' OR jsonb_array_length(values_json)<>(selection->>'componentCount')::int THEN RAISE EXCEPTION 'ordered exact key values required' USING ERRCODE='22023';END IF;
- -- Retain the original bare-string native entry shape while admitting typed cells.
  SELECT jsonb_agg(CASE WHEN jsonb_typeof(v.value)='string' THEN jsonb_build_object('kind','string','text',v.value) ELSE v.value END ORDER BY v.n)
   INTO values_json FROM jsonb_array_elements(values_json) WITH ORDINALITY v(value,n);
  SELECT jsonb_agg(coalesce(p.facets,'{}'::jsonb) ORDER BY i.ord) INTO key_facets FROM truss.key_def k
@@ -72,8 +67,6 @@ BEGIN
  transport:=convert_to('umf-key-tuple-v1:hex:'||encode(tuple_bytes,'hex'),'UTF8');
  IF octet_length(transport)>1048576 THEN RAISE EXCEPTION 'key transport budget exceeded' USING ERRCODE='54000';END IF;
  candidate_count:=0;candidate_bytes:=0;matches:=0;
- -- One bounded indexed candidate cursor; its complete route observation is a
- -- single native query snapshot, rather than unbounded follow-up scans.
  FOR candidate IN SELECT storage_row_id,type_id,key_num,object_id,namespace_bytes,key_bytes,
    octet_length(original_context_bytes) AS context_size
    FROM truss.object_key_bucket WHERE namespace_sha256=sha256(namespace) AND key_sha256=sha256(transport)
@@ -104,7 +97,6 @@ BEGIN
   CROSS JOIN LATERAL jsonb_array_elements(convert_from(result,'UTF8')::jsonb->'values') cell(value)
   WHERE k.type_id=member.type_id AND k.key_num=member.key_num AND cell.value->>0=p.name;
  IF truss.verify_umf_scalar_key_tuple(tuple_bytes,buffered_cells,key_facets) IS NOT TRUE THEN RAISE EXCEPTION 'key changed during observation' USING ERRCODE='55P03';END IF;
- -- Do not authorize the buffered object against earlier role membership.
  IF NOT truss.runtime_can_read(selected_document,selected_module) THEN RETURN NULL;END IF;
  FOR component IN SELECT DISTINCT p.declaration_module FROM truss.key_def k CROSS JOIN LATERAL unnest(k.prop_ids) i(prop_id) JOIN truss.prop_def p ON p.prop_id=i.prop_id AND p.type_id=k.type_id WHERE k.type_id=member.type_id AND k.key_num=member.key_num LOOP
   IF NOT truss.runtime_can_read(selected_document,component.declaration_module) THEN RETURN NULL;END IF;

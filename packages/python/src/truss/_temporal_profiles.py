@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Actual additive profile bytes; no source-version inference or authority."""
 from hashlib import sha256
 from importlib.resources import files
 import json

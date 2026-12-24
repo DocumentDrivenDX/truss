@@ -1,11 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Private metadata-source bootstrap for ordinary accepted UMF catalogs.
-
-Direct trusted superuser and quiescent initial installation are premises. This
-profile covers catalog metadata and original runtime code, not action roles,
-object facts, bulk selection programs, or a protected execution permit. Callers
-own commit/rollback. Existing markers or epochs require explicit migration.
-"""
 from dataclasses import dataclass
 from hashlib import sha256
 from importlib.resources import files
@@ -30,7 +23,6 @@ def _json(value):
 
 
 def _parameters(original):
-    # Closed original release declarations only; never caller SQL interpretation.
     original = original.replace("convert_to('[]','UTF8')", '__empty_condition_keys__')
     result = []
     for part in original.split(',') if original.strip() else ():
@@ -42,8 +34,6 @@ def _parameters(original):
 
 
 def _runtime_recipe(sources):
-    # Source fragments are ordered. CREATE OR REPLACE supersedes one exact
-    # PostgreSQL input signature; overloads with the same name are separate.
     result = {}
     declaration = re.compile(
         r"CREATE\s+(OR\s+REPLACE\s+)?FUNCTION\s+(truss\.\w+)\(([\s\S]*?)\)\s+RETURNS\s+"
@@ -89,7 +79,6 @@ def _runtime_recipe(sources):
 
 
 def _expected_runtime_acls(cursor, owner, profile):
-    """Build base-routine ACL expectations once from the packaged profile."""
     from ._installation_privileges import installation_grant_policy_with_cursor
     from ._migration_verify import roles
     managed = installation_grant_policy_with_cursor(cursor)
@@ -158,14 +147,11 @@ def _runtime_inventory(cursor, sources, owner):
             proparallel=expected['parallel'], proleakproof=False, prosupport='-', proconfig=expected['settings'], prosrc=expected['body'] or '')
         body = expected['body']
         if body is None:
-            # BEGIN ATOMIC stores a parsed tree. Compare its deparsed definition
-            # under the pg_catalog, pg_temp path pinned by _context.
             cursor.execute('SELECT pg_catalog.pg_get_function_identity_arguments(oid),pg_catalog.pg_get_functiondef(oid) '
                            'FROM pg_catalog.pg_proc WHERE oid=%s::pg_catalog.oid', (actual['oid'],), prepare=False)
             identity, body = cursor.fetchone()
             if [expected['name'].split('.')[1], identity, body] not in profile['inventory']['routines']:
                 raise ValueError('Original parsed routine definition required: ' + expected['name'])
-        # PG18 native JSON: OIDs are strings; oidvector is an OID-string array.
         if rows[0][1] != expected['language'] or rows[0][2] != (', '.join(defaults) if defaults else None) or any(actual.get(k) != v for k, v in checks.items()):
             raise ValueError('Original runtime body and execution attributes required: ' + expected['name'])
         cursor.execute("SELECT a.grantee,a.grantor,a.privilege_type,a.is_grantable FROM pg_catalog.pg_proc p CROSS JOIN LATERAL pg_catalog.aclexplode(coalesce(p.proacl,pg_catalog.acldefault('f',p.proowner))) a WHERE p.oid=%s::pg_catalog.oid ORDER BY a.grantee,a.grantor,a.privilege_type,a.is_grantable", (actual['oid'],), prepare=False)
@@ -212,7 +198,6 @@ def _archives(marker, release):
 
 
 def _lock(cursor):
-    # Native issuer will write these homes; SHARE would forbid its own issuance.
     cursor.execute('LOCK TABLE truss.source_epoch_current,truss.source_epoch_registry IN ROW EXCLUSIVE MODE NOWAIT', prepare=False)
     cursor.execute('SELECT singleton_id FROM truss.installation_marker FOR UPDATE NOWAIT', prepare=False)
     cursor.fetchmany(2)
@@ -310,7 +295,6 @@ def issue_initial_preparation_source_epoch_in_transaction(host, transaction, *, 
     def issue(cursor, observed):
         path, identity, owner, actor = _context(cursor)
         if identity != marker.installation_id: raise ValueError('Original metadata source installation required')
-        # Marker row lock precedes source recapture and holds through native issuance.
         _verify_marker(cursor, marker, release, manifest)
         _verify(cursor, epoch_sources, actor)
         if _runtime_inventory(cursor, sources, owner) != marker.routines or capture_accepted_catalog(cursor, marker.source_request, existing_source_cut=True) != marker.assessment: raise ValueError('Current original metadata source correspondence required')

@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Draft import carriers and local consistency, not native import execution."""
 from dataclasses import dataclass, field, fields
 from typing import Generic, Literal, TypeAlias, TypeVar
 from .contracts import ABSENT, Absent, ExactArtifact, ExactValue, ObjectKeySelection, ProfilePin, SelectedMutationConfiguration, TypedIdentity, _Carrier
@@ -67,7 +66,6 @@ OwnedImportRecordInput: TypeAlias = OwnedObjectImportRecord | OwnedEdgeImportRec
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class OwnedImportInput(_Carrier):
-    """One atomic ordered import; key references name live or earlier objects."""
     layout_profile: ProfilePin
     import_profile: ProfilePin
     value_profile: ProfilePin
@@ -206,7 +204,6 @@ class ImportResourceLimited(_Carrier, Generic[Execution]):
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ImportExecutionFailed(_Carrier, Generic[Report]):
-    """No report may mean disclosure withheld or report capacity exceeded; it never proves zero writes or rollback."""
     error: ExecutionFailure
     report: Report | None
     outcome: Literal['execution_failed'] = field(default='execution_failed', init=False)
@@ -242,11 +239,7 @@ class ImportConsistency(_Carrier):
 
 
 def check_import_report_consistency(report: ImportReport[ImportExecution, ImportStatus], *, expected_input_count: str, limits: ImportConsistencyLimits) -> ImportConsistency:
-    """Local accounting only, never writer/commit/authority evidence.
-
-    Scope reports with host-confirmed commit are outside this selected subset.
-    Bounds apply to this check, not prior carrier allocation or native ingress.
-    """
+    """Local accounting only, never writer/commit/authority evidence."""
     if type(report) is not ImportReport or type(limits) is not ImportConsistencyLimits or type(expected_input_count) is not str:
         return ImportConsistency(result='invalid')
     maximum = limits.maximum_records
@@ -257,7 +250,6 @@ def check_import_report_consistency(report: ImportReport[ImportExecution, Import
     for batch in report.batches:
         total += len(batch.input_indices)
         if total > maximum: return ImportConsistency(result='resource')
-    # Before hashing/conversion, walk the fixed carrier tree under text budget.
     budget = limits.maximum_text_units
     stack: list[object] = [report, expected_input_count]
     while stack:
@@ -325,7 +317,6 @@ __all__ = ['ImportCatalogPin', 'ObjectImportRecord', 'EdgeImportIdentity', 'Edge
 
 
 def check_import_execution_shape(result: ImportExecutionResult[ImportExecution], *, expected_execution: ImportExecution) -> ImportConsistency:
-    """Check runtime family correlation only; no progress/native verification."""
     if type(expected_execution) is not str or expected_execution not in ('engine_owned', 'host_adopted', 'outer_engine_scope'):
         return ImportConsistency(result='invalid')
     if isinstance(result, ImportInvalid):

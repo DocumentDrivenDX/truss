@@ -1,5 +1,4 @@
 -- SPDX-License-Identifier: MIT OR Apache-2.0
--- Private original initializer evidence, under the installing-host/admin trust boundary.
 CREATE TABLE truss.runtime_initialization_custody (
  installation_id uuid PRIMARY KEY REFERENCES truss.catalog_runtime_installation(installation_id),
  witness_bytes bytea NOT NULL CHECK (pg_catalog.octet_length(witness_bytes) BETWEEN 1 AND 16384),

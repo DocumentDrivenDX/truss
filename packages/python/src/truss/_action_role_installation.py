@@ -1,10 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Initial private action-role enrollment from original registry tickets.
-
-Administrative quiescence and qualified original owner preparation are premises.
-No current membership/Subject/permit or arbitrary native writer is admitted.
-Complete semantic keys are compared as bytes; digest indexes route only.
-"""
 from dataclasses import dataclass
 from importlib.resources import files
 import json
@@ -32,7 +26,6 @@ class PendingActionRoles:
 
 
 def bootstrap_action_roles_in_transaction(host, transaction, *, registration, entries, store_context):
-    """One fresh complete enrollment; existing home requires explicit migration."""
     try:
         store_context = _capture_action_store_context(store_context)
         if (type(host) is not PsycopgHost or type(registration) is not ActionRegistration
@@ -91,9 +84,6 @@ def bootstrap_action_roles_in_transaction(host, transaction, *, registration, en
                        +sum(len(encode_action_role(role)) for role in policy.roles)+256 for policy,_,original in selected)
         if retained + sum(len(store_identity)+len(family)+len(role)+len(pin)+32 for family,role,oid,pin in rows) > 4194304:
             raise ValueError('Complete native action role enrollment capacity exceeded')
-        # A surrogate PK avoids PostgreSQL B-tree's per-entry size ceiling.
-        # Full semantic uniqueness is established by this closed fresh producer;
-        # no native mutation API is admitted. Hashes are nonunique routing only.
         source = files('truss').joinpath('_security_bootstrap','action-role-registry-storage.sql').read_bytes()
         cursor.execute(source.decode('utf8'), prepare=False)
         for table in ('action_family_registration','action_role_binding'):

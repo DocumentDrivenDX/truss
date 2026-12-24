@@ -1,10 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Private source-bound preparation under a native profile guard; no SQL permit.
-
-The host supplies original compiler code and source inputs. Neither this Python
-object nor a matching guard row authenticates their issuer or installed mapping.
-Prepared output cannot be passed to the ordinary compiled-query executor.
-"""
 from dataclasses import dataclass, field
 from hashlib import sha256
 import inspect
@@ -20,8 +14,6 @@ _FIELDS=('modules','policyJson','ontologyJson','queryProfileJson','bindingJson',
 _KEYS={'interfaceVersion','sql','parameters',*_FIELDS}
 
 def _signature(value):
-    # This is transport identity, not interpretation of UMF/policy/SQL meaning.
-    # Numeric carriers are not needed in model pins or read-profile metadata.
     if value is None:return ('null',)
     if type(value) is str:return ('string',value)
     if type(value) is list:return ('array',tuple(_signature(v) for v in value))
@@ -56,11 +48,6 @@ class PreparedSecurityMapping:
     native_guard:tuple[bytes,bytes,int]|None=None
 
 class SecurityMappingBoundary:
-    """Capture original sources once; changing SQL/parameters cannot rebind them.
-
-    This private boundary is not compiler-code authentication, policy issuance,
-    physical mapping validation or an executable artifact constructor.
-    """
     def __init__(self,prepare_function,original_reference:bytes):
         if (not callable(prepare_function) or any(check(candidate)
                 for candidate in (prepare_function,getattr(prepare_function,'__call__',None))
@@ -109,7 +96,6 @@ class SecurityMappingBoundary:
 
 
 def prepare_security_mapping_in_transaction(host,transaction,*,boundary,installation_identity,expected_generation,original_request,require_accepted_catalog=False):
-    """Selected administrative guard coupling only; caller owns outer settlement."""
     if (type(require_accepted_catalog) is not bool or type(host) is not PsycopgHost or type(boundary) is not SecurityMappingBoundary
             or type(installation_identity) is not bytes or not 1<=len(installation_identity)<=32768
             or type(expected_generation) is not int or not 1<=expected_generation<=9223372036854775807
@@ -162,8 +148,6 @@ def prepare_security_mapping_in_transaction(host,transaction,*,boundary,installa
             from ._security_catalog_assessment import capture_accepted_catalog
             assessment=capture_accepted_catalog(cursor,original_request)
         result=boundary.prepare(original_request)
-        # A genuine owner compiler is pure. Reassert the native inspection
-        # environment before the synthetic late-mutation endpoint controls.
         _pin_cursor(cursor)
         cursor.execute("SELECT pg_catalog.set_config('search_path','pg_catalog, pg_temp',true)",prepare=False)
         guard()

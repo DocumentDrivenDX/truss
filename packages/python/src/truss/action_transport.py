@@ -1,11 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Synchronous, engine-owned transport for generated UMF actions.
-
-This is a composition boundary, not an action interpreter. A host registers an
-original accepted-source observer, typed decoder and native group executor for
-each qualified action. This initial transport refuses read operations and
-unqualified non-atomic batches.
-"""
+"""Synchronous, engine-owned transport for generated UMF actions."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -35,7 +29,6 @@ class ActionWireError(StrEnum):
 
 
 class ActionRefusal(Exception):
-    """Explicit refusal carrying only a registered UMF wire error code."""
 
     def __init__(self, code: ActionWireError, message: str = "Action refused", *,
                  field: str | None = None, precondition: str | None = None) -> None:
@@ -116,7 +109,6 @@ def _canonical(value: Any) -> bytes:
 
 
 def _clone_json(value: Any) -> Any:
-    """Detach and normalize one complete JSON request before native callbacks."""
     return json.loads(_canonical(value).decode("utf-8"))
 
 
@@ -129,12 +121,7 @@ def _same_json(left: Any, right: Any) -> bool:
 
 @dataclass(frozen=True, slots=True)
 class SchemaBinding:
-    """Source digest plus a fresh native accepted-document observer per call.
-
-    ``observe`` must use the public Truss accepted-document operation and raise
-    ``ActionRefusal`` unless that native result corresponds byte-for-byte to
-    the generated package's original source.
-    """
+    """Source digest plus a fresh native accepted-document observer per call."""
 
     schema: str
     observe: Callable[[Any, Any], None]
@@ -153,7 +140,6 @@ class SchemaBinding:
 
 @dataclass(frozen=True, slots=True)
 class StagedAction:
-    """One exact UMF receipt body paired with its actual native group success."""
 
     body: Mapping[str, Any]
     native_group_success: Any
@@ -165,7 +151,6 @@ class StagedAction:
 
 @dataclass(frozen=True, slots=True)
 class StagedBatch:
-    """Atomic whole-batch receipt paired with its actual native group result."""
 
     body: Mapping[str, Any]
     native_group_success: Any
@@ -334,15 +319,7 @@ def _wire_refusal(result: ActionRefusalResult) -> Mapping[str, Any]:
 
 
 class TrussActionTransport:
-    """Synchronous UMF ``SyncTransport`` over owned Truss group transactions.
-
-    The host owns credentials and pool policy. The connection factory returns
-    an exclusive context-managed lease over an idle, autocommit stock psycopg
-    connection; lease exit only releases the resource and does not settle a
-    transaction. A backend holding fast bulk-load ownership is ineligible.
-    This transport owns one READ COMMITTED transaction and never retries a
-    dispatched operation.
-    """
+    """Synchronous UMF ``SyncTransport`` over owned Truss group transactions."""
 
     def __init__(self, *, connection_factory: Callable[[], Any], assembly_factory: Callable[[Any], Any],
                  schemas: Mapping[str, SchemaBinding],
@@ -363,7 +340,6 @@ class TrussActionTransport:
         self._operation_timeout_ms = operation_timeout_ms
 
     def execute(self, request: Mapping[str, Any]) -> Mapping[str, Any]:
-        """Execute one generated UMF ``umf.access/1`` request."""
         if not isinstance(request, Mapping):
             return {"schema": "", "error": {"code": ActionWireError.INVALID.value}}
         deadline = monotonic() + self._operation_timeout_ms / 1000
@@ -606,8 +582,6 @@ class TrussActionTransport:
                     if type(staged) is not StagedBatch:
                         raise ValueError("Original whole-batch native callback required")
                     expected_meta = original_request
-                    # The callback observes authenticated asserted origin while
-                    # building the exact canonical native group request.
                     body = _validate_batch_stage(staged, binding.validate_batch_receipt, expected_meta)
                 if not host.detach():
                     host = None
@@ -639,7 +613,6 @@ class TrussActionTransport:
                     quarantine_required = True
                     if not isinstance(error, Exception) and cleanup_base_exception is None:
                         cleanup_base_exception = error
-            # Never compete with an attempted COMMIT whose outcome is unknown.
             if (connection is not None and begin_submitted and not commit_started
                     and not commit_confirmed):
                 try:
@@ -665,10 +638,6 @@ class TrussActionTransport:
                         cleanup_base_exception = error
                 if not rollback_confirmed:
                     quarantine_required = True
-            # A host lease owns release/discard policy. It must not settle a
-            # transaction; Truss has explicitly settled owned transactions.
-            # If COMMIT was submitted without a confirmed acknowledgement,
-            # tell a lease that supports discard to quarantine that connection.
             if (commit_started and not commit_confirmed) or cleanup_failed:
                 quarantine_required = True
             if quarantine_required and lease is not None:
@@ -698,8 +667,6 @@ class TrussActionTransport:
                             cleanup_base_exception = discard_error
                     if not isinstance(error, Exception) and cleanup_base_exception is None:
                         cleanup_base_exception = error
-        # Cancellation and other BaseException values retain their original
-        # identity after transaction cleanup; the generated client records its key.
         if primary is not None and not isinstance(primary, Exception):
             if cleanup_base_exception is not None:
                 raise primary from cleanup_base_exception

@@ -1,5 +1,3 @@
--- One complete chunk per page. The metadata-only projection requires separate
--- audit-role membership over the entire source-derived owner union.
 CREATE FUNCTION truss.read_import_load_chunk(selected_invocation uuid,selected_chunk int,
  page_limit int,expected_release text,expected_digest text) RETURNS bytea
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp
@@ -17,13 +15,10 @@ BEGIN
   RAISE EXCEPTION 'current import audit release required' USING ERRCODE='0A000';END IF;
  SELECT * INTO selected FROM truss.runtime_import_load_chunk c WHERE c.invocation_id=selected_invocation
   AND c.chunk_index=selected_chunk AND c.writer_xid<>pg_current_xact_id();
- -- Hide whether an unqualified invocation/chunk identifier exists.
  IF NOT FOUND THEN RAISE EXCEPTION 'qualified import audit scope unavailable' USING ERRCODE='P1403';END IF;
  IF selected.owner_inventory_complete IS NOT TRUE THEN
   RAISE EXCEPTION 'complete original load owner inventory required' USING ERRCODE='P1403';END IF;
  IF jsonb_array_length(selected.original_owners)=0 THEN
-  -- An admitted empty load has no module scope from which to derive an audit
-  -- role, so only an enrolled installation registrar may inspect its metadata.
   PERFORM truss.runtime_person(true);
  END IF;
  FOR owner IN SELECT value FROM jsonb_array_elements(selected.original_owners) LOOP
@@ -51,15 +46,12 @@ BEGIN
    FROM truss.runtime_import_load_chunk c CROSS JOIN LATERAL jsonb_array_elements(c.entries) e(value)
    WHERE c.invocation_id=selected_invocation AND c.writer_xid<>pg_current_xact_id();
  END IF;
- -- Freshly check the full authority union immediately before disclosure.
  FOR owner IN SELECT value FROM jsonb_array_elements(selected.original_owners) LOOP
   IF NOT EXISTS(SELECT 1 FROM truss.runtime_import_audit_access a WHERE a.document_id=owner->>'documentId'
    AND a.module=owner->>'moduleId' AND truss.runtime_audit_role_member(actor,a.auditor_oid)) THEN
    RAISE EXCEPTION 'load audit authority changed before release' USING ERRCODE='P1403';END IF;
  END LOOP;
  IF jsonb_array_length(selected.original_owners)=0 THEN
-  -- Repeat the registrar-only empty-scope admission at the disclosure edge;
-  -- the earlier check may have preceded a same-transaction role revocation.
   PERFORM truss.runtime_person(true);
  END IF;
  PERFORM truss.runtime_person(false);
@@ -78,8 +70,6 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.read_import_load_chunk(uuid,int,int,text,text) FROM PUBLIC;
 
--- A listing cursor freezes the visibility frontier and exact filters. Pages
--- identify one invocation, never one chunk masquerading as a load.
 CREATE FUNCTION truss.runtime_import_load_audit_cursor(selected_installation uuid,
  selected_epoch uuid,selected_release text,selected_digest text,frontier xid8,
  selected_filters_sha text,last_observed timestamptz,last_invocation uuid) RETURNS bytea
@@ -195,7 +185,6 @@ BEGIN
  LOOP
   SELECT * INTO STRICT source_row FROM truss.runtime_import_load_chunk c
    WHERE c.invocation_id=candidate.invocation_id AND c.writer_xid<frontier ORDER BY c.chunk_index LIMIT 1;
-  -- Each invocation must retain one exact origin/input/owner/actor basis.
   IF EXISTS(SELECT 1 FROM truss.runtime_import_load_chunk c WHERE c.invocation_id=candidate.invocation_id
     AND c.writer_xid<frontier AND (c.load_id IS DISTINCT FROM source_row.load_id
      OR c.original_asserted_origin IS DISTINCT FROM source_row.original_asserted_origin
@@ -242,7 +231,6 @@ BEGIN
   IF jsonb_array_length(entries)>maximum_entries THEN RAISE EXCEPTION 'whole import audit invocation exceeds page limit' USING ERRCODE='54000';END IF;
   cursor_bytes:=truss.runtime_import_load_audit_cursor(installation.installation_id,installation.source_epoch,
     expected_release,expected_digest,frontier,filter_sha,candidate.observed_until,candidate.invocation_id);
-  -- Freshly recheck the complete owner union before release.
   IF jsonb_array_length(owners)=0 THEN PERFORM truss.runtime_person(true);END IF;
   FOR owner IN SELECT value FROM jsonb_array_elements(owners) LOOP
    IF NOT EXISTS(SELECT 1 FROM truss.runtime_import_audit_access a WHERE a.document_id=owner->>'documentId'

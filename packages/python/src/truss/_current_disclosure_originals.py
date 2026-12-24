@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Distinct immutable presence-source registration; never native admission."""
 from dataclasses import dataclass
 from hashlib import sha256
 import json
@@ -18,13 +17,10 @@ def _actual_disclosure_consumer_json():
 
 
 def _actual_disclosure_consumer():
-    # The selected native module and installed UMF assets are immutable for
-    # this process. Return a fresh mapping so callers cannot mutate the cache.
     return decode_owner_evidence_json(_actual_disclosure_consumer_json())
 
 
 def _check_disclosure_sources(raw,initialize_bytes,accepted_request_bytes):
-    """Transport/model correspondence only; UMF owns policy/owner semantics."""
     if type(raw) is not bytes or not 1<=len(raw)<=4194304:
         raise ValueError('Bounded immutable original disclosure sources required')
     rows=decode_owner_evidence_json(raw)
@@ -94,7 +90,6 @@ def prepare_current_disclosure_originals(opaque_sources_bytes):
 
 
 def is_graph_disclosure_originals(originals):
-    """Select a complete already-validated registered cohort, never a hash alone."""
     if type(originals) is not CurrentDisclosureOriginals:
         return False
     consumer=decode_owner_evidence_json(originals.consumer_bytes)

@@ -1,10 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Private original-source correspondence only; no authority or UMF semantics.
-
-The caller still needs genuine UMF/ontology owner validation, authenticated
-artifact/cut admission, native observations and complete protected publication.
-This module neither compiles predicates nor executes database operations.
-"""
 import base64
 from dataclasses import dataclass
 from hashlib import sha256
@@ -21,7 +15,6 @@ def _fail(reason):
 
 @dataclass(frozen=True)
 class _OriginalNumber:
-    # Preserve uninterpreted JSON number spelling; do not impose Decimal/int ranges.
     text: str
 
 
@@ -61,13 +54,6 @@ def _json(original):
 
 
 def _mapping_fragments(original, count):
-    """Exact JSON value slices after full source validation; never reserialize.
-
-    Decoded member names locate the original mappings array, including escaped
-    names. raw_decode supplies character boundaries; UTF-8 re-encoding the
-    original slice preserves its bytes, escapes, whitespace and member order.
-    The caller has already rejected duplicates, invalid Unicode and resources.
-    """
     text = original.decode('utf-8')
     decoder = json.JSONDecoder(parse_float=_OriginalNumber, parse_int=_OriginalNumber)
     def whitespace(position):
@@ -302,11 +288,6 @@ def _original_ontology(binding):
 
 def prepare_archived_association_binding(core_bytes: bytes,
                                          binding_bytes: bytes) -> AssociationBindingBasis:
-    """Recover the original ontology from the private dependency-complete carrier.
-
-    No registration, owner validation or authority is implied. Legacy 0.1.0
-    remains a three-input correspondence profile and cannot use this entry point.
-    """
     binding = _json(binding_bytes)
     if binding.get('profile') != 'truss-binary-association-candidate/0.2.0':
         _fail('archived_binding_profile')

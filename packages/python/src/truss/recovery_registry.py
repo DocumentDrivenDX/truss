@@ -1,9 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Restart-durable local implementation of CONTRACT-007 HostRecoveryRegistry.
-
-The embedding host owns this file and its access. Original obligations and
-observations are immutable; this registry neither executes nor retries work.
-"""
+"""Restart-durable local implementation of CONTRACT-007 HostRecoveryRegistry."""
 import json
 from contextlib import contextmanager
 import sqlite3
@@ -20,7 +16,6 @@ class HostRecoveryRegistry:
 
     def __init__(self,path):
         self.path=Path(path)
-        # Exclusive creation avoids opening a newly created journal with broad permissions.
         if not self.path.exists():
             with self.path.open('xb') as file:self.path.chmod(0o600)
         with self._connect() as db:

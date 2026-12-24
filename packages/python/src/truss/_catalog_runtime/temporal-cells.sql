@@ -1,6 +1,4 @@
 -- SPDX-License-Identifier: MIT OR Apache-2.0
--- Explicit selected local family. Ordinary timestamp and ExactValue rules stay
--- unchanged. Enrollment/CRUD composition requires the complete fresh0.76 route.
 CREATE FUNCTION truss.valid_local_timestamp_cell(cell jsonb,allow_null boolean DEFAULT false) RETURNS boolean
 LANGUAGE plpgsql IMMUTABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 BEGIN

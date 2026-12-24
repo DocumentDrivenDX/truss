@@ -1,5 +1,4 @@
 -- SPDX-License-Identifier: MIT OR Apache-2.0
--- UMF owns the grammar; this private native realization grants no admission.
 CREATE FUNCTION truss.umf_key_uleb128(number bigint) RETURNS bytea
 LANGUAGE plpgsql IMMUTABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE result bytea:=''::bytea;digit int;
@@ -72,7 +71,6 @@ BEGIN
   IF octet_length(result)::bigint+octet_length(payload)+8>1048576 THEN RAISE EXCEPTION 'key tuple budget exceeded' USING ERRCODE='54000';END IF;
   result:=result||set_byte(decode('00','hex'),0,tag)||truss.umf_key_uleb128(octet_length(payload))||payload;
  END LOOP;
- -- The stored transport is unchanged and includes two hex bytes per tuple byte.
  IF octet_length(result)::bigint*2+length('umf-key-tuple-v1:hex:')>1048576 THEN
   RAISE EXCEPTION 'key transport budget exceeded' USING ERRCODE='54000';END IF;
  RETURN result;
@@ -121,10 +119,6 @@ BEGIN
  IF planned_basis IS NULL THEN
   SELECT * INTO STRICT owner FROM truss.type_def WHERE type_id=selected_type AND kind='record' AND NOT provisional AND retired_rev IS NULL;
   SELECT * INTO STRICT definition FROM truss.key_def WHERE type_id=selected_type AND key_num=selected_key AND retired_rev IS NULL;
-  -- Current immutable metadata was compiled once from the same original
-  -- latest-document key/Field objects. Native identity and current key checks
-  -- above remain live; old installations and planned catalogs use the original
-  -- source reconstruction below.
   SELECT s.metadata->'keyCodecs'->selected_key::text INTO compiled FROM truss.runtime_type_schema s
    WHERE s.rev=(SELECT rev FROM truss.schema_head WHERE id=1) AND s.type_id=selected_type
     AND NOT EXISTS(SELECT 1 FROM truss.schema_rev newer WHERE newer.rev>s.rev);

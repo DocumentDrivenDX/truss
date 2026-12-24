@@ -1,6 +1,4 @@
 -- SPDX-License-Identifier: MIT OR Apache-2.0
--- Lock-only RR component. No permission, owner-union, lease, selection or seal.
--- The privileged installer fixes the original caller and source/ABI/ACL.
 CREATE FUNCTION truss.acquire_preparation_data_authority_lock()
 RETURNS pg_catalog.void
 LANGUAGE plpgsql SECURITY DEFINER
@@ -14,11 +12,8 @@ BEGIN
     RAISE EXCEPTION 'original writable RR preparation authority lock required'
       USING ERRCODE = '0A000';
   END IF;
-  -- Source/catalog guards precede this level. No source/head acquisition here.
   LOCK TABLE ONLY truss.module_access IN SHARE MODE NOWAIT;
   LOCK TABLE pg_catalog.pg_authid, pg_catalog.pg_auth_members IN SHARE MODE NOWAIT;
-  -- An updated/deleted policy visible only in the earlier RR image refuses;
-  -- this does not turn native role-table observations into fresh permission.
   IF (SELECT count(*) FROM ONLY truss.module_access) > 256 THEN
     RAISE EXCEPTION 'preparation policy scope bound exceeded' USING ERRCODE='54000';
   END IF;

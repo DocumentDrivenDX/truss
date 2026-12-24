@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Private PostgreSQL frame limits; no allocation or copy accounting."""
 import struct
 from threading import Lock
 
@@ -37,7 +36,6 @@ class BoundedReceiver:
         return self._receive(False)
 
     def receive_parts(self):
-        """Return bounded original header and body bytes."""
         return self._receive(True)
 
     def _receive(self, split):

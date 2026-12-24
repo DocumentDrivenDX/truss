@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Truss-owned catalog composition/execution; Weft owns all SQL interpretation."""
 from decimal import Decimal
 import importlib.metadata
 import re
@@ -242,8 +241,6 @@ def run_query(host, transaction, *, sql, document_ids, parameters, maximum_rows,
     if engine_program is not None:
         from ._temporal_query_execution import selected
         if selected(engine_program):
-            # The selected SDK executor owns temporal checker/native custody.
-            # Ordinary query/page entrypoints never retry this with ABI1.2.
             return Ok(QueryRefused(code='unsupported_query'))
     try:
         valid = type(sql) is str and 1 <= len(sql.encode('utf8')) <= 1048576 and '\0' not in sql
@@ -368,7 +365,6 @@ def run_query(host, transaction, *, sql, document_ids, parameters, maximum_rows,
                 'entityProjection':{'facts':list(entity_projection.facts),'relationships':entity_projection.relationships}}
         page_metadata = None
         if page_size is not None:
-            # Each page composes and reauthorizes the current accepted catalog.
             context = sha256(json.dumps({'sql':sql,'parameters':values,'exactParameters':exact_values,'documents':document_ids,
                 'binding':binding,'actorOid':bundle['actorOid'],'pageSize':page_size,
                 'entityProjection':None if entity_projection is None else request['readProfile']},sort_keys=True,ensure_ascii=False,separators=(',',':')).encode('utf8')).hexdigest()
@@ -424,7 +420,6 @@ def run_query(host, transaction, *, sql, document_ids, parameters, maximum_rows,
         original_path, pinned_path = cursor.fetchone()
         if pinned_path != 'pg_catalog,pg_temp':
             raise ValueError('Fixed query search path required')
-        # Fixed context handler and source functions independently recheck all owners.
         cursor.execute('SELECT truss.person_query_scope(%s::pg_catalog.jsonb)', (binding_json,), prepare=False)
         for slot in slots:
             logical_type=slot['logicalType']
@@ -450,8 +445,6 @@ def run_query(host, transaction, *, sql, document_ids, parameters, maximum_rows,
                     cursor.execute("SELECT pg_catalog.set_config('search_path',%s,true)",(original_path,),prepare=False)
                     if cursor.fetchone()!=(original_path,):raise ValueError('Caller path restoration required')
                     return QueryRefused(code='native_domain')
-        # The following READ COMMITTED query can include newer commits. This is
-        # a captured lower bound, never its exact snapshot or a receipt token.
         cursor.execute('SELECT pg_catalog.pg_snapshot_xmin(pg_catalog.pg_current_snapshot())::pg_catalog.text,pg_catalog.to_char(pg_catalog.clock_timestamp() AT TIME ZONE \'UTC\',\'YYYY-MM-DD"T"HH24:MI:SS.US"Z"\'),pg_catalog.pg_current_xact_id_if_assigned()::pg_catalog.text',prepare=False)
         lower_bound, captured_at, caller_xid = cursor.fetchone()
         if type(lower_bound) is not str or not re.fullmatch(r'[1-9][0-9]{0,19}',lower_bound) or int(lower_bound)>18446744073709551615 or type(captured_at) is not str or not re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{6}Z',captured_at) or caller_xid is not None and (type(caller_xid) is not str or not re.fullmatch(r'[1-9][0-9]{0,19}',caller_xid) or int(caller_xid)>18446744073709551615):

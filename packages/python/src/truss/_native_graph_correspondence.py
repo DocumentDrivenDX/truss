@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Actual-context/native association definition data; never a native permit."""
 from dataclasses import dataclass
 from hashlib import sha256
 import json
@@ -16,7 +15,6 @@ def _endpoint(endpoint,records):
 
 
 def _join(model,requirements,check_deadline):
-    """Pure supplied-data join; only the factory obtains original issued inputs."""
     graph=decode_issued_model_requirements_json(requirements)
     original=decode_issued_model_requirements_json(model.requirements)
     mapped=decode_owner_evidence_json(model.report)

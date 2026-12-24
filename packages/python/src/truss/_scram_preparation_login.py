@@ -1,10 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Private Unix-socket SCRAM login adapter, not human/permit admission.
-
-The trusted host supplies the original server socket/database and credentials.
-Human/service enrollment and original engine connection custody remain separate.
-Never serialize credentials or expose driver errors through this boundary.
-"""
 from dataclasses import dataclass, field
 import psycopg
 from ._server_profile import server_version_admitted
@@ -19,7 +13,6 @@ class ScramPreparationLogin:
     password: str = field(repr=False, compare=False)
 
     def open_connection(self):
-        """Engine connection factory; no adopted socket or trust fallback."""
         if (type(self.socket_directory) is not str or not self.socket_directory.startswith('/')
                 or '\0' in self.socket_directory or len(self.socket_directory.encode()) > 4096
                 or type(self.port) is not int or not 1 <= self.port <= 65535

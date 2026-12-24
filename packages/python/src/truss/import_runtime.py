@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Public import construction from accepted native catalog identities."""
 from dataclasses import dataclass
 from .contracts import ProfilePin,MapValue,ExactArtifact,ObjectKeySelection
 from .imports import ImportInput,ImportCatalogPin,ImportRecordInput,OwnedImportInput,OwnedImportRecordInput
@@ -31,7 +30,6 @@ class ImportRuntimeContext:
 
 @dataclass(frozen=True,slots=True,kw_only=True)
 class OwnedImportRuntimeContext:
-    """Explicit atomic import selection, separate from per-record imports."""
     layout_profile: ProfilePin
     import_profile: ProfilePin
     value_profile: ProfilePin

@@ -1,5 +1,4 @@
 -- SPDX-License-Identifier: MIT OR Apache-2.0
--- Compact native catalog plan. Original source meaning; no full-operation snapshots.
 CREATE FUNCTION truss.catalog_planned_changes(records jsonb) RETURNS SETOF truss.schema_change
 LANGUAGE sql IMMUTABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
  SELECT (ROW((r.value->>'rev')::int,(r.value->>'seq')::int,r.value->>'kind',(r.value->>'def_id')::int,
@@ -22,9 +21,6 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.catalog_plan_source(jsonb,jsonb) FROM PUBLIC;
 
--- Historical planning uses the exact source archives and their original UMF
--- owner-validation receipts. This checks Truss's narrow correspondence rule;
--- it does not implement or replace the DDD extension validator.
 CREATE FUNCTION truss.catalog_ddd_optional_record_addition(old_document jsonb,new_document jsonb,
  selected_module text,old_record jsonb,new_record jsonb) RETURNS boolean
 LANGUAGE plpgsql IMMUTABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
@@ -84,8 +80,6 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.catalog_ddd_optional_record_addition(jsonb,jsonb,text,jsonb,jsonb) FROM PUBLIC;
 
--- Compute a complete revision from an independently reconstructed prestate.
--- This planner is private; acceptance and its protected persistence are separate.
 CREATE FUNCTION truss.catalog_revision_plan(prior jsonb,fresh jsonb) RETURNS jsonb
 LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp SET bytea_output=hex AS $$
 DECLARE result jsonb:=prior;types jsonb:=coalesce(prior->'type_def','[]');properties jsonb:=coalesce(prior->'prop_def','[]');
@@ -103,12 +97,8 @@ DECLARE result jsonb:=prior;types jsonb:=coalesce(prior->'type_def','[]');proper
  tightening boolean;facet_map jsonb;compact_insertions boolean;
  assigned int;type_next int;property_next int;relationship_next int;key_next int;sequence int:=0;revision int;
 BEGIN
- -- Original archives plus normalized rows already preserve newly inserted definitions.
- -- Retained-row changes still keep their complete before/after history.
  compact_insertions:=NOT EXISTS(SELECT 1 FROM jsonb_array_elements(fresh->'schema_doc') d
   WHERE d.value->'validation'->>'storageFormat' IS DISTINCT FROM 'truss-catalog-source/2');
- -- On the empty genesis there are no old identities to remap or evolve.
- -- Materialize each normalized source row and insertion event once.
  IF prior->'type_def'='[]'::jsonb AND prior->'prop_def'='[]'::jsonb AND prior->'key_def'='[]'::jsonb
   AND prior->'rel_def'='[]'::jsonb AND prior->'schema_doc'='[]'::jsonb
   AND prior->'relationship_lineage'='[]'::jsonb AND prior->'rel_endpoint'='[]'::jsonb
@@ -157,8 +147,6 @@ BEGIN
   INTO prior_endpoint_id FROM jsonb_array_elements(endpoints) v;
  SELECT coalesce(jsonb_object_agg(v.value->>'rev',v.value),'{}'::jsonb)
   INTO prior_revision_id FROM jsonb_array_elements(coalesce(prior->'schema_rev','[]'::jsonb)) v;
- -- Index immutable source declarations once for the whole revision. Public catalog preparation
- -- has already validated unique document/module/declaration identities.
  WITH documents AS (
   SELECT d.value->>'rev' rev,d.value->>'ord' ord,d.value->>'doc_id' doc_id,(d.value->>'document')::jsonb document
    FROM jsonb_array_elements(coalesce(prior->'schema_doc','[]'::jsonb)) d
@@ -175,8 +163,6 @@ BEGIN
    CROSS JOIN LATERAL jsonb_array_elements(coalesce(m.value->'relationships','[]'::jsonb)) e
  ) SELECT coalesce(jsonb_object_agg(jsonb_build_array(rev,ord,doc_id,module,kind,authored_id)::text,source),'{}'::jsonb)
    INTO source_index FROM source_rows;
- -- Resolve every fresh identity and allocate new IDs in input order before validation. Loops below
- -- still perform each semantic decision and append history in the original type/property/relation order.
  WITH fresh_rows AS (
   SELECT f.value,f.ordinality,
    jsonb_build_array(f.value->>'document_id',f.value->>'module',f.value->>'element')::text identity_key
@@ -234,7 +220,6 @@ BEGIN
   FROM (SELECT jsonb_build_array(v.value->>'document_id',v.value->>'module',v.value->>'rel_id')::text identity_key
     FROM jsonb_array_elements(fresh->'rel_def') v) q;
  SELECT max((v.value->>'rev')::int) INTO STRICT revision FROM jsonb_array_elements(fresh->'schema_rev') v;
- -- A submitted document cannot implicitly retire an omitted declaration.
  IF EXISTS(SELECT 1 FROM jsonb_array_elements(types) p WHERE fresh_document_ids ? (p.value->>'document_id')
   AND NOT fresh_type_identities ? jsonb_build_array(p.value->>'document_id',p.value->>'module',p.value->>'element')::text) THEN
   RAISE EXCEPTION 'record retirement requires explicit support' USING ERRCODE='0A000';END IF;
@@ -294,7 +279,6 @@ BEGIN
     candidate:=candidate||jsonb_build_object('item',old->'item');
    END IF;
    IF old->'_originalField'=row->'_originalField' THEN CONTINUE;END IF;
-   -- Name-only changes retain storage and key identities.
    IF ((old->'_originalField') - 'name') = ((row->'_originalField') - 'name') THEN
     NULL; -- Storage meaning and retained key components are unchanged.
    ELSE
@@ -307,8 +291,6 @@ BEGIN
       RAISE EXCEPTION 'required tightening needs known scalar facets' USING ERRCODE='0A000';END IF;
     END LOOP;
    END IF;
-   -- Historical nullability-only folds keep their original admission. Actual
-   -- facet changes require both maps to belong to this explicit native subset.
    IF coalesce(old->'_originalField'->'facets','{}'::jsonb) IS DISTINCT FROM coalesce(row->'_originalField'->'facets','{}'::jsonb) THEN
     IF truss.known_scalar_facets(old->>'scalar_type',old->'_originalField'->'facets') IS NOT TRUE
      OR truss.known_scalar_facets(row->>'scalar_type',row->'_originalField'->'facets') IS NOT TRUE THEN
@@ -322,8 +304,6 @@ BEGIN
    candidate:=candidate||jsonb_build_object('since_rev',old->'since_rev','doc_ord',old->'doc_ord');
    removed_property_ids[cardinality(removed_property_ids)+1]:=(old->>'prop_id')::int;
   END IF;
-  -- Public source validation already rejects duplicate property names within a type. The
-  -- immutable prior-name map above preserves the planner's cross-revision collision refusal.
   next_properties[cardinality(next_properties)+1]:=candidate;sequence:=sequence+1;
   IF old IS NOT NULL OR NOT compact_insertions THEN
   next_changes[cardinality(next_changes)+1]:=jsonb_build_object('rev',revision,'seq',sequence,'kind','prop','def_id',(candidate->>'prop_id')::int,'before',CASE WHEN old IS NULL THEN 'null'::jsonb ELSE to_jsonb(jsonb_populate_record(NULL::truss.prop_def,old)) END,'after',to_jsonb(jsonb_populate_record(NULL::truss.prop_def,candidate)));
@@ -363,7 +343,6 @@ BEGIN
  SELECT coalesce(jsonb_agg(value ORDER BY family,ordinal),'[]'::jsonb) INTO keys FROM (
   SELECT v.value,0 family,v.ordinality ordinal FROM jsonb_array_elements(coalesce(prior->'key_def','[]'::jsonb)) WITH ORDINALITY v
   UNION ALL SELECT n.value,1,n.ordinality FROM unnest(next_keys) WITH ORDINALITY n(value,ordinality)) merged;
- -- Relationship IDs and lineage remain stable; independent multiplicity evolution retains endpoints.
  FOR row IN SELECT value FROM jsonb_array_elements(fresh->'rel_def') LOOP
   assigned:=(relationship_map->>(row->>'rel_type_id'))::int;
   old:=prior_relation_identity->jsonb_build_array(row->>'document_id',row->>'module',row->>'rel_id')::text;

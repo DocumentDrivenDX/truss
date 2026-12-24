@@ -1,7 +1,4 @@
 -- SPDX-License-Identifier: MIT OR Apache-2.0
--- Private selected-literal native composition component. No production grant,
--- protected selector/finalizer or complete source/legacy-writer qualification.
--- Trusted excluded installer/owners and original helper custody are premises.
 CREATE FUNCTION truss.require_preparation_literal_data_cut(original_data_pid pg_catalog.int4)
 RETURNS pg_catalog.void LANGUAGE plpgsql SECURITY DEFINER
 SET search_path=pg_catalog,pg_temp SET lock_timeout='1ms' AS $$
@@ -38,7 +35,6 @@ CREATE FUNCTION truss.acquire_preparation_literal_permit_cut(original_anchor pg_
 RETURNS pg_catalog.void LANGUAGE plpgsql SECURITY DEFINER
 SET search_path=pg_catalog,pg_temp SET lock_timeout='1ms' AS $$
 BEGIN
- -- Source/head/mapping first. No authority evaluation through the RR snapshot.
  PERFORM truss.acquire_preparation_bridge_cut(original_anchor,original_nonce);
  LOCK TABLE ONLY truss.module_access IN SHARE MODE NOWAIT;
  LOCK TABLE pg_catalog.pg_authid,pg_catalog.pg_auth_members IN SHARE MODE NOWAIT;
@@ -54,7 +50,6 @@ DECLARE claim record; after_claim record; original_observation pg_catalog.jsonb;
 BEGIN
  IF truss.check_preparation_attempt_coordinator(original_anchor,original_nonce) IS NOT TRUE THEN
   RAISE EXCEPTION 'original coordinator transaction required' USING ERRCODE='55000';END IF;
- -- This function invokes actual native checks; no copied success value is input.
  original_observation:=truss.observe_preparation_bridge(original_anchor,original_nonce);
  SELECT * INTO STRICT claim FROM umf_security.require_preparation_data_claim(original_anchor,original_nonce);
  PERFORM truss.require_preparation_literal_data_cut(claim.data_pid);
@@ -77,12 +72,9 @@ SET search_path=pg_catalog,pg_temp SET lock_timeout='1ms' AS $$
 DECLARE anchor truss.preparation_attempt_anchor%ROWTYPE; program_id pg_catalog.int8;
  coordinator pg_catalog.pg_stat_activity%ROWTYPE; pass pg_catalog.int4;
 BEGIN
- -- Verify-only census before helpers that could otherwise reacquire lost cuts.
  PERFORM truss.require_preparation_literal_data_cut(pg_backend_pid());
  SELECT * INTO STRICT anchor FROM ONLY truss.preparation_attempt_anchor
   WHERE anchor_id=original_anchor AND anchor_nonce=original_nonce;
- -- Trusted engine sequencing waits for C's successful issuer completion and
- -- leaves C idle until original D settlement. An active mint is insufficient.
  FOR pass IN 1..2 LOOP
   PERFORM pg_stat_clear_snapshot();
   SELECT * INTO coordinator FROM pg_catalog.pg_stat_activity WHERE pid=anchor.coordinator_pid;
@@ -96,8 +88,6 @@ BEGIN
    RAISE EXCEPTION 'original idle coordinator issuer completion required' USING ERRCODE='55000';END IF;
   PERFORM truss.require_preparation_literal_data_cut(pg_backend_pid());
   IF pass=1 THEN
-   -- D must not read the later independently committed E claim through old RR.
-   -- Original C's guarded mint binds that claim to D's actual full xid8.
    IF truss.check_preparation_attempt_data(original_anchor,original_nonce) IS NOT TRUE THEN
     RAISE EXCEPTION 'original live data/coordinator incarnations required' USING ERRCODE='55000';END IF;
    program_id:=truss.resolve_preparation_program_binding(original_anchor,original_nonce,pg_current_xact_id());

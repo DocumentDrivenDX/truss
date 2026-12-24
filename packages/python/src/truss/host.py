@@ -1,13 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Explicit fresh native host composition; no graph capability or installation.
-
-The selected adapter is pinned pg8000 over a Unix socket. The returned boundary
-is owned by the host. Session disposal closes Truss admission, never settles or
-closes the host connection. General Executor.execute/with_transaction and
-adoption of arbitrary drivers or connections already in a transaction remain
-unfinished. adopt_pg8000_host separately supports existing idle selected
-connections while preserving caller ownership.
-"""
+"""Explicit fresh native host composition; no graph capability or installation."""
 from dataclasses import dataclass
 from typing import Protocol,Literal
 from .execution import Outcome,TransactionHandle,Isolation,AccessMode
@@ -31,7 +23,6 @@ class _Factory(Protocol):
     def close_host(self, boundary: _Boundary, *, retry: bool = False) -> bool: ...
 
 class HostSession(Protocol):
-    """Selected host lifecycle surface; this is not the complete Executor."""
     @property
     def recovery(self) -> HostRecovery: ...
     @property
@@ -50,12 +41,7 @@ class HostSession(Protocol):
     def dispose(self) -> None: ...
 
 class HostConnection:
-    """Mediated host lifetime; statements assert no lifecycle mutation.
-
-    Raw/dynamic transaction or savepoint SQL violates the coordination contract.
-    This is not a SQL parser: unexpected native lifecycle completion quarantines
-    after its effects. Use the session's fixed host controls for lifecycle work.
-    """
+    """Mediated host lifetime; statements assert no lifecycle mutation."""
     def __init__(self,boundary: _Boundary,factory: _Factory) -> None:
         self._boundary,self._factory=boundary,factory
 
@@ -68,24 +54,17 @@ class HostConnection:
 
 @dataclass(frozen=True, slots=True)
 class ConnectedHost:
-    """Host-owned native connection boundary and complete-call session.
-
-    Call session.observe_host_resource_baseline explicitly before begin. Adoption
-    retains caller ownership; commit/rollback belong to the host session. This
-    carrier grants no catalog, mutation or query authority.
-    """
+    """Host-owned native connection boundary and complete-call session."""
     connection: HostConnection
     session: HostSession
     _factory: _Factory
 
     def close(self, *, retry: bool = False) -> bool:
-        """Explicit host discard; true means original stream/socket closed."""
         return self.connection.close(retry=retry)
 
 
 def connect_pg8000_host(*, user: str, database: str, unix_sock: str,
                        timeout: float = 2.0) -> ConnectedHost:
-    """Explicit I/O; create one fresh selected connection, never install Truss."""
     from ._native_bootstrap import NativeConnectionFactory
     from ._host_execution import HostExecutor
     from ._native_transactions import NativeTransactions
@@ -119,7 +98,6 @@ def connect_pg8000_host(*, user: str, database: str, unix_sock: str,
         raise
 
 class HostCompositionFailure(RuntimeError):
-    """Construction and cleanup failed; original host resource is retained."""
     def __init__(self,primary: BaseException,cleanup: BaseException,connection: _Boundary,factory: _Factory) -> None:
         super().__init__('Host composition failed; connection cleanup unconfirmed')
         self.primary_failure=primary

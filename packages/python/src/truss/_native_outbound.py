@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Private original direct-send ledger; trusted successful empty-writer baseline."""
 from dataclasses import dataclass
 from ._native_pg8000 import NativeBoundaryRefusal, NativeCall, HostSimpleWitness
 
@@ -92,8 +91,6 @@ class NativeOutbound:
         basis = self.boundary.last_call
         if not admitted_outbound_basis(self.boundary):
             raise NativeBoundaryRefusal('Original successful final-flush baseline required')
-        # Selected successful driver paths return after their final original
-        # flush/response. Native-error Ready alone cannot establish this basis.
         self.baseline = basis if basis is not None else self.boundary._startup_witness
         self.ordinary = [None] * limits.outbound_records
         self.cleanup = [None] * 128

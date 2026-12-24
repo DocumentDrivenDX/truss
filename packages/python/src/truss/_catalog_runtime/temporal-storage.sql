@@ -1,5 +1,4 @@
 -- SPDX-License-Identifier: MIT OR Apache-2.0
--- Fresh native0.76 schema source. This is not an upgrade or data migration.
 ALTER TABLE truss.prop_def ADD COLUMN native_temporal jsonb;
 ALTER TABLE truss.prop_def ADD CONSTRAINT prop_def_local_temporal_source CHECK (
  CASE WHEN scalar_type='localTimestamp' THEN

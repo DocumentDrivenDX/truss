@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Private adapters for person-minimal runtime status and admin recovery."""
 from __future__ import annotations
 
 import json

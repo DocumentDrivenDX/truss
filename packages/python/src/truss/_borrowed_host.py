@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Selected idle connection attachment; never creates or settles a connection."""
 from importlib.metadata import version
 from ._native_attachment import DriverAttachment
 from .host import HostConnection,HostSession
@@ -7,11 +6,6 @@ from .host import HostConnection,HostSession
 
 
 class BorrowedHostAttachmentFailure(RuntimeError):
-    """Construction failed; attachment retains original cleanup custody.
-
-    restored means driver hooks were restored, never that a transaction settled.
-    A false value requires exclusive host recovery before reusing the connection.
-    """
     def __init__(self,primary,attachment,restored,cleanup=None):
         super().__init__('Borrowed host composition failed')
         self.primary_failure=primary
@@ -27,12 +21,6 @@ class _BorrowedFactory:
 
 
 class BorrowedHost:
-    """Caller-owned pg8000 connection and mediated host transaction session.
-
-    Retained raw aliases must remain unused while attached. Dispose closes Truss
-    admission; detach restores the driver only after confirmed idle containment.
-    Neither method closes, commits, rolls back or resets the caller connection.
-    """
     def __init__(self,attachment,session):
         self._attachment=attachment
         self.session: HostSession=session
@@ -85,8 +73,6 @@ class BorrowedHost:
 
 
 def original_control_profile_unlocked(boundary):
-    # The profile acquires boundary._lock. Detach already holds that lock, so
-    # verify the exact retained driver pointers here without nested acquisition.
     con=boundary._connection
     return (con._sock is boundary._original_stream and con._usock is boundary._original_socket
         and set(con.message_types)==set(boundary._original_handlers)
@@ -144,13 +130,6 @@ def _preflight(connection):
 
 
 def adopt_pg8000_host(connection: object) -> BorrowedHost:
-    """Attach an idle pg8000.native.Connection1.31.5 over Unix socket, without I/O.
-
-    The host must have observed an actual idle driver completion before calling.
-    Fresh startup status alone and active transactions are unsupported. Use the
-    mediator for a successful idle observation (for example SELECT 1), then the
-    returned session's explicit baseline, begin and adopt_transaction controls.
-    """
     from ._native_pg8000 import NativeBoundary,NativeBoundaryRefusal,_attachment_lock
     from ._native_driver_profile import original_control_profile
     from ._host_execution import HostExecutor

@@ -1,9 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Explicit ordinary-role cursor streams and host-owned connection leases.
-
-This profile is synchronous, RC module ACL only; it grants no protected policy
-or SDK temporal authority. The lease excludes all raw aliases for its lifetime.
-"""
+"""Explicit ordinary-role cursor streams and host-owned connection leases."""
 from contextlib import contextmanager
 from datetime import timedelta
 from dataclasses import dataclass
@@ -12,7 +8,6 @@ from .execution import Ok
 from .psycopg_host import adopt_psycopg_host
 
 class QueryStreamHandle:
-    """Opaque original portal custody; constructing one issues no native rights."""
     __slots__ = ('__weakref__',)
 
 @dataclass(frozen=True,slots=True)
@@ -36,13 +31,7 @@ def _success(result):
     return result.value
 
 def owned_stream_operation(connection_lease, *, configuration=None):
-    """Build an explicit stream operation from an exclusive host connection lease.
-
-    connection_lease() must retain exclusive ownership through context exit,
-    including time spent by the consumer between yielded pages. A borrowed active
-    transaction refuses without SQL or rollback. Unknown cleanup closes the
-    connection so the host cannot return it for reuse. No connection is opened.
-    """
+    """Build an explicit stream operation from an exclusive host connection lease."""
     if not callable(connection_lease):
         raise TypeError('Exclusive host connection lease required')
     @contextmanager
@@ -56,8 +45,6 @@ def owned_stream_operation(connection_lease, *, configuration=None):
         with connection_lease() as connection:
             if type(connection) is not psycopg.Connection or connection.info.transaction_status != psycopg.pq.TransactionStatus.IDLE:
                 raise ValueError('Stream requires an exclusively leased idle connection')
-            # Attach first, so an existing original host/quarantine refuses before
-            # any BEGIN; the transaction belongs only to this stream context.
             host = adopt_psycopg_host(connection, statement_timeout_ms=milliseconds, operation_timeout_ms=milliseconds)
             entered = False
             try:
@@ -70,7 +57,6 @@ def owned_stream_operation(connection_lease, *, configuration=None):
                         yield assembly, transaction
                     finally:
                         assembly.dispose()
-                # Positive rollback and IDLE precede final page publication.
                 if connection.info.transaction_status != psycopg.pq.TransactionStatus.IDLE:
                     raise ValueError('Owned stream rollback did not settle')
             except BaseException:

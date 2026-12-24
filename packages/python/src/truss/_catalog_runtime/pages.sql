@@ -1,5 +1,4 @@
 -- SPDX-License-Identifier: MIT OR Apache-2.0
--- Live ID-keyset object paging, not an authority token or held snapshot.
 CREATE FUNCTION truss.page_objects_at_profile(selected_document text,selected_module text,selected_record text,
  page_limit int,maximum_bytes int,original_cursor bytea,expected_release text,expected_digest text,temporal_profile boolean) RETURNS bytea
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET row_security=off AS $$
@@ -66,11 +65,6 @@ BEGIN
    RAISE EXCEPTION 'current page cursor context required' USING ERRCODE='P1002';END IF;
   after_id:=(cursor_value->>'afterId')::bigint;
  END IF;
- -- F3v reader gate: after bound checks, module/type/values admission, the
- -- definition-pin read and full cursor-seal validation, before any retained
- -- object row is read. A cursor-shape refusal therefore never reveals a loading
- -- generation to an authorized caller, while a valid selection still refuses
- -- with 55P03 BULK_READ_BUSY over a durable loading generation.
  PERFORM truss.runtime_bulk_reader_admit();
  FOR candidate IN SELECT id FROM truss.object WHERE type_id=selected_type.type_id AND id>after_id ORDER BY id LIMIT page_limit+1 LOOP
   counted:=counted+1;

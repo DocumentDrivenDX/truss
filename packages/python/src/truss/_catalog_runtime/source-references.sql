@@ -1,5 +1,4 @@
 -- SPDX-License-Identifier: MIT OR Apache-2.0
--- Storage projections and original-source references; no retained schema copies.
 CREATE FUNCTION truss.runtime_owned_catalog_declarations(documents_bytes bytea) RETURNS bytea
 LANGUAGE sql STABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
  WITH documents AS MATERIALIZED (
@@ -57,7 +56,6 @@ REVOKE ALL ON FUNCTION truss.runtime_owned_request_documents(truss.catalog_regis
 CREATE FUNCTION truss.runtime_owned_request_declarations(request truss.catalog_registration_request) RETURNS bytea
 LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 BEGIN
- -- This call enforces2.1's complete original tuple before either return path.
  PERFORM truss.runtime_owned_request_documents(request);
  IF octet_length(request.declaration_bytes)>0 THEN RETURN request.declaration_bytes;END IF;
  RETURN truss.runtime_owned_catalog_declarations(truss.runtime_owned_request_documents(request));

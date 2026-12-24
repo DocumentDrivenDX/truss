@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Rollback-only candidate metadata effects. No installed authority or commit."""
 from hashlib import sha256
 from importlib.resources import files
 import json
@@ -50,7 +49,6 @@ def execute_metadata(connection,original,definition_observed,attempt):
     if recipe!=original.metadata_recipe or input_bytes!=original.metadata_input:
         raise ValueError('Original retained metadata recipe/input required')
     profile=json.loads(bytes.fromhex(json.loads(recipe)['profileBytesHex']))
-    # These are complete candidate role artifacts, not a qualified BootstrapBundle.
     artifacts=[('bundle','candidate:owner-statements',original.statements),
         ('expected_inventory','candidate:definition-baseline',original.definition_baseline),
         ('installed_inventory','candidate:definition-observation',definition_observed),

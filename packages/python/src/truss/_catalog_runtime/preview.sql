@@ -1,9 +1,4 @@
 -- SPDX-License-Identifier: MIT OR Apache-2.0
--- Advisory, condition-only observation. This path neither applies a group nor
--- acquires graph/key reservations and cannot issue a mutation receipt.
--- These preview companions are STABLE so their data reads share the calling
--- preview statement's snapshot. Authorization helpers remain VOLATILE and are
--- deliberately invoked at the original per-condition/release boundaries.
 CREATE FUNCTION truss.runtime_condition_type_preview(identity jsonb) RETURNS truss.type_def
 LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE selected truss.type_def%ROWTYPE;pin text;type_number text;object_number text;
@@ -59,9 +54,6 @@ BEGIN
   objects:='[]';scope_entries:='{}';entry:=jsonb_build_object('index',index,'condition',condition);
   IF condition->>'condition' IN ('object_exists','property_equals') THEN
    IF condition-(CASE condition->>'condition' WHEN 'object_exists' THEN ARRAY['condition','id','reason','target'] ELSE ARRAY['condition','id','reason','target','name','value'] END)<>'{}'::jsonb THEN RAISE EXCEPTION 'closed object condition required' USING ERRCODE='22023';END IF;
-   -- Repeated exact targets share immutable type metadata within this one
-   -- inventory pass. Full identity equality retains the ID/owner/pin checks;
-   -- authority is still checked for every condition below.
    IF last_target_valid AND last_target IS NOT DISTINCT FROM condition->'target' THEN selected:=last_target_type;
    ELSE
     selected:=truss.runtime_condition_type_preview(condition->'target');last_target:=condition->'target';last_target_type:=selected;last_target_valid:=true;
@@ -108,9 +100,6 @@ BEGIN
    END LOOP;
    entry:=entry||jsonb_build_object('typeId',selected.type_id::text,'documentId',selected.document_id,'moduleId',selected.module,'recordId',selected.element,'keyId',key_row.key_id,'keyNumber',key_row.key_num::text,'values',condition->'values');
   ELSIF condition->>'condition' IN ('relationship_absent','relationship_count') THEN
-   -- Select the exact source pin before joining native coordinates. Evaluating
-   -- the pin function for every unrelated relationship made bounded condition
-   -- batches grow with the complete catalog instead of their selected pins.
    WITH pinned AS MATERIALIZED (
     SELECT rev,ord,doc_id,module_id,element_id FROM truss.runtime_definition_source
     WHERE definition_pin=condition->>'relationshipDefinitionPin' AND kind='relationship' AND key_id='')
@@ -158,11 +147,6 @@ DECLARE inventory jsonb;entry jsonb;condition jsonb;owner record;target record;c
  failure_buffer jsonb[]:=ARRAY[]::jsonb[];condition_buffer jsonb[]:=ARRAY[]::jsonb[];failures jsonb;receipt jsonb;scope jsonb;
 BEGIN
  -- F3v reader gate (CONTRACT-016): per-condition inventory authorization runs first so
- -- an unauthorized caller refuses with P1403 before any retained row is read, then the
- -- gate takes admission over the durable loading generation before the key-tuple peek and
- -- the object, edge and key-bucket reads of every condition kind. A durable generation
- -- therefore refuses the whole preview with 55P03 BULK_READ_BUSY instead of revealing one
- -- planted sentinel value at a time.
  inventory:=truss.runtime_condition_inventory_preview(input);
  PERFORM truss.runtime_bulk_reader_admit();
  IF jsonb_array_length(inventory)>0 THEN key_tuples:=array_fill(NULL::bytea,ARRAY[jsonb_array_length(inventory)]);ELSE key_tuples:=ARRAY[]::bytea[];END IF;
@@ -193,7 +177,6 @@ BEGIN
     AND NOT EXISTS(SELECT 1 FROM truss.edge WHERE rel_type_id=(entry->>'relationshipId')::int AND source_id=(condition->'source'->>'id')::bigint AND source_type=(condition->'source'->>'typeId')::int AND target_id=(condition->'target'->>'id')::bigint AND target_type=(condition->'target'->>'typeId')::int);
   ELSE
    IF EXISTS(SELECT 1 FROM truss.object WHERE id=(condition->'anchor'->>'id')::bigint AND type_id=(condition->'anchor'->>'typeId')::int) THEN
-    -- Keep predicate witnesses bounded and each endpoint probe indexable.
     IF condition->>'direction'='outgoing' THEN
      SELECT count(*) INTO counted FROM (
       SELECT 1 FROM truss.edge WHERE rel_type_id=(entry->>'relationshipId')::int
@@ -213,7 +196,6 @@ BEGIN
   condition_buffer:=array_append(condition_buffer,jsonb_build_object('conditionId',condition->>'id','rule',condition->>'condition','passed',passed IS TRUE));
   IF passed IS NOT TRUE THEN failure_buffer:=array_append(failure_buffer,jsonb_build_object('conditionId',condition->>'id','reason',condition->>'reason','rule',condition->>'condition'));END IF;
  END LOOP;
- -- A lost predicate authority never returns a partial or complete failure list.
  PERFORM truss.runtime_condition_inventory_preview(input);
  failures:=to_jsonb(failure_buffer);
  RETURN jsonb_build_object('conditions',to_jsonb(condition_buffer),'failures',failures);
@@ -243,10 +225,6 @@ BEGIN
   OR input->'mutationProfile' IS DISTINCT FROM truss.runtime_group_profiles()->'mutationProfile'
   OR input->'valueProfile' IS DISTINCT FROM truss.runtime_group_profiles()->'valueProfile' THEN
   RAISE EXCEPTION 'selected current condition preview profile required' USING ERRCODE='0A000';END IF;
- -- All catalog, source, and predicate reads below run under this one STABLE
- -- statement snapshot. Initial inventory keeps per-condition validation and
- -- authorization precedence; the VOLATILE wrapper rechecks the returned
- -- server-created scope inventory before exposing any result.
  inventory:=truss.runtime_condition_inventory_preview(input);
  FOR condition_entry IN SELECT value FROM jsonb_array_elements(input->'preconditions')
   WHERE value->>'condition'='key_absent' LOOP
@@ -326,8 +304,6 @@ BEGIN
     OR jsonb_typeof(d.value->'sourceText') IS DISTINCT FROM 'string')
   OR jsonb_array_length(documents)<>(SELECT count(DISTINCT d.value->>'documentId') FROM jsonb_array_elements(documents) d) THEN
   RAISE EXCEPTION 'complete unique original preview documents required' USING ERRCODE='22023';END IF;
- -- The helper is one STABLE SQL statement: every metadata/source/data read and
- -- the reported snapshot token therefore share exactly one MVCC basis.
  SELECT truss.runtime_preview_truth_snapshot(input,documents,expected_release,expected_digest) INTO STRICT truth;
  PERFORM truss.runtime_preview_recheck_authority(truth->'inventory',actor);
  SELECT * INTO STRICT current_installation FROM truss.catalog_runtime_installation WHERE singleton;
