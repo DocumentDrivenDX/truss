@@ -39,7 +39,7 @@ jobs:
           python scripts/check-module-boundaries.py
           python scripts/check-module-boundaries-controls.py
       - name: Comment and suppression check
-        if: github.ref_type != 'tag'
+        if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
         env:
           COMMENT_BASE: ${{ github.event.pull_request.base.sha || (github.event.before != '' && github.event.before != '0000000000000000000000000000000000000000' && github.event.before) || 'origin/main' }}
         run: bun run lint:comments
