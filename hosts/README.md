@@ -51,7 +51,7 @@ compiles and ships its queries pinned to `umf-weft==0.4.63`
 ## Go runtime and catalog bundle (experimental)
 
 The Go host is held and experimental until UMF has a Go interface (ADR-015 D11, D16). It is
-derived from `umf-truss` 0.3.0, builds with `CGO_ENABLED=0`, keeps its own copy of the Python
+derived from `umf-truss` 0.3.0 on main (the `hosts/go/v0.2.0` tag is derived from 0.2.0), builds with `CGO_ENABLED=0`, keeps its own copy of the Python
 routines and will not follow Python past stage 3 L5. No Go tag was cut for 0.3.0; the latest is
 `hosts/go/v0.2.0`. See [hosts/go/README.md](go/README.md).
 

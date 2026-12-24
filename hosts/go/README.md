@@ -1,7 +1,11 @@
 # Truss Go host (experimental, held)
 
-This module, `github.com/DocumentDrivenDX/truss/hosts/go`, is experimental and held. It is derived
-from `umf-truss` 0.3.0. Do not build new work on it.
+This module, `github.com/DocumentDrivenDX/truss/hosts/go`, is experimental and held. Do not build new
+work on it.
+
+- The tagged module, `hosts/go/v0.2.0`, is derived from `umf-truss` 0.2.0 and uses Weft
+  `bindings/go` v0.4.62.
+- The working tree on main is derived from `umf-truss` 0.3.0 and is not tagged for Go.
 
 ## Status
 
@@ -9,7 +13,7 @@ from `umf-truss` 0.3.0. Do not build new work on it.
   to a static library (ADR-015 D11, D16). Until that exists, this host is kept as it is. When it
   exists, Go moves to it in one change that deletes `umf.go`, `weft.go`, wazero, the copy of the
   routines and the Python-prepared catalog.
-- **Derived from `umf-truss` 0.3.0.** Its installed routines are a copy of that release's
+- **Derived from `umf-truss` 0.2.0 (tag) or 0.3.0 (main).** Its installed routines are a copy of that Python release's
   `_catalog_runtime`, staged by `scripts/build-go-runtime.py` and present only on release commits.
 - **CGO-free today.** It builds with `CGO_ENABLED=0`: Weft and the UMF prepared evaluator run as
   WebAssembly under wazero. The planned cgo move will need `CGO_ENABLED=1` and a C toolchain.
