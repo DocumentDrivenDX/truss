@@ -1,0 +1,24 @@
+{
+  "weft": {
+    "version": "0.4.63",
+    "note": "umf-weft in packages/python/pyproject.toml, the Go bindings module, and the Weft checkout CI builds"
+  },
+  "umf_core": {
+    "version": "0.10.24",
+    "note": "umf-core in packages/python/pyproject.toml"
+  },
+  "umf_prepared_wasm": {
+    "ref": "8d71759f3148075f436ba7f70ac97e2c019ea4f1",
+    "tag": "umf-v0.10.24",
+    "note": "UMF revision CI builds umf-prepared-wasm from; the tag must name the umf_core version"
+  },
+  "umf_engine": {
+    "rev": "554679eb508367c4449ff989718ee335322b27f4",
+    "tag": "umf-v0.10.22",
+    "note": "umf-core git rev in loader/Cargo.toml and scripts/bulk-diff-evaluator/Cargo.toml; the UMF that Weft's record-audit bridge qualifies against"
+  },
+  "pgserver_go": {
+    "version": "v0.1.1",
+    "note": "github.com/DocumentDrivenDX/pgserver/go in every Go module"
+  }
+}
