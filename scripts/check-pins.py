@@ -34,19 +34,21 @@ def main():
 
     weft = PINS['weft']['version']
     expect('packages/python/pyproject.toml umf-weft',
-           find('packages/python/pyproject.toml', r'umf-weft==([0-9.]+)'), weft)
+           find('packages/python/pyproject.toml', r'umf-weft==([0-9.]+)(?![-+\w.])'), weft)
     expect('packages/python/pyproject.toml umf-core',
-           find('packages/python/pyproject.toml', r'umf-core==([0-9.]+)'), PINS['umf_core']['version'])
+           find('packages/python/pyproject.toml', r'umf-core==([0-9.]+)(?![-+\w.])'), PINS['umf_core']['version'])
     for module in GO_MODULES:
         gomod = f'{module}/go.mod'
         expect(f'{gomod} weft bindings',
-               find(gomod, r'weft/bindings/go v([0-9.]+)'), weft)
+               find(gomod, r'weft/bindings/go v([0-9.]+)(?![-+\w.])'), weft)
+        if re.search(r'^\s*replace\s+\S*(weft|pgserver)', (ROOT / gomod).read_text(), re.M):
+            errors.append(f'{gomod} replaces a pinned module')
         expect(f'{gomod} pgserver/go',
-               find(gomod, r'pgserver/go (v[0-9.]+)'), PINS['pgserver_go']['version'])
+               find(gomod, r'pgserver/go (v[0-9.]+)(?![-+\w.])(?![-+\w.])'), PINS['pgserver_go']['version'])
     expect('examples/go-graph/README.md Weft checkout',
-           find('examples/go-graph/README.md', r'--branch v([0-9.]+) https://github.com/DocumentDrivenDX/weft'), weft)
+           find('examples/go-graph/README.md', r'--branch v([0-9.]+)(?![-+\w.]) https://github.com/DocumentDrivenDX/weft'), weft)
     expect('examples/go-graph/README.md Weft toolchain note',
-           find('examples/go-graph/README.md', r'Weft v([0-9.]+) pins Rust'), weft)
+           find('examples/go-graph/README.md', r'Weft v([0-9.]+)(?![-+\w.]) pins Rust'), weft)
     for manifest in ['loader/Cargo.toml', 'scripts/bulk-diff-evaluator/Cargo.toml']:
         expect(f'{manifest} umf-core rev',
                find(manifest, r'^umf-core\s*=.*rev\s*=\s*"([0-9a-f]{40})"', re.M), PINS['umf_engine']['rev'])
@@ -56,6 +58,9 @@ def main():
     workflow = (ROOT / '.github/workflows/hosts.yml').read_text()
     for stale in re.findall(r'^\s*(?:WEFT_REF|UMF_PREPARED_REF):\s*\S+', workflow, re.M):
         errors.append(f'.github/workflows/hosts.yml hard-codes a pin: {stale.strip()}')
+    for line in re.findall(r'^\s*ref:\s*(.+)$', workflow, re.M):
+        if not line.startswith('${{'):
+            errors.append(f'.github/workflows/hosts.yml checks out a literal ref: {line}')
     for error in errors:
         print(error, file=sys.stderr)
     return 1 if errors else 0
