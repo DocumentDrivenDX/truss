@@ -61,7 +61,7 @@ python3 scripts/build-go-runtime.py --check
 ```
 
 On a fresh checkout, one command does the staging, then runs `go vet`, `go build` and the
-short tests on a private Unix-socket cluster. It needs Go and a Python 3.11 to 3.14 with
+short tests on a private Unix-socket cluster. CI runs it with `--no-test`, which needs only Go and any Python 3. The tests need a Python 3.11 to 3.14 with
 `pip install -e 'packages/python[local,native]'`, and refuses with that message when `truss`
 or `pgserver` cannot be imported. Plain `go vet ./...` fails with `pattern all:release: no
 matching files found` until the runtime is staged, because `release/` is untracked

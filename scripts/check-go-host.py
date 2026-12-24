@@ -4,8 +4,8 @@
 
 Usage: check-go-host.py [--python PYTHON] [--with-local] [--no-test]
 
-Needs Go, and a Python 3.11+ with this checkout's packages/python installed with
-the `local,native` extras (`pip install -e 'packages/python[local,native]'`).
+Staging, vet and build need only Go and any Python 3. The tests need a Python 3.11+ with this
+checkout's packages/python installed with the `local,native` extras (`pip install -e 'packages/python[local,native]'`).
 The release folder stays untracked (ADR-013 D3). The tests run on a private
 Unix-socket cluster from with-host-test-cluster.py. The `local` package
 downloads a PostgreSQL archive, so it runs only with --with-local.
@@ -40,15 +40,16 @@ args = parser.parse_args()
 
 if shutil.which('go') is None:
     fail('Go is not on PATH')
-probe = subprocess.run([args.python, '-c', 'import truss, pgserver'], capture_output=True, text=True)
-if probe.returncode:
-    fail(f'{args.python} cannot import truss and pgserver ({probe.stderr.strip().splitlines()[-1]}); '
-         "install them with: pip install -e 'packages/python[local,native]', or pass --python")
+if not args.no_test:
+    probe = subprocess.run([args.python, '-c', 'import truss, pgserver'], capture_output=True, text=True)
+    if probe.returncode:
+        fail(f'{args.python} cannot import truss and pgserver ({probe.stderr.strip().splitlines()[-1]}); '
+             "install them with: pip install -e 'packages/python[local,native]', or pass --python")
 
 run([args.python, str(root / 'scripts/build-go-runtime.py')])
 run([args.python, str(root / 'scripts/build-go-runtime.py'), '--check'])
 
-env = dict(os.environ, CGO_ENABLED='0')
+env = dict(os.environ, CGO_ENABLED='0', GOWORK='off')
 env['PATH'] = str(Path(args.python).parent) + os.pathsep + env['PATH']
 run(['go', 'vet', './...'], cwd=go_dir, env=env)
 run(['go', 'build', './...'], cwd=go_dir, env=env)
