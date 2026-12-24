@@ -1,6 +1,6 @@
 # Threat model: Truss's `SECURITY DEFINER` routines
 
-**Status** Ruled. The owner decided ADR-015 Q3 on 2026-12-23: keep the boundary and re-scope it per class, as section 8 recommends (see "Owner decision"). Docs only; no code changes.
+**Status** Ruled. The owner ruled on 2026-12-23 (ADR-015 D13): keep the boundary and re-scope it per class, as section 8 recommends (see "Owner decision"). Docs only; no code changes.
 It covers ADR-011 D8, the AGENTS.md closure rule (the graph write path is exposed only after a
 closure check scoped to its installed routines passes in CI) and ADR-008. Roles are named by
 function: *installer*, *installation owner*, *registrar*, *module reader*, *module writer*,
@@ -27,9 +27,9 @@ live catalog query. Stage 0 must still publish the catalog-query version.
 | Definer routines callable only by the owner | 70 by name | 13 trigger functions, 57 internal helpers |
 | Definer routines with dynamic SQL | 3 | `catalog_accept_with_keys`, `runtime_graph_bulk_begin`, `runtime_bulk_restore_surface` |
 | Invoker routines granted to module roles | 4 | Pure value helpers (`query_numeric_value` and similar) |
-| `_security_bootstrap/*.sql` definer routines | **36** of 38 | **Not in ADR-015's 256.** Installed by the security and preparation installers, granted to an executor role |
+| `_security_bootstrap/*.sql` definer routines | **36** of 38 | **Not in the 252.** Installed by the security and preparation installers, granted to an executor role |
 
-The 256 does not include the 36 bootstrap definers, so stage 0's inventory is missing a file
+Neither the 256 text count nor the 252 includes the 36 bootstrap definers, so stage 0's inventory is missing a file
 set, not only a counting rule.
 
 ## 2. Installation: who creates what, as whom
@@ -123,8 +123,8 @@ rule). It refuses:
 - an owner that has drifted (the owner must not be able to log in, must be `NOINHERIT`, and so
   on).
 
-This matters for Q3: **today the runtime refuses to serve any person who holds a direct table
-privilege.** Granting table privileges to the writer role (ADR-015 Q3 option (a)) breaks every P,
+This matters for the privilege ruling (ADR-015 D13): **today the runtime refuses to serve any person who holds a direct table
+privilege.** Granting table privileges to the writer role (the repeal option that D13 rejects) breaks every P,
 M, R and F call with `P1403` until `runtime_person`, `require_person_invocation`, the module
 access refusal and the installation verifier all change.
 
@@ -189,19 +189,19 @@ end user. Per-end-user authorization is then the host's job (ADR-008).
 4. **Membership walks ignore `inherit_option`.** That is deliberate (a `NOINHERIT` member is
    still a member), but it means the module boundary is "is a member", not "can act as". This
    should be written down in CONTRACT-016 rather than left implicit.
-5. **The 36 bootstrap definers are outside both the 256 and the D8 check.** They are granted to
+5. **The 36 bootstrap definers are outside both the 252 and the D8 check.** They are granted to
    executor roles by per-feature installers.
 6. **Two meanings of "closure check".** ADR-015 uses "closure check" both for ADR-011 D8 (routine
    and privilege closure) and for the `quickstart` job's *installed package closure* (no
    JavaScript or WebAssembly engine among the wheel's dependencies). V1 and D7 mean the second;
-   Q3 means the first. Stage 3 gates must name which one they mean.
+   D13 means the first. Stage 3 gates must name which one they mean.
 
 ## 6. Threats and what stops them today
 
-| Threat | Today | If D8 and the closure rule are repealed (Q3 option (a)) |
+| Threat | Today | If D8 and the closure rule were repealed (the option D13 rejects) |
 |---|---|---|
 | A module writer, using a direct SQL client, writes another module's rows | Stopped (M gate per document and module) | **Open**: table privileges are not scoped to a module, and ADR-002 forbids per-type tables |
-| A module writer writes a wrong key, an invalid value, or an object row without its journal row | Stopped: only the routines write | Only what the D10 enforcement triggers and constraints check. Under Q2 the key is no longer derived in the database, so a wrong key is caught only by the later audit (V6) |
+| A module writer writes a wrong key, an invalid value, or an object row without its journal row | Stopped: only the routines write | Only what the D10 enforcement triggers and constraints check. Under ADR-015 D15 the key is no longer derived in the database, so a wrong key is caught only by the later audit (V6) |
 | A reader reads modules it is not enrolled in, or reads `retained` data, history or journal for them | Stopped | **Open**: `SELECT` on the tables shows every module. Disclosure is enforced only in the host |
 | A reader writes | Stopped: it has no `EXECUTE` on writer routines | Depends on which grants are made. A separate read-only role still works |
 | A caller shadows a function or table through `search_path` | Stopped (pinned path, qualified names) | Moves to the host: every host statement must qualify its names or pin the path. Today four hosts would each have to get this right |
@@ -212,7 +212,7 @@ end user. Per-end-user authorization is then the host's job (ADR-008).
 
 ## 7. Repeal versus keep
 
-**Repeal (Q3 option (a)).**
+**Repeal (rejected by D13): module roles get table privileges.**
 
 - *Breaks:* `runtime_person` (it refuses table-privileged callers), `require_person_invocation`,
   `configure_module_access` (`unsafe_role`), the installer's final ACL check, the managed grants
@@ -222,13 +222,13 @@ end user. Per-end-user authorization is then the host's job (ADR-008).
   rewritten, not deleted, because the denials they check would have to be enforced elsewhere.
 - *Loses:* module isolation in the database, both for writes and for reads.
 - *Amends more than ADR-011.* ADR-008 says "Native procedures still verify actual
-  transaction/session identity, effective privileges, current authorization". ADR-015 Q3(a)
-  cites ADR-008 as the trusted host, but ADR-008 also requires these native checks, so (a)
-  amends ADR-008 too. CONTRACT-016 and FEAT-009 also describe module reader and writer roles.
+  transaction/session identity, effective privileges, current authorization". The repeal option
+  cited ADR-008 as the trusted host, but ADR-008 also requires these native checks, so repeal
+  would have amended ADR-008 too. CONTRACT-016 and FEAT-009 also describe module reader and writer roles.
 - *Gains:* stage 3 logic becomes plain host statements, about 180 granted definers and 57 helpers
   go, and the D8 body baseline stops being maintained for logic. Round trips get simpler.
 
-**Keep (Q3 option (b)).**
+**Keep everything (rejected by D13): logic stays in generated definers.**
 
 - Logic stays in PL/pgSQL definers that the shared logic generates. That works against
   ADR-015 D1 (logic outside the database) and keeps a second implementation language for every
@@ -241,8 +241,8 @@ against direct SQL) is narrower than "all logic runs as the owner".
 
 ## Owner decision, 2026-12-23
 
-ADR-015 Q3 is answered **keep and re-scope per class**, as section 8 recommends. Neither option
-(a) nor option (b) of ADR-015 Q3 is taken as written.
+ADR-015 D13 records the ruling: **keep and re-scope per class**, as section 8 recommends. Neither
+repeal nor keeping everything (section 7) is taken.
 
 - **Kept:** the trigger definers (T), the registrar and administrator entry points (R) and feed
   custody (F).
@@ -272,7 +272,7 @@ ADR-015 Q3 is answered **keep and re-scope per class**, as section 8 recommends.
 | P (81 wrappers) and M (144 originals) | **Re-scope** | Keep a database boundary for **module isolation and read disclosure**, and drop it for **within-module semantic integrity**. A module writer may write wrong keys or values *in its own module* (caught by the shared logic and the V6 audit). It may not touch another module or read one it is not enrolled in. One way to do it: generic row-level security policies, one per layout table and not one per type (so compatible with ADR-002), keyed from `type_id` and `edge` endpoints through `type_def.module` to `module_access` and `session_user` membership. Module roles get no `UPDATE`, `DELETE` or `TRUNCATE` on catalog, journal, custody or feed tables. A writer may `INSERT` journal and transition rows under the module policy (`WITH CHECK`); the D10 triggers keep them append-only. Today the writer routines write the journal (`groups.sql`, `operations.sql`, `owned.sql`, `catalog-rebind.sql`), not the T triggers; afterwards the shared logic generates the journal rows and the host writes them, with no new triggers. A reader may `SELECT` catalog, journal and transition rows under the module policy, because host-issued history, change and lineage reads need them. Custody and feed tables stay owner-only, behind F and T. The policies call the I predicates. This needs a measured design and a cost analysis (ADR-008's owner clarification) before L2 (plan family LP) |
 | R (12 registrar and administrator) | **Keep, as a small fixed set** | Low frequency, writes the catalog, and already checks the actor directly. The shared logic computes the revision; a definer entry point applies it and checks the registrar. Not a hot path, so the round trip cost is acceptable |
 | F (11 feed custody) | **Keep** | Custody is a cross-consumer boundary, and those tables are written only by the owner |
-| B (36 bootstrap) | **Keep until stage 0 classifies them** | Not in the 256. Each one is then ruled as T, R, F or H |
+| B (36 bootstrap) | **Keep until stage 0 classifies them** | Not in the 252. Each one is then ruled as T, R, F or H |
 | I (isolation predicates, new) | **Keep** | A small fixed set of owner-owned definer functions that the P and M policies call, so that the policies do not disclose `module_access`. Pinned path, and covered by the routine closure check |
 | The closure rule (AGENTS.md, ADR-011 D8) | **Keep, re-scoped** | It covers every surviving definer (T, R, F, B, I), not only the graph interface's, and the policies and grants of the re-scoped P and M boundary. That is about 72 routines plus the I predicates (T 13, R 12, F 11, B up to 36), so it stays cheap. Rename it so it cannot be confused with the package closure check |
 
