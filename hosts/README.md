@@ -9,7 +9,7 @@ passes the rows to Weft's check. Hosts hold no SQL, planning or decoding;
 | Host | Directory | Driver | Weft binding | CLI |
 |---|---|---|---|---|
 | Rust | `hosts/rust` | `tokio-postgres` | `weft-runtime` crate | `truss` |
-| Go | `hosts/go` | `pgx` v5 | embedded WebAssembly via wazero (experimental) | `truss-go` |
+| Go | `hosts/go` | `pgx` v5 | embedded WebAssembly via wazero (experimental, held) | `truss-go` |
 | TypeScript | `hosts/typescript` | `pg` | `weft-wasm` (`wasm-bindgen --target nodejs`) | `truss-ts` |
 | Python | `packages/python` | psycopg 3 (pg8000 legacy path) | `weft-sql` wheel | `truss-py` |
 
@@ -49,6 +49,11 @@ compiles and ships its queries pinned to `umf-weft==0.4.63`
   (`maturin build` in `crates/weft-python`).
 
 ## Go runtime and catalog bundle (experimental)
+
+The Go host is held and experimental until UMF has a Go interface (ADR-015 D11, D16). It is
+derived from `umf-truss` 0.3.0, builds with `CGO_ENABLED=0`, keeps its own copy of the Python
+routines and will not follow Python past stage 3 L5. No Go tag was cut for 0.3.0; the latest is
+`hosts/go/v0.2.0`. See [hosts/go/README.md](go/README.md).
 
 From the repository root, use a Python 3.11+ environment with this checkout's
 `packages/python` installed. Stage the runtime before building Go from source.

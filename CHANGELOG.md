@@ -9,6 +9,11 @@ as `truss-toolkit`, which is retired.
 
 ## 0.3.0
 
+- **The Go host is held and experimental, and no Go tag was cut for 0.3.0.** `hosts/go` is derived
+  from `umf-truss` 0.3.0, keeps its own copy of the Python routines, builds with `CGO_ENABLED=0`, and
+  will not follow Python past stage 3 L5 (ADR-015 D11, D16). It stays held until UMF has a Go
+  interface. The latest Go module version remains `hosts/go/v0.2.0`: the sources changed since then
+  are unreleased for Go, and a tag would invite use of a held host.
 - **Truss runs no JavaScript.** `mini-racer` (embedded V8) is no longer a dependency, and the package
   ships no `.js` or `.mjs` modules. Catalog preparation reads and validates UMF documents with UMF's
   Rust package `umf-core` (now required, pinned to 0.10.24), including `umf.ddd` 0.1.0 documents.
