@@ -13,32 +13,16 @@ import json
 from pathlib import Path
 import sys
 
-# Imports are owned by the source module, including inside functions. New modules
-# require a reviewed map entry; there is no directory-wide exception or baseline.
 ALLOWED = {
     'recovery_registry': {'json','sqlite3','pathlib','uuid','contextlib','hashlib','truss.contracts'},
     'migrations': {'__future__','base64','dataclasses','typing','uuid','json','hashlib','psycopg','truss._migration_recipe','truss._migration_verify','truss._migration_execute','truss._installation_privileges'},
-    # Bulk-load slice L1 catalog reader: read-only installed-catalog facts and key derivation checks.
     '_bulk_load_catalog': {'base64','dataclasses','hashlib','json','truss.contracts','truss._umf_key_tuples'},
-    # Bulk-load slice T1 transport: COPY-over-STDIN streaming on the driver's owner connection.
     '_bulk_load_transport': {'dataclasses','typing','psycopg','truss._bulk_load_catalog'},
-    # Bulk-load slice H1 driver: single-transaction lock/emptiness/drop/stream/build/commit.
     '_bulk_load_driver': {'dataclasses','typing','psycopg','truss._bulk_load_catalog','truss._bulk_load_transport','truss._bulk_load_process'},
-    # Bulk-load slice D2 process adapter: spawn the loader binary, frame its stdout,
-    # drain child stderr alongside streaming stdout, parse the report and reserve both sequences.
     '_bulk_load_process': {'dataclasses','json','os','pathlib','struct','subprocess','threading','psycopg','truss._bulk_load_catalog'},
-    # Bulk-load slice F4 parallel fast-mode orchestrator: bounded worker threads over
-    # caller-dedicated connections under the F2 generation fence; no host custody, no SQL of its own beyond the fenced controls.
     '_bulk_load_parallel': {'dataclasses','threading','typing','psycopg','truss._bulk_load_catalog','truss._bulk_load_driver','truss._bulk_load_process','truss._bulk_load_transport'},
-    # Bulk-load slice A1 audit runner: page stored records through Weft's records.read
-    # into the record-audit bridge and compare against a caller-held load receipt.
     '_bulk_load_audit': {'__future__','base64','dataclasses','json','os','pathlib','typing','psycopg.pq','truss.host_operations','truss._bulk_load_catalog','truss._bulk_load_driver','truss._bulk_load_audit_storage','truss.catalog_runtime','weft'},
-    # Bulk-load slice A1s audit storage half: project raw physical rows of the audit's
-    # written tables into a closed weft-storage-facts/0.1 document for W3s's checker.
     '_bulk_load_audit_storage': {'__future__','typing'},
-    # Post-F3v follow-on: the bulk-load reader gate on the direct records.read adapter
-    # surface; session barrier ordering, in-snapshot admission and the sanitized busy
-    # refusal only -- no host custody, no Weft program change.
     '_bulk_read_gate': {'__future__','psycopg.pq','truss._bulk_load_catalog'},
     '_initialization_custody': {'dataclasses','hashlib','importlib.resources','json','re','uuid','jsonschema','jsonschema.exceptions','truss._migration_verify'},
     '_migration_recipe': {'truss._initialization_custody','functools','hashlib','importlib.resources','json','truss.catalog_preparation'},
@@ -47,25 +31,15 @@ ALLOWED = {
     '_migration_execute': {'json','hashlib','time','psycopg','truss._migration_verify'},
     '_runtime_admission': {'functools','hashlib','importlib.resources','json'},
 
-    # Isolated owner delivery and framing only; no SQL, host custody or native admission.
     "access": {"truss._temporal_query_values","truss._temporal_query_execution","truss.catalog_runtime","base64","truss.contracts","umf_access.types","umf_access.dsl","umf_access.related_keys","truss.query_stream","hashlib","umf_access.native_program","__future__","collections.abc","contextlib","datetime","time","typing","json","decimal","pydantic","umf_access.adoption","umf_access.engine_catalog","umf_access.reviewed","umf_access.pages","umf_access.codec_support","umf_access.postgres_read","truss.execution","truss.query"},
-    # Explicit registered action composition; public native groups and owned psycopg lifecycle only.
     'action_transport': {'time','__future__','dataclasses','enum','hashlib','inspect','json','collections.abc','types','typing','truss.groups','psycopg','truss.psycopg_host','truss.execution'},
-    # Original-context/native correspondence data only; no witness admission.
     '_native_model_correspondence': {'dataclasses','hashlib','json','truss._native_source_observation','truss._owner_evidence_json','weft'},
-    # Reviewed same-context association definition data; no permit or issuer.
     '_native_graph_correspondence': {'dataclasses','hashlib','json','truss._native_model_correspondence','truss._owner_evidence_json','weft'},
-    # Reviewed complete population composition; original context stays held.
-    # Reviewed stock-cursor metadata observer; no authority admission.
     '_native_source_observation': {'dataclasses','hashlib','importlib.resources','json','truss._owner_evidence_json','truss._security_catalog_assessment','truss._security_catalog_subject_installation','truss.catalog_runtime'},
-    # Native source descriptor data only; no native observation or permission.
     '_native_source_descriptor': {'dataclasses','hashlib','json','re','truss._owner_evidence_json'},
-    # Reviewed disclosure consumer: explicit held computation and transport edges.
-    # Immutable embedded-manifest identity only; disclosure original bytes stay separately verified.
     '_current_disclosure_originals': {'dataclasses','hashlib','json','truss._current_query_originals','truss._owner_evidence_json'},
     'current_disclosure': {'dataclasses','truss._current_disclosure_originals','truss._current_query_sources','truss.current_query','truss.execution','truss.psycopg_host','typing'},
 
-    # Current-policy query composition: explicit orchestration and installer edges.
     '_current_query_originals': {'dataclasses','hashlib','json','truss._owner_evidence_json','truss._umf_key_tuples'},
     '_current_query_pipe': {'decimal','json'},
     '_current_query_protection': {'importlib.resources','truss._current_disclosure_originals','json','psycopg','re','truss._current_query_sources','truss._current_query_subjects','truss._installation_privileges','truss.catalog_runtime','truss.current_query','truss.execution','truss.psycopg_host'},
@@ -89,7 +63,6 @@ ALLOWED = {
     'catalog_preparation': {'truss._installation_spec','hashlib','importlib.resources','json','truss.preparation','truss._catalog_source_reference','truss._catalog_support','truss._catalog_report_semantics'},
     'catalog_report_sources': {'base64','dataclasses','decimal','hashlib','json'},
     '_catalog_source_reference': set(),
-    # F8 storage correspondence and explicit scalar transport; no native I/O or resolver.
     '_temporal_preparation': {'hashlib','json','importlib.resources','truss.preparation','truss._owner_evidence_json','truss._catalog_source_reference'},
     '_temporal_values': {'truss.contracts','truss._record_schema'},
     '_temporal_runtime': {'truss.imports','collections.abc','truss.execution','truss._temporal_owner','truss._temporal_group','truss._temporal_import','truss._temporal_read','truss._group_runtime'},
@@ -120,15 +93,12 @@ ALLOWED = {
     '_security_source_epoch_installation': {'dataclasses','hashlib','importlib.resources','json','truss.execution','truss.psycopg_host','truss.catalog_runtime','truss._installation_privileges','truss._psycopg_epoch_cut'},
     '_psycopg_subject_observation': {'dataclasses','hashlib','inspect','json','truss._owner_evidence_json','truss.psycopg_host','psycopg','truss._umf_key_tuples','truss._psycopg_fact_cut'},
     'query': {'truss.reader_catalog','datetime','truss.contracts','decimal','dataclasses','typing'},
-    # Explicit original cursor custody and exclusive host lease; no SQL lowering.
     'query_stream': {'dataclasses','contextlib','datetime','math','psycopg','truss.execution','truss.psycopg_host','truss.catalog_runtime','truss.assembly'},
     '_query_stream_runtime': {'time','decimal','dataclasses','hashlib','json','uuid','weakref','weft','psycopg','psycopg.rows','truss.psycopg_host','truss.execution','truss.query','truss.query_stream','truss._query_runtime'},
-    # Pure bounded compiler-result reuse; native scope remains in query execution.
     '_query_cache': {'collections','json','sys','threading'},
     '_query_runtime': {'importlib.metadata','truss._temporal_query_execution','truss.reader_catalog','truss._query_cache','base64','datetime','truss.contracts','hashlib','json','types','typing','decimal','re','weft','psycopg','psycopg.rows','truss.psycopg_host','truss.execution','truss.query'},
     '_umf_key_tuples': {'base64','truss.contracts','decimal','dataclasses','hashlib','json','truss._owner_evidence_json','truss._umfk1','truss._umf_validation'},
     '_catalog_definition_source': {'json','decimal','truss._owner_evidence_json'},
-    # Group preparation decodes the shared catalog reference contract; no catalog runtime dependency.
     '_group_runtime': {'truss._temporal_profiles','truss.temporal','truss._acceptance_json','uuid','re','truss._acceptance_json','truss._record_preparation','truss.catalog_view','truss._receipt_position','typing','dataclasses','hashlib','base64','json','truss.contracts','truss.execution','truss.groups','truss.preparation','truss._umf_key_tuples'},
     '_preparation_seal_installation': {'dataclasses','hashlib','importlib.resources','psycopg','truss.execution','truss.psycopg_host','truss.catalog_runtime','truss._preparation_source_epoch','truss._installation_privileges'},
     '_preparation_source_epoch': {'dataclasses','hashlib','importlib.resources','json','re','truss.catalog_runtime','truss.execution','truss.psycopg_host','truss._installation_privileges','truss._security_catalog_assessment','truss._security_source_epoch_installation','truss._psycopg_epoch_cut','truss._migration_recipe','truss._migration_verify'},
@@ -153,7 +123,6 @@ ALLOWED = {
     'traversal': {'dataclasses','typing','truss.catalog_view','truss.object_read'},
     'edge_read': {'truss.contracts','dataclasses','typing'},
     'object_read': {'truss.contracts','truss.groups','dataclasses','typing'},
-    # Immutable application schema data only; no native I/O or authority cache.
     '_record_schema': {'collections.abc','dataclasses','datetime','base64','re','json','types','truss.contracts'},
     '_record_preparation': {'truss.temporal','truss._temporal_profiles','hashlib','json','truss.contracts','truss.groups','truss._record_schema','truss._schema_memory'},
     '_schema_memory': {'truss._record_schema','truss._catalog_view_build','truss.catalog_view','collections','collections.abc','dataclasses','hashlib','threading','types','json','sys','weakref'},
@@ -165,19 +134,15 @@ ALLOWED = {
     'load_audit': {'dataclasses','typing','truss.contracts'},
     'preview': {'dataclasses','typing','truss.contracts','truss.groups'},
     '_lifecycle_runtime': {'__future__','json','typing','truss.execution','truss.lifecycle','dataclasses','truss.psycopg_host','truss.catalog_runtime'},
-    # Canonical UTC timestamps only for bounded audit cursor/filter validation.
     '_load_audit_runtime': {'truss._import_runtime','__future__','datetime','json','re','truss.execution','truss.load_audit','dataclasses','truss.psycopg_host','truss.catalog_runtime','uuid'},
     '_preview_runtime': {'hashlib','truss._group_runtime','__future__','json','re','typing','truss.contracts','truss.execution','truss.preview','dataclasses','truss.psycopg_host','truss.catalog_runtime','truss.groups','truss.preparation'},
     'catalog_runtime': {'truss._installation_spec','truss._server_profile','truss._initialization_custody','truss._temporal_query_runtime','truss.temporal','truss._temporal_runtime','truss._temporal_values','truss._temporal_preparation','truss._installation_sql_batch','truss._runtime_admission','truss._schema_memory','truss._query_stream_runtime','truss._owned_import_runtime','truss.catalog_preparation','truss._catalog_source_reference','truss.traversal','decimal','truss.query','truss._query_runtime','truss.import_source','truss.history','truss.catalog_results','truss.capabilities','truss.feed','truss._import_runtime','truss.imports','truss.import_runtime','truss.receipt_visibility','truss._receipt_position','truss.edge_read','truss._umf_key_tuples','base64','truss.reader_catalog','typing','truss.groups','truss._group_runtime','truss.object_read','truss.catalog_view','truss.contracts','truss._catalog_view_build','__future__','dataclasses','hashlib','importlib.resources','json','re','uuid','threading','functools','psycopg','psycopg.types.string','psycopg.types.bool','psycopg.types.numeric','truss.assembly_contracts','truss.execution','truss.psycopg_host','truss.preparation','truss._catalog_support','truss._catalog_report_semantics','truss._installation_privileges','truss._acceptance_json','truss._owner_evidence_json','truss._current_query_protection','truss._current_query_runtime','truss.current_query','truss.current_disclosure','truss.preview','truss.lifecycle','truss.load_audit','truss._preview_runtime','truss._lifecycle_runtime','truss._load_audit_runtime','truss.batched_import','truss._batched_import_runtime'},
     '_batched_import_runtime': {'truss.groups','base64','json','contextlib','hashlib','uuid','truss.batched_import','truss.contracts','truss.imports','truss.execution','truss._group_runtime','truss._import_runtime','truss.psycopg_host','truss.preparation'},
     '_installation_privileges': {'truss._installation_spec','dataclasses','json','psycopg','truss.execution','truss.psycopg_host','truss._runtime_admission','truss._installation_sql_batch'},
-    # Ordered command carrier only; no host, transaction, role or runtime admission authority.
     '_installation_sql_batch': {'collections.abc','psycopg'},
-    # Published installation recipe data and its digest only.
     '_installation_spec': {'hashlib','importlib.resources','json'},
     '_runtime_profile': {'json', 'importlib.resources'},
     '_server_profile': {'re', 'truss._runtime_profile'},
-    # Native host owns random session-liveness markers; secrets never grants ACK authority.
     'psycopg_host': {'secrets', 'inspect', 'truss._operation_ordinal', 'truss._runtime_profile', 'truss._server_profile', 'dataclasses', 'threading', 'time', 'uuid', 'weakref', 're', 'psycopg', 'psycopg.rows', 'psycopg.types.string', 'truss.execution', 'truss.host_operations'},
     '_psycopg_census_cut': {'inspect','truss._psycopg_epoch_cut','truss._psycopg_source_census'},
     '_psycopg_source_census': {'dataclasses','hashlib','importlib.resources','re','truss.execution','truss.psycopg_host','truss.catalog_runtime'},
@@ -340,8 +305,6 @@ def inspect_sources(source: Path):
         except (SyntaxError, UnicodeError) as error:
             errors.append(f'{path.name}: parse failure {error}')
             continue
-        # Function bodies are lexically deferred; class bodies inherit their
-        # surrounding scope. Import permissions still apply at every scope.
         deferred_imports = {
             id(child)
             for function in ast.walk(tree)
@@ -350,8 +313,6 @@ def inspect_sources(source: Path):
             for child in ast.walk(statement)
             if isinstance(child, (ast.Import, ast.ImportFrom))
         }
-        # Resolve aliases for direct import mechanisms; computed/reflection
-        # indirection remains a semantic review obligation, not a static proof.
         dynamic_names = {'__import__', 'eval', 'exec'}
         module_aliases = {'importlib'}
         for node in ast.walk(tree):
