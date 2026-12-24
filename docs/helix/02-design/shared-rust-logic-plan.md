@@ -17,15 +17,15 @@ ddx:
 
 # Plan: shared Rust logic and native I/O hosts
 
-**Status** Draft for owner review, with [ADR-015](adr/ADR-015-shared-rust-logic-native-io-hosts.md).
+**Status** Draft, with [ADR-015](adr/ADR-015-shared-rust-logic-native-io-hosts.md), whose questions the owner decided on 2026-12-23.
 Sizes are in engineer-weeks and include the work in UMF's repository that
-Truss depends on. Line counts are from main at `ed22e8dc8`. The plan assumes the
-recommended answers to ADR-015's questions.
+Truss depends on. Line counts are from main at `ed22e8dc8`. The plan follows
+those rulings (ADR-015 D15 to D20).
 
 | Stage | Delivers | Size | Depends on |
 |---|---|---|---|
 | 1 | **First Node-free delivery**: a `umf-truss` release containing PR 136 | S (under 1 week) | Nothing. Waits neither for stage 0 nor for PR 153 |
-| 0 | The function-by-function inventory with per-family sizes, then ADR-015 accepted with its acceptance edits (D12) | M (2 weeks) | Owner review; UMF ADR-010 recording the Truss crate (ADR-015 D3) |
+| 0 | The function-by-function inventory with per-family sizes, then ADR-015 accepted with its acceptance edits (D12) | M (2 weeks) | UMF ADR-010 merged with the Truss crate recorded (UMF PR 354; ADR-015 D3). The owner's questions are decided |
 | 2 | Contract fixtures, run through the Python host's public interface | L (4 to 6 weeks), sliced | Stage 0 |
 | 3 | The shared logic in Rust, one operation family at a time, behind the Python host, starting with L0 (relocating Weft's Truss code) and with the privilege boundary (LP) no later than L2 | XL (16 to 26 weeks; least certain number, re-estimated per family in stage 0) | Stage 2 slice for each family; the stage 3 prerequisites (ADR-015 D13); UMF |
 | 4 | TypeScript, Go and Rust hosts as minimal I/O over UMF's interfaces | M each (2 to 4 weeks) | The first family in stage 3, in each interface |
@@ -122,7 +122,7 @@ dispatch (ADR-015 D2). The functions are exposed through UMF's Python wheel,
 WebAssembly and C ABI interfaces and as crates. The Python host switches to it behind unchanged
 public names. A family switches in one release, after an old-versus-new
 differential run over the fixtures and the ADR-014 S1 corpus is clean and its
-round-trip cost is measured (Q6).
+round-trip cost is measured (ADR-015 D18).
 
 | Family | Replaces (installed SQL / Python) | Size |
 |---|---|---|
@@ -264,7 +264,7 @@ Truss compile/check pairs leave Weft in L0.
 |---|---|
 | UMF capacity bounds the whole migration | L0 first, because it moves existing code. Then L1 and L2, so that Python and Rust are verified early. The coupling of L3 and L5 is stated above |
 | The Truss Python host and UMF's host-side table engine drift into two host runners | ADR-015 D14 makes them one host runner per language. Its home repository is settled in stage 0 |
-| Fixed functions with statements between them cost more round trips than PL/pgSQL loops | Set-based statements per function; measure each family before switching (Q6) |
+| Fixed functions with statements between them cost more round trips than PL/pgSQL loops | Set-based statements per function; measure each family before switching against ADR-014's 0.08 ms-per-document bar (ADR-015 D18) |
 | An error in the shared logic reaches every host | Fixtures written from the contracts by someone other than the logic's author; UMF's fixtures through every interface; the audit |
 | The Python host mixes old and new paths on one database | One family switches per release, with a migration where the stored form changes (D8) |
 | cgo distribution for Go | ADR-015 D11's table |

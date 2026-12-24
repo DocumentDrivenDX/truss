@@ -33,12 +33,12 @@ ddx:
 
 | Field | Value |
 |-------|-------|
-| Status | **Proposed (draft for owner review)**. The rule in D1 is the owner's answer of 2026-12-23. D2 follows UMF ADR-010 (draft, UMF PR 354). D3, D13 and D14 record the owner's rulings of 2026-12-23 (D13 after the threat model in PR 154). The rest still needs the owner's ruling |
+| Status | **Proposed; every question decided by the owner on 2026-12-23**. The rule in D1 is the owner's answer. D3, D13 and D14 record the owner's rulings (D13 after the threat model in PR 154), and D15 to D20 record the owner's answers to the remaining questions. D2 follows UMF ADR-010 (UMF PR 354, owner-decided, not yet merged). Accepted once UMF ADR-010 is merged with the Truss storage crate recorded (D12), together with the acceptance edits of D12 |
 | Date | 2026-12-23 |
 | Decider | Project owner |
 | Drafted by | Claude Code agent |
 | Supersedes | [ADR-010](ADR-010-thin-hosts-over-weft.md) in full and the remaining decisions of [ADR-001](ADR-001-language-and-portable-core.md), once accepted |
-| Amends | [ADR-003](ADR-003-conforming-implementations-and-shared-contracts.md): its 2026-10-17 Bun-free amendment, its 2026-10-15 key-derivation amendment (Q2) and its "Amended by ADR-010" block. [ADR-011](ADR-011-graph-interface-over-umf.md): D8 stays; its routine closure check is re-scoped to the routines and privileges that survive (D13). [ADR-013](ADR-013-embedded-go-library.md): Go reaches the logic through cgo over a C ABI (D11). AGENTS.md: the boundary and decisions in force (D12) |
+| Amends | [ADR-003](ADR-003-conforming-implementations-and-shared-contracts.md): its 2026-10-17 Bun-free amendment, its 2026-10-15 key-derivation amendment (D15) and its "Amended by ADR-010" block. [ADR-011](ADR-011-graph-interface-over-umf.md): D8 stays; its routine closure check is re-scoped to the routines and privileges that survive (D13). [ADR-013](ADR-013-embedded-go-library.md): Go reaches the logic through cgo over a C ABI (D11). AGENTS.md: the boundary and decisions in force (D12) |
 | Plan | [shared-rust-logic-plan.md](../shared-rust-logic-plan.md) |
 
 ## Problem
@@ -138,7 +138,7 @@ by calling a UMF function. This ADR follows that rule:
 Today, some Truss logic runs a data-dependent loop inside PL/pgSQL (group apply
 in `groups.sql` and `operations.sql`, catalog backfill and rebind). These
 become fixed functions that return set-based statements covering the whole
-batch. They do not become a host-driven loop. Q6 covers the cost.
+batch. They do not become a host-driven loop. D18 sets the cost bar.
 
 ### D3. Where the logic lives: UMF, Weft and Truss
 
@@ -327,7 +327,7 @@ and enforcement triggers that Truss specifies:
 | Constraints | primary, unique (including `object_key`) and foreign keys, typed edge endpoints (ADR-002) | Identity and referential integrity |
 
 What moves out of the database: value validation and rendering, and key
-derivation (Q2). For those, the AGENTS.md enforcement report changes from
+derivation (D15). For those, the AGENTS.md enforcement report changes from
 "database" to "engine" (the shared logic, the same in every host), with
 ADR-014's audit checking stored rows afterwards. A wrong key or an invalid value
 written by a faulty host is then caught by the audit, not at write time. The
@@ -398,7 +398,8 @@ Edits made when this ADR is accepted:
 - `architecture.md`, PRD FR-57 and the language constraint, `hosts/README.md`,
   and CONTRACT-015 (the host table, the thinness check and the parity scope).
 
-ADR-015 is not accepted until UMF ADR-010 records the Truss storage crate (D3).
+ADR-015 is not accepted until UMF ADR-010, which records the Truss storage crate
+(D3), is merged (UMF PR 354).
 Stage 3 does not start until its prerequisites in the plan are met (D13). It
 also relies on two proposed ADRs. It needs ADR-014's audit (Part B gate G1)
 accepted before value validation leaves the database, and ADR-013's Go module
@@ -492,6 +493,52 @@ language. The Truss hosts of D5 are those host runners, not a second I/O layer
 beside UMF's. Their home repository follows UMF's answer to its open question
 2. Its contract is CONTRACT-007 and CONTRACT-015.
 
+### D15. Write keys are derived by the shared logic (owner ruling, 2026-12-23)
+
+The shared logic derives ordinary write keys (UMFK1 bytes) from values the host
+has just read under lock, inside the same transaction. This amends ADR-003's
+2026-10-15 amendment, which required PostgreSQL to derive them. The in-database
+encoder (`keys.sql`, `key-derivation.sql`, `key-read.sql`) and PR 136's Python
+codec are deleted when family L5 completes. The ordinary and bulk paths call the
+same UMF operation, and the unique constraint on `object_key` stays (D10).
+UMF-generated PL/pgSQL, which would keep write-time enforcement at the cost of a
+second encoder in SQL, was considered and rejected.
+
+### D16. Go is held until UMF's Go interface exists (owner ruling, 2026-12-23)
+
+The Go host is held as D11 describes. The copied routines are not ported
+forward. Go moves to cgo in one change once UMF's Go interface exists.
+
+### D17. The Python host migrates one family at a time (owner ruling, 2026-12-23)
+
+The Python host keeps shipping the in-database logic while it migrates. One
+operation family moves per release, behind unchanged public names, with an
+old-versus-new differential gate. The two paths are never mixed on one database
+(D8).
+
+### D18. Set-based statements, held to ADR-014's bar (owner ruling, 2026-12-23)
+
+Each of an operation's fixed functions returns set-based statements that cover
+the whole batch. Before each family switches, it is measured against today's
+path, and ADR-014's 0.08 ms-per-document small-change budget is the bar. A
+family that misses it keeps one generated set-based statement (reversal
+condition 2).
+
+### D19. Node and Bun only for the TypeScript host (owner ruling, 2026-12-23)
+
+Node and Bun may be used in this repository only by the TypeScript host, its
+tests and its packaging. They are never on the Python product's build, test or
+release path (V1). The root Bun workspace is removed once the TypeScript
+packages in D5 are deleted.
+
+### D20. Weft's graph module moves first, as family L0 (owner ruling, 2026-12-23)
+
+Weft's `truss_graph` module and the Truss compile/check pairs move into the
+Truss crate (D3) first, as plan family L0. They are existing sans-I/O Rust,
+already reachable from Python, WebAssembly and Go, so the move proves the crate,
+the dispatch and all three interfaces before any logic is rewritten. No new
+Truss-specific operation is added to Weft.
+
 ## Why We Chose This
 
 ### Over ADR-010 (installed routines with thin hosts)
@@ -530,7 +577,7 @@ build for Node and Bun.
 
 - An error in the shared logic reaches every host. The fixtures and UMF's own
   tests are the only check. No independent implementation compares against it.
-- Moving loops out of PL/pgSQL adds round trips between host and database (Q6).
+- Moving loops out of PL/pgSQL adds round trips between host and database (D18).
 - UMF's WebAssembly interface has a measured first-load cost of about 6 s, which
   every TypeScript process pays once.
 - Every Truss logic fix becomes a UMF release, in three interfaces.
@@ -564,46 +611,5 @@ build for Node and Bun.
 1. UMF declines to own the Truss storage logic. There is then no buildable way
    to keep one artifact per language (D3). This ADR needs a new decision.
 2. An operation's fixed functions cost more round trips than the agreed budget
-   (Q6). Then that operation keeps one generated set-based statement, still
+   (D18). Then that operation keeps one generated set-based statement, still
    with no logic in the host.
-
-## Open questions for the owner
-
-The owner has ruled on Q1 (D3), Q3 (D13) and Q9 (D14). Each remaining question
-gives a recommendation, and accepting this ADR without answering a question
-accepts that recommendation. **Q2 matters most.**
-
-**Q2. Where are ordinary write keys derived? (matters most)** ADR-003
-(2026-10-15) requires PostgreSQL to derive UMFK1 bytes from final values,
-inside the transaction. *Recommendation:* the shared logic derives them from
-values the host has just read under lock, inside the same transaction. The
-in-database encoder (`keys.sql`, `key-derivation.sql`, `key-read.sql`) and PR
-136's Python codec are then deleted. The ordinary and bulk paths call the same
-UMF operation, and the unique constraint on `object_key` stays. The alternative,
-UMF-generated PL/pgSQL, keeps write-time enforcement but makes UMF maintain a
-second encoder in SQL.
-
-**Q4. Is Go held until UMF's Go interface exists?** *Recommendation:* yes
-(D11). Do not port the copied routines forward.
-
-**Q5. Does the Python host keep shipping the in-database logic while it
-migrates?** *Recommendation:* yes. Move one operation family per release,
-behind unchanged public names, with an old-versus-new differential gate, and do
-not mix the two paths on one database (D8).
-
-**Q6. What round-trip cost is acceptable?** An operation's fixed functions
-replace loops in PL/pgSQL. *Recommendation:* each function returns set-based
-statements that cover the whole batch. Before each family switches, measure it
-against today's path. ADR-014's 0.08 ms-per-document small-change budget is the
-bar.
-
-**Q7. What may use Node and Bun in this repository?** *Recommendation:* the
-TypeScript host, its tests and its packaging only. Never the Python product's
-build, test or release path (V1). The root Bun workspace is removed once the
-TypeScript packages in D5 are deleted.
-
-**Q8. When does Weft's `truss_graph` module leave Weft?** *Recommendation:*
-first (plan, family L0). It and the Truss compile/check pairs are existing
-sans-I/O Rust, already reachable from Python, WebAssembly and Go. Moving them
-into the Truss crate (D3) proves the crate, the dispatch and all three interfaces
-before any logic is rewritten. No new Truss-specific operation is added to Weft.
