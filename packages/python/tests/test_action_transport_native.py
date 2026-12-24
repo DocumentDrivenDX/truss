@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Generated UMF synchronous actions through the public Truss native groups."""
 import hashlib
 import importlib
 import json
@@ -140,7 +139,6 @@ class NativeGeneratedActionTransportTests(base.PublicCreateGroupTests):
 
         def decode(inputs):
             result = dict(inputs)
-            # Mutating the detached decode input cannot rewrite the returned typed value.
             inputs['label'] = 'decoder-mutated'
             binding_state['decoded_mutation_seen'] = True
             return result
@@ -380,8 +378,6 @@ class NativeGeneratedActionTransportTests(base.PublicCreateGroupTests):
         binding_state['cancel_after_execute'] = cancellation
         with self.assertRaises(asyncio.CancelledError) as cancelled:
             actions.create_a(label='cancelled', value='v5', idempotency_key='cancelled-key')
-        # The registered handler raises after its actual group call below; the
-        # same cancellation object must escape after owner rollback.
         self.assertIs(cancelled.exception, cancellation)
         self.assertEqual(tuple(item.key for item in generated.write_outcomes_unknown(cancelled.exception)),
                          ('cancelled-key',))

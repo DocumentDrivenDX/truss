@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Native conditional catalog reads, source CAS, and registrar probes."""
 import concurrent.futures
 from dataclasses import replace
 import json

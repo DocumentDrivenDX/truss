@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Exact-input unchanged registration, durable requests and caller settlement."""
 import json
 import os
 import psycopg
@@ -82,8 +81,6 @@ class CatalogUnchangedTests(catalog_tests.PublicCatalogRuntimeTests):
         self.assertIsInstance(assembly.accept_in_transaction(tx,prepared,request_key='rolled-back'),Ok)
         host.detach();connection.rollback()
         self.assertEqual(self.admin.execute('SELECT count(*) FROM truss.catalog_unchanged_request').fetchone(),(0,))
-        # Trusted administrative corruption fixture: neither public endpoint may
-        # interpret a key present in both request stores as an ordinary retry.
         self.admin.execute('ALTER TABLE truss.catalog_unchanged_request DISABLE TRIGGER catalog_unchanged_completion')
         try:
             self.admin.execute("INSERT INTO truss.catalog_unchanged_request SELECT installation_id,actor_oid,actor_name,request_key,registration_id,origin_bytes FROM truss.catalog_registration_request")

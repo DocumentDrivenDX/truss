@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Native Unix checks for isolated local PostgreSQL clusters."""
 from pathlib import Path
 import os
 import stat
@@ -21,7 +20,6 @@ def query(runtime, sql):
 
 
 def tcp_listeners(pid):
-    """Return TCP listeners owned by the cluster postmaster process."""
     process = psutil.Process(pid)
     return [connection for connection in process.net_connections(kind='tcp')
             if connection.status == psutil.CONN_LISTEN]
@@ -33,12 +31,9 @@ class LocalRuntimeNativeIsolationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='truss-native-isolation-', dir='/tmp') as root:
             root_path = Path(root)
             first_dir = root_path / 'first'
-            # A deliberately long data path exercises the separate short socket path.
             long_dir = root_path / ('segment-' + 'a' * 43) / ('segment-' + 'b' * 43) / 'second'
             self.assertGreater(len(str(long_dir)), 120)
 
-            # Poison libpq's ambient defaults. The runtime and its explicit URI must
-            # continue to select each cluster's private Unix socket.
             poisoned_pg_env = {
                 'PGHOST': '127.0.0.1', 'PGPORT': '1', 'PGDATABASE': 'missing_host_db',
                 'PGUSER': 'missing_host_user', 'PGPASSWORD': 'must-not-be-used',
@@ -82,8 +77,6 @@ class LocalRuntimeNativeIsolationTests(unittest.TestCase):
 
             self.assertFalse((first_dir / 'postmaster.pid').exists())
             self.assertFalse((long_dir / 'postmaster.pid').exists())
-            # A retained config must not redirect the first lifecycle into the
-            # second instance's durable state, even though both belong to us.
             with (first_dir / 'postgresql.conf').open('a') as config:
                 config.write("\ndata_directory = '" + str(long_dir) + "'\n")
             with LocalPostgres(first_dir) as first_restarted, LocalPostgres(long_dir) as second_restarted:

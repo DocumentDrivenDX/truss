@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Atomic original call bookkeeping; not native admission authority."""
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -109,7 +108,6 @@ class NativeCallRootTests(unittest.TestCase):
         boundary._host_control_pending = None
         boundary._revision = 0
         boundary._transaction_tracker = None
-        # Original run-method lookup fails after call-root publication.
         boundary._connection = object()
         invoked = []
         with patch.object(NativeOperationSession, '_check_call'):
@@ -142,7 +140,6 @@ class NativeCallRootTests(unittest.TestCase):
         self.assertEqual(root.release_state.retirement_state.cleanup_calls, (release,))
         self.assertIsNotNone(root.rollback_release_state.retirement_state)
         with patch.object(_OperationCallRoot, 'build', side_effect=MemoryError('no allocation')):
-            # Root consumption itself does not allocate a branch state.
             session._publish_call_root(root.rollback_state)
             session._publish_call_root(session._call_root.release_state)
         self.assertIs(session._call_root, root.rollback_release_state)

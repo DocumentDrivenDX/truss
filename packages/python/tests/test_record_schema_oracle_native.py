@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Independent native correspondence for the trusted application value compiler."""
 import json,random,unittest
 import test_catalog_runtime_native as base
 from truss.contracts import TextValue,BooleanValue,NullValue,SequenceValue,MapValue,MapEntry
@@ -40,7 +39,6 @@ class RecordSchemaOracleTests(base.PublicCatalogRuntimeTests):
                 cases.append({'cell':wire(value),'family':'boolean','allow':allow,'facets':{},'python':mod._scalar(value,'boolean',{},allow)})
         rows=self.admin.execute("SELECT (ordinality-1)::int,truss.valid_scalar_property(value->'cell',value->>'family',(value->>'allow')::boolean,value->'facets') FROM jsonb_array_elements(%s::jsonb) WITH ORDINALITY",(json.dumps(cases),)).fetchall()
         mismatches=[{**cases[i],'native':native} for i,native in rows if cases[i]['python'] is not native]
-        # Compare synthetic typed rows without changing native validators or data.
         containers=[];pin='a'*64
         leaf={'reference':{'module':'m','element':'leaf'},'declaration':{'kind':'field','cardinality':'one','nullability':'required','scalarType':'string'}}
         for cardinality in ['array','map']:
@@ -54,8 +52,6 @@ class RecordSchemaOracleTests(base.PublicCatalogRuntimeTests):
             for value in vals:
                 predicted=schema.validate_values('1',pin,(AuthoredValue(name='items',value=value),)).valid
                 containers.append({'cell':wire(value),'property':prop,'python':predicted})
-        # Original recursive declarations exercise all admitted levels without
-        # flattening the value or inferring a missing item definition.
         for depth in (1,2,8,32):
             nodes=[]
             for level in range(depth):
@@ -71,7 +67,6 @@ class RecordSchemaOracleTests(base.PublicCatalogRuntimeTests):
                 value=SequenceValue(items=(value,)) if node['declaration']['cardinality']=='array' else MapValue(entries=(MapEntry(key='key',value=value),))
             value=SequenceValue(items=(value,))
             containers.append({'cell':wire(value),'property':prop,'python':schema.validate_values('1',pin,(AuthoredValue(name='items',value=value),)).valid})
-        # Each array respects 1,024 members; the whole value crosses 4,096 nodes.
         branch={'reference':{'module':'m','element':'branch'},'declaration':{'kind':'field','cardinality':'array','nullability':'required','itemType':leaf['reference']},'descendants':[leaf]}
         prop={'prop_id':1,'name':'items','cardinality':'array','nullability':'required','scalar_type':None,'home':'json','facets':{},'item':branch}
         schema=mod.compile_records([{'typeId':'1','definitionPin':pin,'properties':[prop]}])
@@ -79,9 +74,6 @@ class RecordSchemaOracleTests(base.PublicCatalogRuntimeTests):
             child=SequenceValue(items=tuple(TextValue(kind='string',text='x') for _ in range(leaves)))
             value=SequenceValue(items=(child,)*4)
             containers.append({'cell':wire(value),'property':prop,'python':schema.validate_values('1',pin,(AuthoredValue(name='items',value=value),)).valid})
-        # Each independently admitted value has the ordinary SQL deadline. Do
-        # not combine the entire correctness corpus into one timed operation;
-        # identify the exact input if one native validator call times out.
         def cell_nodes(cell):
             kind=cell.get('kind')
             if kind=='sequence':return 1+sum(cell_nodes(item) for item in cell['items'])

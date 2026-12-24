@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""One basic test executes the exact documented public adopter program."""
 import importlib.util
 from pathlib import Path
 import tempfile
@@ -13,7 +12,6 @@ class AdopterWorkflowTests(unittest.TestCase):
         module=importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         directory=Path(tempfile.mkdtemp(prefix='truss-adopter-',dir='/tmp'))
-        # A raised/unconfirmed runtime shutdown preserves its database for recovery.
         result=module.run_workflow(directory,bun_executable=__import__('bun_path').BUN)
         shutil.rmtree(directory)
         self.assertEqual({key:value for key,value in result.items() if key!='feed_transactions'},

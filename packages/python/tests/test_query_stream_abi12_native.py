@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Public cursor composition from an original current native-binding request."""
 import json
 from unittest.mock import patch
 import weft

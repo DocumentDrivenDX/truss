@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Compiled meaning may be shared; live writer selections must not collide."""
 import json
 from unittest.mock import patch
 import psycopg
@@ -54,8 +53,6 @@ class RecordSchemaSelectionTests(base.PublicCatalogRuntimeTests):
             params=psycopg.conninfo.conninfo_to_dict(self.info.connection_uri);params['user']=user
             connection=psycopg.connect(**params,autocommit=True,options='-c statement_timeout=10000')
             self.addCleanup(connection.close)
-        # Function counters can remain pending in this backend after commit.
-        # Flush while idle so the next transaction's observations exclude them.
         connection.execute('SELECT pg_stat_force_next_flush()')
         connection.execute('BEGIN')
         host=adopt_psycopg_host(connection,statement_timeout_ms=10000,operation_timeout_ms=30000)

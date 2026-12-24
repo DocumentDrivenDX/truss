@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Public construction/lifetime controls; native inspection has separate evidence."""
 import hashlib
 from importlib.resources import files
 from threading import Event,Thread
@@ -12,7 +11,6 @@ from truss import (Ok,Error,PsycopgHost,InstallationObservation,
 
 class PublicInspectionAssemblyTests(unittest.TestCase):
     def host(self):
-        # Construction must not use host state; actual host execution is native-tested.
         return object.__new__(PsycopgHost)
     def config(self):
         return InstallationInspectionConfiguration(assembly_id='consumer',assembly_profile=INSPECTION_ASSEMBLY_PROFILE)

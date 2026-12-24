@@ -1,23 +1,10 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Structural checks on the S1a differential corpus (fixtures/bulk-differential).
-
-The corpus feeds slice S1b, ADR-014 Part A's acceptance gate: UMF's evaluator against the
-in-database PL/pgSQL on every case, plus the loader's rows against ApplyBatch. This test keeps
-the fixtures honest without reimplementing validation: it checks reference integrity, the
-carrier shape against the declared schema, and that every dimension the gate names is covered
-(value families, facets, collections, non-string key components, NUL and lone surrogates).
-Verdict semantics belong to S1b."""
 import json
 import unittest
 from pathlib import Path
 
 FIXTURES = Path(__file__).resolve().parent / 'fixtures' / 'bulk-differential'
 FAMILIES = {'string', 'integer', 'decimal', 'boolean', 'timestamp', 'date', 'binary'}
-# UMF defines key equality only for components whose domain declares it; date/time/
-# timestamp carry `equality: false` upstream (US-052 leaves temporal-key equality
-# undecided), so the engine refuses them as key components (KEY_EQUALITY, measured by
-# the S1b gate). Temporal fields remain declared as values; they cannot join a primary
-# key. Boolean declares equality, so it joins the admitted key-component families.
 KEY_FAMILIES = {'integer', 'decimal', 'binary', 'boolean'} | {'string'}
 
 
@@ -51,7 +38,6 @@ class BulkDifferentialCorpusTests(unittest.TestCase):
         return element.get('scalarType')
 
     def check_cell(self, element, cell, depth=0, cross=False, duplicates_ok=False):
-        """Carrier shape agrees with the declaration; recursion follows the item chain."""
         self.assertIsInstance(cell, dict)
         self.assertLess(depth, 32)
         if 'itemType' in element:
@@ -202,7 +188,6 @@ class BulkDifferentialCorpusTests(unittest.TestCase):
                     self.assertIn(name, record['values'], f'{record["id"]}: missing member {name}')
         self.assertEqual(types_seen, {'CellSample', 'KeyNumeric', 'KeyTemporalBin', 'KeyBoolean'})
         self.assertLessEqual(FAMILIES, families_seen, 'records exercise every family somewhere')
-        # key-component families through actual record values
         key_pairs = set()
         for record in self.records:
             definition = self.records_of(record['type'])
@@ -211,10 +196,6 @@ class BulkDifferentialCorpusTests(unittest.TestCase):
                     element = self.element(field['module'], field['element'])
                     key_pairs.add((record['type'], self.field_family(element),
                                    record['values'][element['name']]['kind']))
-        # Temporal components cannot be key components upstream (KEY_EQUALITY, see
-        # KEY_FAMILIES above), so KeyTemporalBin's primary key carries only its string
-        # scope component and its binary component; every record type leads with one
-        # required string (the copy-store scope field) before its non-string coverage.
         self.assertEqual({(t, f) for t, f, _ in key_pairs},
                          {('KeyNumeric', 'string'), ('KeyNumeric', 'integer'), ('KeyNumeric', 'decimal'),
                           ('KeyTemporalBin', 'string'), ('KeyTemporalBin', 'binary'),
@@ -224,9 +205,6 @@ class BulkDifferentialCorpusTests(unittest.TestCase):
             self.assertEqual(carrier_kind, family)
 
     def test_every_record_declares_its_copy_store_scope(self):
-        """The corpus installs as a copy-store graph: each record declares the
-        truss.graph scope on its first primary-key field, which must be one required
-        string (graph-copy.sql admits only such graphs into person_graph_apply_batch)."""
         self.assertEqual(self.catalog['vocabularies'].get('truss.graph'), {'version': '0.1.0'})
         for element in self.elements.values():
             if element['kind'] != 'record':

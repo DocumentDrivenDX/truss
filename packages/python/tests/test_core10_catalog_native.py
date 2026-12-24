@@ -1,9 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Original core0.10 native catalog metadata; protected security remains unqualified.
-@covers US-056-AC2
-@covers US-056-AC9
-@covers US-056-AC10
-"""
+"""@covers US-056-AC2 @covers US-056-AC9 @covers US-056-AC10"""
 import json
 from pathlib import Path
 import psycopg
@@ -32,7 +28,6 @@ class Core10CatalogNativeTests(catalog.PublicCatalogRuntimeTests):
   self.assertEqual(c.execute('TABLE name_prior').fetchall(),[('kept',)])
   self.assertEqual(self.admin.execute('SELECT rev FROM truss.schema_head').fetchone(),(0,))
   self.assertEqual(self.admin.execute('SELECT count(*) FROM truss.schema_doc').fetchone(),(0,))
-  # A corrected source can still register using this caller-owned transaction.
   prepared=a.prepare_catalog((original,));registered=a.accept_in_transaction(t,prepared,request_key='corrected-names')
   self.assertIsInstance(registered,Ok,repr(registered))
   h.detach();c.commit()

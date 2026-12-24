@@ -1,9 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Python host over Weft: CONTRACT-015 installation.inspect.
-
-Needs a Weft binding with the truss-host operation pair, psycopg 3 and
-TRUSS_TEST_DATABASE_URL (scripts/with-host-test-cluster.py). Skipped otherwise.
-"""
 import os
 import unittest
 import uuid

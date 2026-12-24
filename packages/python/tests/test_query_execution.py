@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Independent coordinator ordering/fault controls; synthetic host only."""
 from contextlib import contextmanager
 import json
 from types import SimpleNamespace
@@ -185,7 +184,6 @@ class QueryExecutionTests(unittest.TestCase):
             with self.assertRaises(CompileRefusal) as error:engine.execute(plan)
             self.assertEqual(error.exception.code,'decoder')
             self.assertEqual(events.count('cleanup'),1)
-            # The operation slot settles on refusal; it is not left busy.
             with self.assertRaises(CompileRefusal) as again:engine.execute(plan)
             self.assertEqual(again.exception.code,'decoder')
         events=[];engine,plan=coordinator(self.host(events,decode=['x'*1048576]))

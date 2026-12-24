@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Private complete native control custody; no public recovery qualification."""
 import unittest
 from unittest.mock import patch
 from test_native_pg8000 import NativeBoundaryFixture
@@ -98,7 +97,6 @@ class HostControlCustodyTests(NativeBoundaryFixture,unittest.TestCase):
             self.assertIsNotNone(ledger.calls[-1].context)
             self.assertIs(ledger.result_custody.contexts[0],ledger.calls[-1].context)
             raise OSError('Selected failed native send')
-        # Inject only after pure entry profile selection, at the original adapter seam.
         run=self.producer.attach
         def attach(boundary,record):
             ledger=run(boundary,record)
@@ -312,7 +310,6 @@ class HostControlCustodyTests(NativeBoundaryFixture,unittest.TestCase):
             messages=gate.original_handle_messages
             def inject(context):
                 if ledger.calls[-1].sql==PROFILE_SQL:
-                    # Synthetic unexpected-frame fault, not a native server claim.
                     gate._handlers[b'1'](b'',context)
                 return messages(context)
             gate.original_handle_messages=inject

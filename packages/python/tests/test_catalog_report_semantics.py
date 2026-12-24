@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Canonical report bytes and current UMF 0.10 registration-summary projection."""
 import copy
 import json
 import unittest

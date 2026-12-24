@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Public audit controls for the bounded native accumulation implementation."""
 from collections import Counter
 
 from truss import Ok, MutationGroupAuditPage, LoadAuditUnavailable
@@ -10,8 +9,6 @@ import test_audit_disclosure_native as base
 
 
 class AuditAccumulationNativeTests(base.AuditDisclosureNativeTests):
-    # Reuse only the fixture and public helpers. Keep the pre-existing audit
-    # suite's cases owned by its original module.
     for _name in tuple(name for name in dir(base.AuditDisclosureNativeTests) if name.startswith('test_')):
         locals()[_name] = None
 
@@ -62,9 +59,6 @@ class AuditAccumulationNativeTests(base.AuditDisclosureNativeTests):
             {'documentId': 'adoc', 'moduleId': 'm', 'attemptId': attempt_id})
         self.assertIsInstance(page, MutationGroupAuditPage, repr(page))
         self.assertEqual(int(page.operation_count), 3)
-        # The create retains one event; the changed update retains two
-        # property events plus its metadata event; the successful no-op has
-        # one retained operation entry despite having no journal row.
         self.assertEqual(int(page.event_count), 5)
         self.assertEqual([(entry.operation_index, entry.operation) for entry in page.entries], [
             ('0', 'create'),
@@ -73,8 +67,6 @@ class AuditAccumulationNativeTests(base.AuditDisclosureNativeTests):
         ])
         self.assertEqual(Counter(entry.operation_index for entry in page.entries),
                          Counter({'0': 1, '1': 3, '2': 1}))
-        # Owner-shaped values occur repeatedly in plans and retained events;
-        # the public owner census is the exact distinct owner set.
         self.assertEqual(page.owner_scopes, ({'documentId': 'adoc', 'moduleId': 'm'},))
         self.assertNotIn(alias, repr(page))
         host.detach()
@@ -95,8 +87,6 @@ class AuditAccumulationNativeTests(base.AuditDisclosureNativeTests):
         self.assertEqual(refused.reason, 'unauthorized')
         self.assertNotIn('visible-owner-secret', repr(refused))
         self.assertNotIn('hidden-owner-secret', repr(refused))
-        # The public refusal is contained at its savepoint; the caller's
-        # read-only transaction remains usable.
         self.assertEqual(connection.execute('SELECT 42').fetchone(), (42,))
 
         self.admin.execute('GRANT journal_b TO journal_person WITH INHERIT TRUE, SET FALSE')

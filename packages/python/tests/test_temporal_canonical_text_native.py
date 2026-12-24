@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""F7 native scalar component; does not qualify temporal sources or enrollment."""
 from datetime import datetime, timedelta, timezone
 import json
 from hashlib import sha256

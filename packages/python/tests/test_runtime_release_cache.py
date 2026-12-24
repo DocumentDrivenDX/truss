@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Immutable package verification is cached; native authorization never is."""
 from concurrent.futures import ThreadPoolExecutor
 from importlib.resources import files
 import unittest

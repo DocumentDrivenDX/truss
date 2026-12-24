@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Pure/frame controls; no native lock or authority qualification."""
 import hashlib,struct,unittest
 from types import SimpleNamespace
 from pg8000.converters import string_in

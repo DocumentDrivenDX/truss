@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Measured public-call budgets, separate from adoption and host settlement."""
 import json
 import os
 from pathlib import Path
@@ -53,8 +52,6 @@ class HohfeldStatementBudgetTests(base.ObjectMutationTests):
             measure('combined_catalog_source_singleton',lambda:assembly.query_with_catalog_in_transaction(tx,**arguments,catalog_validator=conditional.validator),lambda value:self.assertEqual(len(value.result.rows),1))
             single=context.input((self.create(label='single',alias='single'),),MapValue(entries=()))
             measure('single_effect_apply',lambda:assembly.apply_in_transaction(tx,single,RequestNone(),documents=self.documents),lambda value:self.assertIsInstance(value,GroupSuccess))
-            # Measure the group as the first write in its own adopted caller
-            # transaction, rather than borrowing the single write's warm state.
             connection.wait=original_wait;host.detach();connection.commit()
             connection,host,assembly,tx=self.consumer()
             context=assembly.group_context_in_transaction(tx).value

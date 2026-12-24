@@ -1,8 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Original semantic key producer across admitted families; no database authority.
-@covers US-056-AC2
-@covers US-056-AC10
-"""
+"""@covers US-056-AC2 @covers US-056-AC10"""
 import json,unittest
 from pathlib import Path
 from truss._umf_key_tuples import encode_literal_key_tuple

@@ -1,9 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Fresh0.76 installer component, independent of held compiler/owner adoption.
-
-This observes actual installed definitions. No temporal catalog acceptance,
-query execution, dependency-cohort adoption or release claim follows from it.
-"""
 from hashlib import sha256
 import json
 import psycopg
@@ -36,8 +31,6 @@ class TemporalEnrollmentNativeTests(fixture.TemporalNativeFixture):
         observed=[]
         for entry in declarations:
             for name in (entry['name'],'person_'+entry['name']):
-                # The declaration's original argument types select the actual
-                # overload; no guessed regprocedure or package-only identity.
                 rows=self.admin.execute("SELECT p.oid::regprocedure::text,p.proowner,p.provolatile,p.prosecdef,"
                     "pg_get_function_identity_arguments(p.oid),pg_get_functiondef(p.oid),"
                     "has_function_privilege('consumer',p.oid,'EXECUTE') FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace "
@@ -55,8 +48,6 @@ class TemporalEnrollmentNativeTests(fixture.TemporalNativeFixture):
             "FROM pg_proc WHERE oid='truss.query_temporal_canonical_text(text,text)'::regprocedure").fetchone()
         self.assertEqual(helper[:4],(installation[2],'i',False,False))
         self.assertEqual(self.admin.execute('SELECT count(*) FROM truss.schema_doc').fetchone(),(0,))
-        # Prepared optimization is unavailable even if a caller supplies all
-        # expected labels; refusal must precede original group parsing/effects.
         with self.assertRaises(psycopg.Error) as caught:
             with self.admin.transaction():
                 self.admin.execute('SELECT truss.apply_temporal_group_prepared(%s,%s,%s,%s,%s,%s::jsonb)',

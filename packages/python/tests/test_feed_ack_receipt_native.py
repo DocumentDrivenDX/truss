@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Small ordinary-role source ACK receipt and uncertain-commit reconciliation flow."""
 from truss import Ok,FeedReceiptAcknowledged,FeedAckReconciled,FeedUnavailable
 import test_feed_runtime_native as feed_tests
 
@@ -28,7 +27,6 @@ class FeedAckReceiptTests(feed_tests.FeedRuntimeTests):
         connection,host,assembly,tx=self.consumer()
         self.assertEqual(self.invoke(assembly,tx,page).outcome,'advanced')
         host.detach();connection.commit()
-        # Simulate lost COMMIT response: fresh observation performs no second ACK write.
         connection,host,assembly,tx=self.readonly()
         matched=self.invoke(assembly,tx,page,read=True)
         self.assertEqual(matched.outcome,'matched');self.assertEqual(matched.receipt,pending.receipt)

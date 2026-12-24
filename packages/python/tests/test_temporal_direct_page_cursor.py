@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""PV5 transport custody only: fabricated seals never claim native issuance."""
 import base64
 import copy
 from dataclasses import replace

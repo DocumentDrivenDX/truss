@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Real supported-API transaction adoption; no installed graph capabilities."""
 import os
 import subprocess
 import tempfile
@@ -106,7 +105,6 @@ class PsycopgHostNativeTests(unittest.TestCase):
         for milliseconds in (7000, 100, 0):
             self.connection.execute(f'SET LOCAL statement_timeout={milliseconds}')
             if milliseconds == 0:
-                # An unbounded host timeout is outside the admitted profile.
                 self.assertIsInstance(self.scalar(transaction, 'SELECT 1::text'), Error)
                 self.assertEqual(self.connection.execute('SHOW statement_timeout').fetchone(), ('0',))
                 continue

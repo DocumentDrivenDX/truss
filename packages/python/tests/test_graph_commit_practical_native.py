@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Practical groups remain valid across explicitly fired deferred checks."""
 from truss import (EdgeFound,Ok,ModuleAccessGrant,adopt_psycopg_host,
                    create_reference_assembly,CatalogRuntimeConfiguration)
 from truss.groups import (AliasObjectReference,StoredObjectReference,GroupSuccess,
@@ -65,8 +64,6 @@ class GraphCommitPracticalTests(test_edge_mutations_native.EdgeMutationTests):
         return connection,host,assembly,tx,a,b,edge
 
     def _create_independent_root(self, assembly, tx, key='graph-change'):
-        # A new object is a structural graph change; a pure value update has no
-        # affected graph members and correctly bypasses graph settlement.
         return self.run_group(assembly,tx,(self.create(label='new',value='new',alias='new-root'),),key)[0]
 
     def _create_linked_root(self, assembly, tx, b, key, pin=None):

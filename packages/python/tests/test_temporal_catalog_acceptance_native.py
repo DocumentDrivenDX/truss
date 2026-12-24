@@ -1,9 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""TN06/07 public-issued2.1 acceptance and transport fault controls.
-
-Only the driver-bound request parameters are faulted. The preparation remains
-genuine and unchanged; native inverse validation must refuse before publication.
-"""
 import copy
 from hashlib import sha256
 import json
@@ -16,9 +11,6 @@ import temporal_native_fixture as fixture
 class TemporalCatalogAcceptanceTests(fixture.TemporalNativeFixture):
     def registration_snapshot(self, connection):
         if not getattr(self,'_registration_observer_ready',False):
-            # Observe this caller's pending transaction without granting the
-            # person raw private-table privileges (which admission forbids).
-            # Same fixed read-only fixture pattern as group-validation tests.
             tables=('schema_head','schema_doc','type_def','prop_def','key_def','rel_def',
                     'catalog_registration_request','catalog_unchanged_request',
                     'runtime_type_schema','journal','object','request_receipt')
@@ -32,8 +24,6 @@ class TemporalCatalogAcceptanceTests(fixture.TemporalNativeFixture):
         return connection.execute('SELECT public.temporal_registration_observation()').fetchone()[0]
 
     def fresh_preparation(self, assembly):
-        # Deliberately different original bytes/revision, with unchanged meaning.
-        # This prevents an existing unchanged-request shortcut from hiding faults.
         self.next_document = CatalogDocument('adoc','r2',self.document.content+b'\n')
         return assembly.temporal_values().prepare_catalog((self.next_document,))
 
@@ -149,7 +139,6 @@ class TemporalCatalogAcceptanceTests(fixture.TemporalNativeFixture):
     def test_temporal_replay_preserves_original_preparation_and_report_bytes(self):
         c,h,a,tx=self.ready_temporal()
         self.admin.execute(psycopg.sql.SQL('GRANT {} TO consumer WITH SET FALSE').format(psycopg.sql.Identifier(self.installation.registrar_role)))
-        # Replay the actual first public acceptance after closing its transaction.
         selected=a.temporal_values()
         replay=selected.accept_in_transaction(tx,self.prepared,request_key='temporal-model')
         self.assertIsInstance(replay,Ok,repr(replay));self.assertTrue(replay.value.replayed)

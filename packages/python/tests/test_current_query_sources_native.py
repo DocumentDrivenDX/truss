@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Basic actual PG18 original-source storage, not current-query permission."""
 from hashlib import sha256
 import json
 import os
@@ -57,8 +56,6 @@ class CurrentQuerySourcesNativeTests(catalog.PublicCatalogRuntimeTests):
         self.assertEqual(captured.value.source_receipt, registered.value.source_receipt)
         self.assertEqual(self.admin.execute('SELECT count(*) FROM truss.source_epoch_current').fetchone(), (0,))
         self.assertEqual(self.admin.execute("SELECT has_table_privilege('consumer','truss.installation_archive','SELECT')").fetchone(), (False,))
-        # Actual generated content hashes change, but the original marker binds
-        # the entire archive and must refuse this replacement.
         self.admin.execute("UPDATE truss.installation_archive SET artifact_bytes=artifact_bytes||decode('20','hex') WHERE artifact_identity='current-query:initialize'")
         changed = self.host._run_operation(self.tx, lambda cursor, _:capture_current_query_sources_with_cursor(cursor))
         self.assertIsInstance(changed, Error)

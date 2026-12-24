@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Real native/arbitration composition; successful release stays unqualified."""
 import unittest
 from unittest.mock import patch
 from test_native_pg8000 import NativeBoundaryFixture
@@ -76,7 +75,6 @@ class NativeArbitrationTests(NativeBoundaryFixture, unittest.TestCase):
         session = self.service.bind(self.attempt)
         self.assertEqual(session.calls, ())
         self.assertIsInstance(self.service.registry.release(session.context.lease, b'foreign'), Unresolved)
-        # Retry cannot replace the exact original unknown evidence.
         self.assertIsInstance(self.service.release(session), Unresolved)
         self.assertIs(self.boundary._operation_ledger, session)
         with self.assertRaises(NativeBoundaryRefusal): self.boundary.release_operation(self.token)

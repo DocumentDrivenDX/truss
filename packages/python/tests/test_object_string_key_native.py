@@ -12,7 +12,6 @@ class ObjectStringKeyNativeTests(catalog_tests.PublicCatalogRuntimeTests):
         prepared=self.prepared(assembly)
         self.assertIsInstance(assembly.accept_in_transaction(tx,prepared,request_key='native-key-row'),Ok)
         host.detach();connection.commit()
-        # Runtime installation provisions both private verifier functions.
         type_id=self.admin.execute("SELECT type_id FROM truss.type_def WHERE document_id='adoc' AND element='A'").fetchone()[0]
         props=self.admin.execute('SELECT prop_id,element FROM truss.prop_def WHERE type_id=%s',(type_id,)).fetchall()
         values={str(identity):{'kind':'string','text':'value' if name.endswith('value') else 'label'} for identity,name in props}

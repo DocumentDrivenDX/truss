@@ -7,7 +7,6 @@ import test_catalog_runtime_native as catalog_tests
 class StringKeyBucketNativeTests(catalog_tests.PublicCatalogRuntimeTests):
     def setUp(self):
         super().setUp();self.install()
-        # Exercise the installed protected helper, not the predecessor fixture SQL.
         self.namespace=b'private-test-namespace'
         self.key=b'umf-key-tuple-v1:hex:554d464b3101040178'
 

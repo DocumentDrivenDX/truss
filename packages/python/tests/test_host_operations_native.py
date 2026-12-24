@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""truss.host_operations on PostgreSQL: server-side $n parameters and host custody (CONTRACT-020 R-1, R-2)."""
 import json
 import shutil
 import tempfile
@@ -13,7 +12,6 @@ from truss import host_operations as ops
 
 
 class FakePair:
-    """A (compile, check) pair: compile returns one program; check echoes the rows, or the error, of its statements."""
     def __init__(self, *statements):
         self.statements = statements
         self.checked = []
@@ -55,7 +53,6 @@ class HostOperationsNativeTests(unittest.TestCase):
         self.addCleanup(host.detach)
         return host, host.adopt_transaction().value
 
-    # R-1: $n parameters, text results, bare connection.
     def test_bare_connection_runs_dollar_parameters_with_text_results(self):
         fake = FakePair(statement('SELECT $2::pg_catalog.text OPERATOR(pg_catalog.||) $1::pg_catalog.text, $1::pg_catalog.text', 'b', 'a', columns=2))
         outcome = ops.run_operation(self.connection, 'graph.demo', {}, pair=fake.pair)
@@ -81,7 +78,6 @@ class HostOperationsNativeTests(unittest.TestCase):
         fake = FakePair(statement('SELECT ($1::pg_catalog.text IS NULL)::pg_catalog.text, $1::pg_catalog.text', '', columns=2))
         self.assertEqual(ops.run_operation(self.connection, 'graph.demo', {}, pair=fake.pair)['value'], [{'rows': [['false', '']]}])
 
-    # R-2: host custody.
     def test_custody_runs_parameterized_effects_and_keeps_the_handle_usable(self):
         host, transaction = self.custody()
         fake = FakePair(statement('INSERT INTO host_work VALUES ($1::text) RETURNING value', 'one'),
@@ -100,7 +96,6 @@ class HostOperationsNativeTests(unittest.TestCase):
         outcome = ops.run_operation_in_transaction(host, transaction, 'graph.demo', {}, pair=fake.pair)
         self.assertEqual(outcome.value['value'], [{'rows': [['lost']]}, {'error': {'class': 'native', 'sqlstate': '22012'}}])
         self.assertEqual(self.rows(), [])
-        # The caller's transaction and the handle are still usable.
         self.assertIsInstance(ops.run_operation_in_transaction(host, transaction, 'graph.demo', {}, pair=FakePair(statement('SELECT 1::text')).pair), Ok)
 
     def test_custody_refuses_a_stale_or_foreign_handle(self):

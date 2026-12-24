@@ -1,12 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Pure job-control core against the pinned UMF owner fixture (CONTRACT-904 / CONTRACT-013).
-
-Scope: transition table, fences, decision order, item tokens, capacity arithmetic. This proves the
-portable coordination rules only. It does not run PostgreSQL, locks, custody or any native
-integration, so none of the US-048 criteria is claimed passed by it; they stay planned.
-Expectations come only from the fixture (hand-authored upstream, owner review pending) and from
-the CONTRACT-013 capacity numbers; nothing is computed from the code under test.
-"""
 import copy
 import hashlib
 import json
@@ -131,7 +123,7 @@ class Tokens(unittest.TestCase):
 
 
 class Capacity(unittest.TestCase):
-    """CONTRACT-013: manifestControlBound + ceil(maxItems/batchSize) x R <= C (R=2 MiB, C=256 MiB)."""
+    """CONTRACT-013"""
 
     def test_defaults_admit_with_40_mib_spare(self):
         r = m.check_capacity(16 * MiB, 10000, 100, 2 * MiB, 256 * MiB)
@@ -157,8 +149,6 @@ class Capacity(unittest.TestCase):
 
 
 class FinalBatchCancel(unittest.TestCase):
-    """Own expectation (not in the pinned fixture): a cancel pending when the LAST batch commits
-    leaves a completed job, because nothing remains to fence (BulkUpdate.tla TerminalPreserved)."""
 
     def _admitted_one_batch(self):
         s = m.apply_event(None, {'kind': 'submit', 'batchCount': 1})['state']

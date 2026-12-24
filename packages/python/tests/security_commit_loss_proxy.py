@@ -1,7 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Owned local fixture relay: drop native COMMIT response, never forge SQLSTATE.
-Stock psycopg/libpq runs unchanged. Not a production transport or recovery service.
-"""
 import select,socket,struct,threading
 
 class CommitResponseDropProxy:
@@ -19,8 +16,6 @@ class CommitResponseDropProxy:
  def _run(self):
   try:
    self.client,_=self.listener.accept();self.client.settimeout(10)
-   # Forward protocol frames immediately. Linux delayed ACK + Nagle otherwise
-   # introduces an artificial per-frame wait into this fault-only local relay.
    self.client.setsockopt(socket.IPPROTO_TCP,socket.TCP_NODELAY,1)
    self.backend=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM);self.backend.settimeout(10);self.backend.connect(self.path)
    pending=b''

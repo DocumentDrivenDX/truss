@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""TN01/TN05 authentic enrolled source/owner/ACL/capability controls."""
 import copy
 import json
 from uuid import uuid4
@@ -68,7 +67,6 @@ class TemporalSourceSecurityNativeTests(fixture.TemporalNativeFixture):
         self.assertEqual(len(c.execute('SELECT id FROM '+self.source(),self.source_arguments(binding,requirements)).fetchall()),7)
 
     def test_native_temporal_cached_and_uncached_source_keep_exact_descriptor_basis(self):
-        """TN08 cache present/miss on actual public acceptance, not mock rows."""
         c,h,a,tx=self.ready_temporal();binding,requirements=self.capture(c)
         parsed=json.loads(binding);revision=parsed['catalogRevision']
         cached=self.admin.execute('SELECT metadata::text FROM truss.runtime_document_schema WHERE rev=%s AND doc_id=%s',
@@ -88,8 +86,6 @@ class TemporalSourceSecurityNativeTests(fixture.TemporalNativeFixture):
         self.assertIs(valid,True);self.assertEqual(type_metadata['propertyPins'][str(property_id)],definition_pin)
         original=c.execute('SELECT id,props FROM '+self.source()+' ORDER BY id',self.source_arguments(binding,requirements)).fetchall()
         self.assertEqual(len(original),6)
-        # Named administrative cache-miss control. Actual native data/owner
-        # inputs stay unchanged; immutable triggers are restored BEFORE calls.
         self.admin.execute('ALTER TABLE truss.runtime_document_schema DISABLE TRIGGER USER')
         try:self.admin.execute('DELETE FROM truss.runtime_document_schema WHERE rev=%s AND doc_id=%s',(revision,'adoc'))
         finally:self.admin.execute('ALTER TABLE truss.runtime_document_schema ENABLE TRIGGER USER')

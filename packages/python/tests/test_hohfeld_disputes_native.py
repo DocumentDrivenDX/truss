@@ -1,9 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Public-artifact observations for HF-01; executed probes are not defect fixes.
-
-The result file records desired-outcome satisfaction separately from test health.
-Original baseline observations stay archived after fixes change later results.
-"""
 import base64
 import dataclasses
 import hashlib

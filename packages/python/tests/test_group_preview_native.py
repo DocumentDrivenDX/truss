@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Native read-only observations for all selected group precondition kinds."""
 from truss import Ok, CatalogRuntimeConfiguration, adopt_psycopg_host, create_reference_assembly
 import psycopg
 from truss.contracts import MapValue, TextValue
@@ -20,9 +19,6 @@ class GroupPreviewNativeTests(precondition_tests.GroupPreconditionTests):
         locals()[_name] = None
 
     def mark_native_preview_statement(self,host):
-        # The real function name may be beyond pg_stat_activity's 1024-byte
-        # capture after host admission SQL. Tag only the actual preview command
-        # at the driver boundary; preserve its single-statement snapshot.
         original=host._cursor
         class MarkedCursor:
             def __init__(self,inner):self.inner=inner
@@ -37,7 +33,7 @@ class GroupPreviewNativeTests(precondition_tests.GroupPreconditionTests):
         host._cursor=lambda:MarkedCursor(original())
 
     def test_readonly_preview_observes_all_five_conditions_without_effects(self):
-        """@covers US-040-AC1 / US-040-AC2: preview reports an observation only."""
+        """@covers US-040-AC1"""
         connection, host, assembly, tx, a, b, pin = self.initialized()
         conditions = (
             ObjectExists(id='exists', reason='target remains present', target=a),
@@ -87,7 +83,7 @@ class GroupPreviewNativeTests(precondition_tests.GroupPreconditionTests):
         self.assertEqual(self.admin.execute(counts).fetchone(), before)
 
     def test_preview_runs_on_an_adopted_read_only_transaction(self):
-        """@covers US-040-AC1 / US-040-AC2: all five predicates work in READ ONLY."""
+        """@covers US-040-AC1"""
         connection, host, assembly, tx, a, b, pin = self.initialized()
         conditions = (
             ObjectExists(id='exists-ro', reason='target remains present', target=a),
@@ -140,7 +136,7 @@ class GroupPreviewNativeTests(precondition_tests.GroupPreconditionTests):
             preconditions=conditions)
 
     def test_preview_accepts_153_heterogeneous_conditions(self):
-        """@covers US-040-AC1 / US-040-AC2: preview preserves the native batch ceiling."""
+        """@covers US-040-AC1"""
         connection, host, assembly, tx, a, _b, _pin = self.initialized()
         conditions = tuple(condition for index in range(51) for condition in (
             ObjectExists(id=f'e{index:02d}', reason='r', target=a),
@@ -160,7 +156,7 @@ class GroupPreviewNativeTests(precondition_tests.GroupPreconditionTests):
         host.detach(); connection.commit()
 
     def test_preview_accepts_3072_conditions(self):
-        """@covers US-040-AC1: the owned preview ceiling is accepted."""
+        """@covers US-040-AC1"""
         connection, host, assembly, tx, a, _b, _pin = self.initialized()
         conditions = tuple(ObjectExists(id=f'c{index:04d}', reason='r', target=a)
                            for index in range(3072))
@@ -174,7 +170,7 @@ class GroupPreviewNativeTests(precondition_tests.GroupPreconditionTests):
         host.detach(); connection.commit()
 
     def test_preview_data_uses_one_snapshot_across_concurrent_update(self):
-        """@covers US-040-AC1: condition reads share the reported snapshot basis."""
+        """@covers US-040-AC1"""
         connection,host,assembly,tx,a,_b,_pin=self.initialized()
         conditions=tuple(PropertyEquals(id=f'snapshot-{index:04d}',reason='old value remains visible',
             target=a,name='A-label',value=TextValue(kind='string',text='one'))
@@ -219,7 +215,7 @@ class GroupPreviewNativeTests(precondition_tests.GroupPreconditionTests):
         connection.rollback()
 
     def test_preview_refuses_when_reader_is_revoked_during_observation(self):
-        """@covers US-040-AC2: a mid-observation reader revocation withholds results."""
+        """@covers US-040-AC2"""
         connection,host,assembly,tx,a,_b,_pin=self.initialized()
         before=self.admin.execute('SELECT count(*) FROM truss.runtime_object_attempt').fetchone()
         conditions=tuple(ObjectExists(id=f'revoke-{index:04d}',reason='present',target=a)
@@ -258,7 +254,7 @@ class GroupPreviewNativeTests(precondition_tests.GroupPreconditionTests):
         connection.rollback()
 
     def test_native_preview_3073_refuses_without_effects(self):
-        """@covers US-040-AC2: native preview enforces its independent ceiling."""
+        """@covers US-040-AC2"""
         connection, host, assembly, tx, a, _b, _pin = self.initialized()
         context = assembly.group_context_in_transaction(tx).value
         group_input = context.input((self.create(),), MapValue(entries=()),

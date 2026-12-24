@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Native fixed-client-call imports retain original per-record outcomes and custody."""
 from dataclasses import replace
 from truss import (Ok,ModuleAccessGrant,ModuleAuditGrant,LoadAuditInvocationSummary,
                    LoadAuditListingEnd,adopt_psycopg_host,create_reference_assembly,
@@ -51,8 +50,6 @@ class BatchedImportTests(legacy.ImportRuntimeTests):
         built=self.build(assembly,tx,16)
         result=self.run_batch(assembly,tx,built)
         self.assertEqual(result.result.report.counts.created_pending,'16')
-        # Observe private native custody independently as the fixture owner,
-        # after the host confirms its own outer commit.
         host.detach();connection.commit()
         observed=self.admin.execute('SELECT home,count(*),sum(rows_written) FROM public.import_statement_counts GROUP BY home').fetchall()
         self.assertEqual({home:(statements,rows) for home,statements,rows in observed},
@@ -63,8 +60,6 @@ class BatchedImportTests(legacy.ImportRuntimeTests):
         self.assertEqual(self.admin.execute('SELECT count(*) FROM truss.journal').fetchone(),(16,))
         originals=[bytes(row[0]) for row in self.admin.execute('SELECT original_record FROM truss.runtime_import_source ORDER BY operation_index').fetchall()]
         import json
-        # The payload remains its exact original bytes, even though native
-        # source-reference envelopes use their existing jsonb representation.
         for raw,record in zip(originals,built.records,strict=True):
             value=json.loads(raw)
             import base64
@@ -100,8 +95,6 @@ class BatchedImportTests(legacy.ImportRuntimeTests):
         from truss.imports import ImportExecutionFailed
         connection,host,assembly,tx=self.ready(document_ids=('adoc',))
         built=self.build(assembly,tx,2)
-        # This is a real legacy scalar profile accepted by the provenance
-        # helper, but it is not the profile selected by this batch context.
         legacy=ProfilePin(identity='truss-scalar-import-payload',version='0.2',
             sha256='45180a79836394b3c3c945cfe908b67e3a45ab3c81362f052b12ae45e7042281')
         records=(replace(built.records[0],payload_profile=legacy),built.records[1])
@@ -201,7 +194,6 @@ class BatchedImportTests(legacy.ImportRuntimeTests):
             self.assertEqual(builder_statements,3)
             measurements.append({'records':count,'builderClientStatements':builder_statements,'executeClientStatements':len(queries),
                 'builderSeconds':builder_elapsed,'executeSeconds':elapsed,'created':result.result.report.counts.created_pending,'skipped':result.result.report.counts.skipped})
-        # Optional receipt destination does not alter the measured path.
         if os.environ.get('TRUSS_BATCH_MEASUREMENT'):
             from pathlib import Path
             Path(os.environ['TRUSS_BATCH_MEASUREMENT']).write_text(json.dumps(measurements,indent=2)+'\n')

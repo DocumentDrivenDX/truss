@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Pure tuple/metadata custody controls, never native cursor qualification."""
 import copy
 import json
 import unittest
@@ -73,5 +72,3 @@ class TemporalContinuationTests(unittest.TestCase):
         program=self.program();program['outputs'][2]['carrier']='instant';program['page']['sort'][0]['kind']='instant'
         row=list(self.row());row[2]=TextValue(kind='timestamp',text='2000-01-01T01:00:00.1+01:00')
         self.assertEqual(_row_after(program,row)['sortValues'][0]['value'],'2000-01-01T01:00:00.1+01:00')
-        # Native strict075 canonicalization precedes F6 validation/issuance;
-        # this helper never claims calendar validity or parses opaque bytes.

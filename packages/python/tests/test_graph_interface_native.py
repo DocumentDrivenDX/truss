@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""CONTRACT-016 graph interface over UMF records: key-addressed writes, reads and history."""
+"""CONTRACT-016"""
 import json
 import os
 from datetime import datetime
@@ -27,7 +27,6 @@ def add_node(source):
 
 
 def add_graph(source):
-    """Node record N keyed id and association relationship L (N -> N) whose edges are records E keyed id."""
     add_node(source)
     module = source['modules'][0]
     module['elements'] += [
@@ -43,7 +42,6 @@ def add_graph(source):
 
 
 def add_two_modules(source):
-    """add_graph plus module m2, which owns relationship L (N -> N, both in m) and its association record E2."""
     add_graph(source)
     source['modules'].append({
         'id': 'm2', 'namespace': 'm2', 'extensions': {},
@@ -86,7 +84,6 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
         return connection, host, assembly, tx, self.graph(assembly)
 
     def test_put_read_replace_delete_by_key(self):
-        """@covers CONTRACT-016-AC2 CONTRACT-016-AC3"""
         connection, host, assembly, tx = self.ready(add_node, document_ids=('adoc',))
         graph = self.graph(assembly)
         created = self.apply(graph, tx, self.put('n1', ExpectAbsent(), name='first', size=TextValue(kind='integer', text='9007199254740993')))
@@ -118,7 +115,6 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
         host.detach(); connection.rollback()
 
     def test_group_is_atomic_and_later_operations_see_earlier_ones(self):
-        """@covers CONTRACT-016-AC4 CONTRACT-016-AC9"""
         connection, host, assembly, tx = self.ready(add_node, document_ids=('adoc',))
         graph = self.graph(assembly)
         before = self.group_effect_counts()
@@ -136,7 +132,6 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
         self.assertEqual(self.group_effect_counts(), before)
 
     def test_request_replay_returns_original_result(self):
-        """@covers CONTRACT-016-AC5"""
         connection, host, assembly, tx = self.ready(add_node, document_ids=('adoc',))
         graph = self.graph(assembly)
         first = self.apply(graph, tx, self.put('r', ExpectAny(), name='one'), request_id='req-1')
@@ -165,7 +160,6 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
         host.detach(); connection.rollback()
 
     def test_revisions_newest_first_with_actor_and_delete(self):
-        """@covers CONTRACT-016-AC7 CONTRACT-016-AC10"""
         connection, host, assembly, tx = self.ready(add_node, document_ids=('adoc',))
         graph = self.graph(assembly)
         created = self.apply(graph, tx, self.put('h', ExpectAbsent(), name='one', size=TextValue(kind='integer', text='-9007199254740993')), actor='alice')
@@ -214,7 +208,6 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
         host.detach(); connection.rollback()
 
     def entity_events(self, assembly, tx, entity, maximum_events=4096, maximum_bytes=8388608):
-        """Call truss.person_graph_entity_events directly; returns the decoded JSON, or the SQLSTATE of the refusal."""
         import base64
         import json
         from truss import Error
@@ -242,7 +235,6 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
             cursor = page.continuation
 
     def test_entity_events_routine_matches_history_paging_and_is_bounded(self):
-        """@covers CONTRACT-020-OQ-2"""
         import base64
         from hashlib import sha256
         from truss.history import HistoryEntity
@@ -269,20 +261,17 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
             self.assertEqual(order, sorted(order))
             self.assertTrue(all(sha256(base64.b64decode(e['contentBase64'])).hexdigest() == e['sha256'] for e in batch['events']))
             self.assertRegex(batch['safeWatermarkXid'], r'^[0-9]+$')
-            # Refuses past either bound; never truncates.
             if len(expected) > 1:
                 self.assertEqual(self.entity_events(assembly, tx, entity, maximum_events=len(expected) - 1), '54000')
             self.assertEqual(self.entity_events(assembly, tx, entity, maximum_events=len(expected))['events'], batch['events'])
             self.assertEqual(self.entity_events(assembly, tx, entity, maximum_bytes=64), '54000')
             self.assertEqual(self.entity_events(assembly, tx, entity, maximum_events=0), '22023')
             self.assertEqual(self.entity_events(assembly, tx, entity, maximum_bytes=16777217), '22023')
-        # An entity with no retained events is an empty array.
         empty = self.entity_events(assembly, tx, HistoryEntity(kind='object', document_id='adoc', module_id='m', definition_id='N', id=987654321))
         self.assertEqual(empty['events'], [])
         host.detach(); connection.rollback()
 
     def test_entity_events_routine_refuses_an_unauthorized_reader(self):
-        """@covers CONTRACT-020-OQ-2"""
         from truss.history import HistoryEntity
         connection, host, assembly, tx = self.ready(add_node, document_ids=('adoc',))
         graph = self.graph(assembly)
@@ -297,7 +286,6 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
         host.detach(); connection.rollback()
 
     def test_feed_after_returns_whole_transactions_and_never_skips_a_late_commit(self):
-        """@covers CONTRACT-016-AC8"""
         from truss.graph import FeedPage
         connection, host, assembly, tx = self.ready(add_node, document_ids=('adoc',))
         graph = self.graph(assembly)
@@ -310,8 +298,6 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
                          [((TextValue(kind='string', text='f1'),), 'create', 1), ((TextValue(kind='string', text='f2'),), 'create', 1)])
         self.assertEqual(dict(start.transactions[0].changes[0].actor)['actor'].text, 'alice')
         host.detach(); connection.rollback()
-        # A transaction that takes its xid first but commits last.
-        # Group writers are serialized, so the late transaction takes its xid first and writes last.
         slow_connection, slow_host, _, _ = self.consumer()
         slow_host.detach()
         slow_connection.execute('SELECT pg_current_xact_id()')
@@ -349,7 +335,6 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
         host.detach(); connection.rollback()
 
     def test_association_relationship_is_accepted(self):
-        """@covers CONTRACT-016-AC1"""
         connection, host, assembly, tx = self.ready(add_graph, document_ids=('adoc',))
         host.detach(); connection.rollback()
         rows = self.admin.execute("SELECT r.rel_id,t.element FROM truss.rel_def r LEFT JOIN truss.type_def t ON t.type_id=r.assoc_type_id ORDER BY r.rel_id").fetchall()
@@ -360,7 +345,6 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
                        values=tuple(values.items()), expected=expected)
 
     def test_edges_put_read_move_and_delete_by_key(self):
-        """@covers CONTRACT-016-AC3 CONTRACT-016-AC4"""
         connection, host, assembly, tx = self.ready(add_graph, document_ids=('adoc',))
         graph = self.graph(assembly)
         created = self.apply(graph, tx, self.put('a', ExpectAbsent()), self.put('b', ExpectAbsent()),
@@ -399,7 +383,6 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
         host.detach(); connection.rollback()
 
     def test_incident_edges_by_direction_in_key_order_with_continuation(self):
-        """@covers CONTRACT-016-AC6"""
         connection, host, assembly, tx = self.ready(add_graph, document_ids=('adoc',))
         graph = self.graph(assembly)
         applied = self.apply(graph, tx, self.put('a'), self.put('b'), self.put('c'),
@@ -424,7 +407,6 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
         host.detach(); connection.rollback()
 
     def test_edge_request_replay(self):
-        """@covers CONTRACT-016-AC9"""
         connection, host, assembly, tx = self.ready(add_graph, document_ids=('adoc',))
         graph = self.graph(assembly)
         operations = (self.put('a'), self.put('b'), self.link('e1', 'a', 'b'))
@@ -435,7 +417,6 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
         self.assertEqual([(r.index, r.outcome, r.version) for r in again.results], [(r.index, r.outcome, r.version) for r in first.results])
         host.detach(); connection.rollback()
     def test_edge_has_one_history_and_appears_in_the_feed_as_an_edge(self):
-        """@covers CONTRACT-016-AC3 CONTRACT-016-AC7 CONTRACT-016-AC8"""
         connection, host, assembly, tx = self.ready(add_graph, document_ids=('adoc',))
         graph = self.graph(assembly)
         a, b, c = (NodeRef(NODE, (TextValue(kind='string', text=n),)) for n in 'abc')
@@ -483,7 +464,6 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
         host.detach(); connection.rollback()
 
     def test_invalid_request_id_and_put_object_key_checks(self):
-        """@covers CONTRACT-016-AC2 CONTRACT-016-AC5"""
         connection, host, assembly, tx = self.ready(add_node, document_ids=('adoc',))
         graph = self.graph(assembly)
         bad_id = self.apply(graph, tx, self.put('n1'), request_id='')
@@ -491,19 +471,16 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
         self.assertEqual(bad_id.kind, 'invalid')
         nul_id = self.apply(graph, tx, self.put('n1'), request_id='a\0b')
         self.assertEqual(nul_id.kind, 'invalid')
-        # Omitting primary key from values auto-injects it from key.
         auto = self.apply(graph, tx, PutObject(type=NODE, key=('auto-1',), values=(('name', 'injected'),)))
         self.assertIsInstance(auto, GraphApplied, repr(auto))
         read = graph.read_object_by_key(tx, node_type=NODE, key=('auto-1',)).value
         self.assertEqual(dict(read.values)['id'], TextValue(kind='string', text='auto-1'))
         self.assertEqual(dict(read.values)['name'], TextValue(kind='string', text='injected'))
-        # Mismatched primary key in values is refused instead of mutating the key.
         mismatch = self.apply(graph, tx, PutObject(type=NODE, key=('auto-1',), values=(('id', 'other'), ('name', 'bad'))))
         self.assertEqual((mismatch.kind, mismatch.index), ('invalid', 0))
         host.detach(); connection.rollback()
 
     def test_chained_same_entity_operations_and_endpoint_pair_validation(self):
-        """@covers CONTRACT-016-AC2 CONTRACT-016-AC3 CONTRACT-016-AC4"""
         def add_graph_with_other(source):
             add_graph(source)
             source['modules'][0]['elements'] += [
@@ -517,24 +494,19 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
         self.apply(graph, tx, self.put('a', ExpectAbsent(), name='one'), self.put('b', ExpectAbsent()),
                    PutObject(type=OTHER, key=('o1',), values=()), self.link('e1', 'a', 'b', ExpectAbsent(), weight=TextValue(kind='integer', text='5')))
         connection, host, assembly, tx, graph = self.committed(host, connection)
-        # Valid record type not admitted as endpoint of LINK -> endpoint_violation (not invalid).
         bad_pair = self.apply(graph, tx, PutEdge(type=LINK, key=('e-bad',), source=NodeRef(NODE, ('a',)), target=NodeRef(OTHER, ('o1',))))
         self.assertEqual((bad_pair.kind, bad_pair.index), ('endpoint_violation', 0), repr(bad_pair))
-        # Unchanged PutObject followed by ExpectVersion(1) update on same node in one group.
         chained_obj = self.apply(graph, tx, self.put('a', ExpectAny(), name='one'), self.put('a', ExpectVersion(1), name='two'),
                                  self.put('a', ExpectAny(), name='three'))
         self.assertIsInstance(chained_obj, GraphApplied, repr(chained_obj))
         self.assertEqual([(r.outcome, r.version) for r in chained_obj.results], [('unchanged', 1), ('changed', 2), ('changed', 3)])
-        # PutEdge(ExpectVersion(1)) followed by PutEdge(ExpectAbsent) must refuse key_conflict.
         conflict = self.apply(graph, tx, self.link('e1', 'a', 'b', ExpectVersion(1), weight=TextValue(kind='integer', text='9')),
                               self.link('e1', 'a', 'b', ExpectAbsent()))
         self.assertEqual((conflict.kind, conflict.index), ('key_conflict', 1), repr(conflict))
-        # PutEdge(ExpectVersion(1)) followed by DeleteEdge(ExpectAny) on the same edge succeeds.
         updated_then_deleted = self.apply(graph, tx, self.link('e1', 'a', 'b', ExpectVersion(1), weight=TextValue(kind='integer', text='9')),
                                           DeleteEdge(type=LINK, key=('e1',), expected=ExpectAny()))
         self.assertIsInstance(updated_then_deleted, GraphApplied, repr(updated_then_deleted))
         self.assertEqual([(r.outcome, r.version) for r in updated_then_deleted.results], [('changed', 2), ('deleted', 4)])
-        # Alias-endpoint create followed by property-only update does not emit spurious EndpointChange.
         alias_edge = self.apply(graph, tx, self.put('x', ExpectAbsent()), self.put('y', ExpectAbsent()),
                                 self.link('e-alias', 'x', 'y', ExpectAbsent(), weight=TextValue(kind='integer', text='1')),
                                 self.link('e-alias', 'x', 'y', ExpectVersion(1), weight=TextValue(kind='integer', text='2')))
@@ -543,7 +515,6 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
         host.detach(); connection.rollback()
 
     def test_association_pairing_blocks_orphans_on_direct_group_mutations(self):
-        """@covers CONTRACT-016-AC3"""
         from truss.groups import AuthoredValue, CreateEdge, CreateObject, Delete, GroupFailed, RootlessOwnership, StoredObjectReference, TextOrderKey, UpdateObject
         connection, host, assembly, tx = self.ready(add_graph, document_ids=('adoc',))
         graph = self.graph(assembly)
@@ -552,10 +523,8 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
         edge_id = created.results[2].identity
         obj_id = graph.read_object_by_key(tx, node_type=NodeType('adoc', 'm', 'E'), key=('e1',)).value.identity
         connection, host, assembly, tx, graph = self.committed(host, connection)
-        # Deleting only the edge row without its association object must be refused.
         orphan_obj, _, _ = self.run_group(assembly, tx, (Delete(operation='delete_edge', target=StoredObjectReference(identity=edge_id)),))
         self.assertIsInstance(orphan_obj, GroupFailed, repr(orphan_obj))
-        # Renaming the association object's primary key without moving its edge must be refused.
         rename_key, _, _ = self.run_group(assembly, tx, (
             UpdateObject(target=StoredObjectReference(identity=obj_id),
                          set=(AuthoredValue(name='id', value=TextValue(kind='string', text='e2')),), unset=()),
@@ -565,7 +534,6 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
                        values=(), order_key=TextOrderKey(text='e2')),
         ))
         self.assertIsInstance(rename_key, GroupFailed, repr(rename_key))
-        # Creating a lone association object without an edge must be refused.
         lone_obj, _, _ = self.run_group(assembly, tx, (
             CreateObject(type_definition_pin=obj_id.definition_pin,
                          values=(AuthoredValue(name='id', value=TextValue(kind='string', text='lone')),),
@@ -575,13 +543,11 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
         host.detach(); connection.rollback()
 
     def test_catalog_evolution_remaps_association_record_type_id(self):
-        """@covers CONTRACT-016-AC1"""
         import copy, json, psycopg
         from truss import CatalogDocument, CatalogRegistration
         connection, host, assembly, tx = self.ready(add_node, document_ids=('adoc',))
         host.detach(); connection.rollback()
         self.admin.execute(psycopg.sql.SQL('GRANT {} TO consumer WITH SET FALSE').format(psycopg.sql.Identifier(self.installation.registrar_role)))
-        # Revision 2: add association record E and association relationship L to existing document.
         rev2_source = copy.deepcopy(json.loads(self.documents[0].content.decode('utf8')))
         module = rev2_source['modules'][0]
         module['elements'] += [
@@ -603,7 +569,6 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
         self.documents = tuple(d.document for d in prepared2.documents)
         rows = self.admin.execute("SELECT r.rel_id,t.element FROM truss.rel_def r LEFT JOIN truss.type_def t ON t.type_id=r.assoc_type_id WHERE r.rel_id='L'").fetchall()
         self.assertEqual(rows, [('L', 'E')])
-        # Revision 3: evolve the association relationship's name (must not fail on assoc_type_id mismatch).
         rev3_source = copy.deepcopy(rev2_source)
         next(r for r in rev3_source['modules'][0]['relationships'] if r['id'] == 'L')['name'] = 'renamed-links'
         rev3_docs = (CatalogDocument('adoc', 'r3', json.dumps(rev3_source, indent=2, ensure_ascii=False).encode()),)
@@ -623,7 +588,6 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
         host.detach(); connection.rollback()
 
     def test_catalog_evolution_refuses_an_existing_record_as_a_new_association_record(self):
-        """@covers CONTRACT-016-AC1"""
         import copy, json, psycopg
         from truss import CatalogDocument, CatalogRegistration
         def add_node_and_record(source):
@@ -632,7 +596,6 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
         connection, host, assembly, tx = self.ready(add_node_and_record, document_ids=('adoc',))
         host.detach(); connection.rollback()
         self.admin.execute(psycopg.sql.SQL('GRANT {} TO consumer WITH SET FALSE').format(psycopg.sql.Identifier(self.installation.registrar_role)))
-        # Revision 2 makes the existing record E the association record of a new relationship L.
         rev2_source = copy.deepcopy(json.loads(self.documents[0].content.decode('utf8')))
         rev2_source['modules'][0]['relationships'].append({'id': 'L', 'name': 'links', 'source': [{'module': 'm', 'element': 'N'}],
             'target': [{'module': 'm', 'element': 'N', 'key': 'n-primary'}], 'sourceMultiplicity': {'min': 0, 'max': '*'},
@@ -648,11 +611,9 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
         self.assertEqual(self.admin.execute("SELECT count(*) FROM truss.rel_def WHERE rel_id='L'").fetchone()[0], 0)
 
     def test_group_over_1024_engine_operations_is_refused_before_it_runs(self):
-        """@covers CONTRACT-016-AC2"""
         connection, host, assembly, tx = self.ready(add_graph, document_ids=('adoc',))
         graph = self.graph(assembly)
         self.apply(graph, tx, self.put('a'), self.put('b'))
-        # Each new edge is two engine operations: 513 edges plan 1026.
         refused = self.apply(graph, tx, *(self.link(f'e{i}', 'a', 'b') for i in range(513)))
         self.assertIsInstance(refused, GraphRefused, repr(refused))
         self.assertEqual(refused.kind, 'invalid')
@@ -660,14 +621,12 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
         host.detach(); connection.rollback()
 
     def test_neighborhood_pages_stop_at_the_byte_limit(self):
-        """@covers CONTRACT-016-AC6"""
         connection, host, assembly, tx = self.ready(add_graph, document_ids=('adoc',))
         graph = self.graph(assembly)
         self.apply(graph, tx, self.put('a'), self.put('b'), *(self.link(f'e{i}', 'a', 'b') for i in range(5)))
         whole = graph.list_incident_edges(tx, node_type=NODE, key=('a',), direction='out').value
         self.assertIsInstance(whole, EdgePageResult, repr(whole))
         self.assertEqual(len(whole.edges), 5)
-        # A budget below the whole page returns a shorter page with a continuation, then the rest.
         keys, after, pages = [], None, 0
         while True:
             page = graph.list_incident_edges(tx, node_type=NODE, key=('a',), direction='out', continuation=after, maximum_bytes=1200).value
@@ -680,14 +639,12 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
                 break
         self.assertGreater(pages, 1)
         self.assertEqual(keys, [e.key[0].text for e in whole.edges])
-        # A budget too small for one edge is refused, never an empty page.
         tiny = graph.list_incident_edges(tx, node_type=NODE, key=('a',), direction='out', maximum_bytes=10).value
         self.assertIsInstance(tiny, GraphRefused, repr(tiny))
         self.assertEqual(tiny.kind, 'invalid')
         host.detach(); connection.rollback()
 
     def grant_two_modules(self):
-        """Give modules m and m2 their own reader and writer roles; consumer writes both."""
         import psycopg
         from truss import CatalogRuntimeConfiguration, ModuleAccessGrant, adopt_psycopg_host, create_reference_assembly
         for role in ('m2_reader', 'm2_writer'):
@@ -706,7 +663,6 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
         self.admin.execute('GRANT m2_writer TO consumer WITH SET FALSE')
 
     def grant_module(self, module):
-        """Give one more module its own reader and writer roles; consumer writes it."""
         import psycopg
         from truss import CatalogRuntimeConfiguration, ModuleAccessGrant, adopt_psycopg_host, create_reference_assembly
         reader, writer = f'{module}_reader', f'{module}_writer'
@@ -723,15 +679,6 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
         self.admin.execute(psycopg.sql.SQL('GRANT {} TO consumer WITH SET FALSE').format(psycopg.sql.Identifier(writer)))
 
     def test_cross_module_reads_refuse_membership_revoked_before_they_publish(self):
-        """@covers CONTRACT-016-AC19 — nodes live in module m, the relationship and its
-        association record in m2. Each case revokes one of the two reader memberships
-        while the read is held after admission, so only the publication-time check of
-        that route can notice: the point read's found edge, the neighborhood page's
-        collected edges (m2, under a readable node in m) and the entity events'
-        collected groups (endpoints in m, under a readable relationship in m2),
-        including a revocation that lands while the events answer is being built. A
-        non-key property of the association record is declared in a third module m3:
-        revoking it after an edge row is built must withhold the value too."""
         import threading
         import uuid
         import psycopg
@@ -783,7 +730,7 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
             def read():
                 try:
                     answers.append(reader.execute(f'SELECT truss.{function}({placeholders})', args, prepare=False).fetchone()[0])
-                except BaseException as error:  # reported on the main thread
+                except BaseException as error:
                     errors.append(error)
 
             worker = threading.Thread(target=read)
@@ -809,13 +756,10 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
         for function, args in (by_key, incident, events):
             self.assertIn(b'k1' if function != events[0] else b'contentBase64', answers(function, args))
 
-        # Both edge reads block on the object table while they build the edge row.
         for function, args in (by_key, incident):
             refused_after_revoking('m2_reader', function, args, 'LOCK TABLE truss.object IN ACCESS EXCLUSIVE MODE',
                                    'current graph reader required')
 
-        # These reads touch no new table after they collect their answer, so
-        # hold them with a test-only wrapper that waits after one chosen call.
         def gated(function, signature, arguments, call, membership='group_reader', read=events):
             self.admin.execute('DROP SEQUENCE IF EXISTS public.read_gate_calls')
             self.admin.execute('CREATE SEQUENCE public.read_gate_calls')
@@ -839,17 +783,13 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
                 self.admin.execute(f'ALTER FUNCTION truss.read_gate_original({signature}) RENAME TO {function}')
                 self.admin.execute('DROP SEQUENCE public.read_gate_calls')
 
-        # Revoked after the only group was collected.
         gated('runtime_history_group_qualified', 'jsonb,xid8,bigint,int,int,oid', 6, 1)
-        # Revoked after the answer was built, at the closing entity re-admission.
         gated('runtime_history_entity', 'jsonb,text,text', 3, 2)
-        # Revoked after an edge row already carries the third module's value.
         for read in (by_key, incident):
             self.assertIn(b'third-module', answers(*read))
             gated('runtime_graph_edge_row', 'truss.edge', 1, 1, 'm3_reader', read)
 
     def test_incident_edges_multi_module_isolation_and_unauthorized_omission(self):
-        """@covers CONTRACT-016-AC6"""
         import psycopg
         from truss import CatalogRuntimeConfiguration, ModuleAccessGrant, adopt_psycopg_host, create_reference_assembly
         connection, host, assembly, tx = self.ready(add_two_modules, document_ids=('adoc',))
@@ -865,10 +805,8 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
         k1_del_id = applied.results[3].identity
         deleted_k1 = self.apply(graph, tx, DeleteEdge(type=LINK, key=('k1-del',)))
         self.assertIsInstance(deleted_k1, GraphApplied, repr(deleted_k1))
-        # Filtering by EdgeType('adoc', 'm', 'L') returns ONLY m's edge, not m2's edge with same rel_id.
         only_m = graph.list_incident_edges(tx, node_type=NODE, key=('a',), edge_type=LINK).value
         self.assertEqual([(e.type, e.key[0].text) for e in only_m.edges], [(LINK, 'k1')])
-        # Paging across both modules with limit=1 visits both identical (rel_id, key) edges cleanly.
         p1 = graph.list_incident_edges(tx, node_type=NODE, key=('a',), limit=1).value
         self.assertEqual(len(p1.edges), 1)
         self.assertIsNotNone(p1.continuation)
@@ -876,19 +814,16 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
         self.assertEqual([(e.type, e.key[0].text) for e in p1.edges + p2.edges], [(LINK, 'k1'), (LINK_M2, 'k1')])
         self.assertIsNone(p2.continuation)
         connection, host, assembly, tx, graph = self.committed(host, connection)
-        # Revoke m2 access from consumer: list_incident_edges omits m2's edge rather than failing P1403.
         self.admin.execute('REVOKE m2_writer FROM consumer')
         visible = graph.list_incident_edges(tx, node_type=NODE, key=('a',)).value
         self.assertIsInstance(visible, EdgePageResult, repr(visible))
         self.assertEqual([(e.type, e.key[0].text) for e in visible.edges], [(LINK, 'k1')])
-        # Partner lookup for deleted LINK edge still works with partial module access (cannot read m2).
         deleted_hist = graph.entity_revisions(tx, edge_type=LINK, identity=k1_del_id).value
         self.assertIsInstance(deleted_hist, RevisionPage, repr(deleted_hist))
         self.assertEqual([(r.version, r.operation) for r in deleted_hist.revisions], [(3, 'delete'), (1, 'create')])
         host.detach(); connection.rollback()
 
     def test_feed_includes_association_edges_exact_values_and_byte_paging(self):
-        """@covers CONTRACT-016-AC8 CONTRACT-016-AC10"""
         from truss.catalog_runtime import _release
         from truss.graph import FeedPage
         def add_exact_graph(source):
@@ -907,12 +842,10 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
         self.apply(graph, tx, self.put('a', ExpectAbsent(), amount=dec, when=ts), self.put('b', ExpectAbsent()), self.put('c', ExpectAbsent()),
                    self.link('e1', 'a', 'b', ExpectAbsent(), weight=TextValue(kind='integer', text='4')))
         connection, host, assembly, tx, graph = self.committed(host, connection)
-        # Endpoint-only move (unchanged weight=4) must still appear in feed as an EdgeType update.
         self.apply(graph, tx, self.link('e1', 'a', 'c', ExpectVersion(1), weight=TextValue(kind='integer', text='4')))
         connection, host, assembly, tx, graph = self.committed(host, connection)
         self.apply(graph, tx, DeleteEdge(type=LINK, key=('e1',)))
         connection, host, assembly, tx, graph = self.committed(host, connection)
-        # Exact values round-trip through read, history and feed.
         read_a = graph.read_object_by_key(tx, node_type=NODE, key=('a',)).value
         self.assertEqual((dict(read_a.values)['amount'], dict(read_a.values)['when']), (dec, ts))
         hist_a = graph.entity_revisions(tx, node_type=NODE, key=('a',)).value
@@ -920,19 +853,15 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
         page = graph.read_feed_after(tx, after=None).value
         self.assertIsInstance(page, FeedPage, repr(page))
         self.assertEqual(len(page.transactions), 3)
-        # Tx 1: 3 nodes + 1 merged LINK edge (no raw NodeType 'E').
         tx1 = page.transactions[0].changes
         self.assertEqual([(c.type, c.key[0].text, c.operation) for c in tx1],
                          [(NODE, 'a', 'create'), (NODE, 'b', 'create'), (NODE, 'c', 'create'), (LINK, 'e1', 'create')])
         self.assertEqual((dict(tx1[0].values)['amount'], dict(tx1[0].values)['when']), (dec, ts))
         self.assertEqual(dict(tx1[3].values)['weight'], TextValue(kind='integer', text='4'))
-        # Tx 2: endpoint-only move appears as LINK update (not empty).
         tx2 = page.transactions[1].changes
         self.assertEqual([(c.type, c.key[0].text, c.operation) for c in tx2], [(LINK, 'e1', 'update')])
-        # Tx 3: merged LINK delete.
         tx3 = page.transactions[2].changes
         self.assertEqual([(c.type, c.key[0].text, c.operation) for c in tx3], [(LINK, 'e1', 'delete')])
-        # Byte-bounded feed paging stops cleanly before exceeding maximum_bytes instead of raising 54000.
         manifest, digest, _ = _release()
         tx1_bytes = connection.execute(
             'SELECT octet_length(truss.person_graph_read_after(NULL,1,%s::jsonb,16777216,%s,%s))',
@@ -945,13 +874,6 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
         host.detach(); connection.rollback()
 
     def test_concurrent_identical_request_replays_after_interleaved_commit(self):
-        """@covers CONTRACT-016-AC5
-
-        Two connections race one request id (CONTRACT-020 OQ-4). Writer A applies it and holds its transaction open,
-        so Writer B's original-request read finds no receipt. Writer A commits between Writer B's rounds, as soon as
-        B's original-request read has run; B's native apply then reports a request conflict, the retried
-        original-request read finds A's receipt and B replays A's result.
-        """
         connection, host, assembly, tx = self.ready(add_node, document_ids=('adoc',))
         graph = self.graph(assembly)
         ops = (self.put('race-1', ExpectAny(), name='first'),)
@@ -965,7 +887,7 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
         def between_rounds(transaction, work, **options):
             result = run_round(transaction, work, **options)
             rounds.append(None)
-            if len(rounds) == 1:  # Writer B's original-request read has seen no receipt: Writer A commits now
+            if len(rounds) == 1:
                 host.detach(); connection.commit()
             return result
         other_host._run_operation = between_rounds
@@ -978,25 +900,21 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
         other_host.detach(); other_connection.rollback()
 
     def test_edge_partner_with_property_events_and_same_tx_edge_revisions(self):
-        """@covers CONTRACT-016-AC7 CONTRACT-016-AC8"""
         from truss.graph import FeedPage
         connection, host, assembly, tx = self.ready(add_graph, document_ids=('adoc',))
         graph = self.graph(assembly)
         start = graph.read_feed_after(tx).value.next
         self.apply(graph, tx, self.put('a'), self.put('b'), self.link('e1', 'a', 'b', weight=TextValue(kind='integer', text='1')))
         connection, host, assembly, tx, graph = self.committed(host, connection)
-        # Tx 2 updates e1 (emitting 'property' journal rows before e2) AND creates e2 in the same tx.
         tx2 = self.apply(graph, tx, self.link('e1', 'a', 'b', weight=TextValue(kind='integer', text='2')),
                          self.link('e2', 'a', 'b', weight=TextValue(kind='integer', text='10')))
         e2_id = tx2.results[1].identity
         connection, host, assembly, tx, graph = self.committed(host, connection)
         self.apply(graph, tx, DeleteEdge(type=LINK, key=('e2',)))
         connection, host, assembly, tx, graph = self.committed(host, connection)
-        # Partner lookup for deleted e2 must skip e1's 'property' events instead of crashing with KeyError.
         e2_hist = graph.entity_revisions(tx, edge_type=LINK, identity=e2_id).value
         self.assertIsInstance(e2_hist, RevisionPage, repr(e2_hist))
         self.assertEqual([(r.version, r.operation) for r in e2_hist.revisions], [(3, 'delete'), (1, 'create')])
-        # Same-transaction create -> update -> delete on one edge preserves every revision in history and feed.
         same_tx = self.apply(graph, tx, self.link('e3', 'a', 'b', ExpectAbsent(), weight=TextValue(kind='integer', text='5')),
                              self.link('e3', 'a', 'b', ExpectVersion(1), weight=TextValue(kind='integer', text='6')),
                              DeleteEdge(type=LINK, key=('e3',)))
@@ -1012,19 +930,15 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
         host.detach(); connection.rollback()
 
     def test_updates_to_one_edge_in_one_transaction_merge_into_one_revision(self):
-        """@covers CONTRACT-016-AC7 CONTRACT-016-AC8"""
         from truss.graph import FeedPage
         connection, host, assembly, tx = self.ready(add_graph, document_ids=('adoc',))
         graph = self.graph(assembly)
         self.apply(graph, tx, self.put('a'), self.put('b'), self.put('c'), self.link('e1', 'a', 'b', weight=TextValue(kind='integer', text='1')))
         connection, host, assembly, tx, graph = self.committed(host, connection)
         start = graph.read_feed_after(tx).value.next
-        # Values only, then endpoints only: two journal events of different halves. Adjacency alone would
-        # pair the second operation's edge-row event with the first operation's object event.
         applied = self.apply(graph, tx, self.link('e1', 'a', 'b', ExpectVersion(1), weight=TextValue(kind='integer', text='2')),
                              self.link('e1', 'a', 'c', ExpectVersion(2), weight=TextValue(kind='integer', text='2')))
         self.assertEqual([(r.outcome, r.version) for r in applied.results], [('changed', 2), ('changed', 3)])
-        # Endpoints only, then values only: the edge-row event precedes the object event.
         applied = self.apply(graph, tx, self.link('e1', 'a', 'b', ExpectVersion(3), weight=TextValue(kind='integer', text='2')),
                              self.link('e1', 'a', 'b', ExpectVersion(4), weight=TextValue(kind='integer', text='3')))
         self.assertEqual([(r.outcome, r.version) for r in applied.results], [('changed', 4), ('changed', 5)])
@@ -1039,13 +953,6 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
         host.detach(); connection.rollback()
 
     def test_page_byte_limit_is_the_returned_page(self):
-        """A page budget is the returned JSON's UTF-8 length.
-
-        One byte under the two-item candidate returns the first item: edges set more, and the feed resumes
-        at the second transaction. That candidate counts UTF-8 bytes and the separator between items. A
-        refusal there fails. One byte under a page that cannot shrink, and a budget too small for one item,
-        raise 54000.
-        """
         import base64
         import json
         import psycopg
@@ -1098,8 +1005,6 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
         self.assertEqual([edge['key'] for edge in one_page['edges']], ['a'])
         self.assertIs(one_page['more'], True)
         self.assertEqual(edges(len(one)), one)
-        # One byte under the more=true two-edge candidate. The serialized page's 54000 is a different
-        # check: an undercount still refuses there, and this call must return the first edge instead.
         edge_two = connection.execute(
             "SELECT octet_length(convert_to(jsonb_build_object('edges','[]'::jsonb,'more',true)::text,'UTF8'))"
             "+octet_length(convert_to((page->'edges'->0)::text,'UTF8'))+2"
@@ -1137,8 +1042,6 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
         counted_page = json.loads(counted)
         self.assertEqual(counted_page['transactions'], feed_page['transactions'][:1])
         self.assertEqual(counted_page['next'], 'truss-graph-feed/0.1:' + feed_page['transactions'][1]['writerXid'])
-        # The second transaction is checked at its own position, with the separator included.
-        # One byte under that candidate must keep the first transaction. A refusal fails.
         feed_two = connection.execute(
             "SELECT octet_length(convert_to(jsonb_build_object('transactions','[]'::jsonb,'next',page->'transactions'->1->>'position')::text,'UTF8'))"
             "+octet_length(convert_to((page->'transactions'->0)::text,'UTF8'))+2"
@@ -1162,8 +1065,6 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
             'SELECT truss.person_graph_entity_events(%s::jsonb,65536,16777216,%s,%s)',
             (selection, release, digest)).fetchone()[0])
         canonical(events)
-        # The history group measures its own text, which can be larger than the final page, so the
-        # returned length is not a budget that reads the same page again. One byte under it still refuses.
         assert_refused(
             'SELECT truss.person_graph_entity_events(%s::jsonb,65536,%s,%s,%s)',
             (selection, len(events) - 1, release, digest))
@@ -1193,7 +1094,6 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
         return connection, host, assembly, adopted.value, self.graph(assembly)
 
     def test_graph_reads_in_a_read_only_transaction(self):
-        """@covers CONTRACT-016-AC12"""
         connection, host, assembly, tx = self.ready(add_graph, document_ids=('adoc',))
         graph = self.graph(assembly)
         applied = self.apply(graph, tx, self.put('a', name='n'), self.put('b'), self.link('e1', 'a', 'b'))
@@ -1227,10 +1127,6 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
         host.detach(); connection.rollback()
 
     def test_one_connection_keeps_working_after_a_read_only_graph_read(self):
-        """A read-only graph read must leave the connection usable.
-
-        @covers CONTRACT-016-AC12
-        """
         import psycopg
         from truss import CatalogRuntimeConfiguration, adopt_psycopg_host, create_reference_assembly
         connection, host, assembly, tx = self.ready(add_graph, document_ids=('adoc',))
@@ -1278,7 +1174,6 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
                 held.rollback()
 
     def _replace_edge_after_catalog_field(self, generation):
-        """Accept one new edge field and one new node field, then replace e1 and a."""
         import copy, json, psycopg
         from truss import CatalogDocument, CatalogRegistration
         source = copy.deepcopy(json.loads(self.documents[0].content))
@@ -1314,13 +1209,6 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
         write_connection.commit()
 
     def test_catalog_change_during_a_read_is_refused(self):
-        """A catalog acceptance between a read's statements must not drop a field.
-
-        The read fetches the catalog. Another session then accepts a new field and
-        replaces edge e1 so weight=5 becomes new='Y'. Edge, neighbourhood and feed
-        refuse. History reports busy. The object read returns the complete new
-        value. @covers CONTRACT-016-AC12
-        """
         from truss import host_operations as ho
         connection, host, assembly, tx = self.ready(add_graph, document_ids=('adoc',))
         graph = self.graph(assembly)
@@ -1364,9 +1252,6 @@ class GraphInterfaceTests(object_tests.ObjectMutationTests):
                         ho._execute_program = original
                         host.detach(); connection.rollback()
                     self.assertIsInstance(result, Ok, repr(result)[:800])
-                    # The row and history readers report retryable catalog locks as busy.
-                    # Feed reports catalog_changed. The object statement reads the
-                    # current catalog with the values and returns the new field.
                     if name == 'object':
                         self.assertIsInstance(result.value, GraphObject, repr(result.value))
                         values = dict(result.value.values)

@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Native argument decoding only; does not invoke or qualify admission routines."""
 import unittest
 from dataclasses import replace
 from test_native_pg8000 import NativeBoundaryFixture
@@ -21,7 +20,6 @@ class NativeAdmissionEncodingTests(NativeBoundaryFixture, unittest.TestCase):
                 fields['configuration_profile'] = b'\x00configuration'
                 expected.append(fields['configuration_profile'])
             packet = encode_admission_request(replace(base, **fields), '9223372036854775807')
-            # Evaluate the exact argument expressions; no routine or authority fixture is installed.
             expressions = packet.sql.split('(', 1)[1][:-1]
             with self.subTest(family=family):
                 self.assertEqual(self.boundary.run('SELECT ' + expressions), [expected])

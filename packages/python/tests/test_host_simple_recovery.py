@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Original selected host simple-call flush witness; not a public SQL profile."""
 import unittest
 from dataclasses import replace
 from unittest.mock import patch
@@ -49,7 +48,6 @@ class HostSimpleRecoveryTests(deadline.custody.NativeBoundaryFixture,unittest.Te
         self.assertFalse(confirmed_host_simple_basis(self.boundary))
         self.assertEqual(self.session.rollback().error.code,'execution_obligation')
         self.assertIs(self.boundary.last_call,before)
-        # Original host alias cleanup is outside the admitted recovery profile.
     def test_missing_and_foreign_witness_refuse_without_sql(self):
         self.baseline();self.session.begin()
         with self.assertRaises(Exception):self.boundary.run('SELECT 1/0')
@@ -108,8 +106,6 @@ class HostSimpleRecoveryTests(deadline.custody.NativeBoundaryFixture,unittest.Te
         def write(stream,data):
             writes.append(data);return original_write(stream,data)
         def describe(name):
-            # Fault fixture: send a genuine missing-statement Describe after
-            # successful original Parse; original Bind still queues behind it.
             return CoreConnection.send_DESCRIBE_STATEMENT(self.connection,b'missing_describe_fixture\0')
         with patch.object(self.connection,'send_DESCRIBE_STATEMENT',side_effect=describe),patch.object(core,'_flush',side_effect=flush),patch.object(core,'_write',side_effect=write):
             with self.assertRaises(Exception):self.boundary.run('SELECT :value::text',value='x')

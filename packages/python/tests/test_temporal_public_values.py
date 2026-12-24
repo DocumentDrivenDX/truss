@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Construction controls for the explicit public temporal DTO namespace."""
 from dataclasses import FrozenInstanceError
 import base64
 import json

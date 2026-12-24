@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Read-only preview carrier and strict native result projection controls."""
 import json
 import unittest
 

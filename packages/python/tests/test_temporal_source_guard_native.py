@@ -1,7 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""TN02–04 installed real-source controls. No prefilter or materialization claim
-is accepted without first-fetch refusal and actual coordinated observations.
-"""
 import copy
 import json
 from uuid import uuid4
@@ -42,8 +39,6 @@ class TemporalSourceGuardNativeTests(fixture.TemporalNativeFixture):
                     original = self.admin.execute('SELECT props FROM truss.object WHERE id=%s AND type_id=%s', (int(target.id), self.selected_type)).fetchone()[0]
                     try:
                         self.fault(target, field, cell)
-                        # Only id is projected: every faulted temporal member is
-                        # unprojected. First/last exclusion and LIMIT1 both run.
                         for predicate in ('q.id<>%s', 'q.id=%s'):
                             selected_id = int(target.id) if predicate=='q.id<>%s' else int(first.id)
                             with self.subTest(page=page, field=field, target=target.id, predicate=predicate):
@@ -56,7 +51,6 @@ class TemporalSourceGuardNativeTests(fixture.TemporalNativeFixture):
 
     def test_scan_and_byte_caps_refuse_complete_source(self):
         connection, host, assembly, transaction = self.ready_temporal()
-        # Rootless complete bag charge is the sum of actual props::text bytes.
         charge = self.admin.execute('SELECT sum(octet_length(props::text)) FROM truss.object WHERE type_id=%s', (self.selected_type,)).fetchone()[0]
         self.assertGreater(charge, 20000)
         for page in (False, True):
@@ -178,8 +172,6 @@ class TemporalSourceGuardNativeTests(fixture.TemporalNativeFixture):
                     finally:
                         self.admin.execute('SELECT pg_advisory_unlock(%s)',(lock_key,))
                         if not future.done():connection.cancel()
-                # Session advisory locks are transaction-level in the reader.
-                # End that snapshot and release them before the next schedule.
                 host.detach();connection.commit();connection,host,assembly,transaction=self.consumer()
                 binding,requirements=self.capture(connection)
         print('temporal-statement-snapshot '+json.dumps({'isolation':'read committed','events':events},sort_keys=True))
