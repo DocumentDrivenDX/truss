@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""UMF's Rust DDD inspector validates original bytes separately from core."""
 import hashlib
 import json
 import unittest

@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Tiny authentic DEV-owner native fixture; no released cohort claim."""
 from hashlib import sha256
 import json
 import os
@@ -29,8 +28,6 @@ class TemporalNativeFixture(ordinary_fixture.ObjectMutationTests):
         result=assembly.apply_in_transaction(tx,original,request,documents=self.documents,
             bun_executable=os.environ.get('TRUSS_BUN_EXECUTABLE','bun'))
         if not isinstance(result,Ok):
-            # Facade errors must retain the actual underlying host diagnosis;
-            # looking for facade._host would replace it with AttributeError.
             underlying=getattr(assembly,'_assembly',assembly)
             self.fail(repr(result)+' '+str(underlying._host._custody.last_attempt.error))
         return result.value,original,request
@@ -139,7 +136,6 @@ class TemporalNativeFixture(ordinary_fixture.ObjectMutationTests):
         return (binding, self.selected_type, 'a-primary', json.dumps(requirements)) if page else (binding, self.selected_type, json.dumps(requirements))
 
     def fault(self, identity, property_name, cell):
-        """Named administrative corruption only; baseline rows came from public writes."""
         self.admin.execute('ALTER TABLE truss.object DISABLE TRIGGER USER')
         try:
             self.admin.execute('UPDATE truss.object SET props=jsonb_set(props,%s,%s::jsonb,true) WHERE id=%s AND type_id=%s',

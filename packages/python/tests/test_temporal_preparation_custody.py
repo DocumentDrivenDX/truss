@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""F8 transport component using exact DEV owner inspection fixtures."""
 import copy
 from hashlib import sha256
 import json

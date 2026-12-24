@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Owner-private native tuple binding only; no authority/anchor/permit claim."""
 from importlib.resources import files
 import psycopg
 import time
@@ -29,8 +28,6 @@ class PreparationPermitBindingNativeTests(base.PublicCreateGroupTests):
         self.admin.execute(sql.SQL('ALTER FUNCTION truss.require_preparation_peer_xid(int4,xid8) OWNER TO {}').format(sql.Identifier(owner)))
         self.admin.execute(files('truss').joinpath('_security_bootstrap','preparation-permit-binding-check.sql').read_text())
         self.admin.execute(sql.SQL('ALTER FUNCTION truss.check_preparation_permit_binding(int4,int4) OWNER TO {}').format(sql.Identifier(owner)))
-        # Diagnostic wrapper only: no protected rows or authority are returned.
-        # Production callers receive no execution on either private primitive.
         self.admin.execute('CREATE FUNCTION truss.binding_check_probe(a int4,c int4) RETURNS boolean LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$ SELECT truss.check_preparation_permit_binding(a,c) $$')
         self.admin.execute(sql.SQL('ALTER FUNCTION truss.binding_check_probe(int4,int4) OWNER TO {}').format(sql.Identifier(owner)))
         self.admin.execute('REVOKE ALL ON FUNCTION truss.binding_check_probe(int4,int4) FROM PUBLIC')
@@ -42,8 +39,6 @@ class PreparationPermitBindingNativeTests(base.PublicCreateGroupTests):
         data.execute('BEGIN ISOLATION LEVEL REPEATABLE READ')
         actual_xid = int(data.execute('SELECT pg_catalog.pg_current_xact_id()::text').fetchone()[0])
         self.assertEqual(self.admin.execute('SELECT truss.require_preparation_peer_xid(%s,%s::xid8)::text',(data.info.backend_pid,str(actual_xid))).fetchone(),(str(actual_xid),))
-        # The forged epoch has identical native32 bits but is outside the
-        # native allocator horizon. It cannot become admission evidence.
         self.assertEqual((actual_xid+2**32) & 0xffffffff,actual_xid & 0xffffffff)
         with self.assertRaises(psycopg.errors.ObjectNotInPrerequisiteState):
             self.admin.execute('SELECT truss.require_preparation_peer_xid(%s,%s::xid8)',(data.info.backend_pid,str(actual_xid+2**32)))
@@ -61,8 +56,6 @@ class PreparationPermitBindingNativeTests(base.PublicCreateGroupTests):
         self.assertEqual(fields(self.admin),[(2147400100,self.admin.info.backend_pid,'ExclusiveLock'),
             (2147400101,7,'ShareLock'),(2147400102,data.info.backend_pid,'ShareLock'),
             (2147400103,actual_xid & 0xffffffff,'ShareLock'),(2147400104,actual_xid >> 32,'ShareLock')])
-        # A second original backend may share individual field values; its
-        # own coherent tuple/slot remains separate and never unioned by PID.
         peer = psycopg.connect(**psycopg.conninfo.conninfo_to_dict(self.info.connection_uri),autocommit=True)
         self.addCleanup(peer.close)
         peer.execute('BEGIN')
@@ -87,8 +80,6 @@ class PreparationPermitBindingNativeTests(base.PublicCreateGroupTests):
         self.assertEqual(fields(self.admin),[])
         self.assertFalse(check(7,self.admin))
         self.assertEqual(data.execute('SELECT pg_catalog.pg_current_snapshot()::text').fetchone(),snapshot)
-        # Weakened control: bare binding can be re-minted in a later
-        # coordinator transaction. It is not original-anchor/attempt custody.
         self.admin.execute('BEGIN')
         mint(self.admin,7,actual_xid)
         self.assertTrue(check(7,self.admin))
@@ -108,7 +99,6 @@ class PreparationPermitBindingNativeTests(base.PublicCreateGroupTests):
                 self.fail('Original coordinator termination not observed')
             time.sleep(.01)
         self.assertEqual(data.execute('SELECT truss.binding_check_probe(%s,%s)',(11,lost_pid)).fetchone(),(False,))
-        # These are native xid8 codec vectors, not live authenticated cuts.
         for xid in (1,2**31-1,2**31,2**32-1,2**32,2**63-1,2**63,2**64-2**32-1,2**64-2,2**64-1):
             with self.subTest(xid=xid):
                 self.admin.execute('BEGIN')

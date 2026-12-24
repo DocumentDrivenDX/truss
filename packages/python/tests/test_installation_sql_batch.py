@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Offline controls for bounded, ordered installer DDL submissions."""
 
 import unittest
 
@@ -54,7 +53,7 @@ class InstallationSqlBatchTests(unittest.TestCase):
 
     def test_utf8_limit_includes_batch_separator(self):
         first = "a" * 65_534
-        second = "é" * 32_767 + "b"  # exactly 65,535 UTF-8 bytes
+        second = "é" * 32_767 + "b"
         third = "SELECT 3;"
         self.assertEqual(
             len(first.encode("utf-8")) + len(second.encode("utf-8")) + 3, 128 * 1024

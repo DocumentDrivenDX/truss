@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Arras view metadata remains source data through native Truss and Weft."""
 from hashlib import sha256
 import json
 

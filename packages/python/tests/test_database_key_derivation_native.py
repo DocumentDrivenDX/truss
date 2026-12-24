@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Database derivation matches UMF and preserves source constraints without clients."""
 import base64
 from dataclasses import replace
 import json
@@ -60,7 +59,6 @@ class DatabaseKeyDerivationTests(typed.TypedKeyTests):
                 actual=self.admin.execute('SELECT truss.encode_umf_scalar_key_tuple(%s::jsonb,%s::jsonb)',(json.dumps(cells),json.dumps(facets))).fetchone()[0]
                 self.assertEqual(bytes(actual),oracle.tuple_bytes,(core,vector['id']))
                 self.assertEqual(bytes(actual).hex(),vector['expectedHex'])
-        # Multi-byte count and payload framing, exact Unicode sequence and empty binary.
         for cells in ([{'kind':'boolean','value':False}]*128,[{'kind':'string','text':'雪'*128},{'kind':'binary','text':''}]):
             facets=[{}]*len(cells)
             frame=bytes(self.admin.execute('SELECT truss.encode_umf_scalar_key_tuple(%s::jsonb,%s::jsonb)',(json.dumps(cells),json.dumps(facets))).fetchone()[0])

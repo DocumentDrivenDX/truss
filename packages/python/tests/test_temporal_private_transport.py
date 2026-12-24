@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Private transport component controls; these are not native admission proof."""
 import base64
 import copy
 import json

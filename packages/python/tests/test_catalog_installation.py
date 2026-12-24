@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Actual original-owner DDL constructor; no ready installation publication."""
 import json
 import unittest
 from unittest.mock import patch
@@ -73,7 +72,6 @@ class CatalogInstallationInputTests(unittest.TestCase):
 
 class CatalogInstallationNativeTests(NativeBoundaryFixture,unittest.TestCase):
     def setUp(self):
-        # The constructor owns this administrative transaction; no runtime mediator.
         self.connection=self.Connection(**self.kwargs)
         self.connection.run('SELECT 1')
 
@@ -121,7 +119,6 @@ class CatalogInstallationNativeTests(NativeBoundaryFixture,unittest.TestCase):
             def _transaction_status(self):return connection._transaction_status
             def run(self,sql):
                 if sql.startswith('SELECT pg_catalog.jsonb_build_object(') and "'namespace'" in sql:
-                    # Transactional control makes the otherwise empty rule surface observable.
                     connection.run('CREATE VIEW truss.constructor_rule_control AS SELECT 1 AS value')
                     for category,table,join,identity,expression in (
                         ('defaults','pg_attrdef','JOIN pg_catalog.pg_class c ON c.oid=x.adrelid JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace','x.oid','pg_catalog.pg_get_expr(x.adbin,x.adrelid,false)'),

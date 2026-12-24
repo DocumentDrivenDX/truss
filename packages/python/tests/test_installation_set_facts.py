@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Pure controls for exact installation privilege facts and routine lookup."""
 
 import unittest
 

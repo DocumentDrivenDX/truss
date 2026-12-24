@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Actual public atomic capacity; no deadline increases or no-op substitutes."""
 from dataclasses import replace
 import json
 import os
@@ -29,7 +28,6 @@ class GroupCapacityTests(base.PublicCreateGroupTests):
                 self.statistics_setup_error=type(error).__name__
 
     def capture_statistics(self,connection,host,phase):
-        """Optional completed-call observations; never qualify clean timing."""
         if not self.statistics_directory:return
         observation={'phase':phase,'test':self.id(),'source':os.environ.get('GITHUB_SHA','local'),
             'platform':platform.system().lower()+'-'+platform.machine(),'status':'unavailable',
@@ -44,8 +42,6 @@ class GroupCapacityTests(base.PublicCreateGroupTests):
             elif custody.quarantined or custody.pending is not None or custody.reservation is not None:
                 observation['reason']='connection_custody_unavailable'
             else:
-                # Contain only a diagnostic query failure, preserving all original
-                # effects and the apply result. Never recover a failed host here.
                 with connection.transaction():
                     observation['tracking']=connection.execute('SHOW track_functions').fetchone()[0]
                     if observation['tracking']=='all':
@@ -73,9 +69,6 @@ class GroupCapacityTests(base.PublicCreateGroupTests):
             if self.statistics_setup_error:
                 observation['reason']='tracking_setup_'+self.statistics_setup_error
             else:
-                # Closing a client may precede backend exit/statistics flush.
-                # One fresh check records this race; it does not wait or recover
-                # a quarantined host to obtain diagnostic data.
                 self.admin.execute('SELECT pg_catalog.pg_stat_clear_snapshot()').fetchone()
                 pending=self.admin.execute("""SELECT pid FROM pg_catalog.pg_stat_activity
                     WHERE pid=ANY(%s::int[]) OR (datname=pg_catalog.current_database()
@@ -119,7 +112,6 @@ class GroupCapacityTests(base.PublicCreateGroupTests):
         results=created.value.response.semantic.results
         self.assertEqual(len(results),1024);self.assertTrue(all(r.outcome=='created' for r in results))
         identities=tuple(r.identity for r in results)
-        # The bound belongs to each group, not all creates in the caller's transaction.
         later=context.input((self.create(label='later-group',value='extra',record='B',alias=ABSENT),),MapValue(entries=()))
         following=assembly.apply_in_transaction(tx,later,context.request('following-group'),documents=self.documents)
         self.capture_statistics(connection,host,'following')

@@ -1,7 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Foreign catalog descriptors must refuse before row decoding or callback.
-@covers US-056-AC10
-"""
+"""@covers US-056-AC10"""
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -42,7 +40,7 @@ class CatalogCursor:
             width = (7, 12, 9)[self.stage - 1]
             self.description = [SimpleNamespace(type_code=25) for _ in range(width)]
             if self.stage == self.bad_stage:
-                self.description[0].type_code = 19  # native NAME, not TEXT
+                self.description[0].type_code = 19
 
     def fetchmany(self, count):
         if self.stage == self.bad_stage:

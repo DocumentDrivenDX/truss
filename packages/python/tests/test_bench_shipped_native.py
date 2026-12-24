@@ -1,8 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""M1a smoke test: the shipped-driver bench runner converts its invented corpus to the
-loader ABI and drives one full ``load_single_transaction`` trial into an installed copy
-store, then checks all five table counts against the corpus formula. Small on purpose:
-no performance measurement here."""
 from contextlib import contextmanager
 import importlib.util
 import json
@@ -36,7 +32,6 @@ def bench():
 
 
 def _umf_root(bench) -> str | None:
-    """A UMF checkout whose HEAD matches the loader pin, accepting git worktrees."""
     pinned = bench.pinned_revision()
     candidates = []
     if os.environ.get('TRUSS_UMF_ROOT'):
@@ -55,8 +50,6 @@ def _umf_root(bench) -> str | None:
 
 @pytest.fixture(scope='module')
 def loader_binary(bench):
-    """The release binary built from this checkout plus its matching UMF root; skips when
-    cargo or a pinned UMF checkout is unavailable."""
     if shutil.which('cargo') is None:
         pytest.skip('cargo is not installed; truss-bulk-loader cannot be built here')
     umf_root = _umf_root(bench)
@@ -100,14 +93,12 @@ def test_bench_corpus_named_counts(bench, tmp_path):
     assert named['kinds'] == {'doc': documents, 'folder': folders,
                               'links': expected_links - documents, 'in': documents}
 
-    # Seeded generation: repeated invocations produce identical invented data.
     second_dir = tmp_path / 'corpus-b'
     bench.generate_corpus(second_dir, documents, folders)
     for name in ('folders.jsonl', *sorted(p.name for p in first_dir.glob('docs.*.jsonl')),
                  *sorted(p.name for p in first_dir.glob('links.*.jsonl'))):
         assert (first_dir / name).read_bytes() == (second_dir / name).read_bytes(), name
 
-    # Topology spot checks against the generator's formulas.
     by_id = {record['i']: record for record in records if record['k'] == 'doc'}
     assert by_id[bench.doc_id(5)]['t'].startswith('Field note 000005: ')
     assert len(by_id[bench.doc_id(5)]['n']) >= 2300
@@ -125,7 +116,6 @@ def test_bench_corpus_named_counts(bench, tmp_path):
     for index in range(documents):
         assert membership_by_src[bench.doc_id(index)]['ti'] == f'f{index % folders:04d}'
 
-    # Converter: contiguous ids from the base, carriers in key order, absent states kept.
     authored = bench.loader_records_from_corpus(records, first_id=900000)
     assert [entry['id'] for entry in authored] == list(range(900000, 900000 + len(records)))
     folder_entry = authored[0]
@@ -167,7 +157,7 @@ def test_root_tracker_backs_off_and_reports_a_missed_loader(
     assert tracker.loader_pids == set()
 
 
-@pytest.mark.slow  # builds the release loader binary and runs one full trial; nightly job
+@pytest.mark.slow
 def test_bench_shipped_smoke(bench, loader_binary, tmp_path):
     binary, umf_root = loader_binary
     documents, folders = 25, 5
@@ -193,19 +183,12 @@ def test_bench_shipped_smoke(bench, loader_binary, tmp_path):
     expected = bench.expected_table_counts(documents, folders)
     assert counts == expected, (counts, expected)
     assert {table: receipt['rows'] for table, receipt in outcome['receipts'].items()} == expected
-    # The loader report's row count equals the sum over all five COPY tables: every
-    # logical object contributes rows to four of them (object, key_bucket_guard,
-    # object_key_bucket, graph_copy_item) and every edge record to the fifth (edge),
-    # so each rendered row landed in exactly one written table.
     assert outcome['loader_report']['rows'] == sum(expected.values())
-    # Clock fields present and honest: total positive, phases covering it exactly.
     assert outcome['seconds'] > 0
     assert set(outcome['phases']) == {'lock_preflight_drop_first_batch_render', 'copy_stream_and_later_render',
                                       'rebuild_analyze_cleanup_commit'}
     assert sum(outcome['phases'].values()) == pytest.approx(outcome['seconds'], rel=1e-6, abs=1e-9)
     assert all(seconds >= 0 for seconds in outcome['phases'].values())
-    # The persistent roots can be sampled throughout the trial. The loader can
-    # exit between samples, in which case its peak is unavailable.
     roots = outcome['roots']
     assert roots['driver_pid'] == os.getpid()
     assert roots['postmaster_pid'] == postmaster_pid
@@ -218,6 +201,4 @@ def test_bench_shipped_smoke(bench, loader_binary, tmp_path):
     if loader_peak != 'unavailable':
         assert isinstance(loader_peak, int) and loader_peak > 0
         assert roots['loader_pids']
-    # The tree peak is a per-sample sum across the whole postmaster tree, so it must be at
-    # least as large as the largest single process sampled from that tree.
     assert roots['peak_postmaster_tree_bytes'] >= roots['peak_postmaster_process_bytes']

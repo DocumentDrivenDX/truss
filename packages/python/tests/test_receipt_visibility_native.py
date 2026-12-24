@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Basic public committed receipt token and authority inclusion workflows."""
 import base64,json
 from truss import (Ok,ReceiptIncluded,ReceiptVisibilityUnavailable,CatalogRevisionProbe,PreparedGroup,adopt_psycopg_host,create_reference_assembly,CatalogRuntimeConfiguration)
 from truss.contracts import ABSENT
@@ -45,9 +44,6 @@ class ReceiptVisibilityTests(mutation_tests.ObjectMutationTests):
         applied,input,request=self.run_group(assembly,tx,(self.create(),),'receipt')
         token=applied.response.receipt_token;identity=applied.response.semantic.results[0].identity
         host.detach();connection.commit()
-        # The original pending token becomes reached directly at commit. Do
-        # not replay the request first: replay returns the same token and would
-        # conceal a regression in the token returned by the original writer.
         reader_connection,reader_host,reader_assembly,reader_tx=self.readonly()
         reached_original=reader_assembly.reached_in_transaction(reader_tx,token)
         self.assertIsInstance(reached_original,Ok);self.assertIsInstance(reached_original.value,ReceiptIncluded)
@@ -77,8 +73,6 @@ class ReceiptVisibilityTests(mutation_tests.ObjectMutationTests):
         connection,host,assembly,tx=self.ready()
         created,_,_=self.run_group(assembly,tx,(self.create(),));identity=created.response.semantic.results[0].identity
         self.assertIs(created.response.receipt_token,ABSENT)
-        # The receipt must also work when its writer transaction has no creation
-        # or update journal events to use as a position shortcut.
         host.detach();connection.commit();connection,host,assembly,tx=self.consumer()
         noop,input,request=self.run_group(assembly,tx,(UpdateObject(target=StoredObjectReference(identity=identity),set=(),unset=()),),'noop')
         self.assertIsInstance(noop,GroupSuccess);self.assertEqual(noop.response.semantic.results[0].events,())

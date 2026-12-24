@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Synthetic invalidation controls; native custody is qualified separately."""
 import unittest
 from types import SimpleNamespace as S
 from truss._native_epoch_acquisitions import NativeEpochAcquisitions,NativeEpochAcquisition

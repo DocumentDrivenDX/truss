@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Independent journal-only authority and complete retained group discovery."""
 import psycopg
 from truss import (Ok, ModuleAccessGrant, ModuleAuditGrant, LoadAuditUnavailable,
     MutationGroupAuditPage, MutationGroupAuditListingEnd, PersonRuntimeStatus, ObjectReadRefused,
@@ -77,7 +76,6 @@ class AuditDisclosureNativeTests(base.ObjectMutationTests):
         self.assertIsInstance(page,MutationGroupAuditPage,repr(page))
         self.assertEqual(page.asserted_action,'first-a')
         self.assertNotIn('a-secret',repr(page));self.assertNotIn('b-secret',repr(page))
-        # A journal role grants no ordinary table/record reader authority.
         denied=a.get_object_in_transaction(t,document_id='adoc',module_id='m',record_id='A',object_id=1)
         self.assertIsInstance(denied,Ok,repr(denied))
         self.assertIsInstance(denied.value,ObjectReadRefused,repr(denied.value))

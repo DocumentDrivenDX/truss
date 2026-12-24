@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Original scheduling clocks and native savepoint containment, not I/O bounds."""
 import unittest
 from unittest.mock import patch
 from test_native_pg8000 import NativeBoundaryFixture
@@ -30,7 +29,6 @@ class DeadlineClockTests(unittest.TestCase):
             with self.assertRaises(NativeDeadlineExpired): deadline.begin_settlement()
             self.assertEqual(deadline.settlement_cutoff_ns,35000000)
 
-# Reuse only fixture setup, not inherited test membership.
 class NativeDeadlineTests(NativeBoundaryFixture, unittest.TestCase):
     def setUp(self):
         super().setUp()
@@ -141,7 +139,6 @@ class NativeDeadlineTests(NativeBoundaryFixture, unittest.TestCase):
         self.assertEqual(run.completion.deadline_basis[3],0)
 
     def test_real_elapsed_native_call_ingress_timeout_quarantines(self):
-        # Explicit native timing fixture, never a shipped SQL registration.
         from time import monotonic
         sql='SELECT :value::pg_catalog.text FROM pg_catalog.pg_sleep(2)'
         self.runner.limits=NativeTextLimits(ordinary_ms=200)

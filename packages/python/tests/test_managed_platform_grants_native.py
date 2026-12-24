@@ -1,10 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Managed platform ACLs injected by a native PostgreSQL event trigger.
-
-The trigger is owned by the fixture superuser. Installation runs as a separate
-database owner with CREATEROLE, so successful cases cannot disable the trigger
-or manufacture a successful result in Python.
-"""
 from uuid import uuid4
 from urllib.parse import urlparse, urlunparse
 
@@ -17,7 +11,6 @@ from native_fixture import configure_shared_psycopg_fixture, connect as connect_
 
 
 class ManagedPlatformGrantsNativeTests(unittest.TestCase):
-    """Use the suite's PostgreSQL 18.6 worker and a fresh database per case."""
 
     @classmethod
     def setUpClass(cls):
@@ -78,12 +71,8 @@ class ManagedPlatformGrantsNativeTests(unittest.TestCase):
             CatalogRuntimeConfiguration(), self.host).value
 
     def _create_grant_trigger(self):
-        """Grant real object ACLs after Truss creates each supported object."""
         self.observer.execute('CREATE SEQUENCE public.managed_grant_event_count')
         self.observer.execute('CREATE SEQUENCE public.managed_grant_rogue_count')
-        # Prime the nontransactional witnesses so the first event is visibly
-        # greater than the baseline even though a fresh sequence starts at
-        # last_value=1 with is_called=false.
         self.observer.execute("SELECT pg_catalog.nextval('public.managed_grant_event_count')")
         self.observer.execute("SELECT pg_catalog.nextval('public.managed_grant_rogue_count')")
         self.observer.execute('''
@@ -367,7 +356,6 @@ class ManagedPlatformGrantsNativeTests(unittest.TestCase):
         self.host.detach()
         self.connection.commit()
 
-        # Observe PostgreSQL ACLs independently of Truss' retained evidence.
         self.assertTrue(self.observer.execute(
             'SELECT pg_catalog.has_schema_privilege(%s, %s, %s)',
             (self.allowed_role, 'truss', 'USAGE')).fetchone()[0])
@@ -729,9 +717,6 @@ class ManagedPlatformGrantsNativeTests(unittest.TestCase):
     def test_unlisted_object_grantees_report_the_native_object_class(self):
         for object_class in ('relation', 'sequence', 'routine', 'type', 'column'):
             with self.subTest(object_class=object_class):
-                # Every refused install must be rolled back before the next independent
-                # trigger scenario; otherwise the prior refusal intentionally leaves
-                # its transaction usable and the next call sees an installed layout.
                 self.host.detach()
                 self.connection.rollback()
                 self.connection.execute('BEGIN')
@@ -770,12 +755,6 @@ class ManagedPlatformGrantsNativeTests(unittest.TestCase):
                 ).fetchone(), (False,))
 
 
-    # Lakebase shape. Observed on a Lakebase project (PostgreSQL 18.7): three
-    # cloud_admin-owned event triggers grant on every new schema, table/view and
-    # sequence, to four platform roles (functions public.grant_usage_on_new_schema,
-    # grant_select_on_new_objects, grant_all_on_new_sequences). The reader and writer
-    # names end in the database OID. The operator is a member of databricks_superuser.
-    # Role names here carry the case suffix because roles are cluster-wide.
     def _lakebase_platform(self):
         suffix = self.suffix
         self.lb_gateway = 'lb_gateway_' + suffix
@@ -829,7 +808,6 @@ class ManagedPlatformGrantsNativeTests(unittest.TestCase):
 
     def test_lakebase_platform_roles_install_only_when_all_four_are_named(self):
         gateway, reader, superuser, writer = self._lakebase_platform()
-        # Naming three of the four still refuses on the fourth: no prefix or partial match.
         result = self.assembly.install_in_transaction(
             self.tx, tolerated_grantees=(gateway, reader, superuser))
         self.assertEqual(result, Ok(InstallRefused(
@@ -855,7 +833,6 @@ class ManagedPlatformGrantsNativeTests(unittest.TestCase):
         self.assertNotIsInstance(result.value, InstallRefused, repr(result))
         self.host.detach()
         self.connection.commit()
-        # The exemption is real raw access to Truss storage; it is not hidden.
         for role in (self.lb_gateway, self.lb_reader):
             self.assertTrue(self.observer.execute(
                 'SELECT pg_catalog.has_table_privilege(%s, %s, %s)',
@@ -863,7 +840,6 @@ class ManagedPlatformGrantsNativeTests(unittest.TestCase):
         self.assertTrue(self.observer.execute(
             'SELECT pg_catalog.has_schema_privilege(%s, %s, %s)',
             (self.lb_writer, 'truss', 'CREATE')).fetchone()[0])
-        # An unrelated role stays out, and Truss's own client role is not given platform roles.
         self.assertFalse(self.observer.execute(
             'SELECT pg_catalog.has_table_privilege(%s, %s, %s)',
             (self.rogue_role, 'truss.catalog_runtime_installation', 'SELECT')).fetchone()[0])

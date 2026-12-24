@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Host-side group input checks that do not need PostgreSQL."""
 from dataclasses import fields
 import base64
 import unittest

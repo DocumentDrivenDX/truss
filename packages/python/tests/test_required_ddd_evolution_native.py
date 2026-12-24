@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""HF-03 required core/DDD additions under the ordinary catalog writer gate."""
 import json
 import psycopg
 from dataclasses import replace

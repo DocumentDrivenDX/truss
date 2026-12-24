@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Basic public alternate-key backfill and qualified duplicate refusal."""
 import json,os
 from dataclasses import replace
 from truss import CatalogDocument,CatalogRegistration,CatalogAcceptanceRefused,Ok,ObjectFound,QueryRows,HistoricalRecord,HistoryEntity
@@ -58,7 +57,6 @@ class CatalogKeyBackfillTests(base.CatalogRebindTests):
 
 
 class OwnedCatalogKeyBackfillTests(CatalogKeyBackfillTests):
-    """Existing owned children gain keys without changing their data or roots."""
     for _name in tuple(n for n in dir(CatalogKeyBackfillTests) if n.startswith('test_')):
         locals()[_name]=None
     source_version='0.10.0'
@@ -168,7 +166,6 @@ class OwnedCatalogKeyBackfillTests(CatalogKeyBackfillTests):
 
 
 class OwnedCatalogRebindTests(OwnedCatalogKeyBackfillTests):
-    """Public retained-value evolution preserves original aggregate history."""
     for _name in tuple(n for n in dir(OwnedCatalogKeyBackfillTests) if n.startswith('test_')):
         locals()[_name]=None
 

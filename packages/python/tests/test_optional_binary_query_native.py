@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Optional binary equality preserves absent/null/empty/present reads."""
 from dataclasses import replace
 from truss import Ok,QueryRows,QueryRefused,QueryAbsent,QueryPage,adopt_psycopg_host,create_reference_assembly,CatalogRuntimeConfiguration
 from truss.contracts import TextValue,NullValue
@@ -35,9 +34,6 @@ class OptionalBinaryTests(base.BinaryQueryTests):
         from unittest.mock import patch
         from truss import _query_runtime
         old_backend=dict(_query_runtime.BACKEND,backendVersion='0.4.24')
-        # Relabelling only the backend version forges a current-binding tuple.
-        # This checks binding admission, not retained0.4.24/IR0.2.5 compatibility;
-        # that separate oracle needs its original valid retained binding.
         with patch.object(_query_runtime,'BACKEND',old_backend):
             refused=query.query_in_transaction(t,sql=sql,document_ids=('adoc',),parameters={'blob':TextValue(kind='binary',text='AP8=')})
         self.assertIsInstance(refused.value,QueryRefused,repr(refused))

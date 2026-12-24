@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""A thousand public creates lower to a constant number of physical INSERTs."""
 from truss import Ok
 from truss.contracts import MapValue
 from truss.groups import GroupSuccess,RequestNone
@@ -46,8 +45,6 @@ class BulkCreateSqlTests(base.PublicCreateGroupTests):
             CROSS JOIN LATERAL jsonb_each(o.props) cell
             JOIN truss.prop_def p ON p.type_id=o.type_id AND p.prop_id=cell.key::int
             WHERE p.name='A-value' ORDER BY o.id""").fetchall()
-        # The public results preserve input order; canonical values survive the
-        # batch independently of statement counting and retained plan metadata.
         self.assertEqual(len({r.identity.id for r in result.value.response.semantic.results}),1000)
         self.assertEqual(values,[(f'value-{i}',) for i in range(1000)])
 
@@ -214,8 +211,6 @@ class BulkEdgeSqlTests(edge_base.EdgeMutationTests):
         from truss import EdgeFound
         self.assertIsInstance(read.value,EdgeFound)
         self.assertEqual(read.value.edge.target,child)
-        # The partial scope must retain the exact selected independent edge
-        # beforeimage while omitting 1025 unselected independent rows.
         from truss.groups import UpdateEdge,Delete,AliasObjectReference
         from truss.contracts import TextValue
         connection,host,assembly,tx=self.consumer()
@@ -351,9 +346,6 @@ class BulkUpdateSqlTests(base.PublicCreateGroupTests):
             {'object':(1,1000),'journal':(16,2000),'runtime_object_transition':(1,1000),'object_key_bucket':(1,1000)})
         import json
         after_keys=self.admin.execute('SELECT to_jsonb(k) FROM truss.object_key_bucket k ORDER BY storage_row_id').fetchall()
-        # A-value participates in the composite primary key. The independent
-        # label key keeps its original membership bytes; new primary tuples
-        # receive permanent reservations while their old reservations survive.
         self.assertEqual(len(after_keys),len(before_keys))
         self.assertEqual(len({json.dumps(row,sort_keys=True) for row in before_keys}&{json.dumps(row,sort_keys=True) for row in after_keys}),1000)
         self.assertEqual(self.admin.execute('SELECT count(*) FROM truss.object_key_reservation_bucket').fetchone(),(3000,))
@@ -397,8 +389,6 @@ class BulkUpdateSqlTests(base.PublicCreateGroupTests):
 
     def test_mixed_update_batch_keeps_changed_and_unchanged_results(self):
         connection,host,assembly,tx,identities=self.initialized_updates(9)
-        # Independent key-changing updates, a trailing no-op set, then another
-        # group in the same transaction exercise current compact settlement.
         operations=self.updates(identities)
         noops=self.updates(identities,unchanged=True)
         context=assembly.group_context_in_transaction(tx).value
@@ -417,8 +407,6 @@ class BulkUpdateSqlTests(base.PublicCreateGroupTests):
         connection,host,assembly,tx,identities=self.initialized_updates(1000)
         host.detach();connection.rollback()
         for round_index,mode in enumerate(('force_custom_plan','force_generic_plan')):
-            # Production autovacuum updates these statistics as history grows.
-            # Exercise both parameter-plan choices with retained prior groups.
             for table in ('runtime_object_transition','runtime_owned_operation','journal','object'):
                 self.admin.execute('ANALYZE truss.'+table)
             connection,host,assembly,tx=self.consumer()

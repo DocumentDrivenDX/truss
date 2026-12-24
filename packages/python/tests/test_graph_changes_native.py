@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Copy-store changes at a single committed snapshot."""
 import json
 import os
 import shutil
@@ -51,7 +50,6 @@ def write(db, *items):
 
 
 def test_one_moment(database, reader):
-    """@covers CONTRACT-016-AC15"""
     write(database, ('a', {'node': 'old'}), ('b', {'node': 'kept'}))
     with ThreadPoolExecutor(1) as pool:
         with database.transaction():
@@ -117,7 +115,6 @@ def connect(pg):
 
 
 def test_crash_does_not_skip_reused_xid(tmp_path):
-    """@covers CONTRACT-016-AC15"""
     with LocalPostgres(tmp_path / 'crash') as pg:
         with connect(pg) as db:
             install_copy_store(db)
@@ -125,7 +122,6 @@ def test_crash_does_not_skip_reused_xid(tmp_path):
             db.execute(sql.SQL('CREATE ROLE observer LOGIN IN ROLE {}').format(sql.Identifier(role)))
             assert db.execute("SELECT current_setting('fsync'),current_setting('synchronous_commit')").fetchone() == ('on', 'on')
             last = write(db)
-            # These transactions take numbers without writing WAL.
             for _ in range(20):
                 db.execute('SELECT pg_current_xact_id()')
             with psycopg.connect(db.info.dsn, user='observer', autocommit=True,
@@ -148,7 +144,6 @@ def test_crash_does_not_skip_reused_xid(tmp_path):
 
 
 def test_copied_store(tmp_path):
-    """@covers CONTRACT-016-AC16"""
     original, copy = tmp_path / 'original', tmp_path / 'copy'
     with LocalPostgres(original) as pg, connect(pg) as db:
         installed = install_copy_store(db)

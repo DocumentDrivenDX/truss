@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Basic public committed feed, caller settlement and ordinary-role ACK workflow."""
 import json
 from datetime import datetime, timezone
 import psycopg
@@ -179,7 +178,6 @@ class FeedRuntimeTests(receipt_tests.ReceiptVisibilityTests):
         self.assertEqual(revision.outcome,'transaction');self.assertEqual(len(payload['revisions']),1)
         self.assertTrue(payload['revisions'][0]['reportBytesBase64'])
         self.assertEqual(payload['changes'],[])
-        # Polling supports a real read-only transaction and assigns no xid.
         host.detach();self.assertIsNone(connection.execute('SELECT pg_current_xact_id_if_assigned()').fetchone()[0]);connection.rollback()
         connection,host,assembly,tx=self.consumer()
         self.assertEqual(self.ack(assembly,tx,revision).outcome,'advanced')
@@ -216,7 +214,6 @@ class FeedRuntimeTests(receipt_tests.ReceiptVisibilityTests):
                 self.assertIsNotNone(expected_at.tzinfo)
                 self.assertEqual(actual_at.astimezone(timezone.utc),expected_at.astimezone(timezone.utc))
             self.assertEqual(actual_row,expected_row)
-        # The complete delete event remains present after the object is gone.
         self.assertEqual(self.admin.execute('SELECT count(*) FROM truss.object WHERE id=%s',(int(identity.id),)).fetchone()[0],0)
         self.assertEqual(self.ack(assembly,tx,page).outcome,'advanced')
         host.detach();connection.commit()
@@ -232,6 +229,5 @@ class FeedRuntimeTests(receipt_tests.ReceiptVisibilityTests):
         self.admin.execute('REVOKE group_reader,group_writer FROM consumer')
         connection,host,assembly,tx=self.readonly()
         denied=assembly.read_feed_in_transaction(tx,consumer_id='adapter')
-        # No hidden event or checkpoint is disclosed without source authority.
         self.assertTrue(not isinstance(denied,Ok) or isinstance(denied.value,FeedUnavailable))
         host.detach();connection.rollback()

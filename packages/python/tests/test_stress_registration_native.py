@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Every unchanged stress schema through public preparation and native registration."""
 import json,sys,time
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[3]/'scripts'))
@@ -16,8 +15,6 @@ class StressRegistrationTests(base.PublicCatalogRuntimeTests):
     for _name in tuple(n for n in dir(base.PublicCatalogRuntimeTests) if n.startswith('test_')):locals()[_name]=None
 
     def test_thousand_type_catalog_first_distinct_type_create_batch(self):
-        # Registration alone missed repeated whole-document parsing during key
-        # admission. Exercise the first unchanged matrix batch after registration.
         workload=workloads()['many-types']
         source=schema(workload);document=source['id']
         raw=json.dumps(source,separators=(',',':')).encode()
@@ -52,8 +49,6 @@ class StressRegistrationTests(base.PublicCatalogRuntimeTests):
             preconditions=conditions),RequestNone(),documents=documents)
         self.assertIsInstance(result,Ok,repr(result)+' '+str(host._custody.last_attempt.error))
         self.assertIsInstance(result.value,GroupSuccess,repr(result))
-        # The original 1,000-type batch must use the production application
-        # schema, not merely expose an unrelated catalog-view index.
         from truss import _schema_memory
         selected=_schema_memory.record_schemas(assembly._record_schema_state['key'])
         self.assertIsNotNone(selected)
@@ -72,8 +67,6 @@ class StressRegistrationTests(base.PublicCatalogRuntimeTests):
             self.assertIsInstance(opened.value,ObjectFound,repr(opened.value))
             self.assertEqual(opened.value.object.identity,identity)
             self.assertEqual(dict(opened.value.object.values)['p0'],'p0-'+str(i))
-        # The same cold source-coordinate join previously made relationship
-        # admission scan every source row once per unrelated relationship.
         edges=tuple(CreateEdge(relationship_definition_pin=relationships['R'+str(i)+'.link'].definition_pin,
             source=StoredObjectReference(identity=identity),target=StoredObjectReference(identity=identity),
             values=(),order_key=NullOrderKey()) for i,identity in enumerate(identities))
@@ -93,8 +86,6 @@ class StressRegistrationTests(base.PublicCatalogRuntimeTests):
             self.assertIsInstance(opened,Ok,repr(opened)+' '+str(host._custody.last_attempt.error))
             self.assertIsInstance(opened.value,EdgeFound,repr(opened.value))
             self.assertEqual(opened.value.edge.source,identities[i]);self.assertEqual(opened.value.edge.target,identities[i])
-        # Registration and writes alone missed the compiler's smaller binding
-        # JSON node limit for this original 1,000-record schema.
         listed=assembly.query_in_transaction(tx,sql='SELECT x.* FROM "R0" x LIMIT 51',
             document_ids=(document,),maximum_bytes=16777216,read_profile='complete-entity')
         self.assertIsInstance(listed,Ok,repr(listed)+' '+str(host._custody.last_attempt.error))
@@ -104,7 +95,6 @@ class StressRegistrationTests(base.PublicCatalogRuntimeTests):
         host.detach();connection.rollback()
 
     def test_thousand_distinct_type_update_batch(self):
-        """A full update batch crosses all 1,000 compiled type shapes."""
         workload=workloads()['many-types']
         source=schema(workload);document=source['id']
         raw=json.dumps(source,separators=(',',':')).encode()
@@ -158,8 +148,6 @@ class StressRegistrationTests(base.PublicCatalogRuntimeTests):
             for item in result.value.response.semantic.results))
         host.detach();connection.commit()
 
-        # Prove the batch committed every distinct typed update and its exact
-        # history payload, then read representative values through the public API.
         object_values=self.admin.execute('''SELECT o.id,cell.value->>'text' FROM truss.object o
             CROSS JOIN LATERAL jsonb_each(o.props) cell
             JOIN truss.prop_def p ON p.type_id=o.type_id AND p.prop_id=cell.key::int
@@ -183,7 +171,6 @@ class StressRegistrationTests(base.PublicCatalogRuntimeTests):
         host.detach();connection.rollback()
 
     def test_thousand_distinct_type_single_create_group(self):
-        """One atomic create group resolves graph checks for 1,000 record types."""
         workload=workloads()['many-types']
         source=schema(workload);document=source['id']
         raw=json.dumps(source,separators=(',',':')).encode()
@@ -242,7 +229,6 @@ def registration_case(name,workload):
         self.assertIsInstance(accepted,Ok,repr(accepted)+' '+str(host._custody.last_attempt.error))
         self.assertIsInstance(accepted.value,CatalogRegistration,repr(accepted))
         host.detach();connection.commit()
-        # Source has one custody home. Receipts and pin indexes hold references.
         self.assertEqual(self.admin.execute('SELECT octet_length(document_bytes),octet_length(declaration_bytes) FROM truss.catalog_registration_request WHERE revision=1').fetchone(),(0,0))
         self.assertEqual(self.admin.execute('SELECT count(*) FROM truss.schema_change').fetchone(),(0,))
         self.assertEqual(self.admin.execute("SELECT count(*) FROM pg_attribute WHERE attrelid='truss.runtime_definition_source'::regclass AND attname='fragment' AND NOT attisdropped").fetchone(),(0,))

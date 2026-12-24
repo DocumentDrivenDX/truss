@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Private native-call evidence; no public adoption or protected admission."""
 import importlib.util
 import os,stat
 from pathlib import Path
@@ -54,12 +53,10 @@ class NativeBoundaryFixture:
 
     def setUp(self):
         self.connection = self.Connection(**self.kwargs)
-        self.connection.run('SELECT 1')  # Original driver resets startup status to None.
+        self.connection.run('SELECT 1')
         self.boundary = NativeBoundary(self.connection)
 
     def tearDown(self):
-        # Test teardown deliberately uses the original host alias after evidence
-        # collection; it is not supported cooperative-wrapper operation.
         self.connection._sock = self.boundary._original_stream
         self.connection.close()
 

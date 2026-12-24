@@ -341,9 +341,17 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.4.3
+      - name: Remove JavaScript runtimes from the runner
+        run: |
+          for tool in node nodejs npm npx corepack bun bunx deno; do
+            for attempt in 1 2 3 4 5; do
+              path=$(command -v "$tool") || break
+              sudo rm -f "$path"
+            done
+          done
+          for tool in node nodejs npm npx bun bunx deno; do
+            if command -v "$tool"; then echo "$tool is still on PATH" >&2; exit 1; fi
+          done
       - uses: actions/download-artifact@v4
         with:
           name: dist

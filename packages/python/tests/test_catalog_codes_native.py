@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Public catalog refusal codes without diagnostic-message parsing."""
 import psycopg
 from truss import Ok,Error
 import test_catalog_runtime_native as catalog_tests
@@ -21,7 +20,6 @@ class CatalogCodeTests(catalog_tests.PublicCatalogRuntimeTests):
         self.code(assembly.report_in_transaction(tx,revision=0),'invalid_input')
         missing=assembly.accept_in_transaction(None,prepared,request_key='invalid-handle')
         self.assertIsInstance(missing,Error);self.assertEqual(missing.error.code,'invalid_transaction');self.assertIsNone(missing.error.catalog_code)
-        # A real staging uniqueness violation must not be classified as request replay conflict.
         self.admin.execute('CREATE UNIQUE INDEX test_single_revision ON truss.schema_rev ((true))')
         integrity=assembly.accept_in_transaction(tx,prepared,request_key='unique-control')
         self.code(integrity,None,'23505');self.admin.execute('DROP INDEX truss.test_single_revision')
@@ -66,7 +64,6 @@ class CatalogCodeTests(catalog_tests.PublicCatalogRuntimeTests):
         self.assertIsInstance(retry,Error);self.assertEqual(retry.error.code,'retry');self.assertEqual(retry.error.retry_scope,'whole_transaction');self.assertEqual(retry.error.sql_state,'40001');self.assertIsNone(retry.error.catalog_code)
         self.admin.execute('DROP TRIGGER catalog_retry_control ON truss.schema_rev')
         host.detach();connection.rollback();connection,host,assembly,tx=self.consumer()
-        # Administrative negative fixture only; normal installation markers stay immutable.
         self.admin.execute('ALTER TABLE truss.catalog_runtime_installation DISABLE TRIGGER catalog_immutable')
         try:self.admin.execute("UPDATE truss.catalog_runtime_installation SET release_id='different-profile'")
         finally:self.admin.execute('ALTER TABLE truss.catalog_runtime_installation ENABLE ALWAYS TRIGGER catalog_immutable')

@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Basic public composite typed keys using the original UMF tuple producers."""
 import os
 from truss import Ok,ObjectFound,ObjectNotFound
 from truss.contracts import TextValue,BooleanValue,MapValue,NullValue
@@ -15,8 +14,6 @@ class TypedKeyTests(groups.PublicCreateGroupTests):
 
     def ready(self,*args,**kwargs):
         result=super().ready(*args,**kwargs)
-        # Registration retains the broader owner preparation dependency;
-        # Ordinary operations must not call any client key encoder.
         from unittest.mock import patch
         for name in ('encode_key_tuples','encode_string_key_tuples','encode_literal_key_tuple'):
             encoder=patch('truss._umf_key_tuples.'+name,side_effect=AssertionError('Client key encoding'))
@@ -78,8 +75,6 @@ class TypedKeyTests(groups.PublicCreateGroupTests):
         self.assertIsInstance(skipped,ImportReported);self.assertIsInstance(skipped.report.outcomes[0],ImportSkipped)
         built=a.object_import_record_in_transaction(t,document_id='adoc',module_id='m',record_id='A',values=self.values('imported'))
         self.assertIsInstance(built,Ok,repr(built));load=a.import_context_in_transaction(t).value
-        # A raw caller cannot omit the required encoding profile to enter the
-        # legacy compatibility branch (Astra's concrete regression finding).
         import json,psycopg
         from truss._group_runtime import _wire
         from truss.catalog_runtime import _release

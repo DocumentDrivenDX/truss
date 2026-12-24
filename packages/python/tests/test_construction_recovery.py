@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Original executable construction custody, not installed runtime qualification."""
 import dataclasses
 import unittest
 from unittest.mock import patch
@@ -150,7 +149,6 @@ class ConstructionRecoveryNativeTests(NativeBoundaryFixture,unittest.TestCase):
         self.assertEqual(rollback.sql,'ROLLBACK')
         self.assertFalse(rollback.returned)
         self.assertIs(rollback.exception,loss)
-        # Idle status after a lost reply is retained, never upgraded to settlement.
         self.assertEqual(rollback.status,b'I')
         before=len(commands)
         with self.assertRaisesRegex(ValueError,'Unresolved'):

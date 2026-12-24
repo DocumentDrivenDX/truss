@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Original numeric_send byte correspondence, not protected scalar admission."""
 import struct
 import test_numeric_witness_native
 from test_numeric_witness_native import ROOT

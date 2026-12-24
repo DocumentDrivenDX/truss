@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Actual deferred settlement and host-owned validation rollback."""
 import psycopg
 from truss import Ok,Error,CompletionObserved,GroupValidationObserved
 from truss.contracts import MapValue
@@ -14,8 +13,6 @@ class GroupValidationTests(fixtures.PublicCreateGroupTests):
         context=a.group_context_in_transaction(t).value
         original=context.input((self.create(alias='dry'),),MapValue(entries=()))
         tables=('object','journal','runtime_object_attempt','runtime_object_transition')
-        # Fixed read-only observer in the disposable fixture; no raw table or
-        # sequence privileges are granted to the person (native admission forbids them).
         self.admin.execute("""CREATE FUNCTION public.validation_fixture_observation() RETURNS jsonb
             LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $$
             SELECT jsonb_build_object('object',(SELECT count(*) FROM truss.object),
@@ -43,14 +40,12 @@ class GroupValidationTests(fixtures.PublicCreateGroupTests):
         c.execute('CREATE TEMP TABLE host_child(id int REFERENCES host_parent(id) DEFERRABLE INITIALLY DEFERRED)')
         c.execute('INSERT INTO host_child VALUES(1)')
         result=a.complete_in_transaction(t);self.assertIsInstance(result,Ok,repr(result));self.assertIsInstance(result.value,CompletionObserved)
-        # The host's own pending constraint is still deferred and can be repaired.
         c.execute('INSERT INTO host_parent VALUES(1)');h.detach();c.commit()
 
     def test_deferred_authority_failure_is_observed_and_prior_work_survives(self):
         c,h,a,t=self.ready();c.execute('CREATE TEMP TABLE prior(value int)');c.execute('INSERT INTO prior VALUES(9)')
         context=a.group_context_in_transaction(t).value
         self.assertIsInstance(self.apply(a,t,context.input((self.create(),),MapValue(entries=())),context.request('pending-revoke')),GroupSuccess)
-        # A successful check must restore the original pending trigger queue.
         self.assertIsInstance(a.complete_in_transaction(t),Ok)
         self.admin.execute('REVOKE group_writer FROM consumer')
         result=a.complete_in_transaction(t)

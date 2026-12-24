@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""HF-04 compiler-owned result metadata across empty, null and page results."""
 from dataclasses import replace
 from truss import Error, Ok, QueryRows, QueryPage
 from truss.contracts import NullValue

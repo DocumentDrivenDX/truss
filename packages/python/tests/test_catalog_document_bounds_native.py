@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Original opaque source byte bounds, with real acceptance and exact readback."""
 import json
 import psycopg
 from truss import Ok,CatalogDocument,CatalogRegistration

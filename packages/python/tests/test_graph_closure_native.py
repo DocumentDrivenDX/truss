@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""ADR-011 D8: the graph interface's write path passes its scoped closure check."""
+"""ADR-011"""
 import time
 
 import pytest
@@ -8,17 +8,14 @@ from truss.contracts import TextValue
 from truss.graph import DeleteEdge, DeleteObject, ExpectAbsent, GraphApplied
 from truss.graph_closure import GRAPH_ENTRY_ROUTINES, _REFERENCE, _baseline, _implicit, inspect_graph_closure
 import test_graph_interface_native as graph_tests
-from test_graph_copy_store_native import database, postgres  # pytest fixtures
+from test_graph_copy_store_native import database, postgres
 
 
 def release_closure(entries=GRAPH_ENTRY_ROUTINES, profile=None):
-    """Independent oracle for Weft's closure: routine signatures reachable from the entry names in the packaged release's definitions."""
     profile = _baseline() if profile is None else profile
     by_name = {}
     for name, arguments, definition in profile['inventory']['routines']:
         by_name.setdefault(name, []).append((name, arguments, definition))
-    # Writes also run trigger functions and the expressions of indexes, constraints and
-    # column defaults; every routine those name is reachable from any write.
     implicit = _implicit(profile)
     seen, pending = {}, [r for name in (*entries, *implicit) for r in by_name.get(name, ())]
     missing = tuple(sorted(name for name in entries if name not in by_name))
@@ -45,7 +42,6 @@ class GraphClosureTests(graph_tests.GraphInterfaceTests):
             self.admin.rollback()
 
     def exercise(self):
-        """Every graph operation, run as the module writer with function tracking on."""
         self.admin.execute("ALTER ROLE consumer SET track_functions='all'")
         self.admin.execute('SELECT pg_stat_reset()')
         connection, host, assembly, tx = self.consumer()
@@ -76,7 +72,6 @@ class GraphClosureTests(graph_tests.GraphInterfaceTests):
         self.fail('function statistics were not flushed')
 
     def test_write_path_passes_the_scoped_closure_check(self):
-        """@covers CONTRACT-016-AC11"""
         connection, host, assembly, tx = self.ready(graph_tests.add_graph, document_ids=('adoc',))
         host.detach(); connection.rollback()
         observed = self.exercise()
@@ -91,7 +86,6 @@ class GraphClosureTests(graph_tests.GraphInterfaceTests):
         self.assertTrue(report.passed)
 
     def test_closure_check_reports_widened_grants(self):
-        """@covers CONTRACT-016-AC11"""
         connection, host, assembly, tx = self.ready(graph_tests.add_graph, document_ids=('adoc',))
         host.detach(); connection.rollback()
         self.admin.execute('GRANT EXECUTE ON FUNCTION truss.graph_read_after(text,int,jsonb,int,text,text) TO PUBLIC')
@@ -123,7 +117,6 @@ def copy_weft():
 
 
 def test_changed_answer_is_refused(database, copy_weft, monkeypatch):
-    """@covers CONTRACT-016-AC18"""
     import truss.graph_closure as closure
     from truss._migration_verify import structure
     from test_graph_copy_store_native import install_copy_store, module_roles
@@ -132,8 +125,6 @@ def test_changed_answer_is_refused(database, copy_weft, monkeypatch):
     reader, writer = module_roles(database)
     baseline = closure._baseline()
 
-    # Observe each changed installation the same way as the generator observes
-    # the baseline. The new baseline must not replace the independent fixed body.
     def inspection(expected):
         with database.cursor() as cursor:
             cursor.execute('SET LOCAL search_path=pg_catalog,pg_temp')

@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Pure Python admission controls for the generated-action transport."""
 import asyncio
 import asyncio
 import json
@@ -43,7 +42,6 @@ class ActionTransportAdmissionTests(unittest.TestCase):
 
     def _run_component_lifecycle(self, *, observer=None, execute=None, receipt=None,
                                  commit_status="COMMIT", lease_exit=None, now=None):
-        """Isolate transport lifecycle from native receipt qualification."""
         class Connection:
             def __init__(self):
                 self.closed = self.broken = False

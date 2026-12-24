@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Public preparation with original owner assets; no native acceptance claims."""
 import base64
 import hashlib
 import json
@@ -31,7 +30,6 @@ class PreparationTests(unittest.TestCase):
             original=document(identity);source=json.loads(original.content)
             for element in source['modules'][0]['elements']:del element['name']
             originals.append(CatalogDocument(identity,'r1',json.dumps(source).encode()))
-        # Both public entrypoints must refuse before issuing an acceptance input.
         for method in (prepare,prepare_catalog):
             with self.subTest(method=method.__name__):
                 from truss._umf_validation import validate_document

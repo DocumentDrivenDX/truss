@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Basic stock PG18 role-writer settlement check; not full authority closure."""
 from importlib.resources import files
 from pathlib import Path
 import tempfile
@@ -26,8 +25,6 @@ class PreparationRoleSettlementNativeTests(unittest.TestCase):
                             writer.execute('BEGIN')
                             try:
                                 writer.execute(command)
-                                # Observe the granted lock after the statement
-                                # returns, while its transaction is uncommitted.
                                 held = reader.execute("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_locks WHERE pid=%s AND locktype='relation' AND relation=to_regclass(%s) AND mode='RowExclusiveLock' AND granted)",(writer.info.backend_pid,'pg_catalog.'+catalog)).fetchone()[0]
                                 self.assertTrue(held)
                                 reader.execute('BEGIN')

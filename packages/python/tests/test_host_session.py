@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Private complete-call scopes over original native lifetime custody."""
 import unittest
 from unittest.mock import patch
 from test_native_pg8000 import NativeBoundaryFixture
@@ -90,7 +89,6 @@ class HostSessionTests(NativeBoundaryFixture,unittest.TestCase):
         self.assertEqual(self.session._calls[-1].phase,'unresolved')
     def test_rollback_and_release_publication_allocation_failures(self):
         for method in ('rollback_to_savepoint','release_savepoint'):
-            # Independent cases use independently attached original connections.
             with self.subTest(method=method):
                 connection=self.Connection(**self.kwargs);connection.run('SELECT 1')
                 from truss._native_pg8000 import NativeBoundary

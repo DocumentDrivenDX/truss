@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""The installed copy-store path through the Python host and Weft."""
 import json
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
@@ -15,8 +14,8 @@ from truss.graph_closure import GRAPH_ENTRY_ROUTINES, inspect_graph_closure
 from truss.host_operations import run_operation, run_operation_in_transaction
 
 import test_graph_copy_store_native as copy_store
-from test_graph_closure_native import copy_weft  # pytest fixture
-from test_graph_copy_store_native import database, postgres  # pytest fixtures
+from test_graph_closure_native import copy_weft
+from test_graph_copy_store_native import database, postgres
 from test_graph_replace_check_native import LINK, NODE, link, node, ref, scope, string, wire
 
 
@@ -51,9 +50,7 @@ def read_changes(connection, after=None):
 
 
 def test_item_at_limit_is_sent(database, store):
-    """@covers CONTRACT-016-AC17"""
     _, reader_role, writer_role = store
-    # The key cells exercise quoted characters on both ends as well as in a value.
     first, second = ('alpha', 'a\\' * 50), ('alpha', 'b"' * 50)
     edge = link('limit', ref(*first), ref(*second), kind=string(''))
 
@@ -77,7 +74,6 @@ def test_item_at_limit_is_sent(database, store):
 
 
 def test_one_moment_and_inclusive_resume_with_replace(database, store):
-    """@covers CONTRACT-016-AC15"""
     _, reader_role, writer_role = store
     with copy_store.login(database, writer_role) as writer, copy_store.login(database, reader_role) as reader:
         initial = [node('alpha', 'a'), node('alpha', 'b')]
@@ -92,7 +88,6 @@ def test_one_moment_and_inclusive_resume_with_replace(database, store):
                 })
                 assert result.get('value', {}).get('deleted') == '1', result
                 xid = gate.execute('SELECT pg_current_xact_id()::text').fetchone()[0]
-                # The bare Weft call avoids obtaining a snapshot during host adoption.
                 def read_old():
                     old = []
                     with reader.transaction():
@@ -135,7 +130,6 @@ def test_link_replace_survives_server_crash(tmp_path, copy_weft):
                     assert replace(connection, data)['created'] == '3'
                     assert connection.execute('SHOW synchronous_commit').fetchone() == ('on',)
                     xid = int(connection.execute('SELECT pg_current_xact_id()::text').fetchone()[0])
-                # SIGQUIT to this test's postmaster, without a shutdown checkpoint.
                 server._run('pg_ctl', '-D', str(directory), '-m', 'immediate', '-w', '-t', '60', 'stop')
     with LocalPostgres(directory) as server, psycopg.connect(
             server.info.connection_uri, autocommit=True, options='-c statement_timeout=10000') as admin:
@@ -213,7 +207,6 @@ def _assert_readable_copy(connection, model, mirror, known):
 
 
 def test_whole_path(database, copy_weft):
-    """@covers CONTRACT-016-AC14"""
     from test_graph_replace_native import composite_model
 
     model = composite_model()
@@ -327,7 +320,6 @@ def test_default_installation(database, store):
 
 
 def test_other_writers_after_replace(database, store):
-    """@covers CONTRACT-016-AC19"""
     _, _, writer_role = store
     model = copy_store.copy_model()
     with copy_store.login(database, writer_role) as writer:

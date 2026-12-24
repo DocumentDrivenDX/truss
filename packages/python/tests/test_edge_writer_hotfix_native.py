@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Public edge writer closure after attempt flush."""
 import psycopg
 from truss.contracts import MapValue
 from truss.groups import StoredObjectReference, GroupSuccess

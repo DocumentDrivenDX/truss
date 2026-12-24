@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""HF05 native candidate sources; compiler/public composition is a separate gate."""
 import json
 import os
 import time
@@ -29,8 +28,6 @@ class QuerySelectiveSourcesTests(fixtures.CompiledQueryTests):
 
     def test_original_umf_key_projection_is_exact_or_explicitly_unindexable(self):
         c,h,a,t=self.ready(document_ids=('adoc',))
-        # Original native owner encoder produces tuples. Independent expected values
-        # include lexical length boundaries, non-ASCII order and valid larger keys.
         for value in ('','a','z','aa','é','😀','x'*127,'x'*128,'x'*1024,'x'*1025):
             raw=self.admin.execute("SELECT convert_to('umf-key-tuple-v1:hex:'||encode(truss.encode_umf_scalar_key_tuple(%s::jsonb,'[{}]'),'hex'),'UTF8')",
                 (json.dumps([{'kind':'string','text':value}]),)).fetchone()[0]
@@ -63,7 +60,6 @@ class QuerySelectiveSourcesTests(fixtures.CompiledQueryTests):
         self.admin.execute('REVOKE group_writer FROM consumer')
         with self.assertRaises(psycopg.Error) as raised:
             with c.transaction():c.execute('SELECT * FROM truss.person_query_selected_objects(%s::jsonb,%s,%s::jsonb)',(binding,selected_type,selected)).fetchall()
-        # The finite person gate rejects the now-unenrolled native caller.
         self.assertEqual(raised.exception.sqlstate,'P1403')
 
     def test_selected_string_operand_preserves_exact_token_bound_with_json_overhead(self):
@@ -103,9 +99,6 @@ class QuerySelectiveSourcesTests(fixtures.CompiledQueryTests):
         lock_key=918234570
         try:
             for mode in ('volatile','stable'):
-                # Fixture-only barrier changes no data predicate or returned cell.
-                # Restore exact source before cleanup; this is snapshot evidence,
-                # not certification of an administratively modified installation.
                 self.admin.execute(source.replace('RETURN QUERY',f'PERFORM pg_catalog.pg_advisory_xact_lock({lock_key});\n RETURN QUERY',1))
                 self.admin.execute(f'ALTER FUNCTION {signature} {mode.upper()}')
                 self.admin.execute('SELECT pg_advisory_lock(%s)',(lock_key,))
@@ -125,7 +118,6 @@ class QuerySelectiveSourcesTests(fixtures.CompiledQueryTests):
                     rows=future.result(timeout=10)
                 observed=next(props[str(property_id)]['text'] for identity,props in rows if str(identity)==identities[mode].id)
                 self.assertEqual(observed,('before-' if mode=='stable' else 'after-')+mode)
-                # The fixture barrier is transaction-scoped on the reader.
                 h.detach();c.rollback();c,h,a,t=self.consumer();binding=self.binding(c)
         finally:
             self.admin.execute('SELECT pg_advisory_unlock_all()')
@@ -146,7 +138,6 @@ class QuerySelectiveSourcesTests(fixtures.CompiledQueryTests):
             print(json.dumps({'managedPopulationBatch':batches[-1]}),flush=True)
         h.detach();c.commit();c,h,a,t=self.consumer()
         self.assertEqual(self.admin.execute('SELECT count(*) FROM truss.object').fetchone(),(10001,))
-        # Public compiler/runtime composition over the same committed population.
         from truss import QueryRows,QueryPage
         for label,expected in [('k09999',(('k09999',),)),('absent',())]:
             selected=a.query_in_transaction(t,sql='SELECT a."A-label" FROM "A" a WHERE a."A-label"=:label LIMIT 1',document_ids=('adoc',),parameters={'label':label},maximum_scan_rows=1)

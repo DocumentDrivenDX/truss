@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""CONTRACT-016 set-based batch writes against one-at-a-time writes and refusals."""
+"""CONTRACT-016"""
 from contextlib import contextmanager
 from uuid import uuid4
 

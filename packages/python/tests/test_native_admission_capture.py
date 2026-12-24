@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Actual bounded protocol capture; no protected routine or artifact qualification."""
 import test_native_arbitration
 from truss._native_admission_capture import NativeAdmissionCapture
 from truss._native_result_custody import NativeTextLimits

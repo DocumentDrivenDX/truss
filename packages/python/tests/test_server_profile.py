@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Server and local runtime version admission: the floor's major at or above its floor."""
 import unittest
 from truss._server_profile import runtime_version_admitted, server_version_admitted
 

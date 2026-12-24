@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Pure controls for bounded installer execution-failure observation."""
 
 from __future__ import annotations
 
@@ -77,7 +76,6 @@ def _callsite() -> dict[str, Any]:
 
 
 class PublicExecuteObserver:
-    """Observe public cursor calls on exactly one connection without query data."""
 
     def __init__(
         self, cursor_type: type, connection: object, *, limit: int = _MAX_EVENTS
@@ -139,7 +137,6 @@ class PublicExecuteObserver:
         exc: BaseException | None,
         traceback: TracebackType | None,
     ) -> None:
-        # Restore the exact descriptor captured on entry, including on cancellation.
         self.cursor_type.execute = self._original_execute
 
     @contextmanager
@@ -163,7 +160,6 @@ class PublicExecuteObserver:
 
 
 def _write_exclusive(path: Path, value: dict[str, Any]) -> None:
-    """Write a safe JSON receipt once, without replacing earlier evidence."""
     descriptor = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
     try:
         payload = (
@@ -189,7 +185,6 @@ def observe_baseline(
     operation_timeout_ms: int,
     succeeded: Callable[[Any], bool],
 ) -> Any:
-    """Run baseline and persist failed evidence before caller assertions execute."""
     result: Any = None
     primary: BaseException | None = None
     try:

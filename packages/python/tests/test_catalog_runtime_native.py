@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Public catalog workflow on PostgreSQL: no private staging or fabricated IDs."""
 import json
 import os
 from pathlib import Path
@@ -309,8 +308,6 @@ class PublicCatalogRuntimeTests(unittest.TestCase):
         self.assertIsInstance(result,Error)
         self.assertEqual(result.error.code,'invalid_transaction')
         self.assertIsNone(result.error.sql_state)
-        # Restore this controlled administrative corruption from the exact
-        # prepared source, keeping recovery independent.
         self.admin.execute('BEGIN')
         self.admin.execute('ALTER TABLE truss.schema_doc DISABLE TRIGGER USER')
         for document_id,document_text in original_documents.items():
@@ -696,7 +693,6 @@ class PublicCatalogRuntimeTests(unittest.TestCase):
             self.admin.execute('GRANT USAGE ON SCHEMA truss TO admin_storage_bridge')
             self.admin.execute('GRANT SELECT(installation_id) ON truss.catalog_runtime_installation TO admin_storage_bridge')
             self.admin.execute('GRANT admin_storage_bridge TO consumer WITH ADMIN TRUE, INHERIT FALSE, SET FALSE')
-            # Independently demonstrate the actual native self-grant route.
             connection.execute('SAVEPOINT native_escalation')
             connection.execute('GRANT admin_storage_bridge TO consumer WITH SET TRUE')
             connection.execute('SET ROLE admin_storage_bridge')
@@ -733,7 +729,6 @@ class PublicCatalogRuntimeTests(unittest.TestCase):
        finally:
         connection.execute('ROLLBACK TO SAVEPOINT native_grantor');connection.execute('RELEASE SAVEPOINT native_grantor')
        self.assertEqual(exposed,inherit or set_role)
-       # PostgreSQL 18.6 returned XX000 here; 18.7 fixed it to 42501 (insufficient_privilege).
        expected_state=None if (inherit or set_role) else ("42501" if connection.info.server_version>=180007 else "XX000")
        self.assertEqual(state,expected_state)
        self.assertEqual(admitted,not (inherit or set_role))

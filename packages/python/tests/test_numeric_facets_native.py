@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Basic public signed64/fixed-decimal workflow; no rounding or float path."""
 from decimal import Decimal
 import psycopg
 import json
@@ -61,7 +60,6 @@ class NumericFacetTests(groups.PublicCreateGroupTests):
 
 
 class NumericFacet12_2Tests(NumericFacetTests):
-    """The exact decimal domain used by the unmodified consumer models."""
     def fields(self,source):
         super().fields(source)
         amount=next(e for e in source['modules'][0]['elements'] if e['id']=='amount')

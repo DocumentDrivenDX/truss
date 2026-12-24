@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Public ordinary-person reads; administrative seed does not qualify writes."""
 import json
 import psycopg
 from truss import (Ok,Error,ModuleAccessGrant,CatalogRuntimeConfiguration,create_reference_assembly,
@@ -7,7 +6,6 @@ from truss import (Ok,Error,ModuleAccessGrant,CatalogRuntimeConfiguration,create
 import test_catalog_runtime_native as catalog_tests
 
 class PublicObjectReadTests(catalog_tests.PublicCatalogRuntimeTests):
-    # Reuse lifecycle only; the original catalog regression runs separately.
     for _name in tuple(n for n in dir(catalog_tests.PublicCatalogRuntimeTests) if n.startswith('test_')):
         locals()[_name]=None
     def seed(self,optional=False):
@@ -128,8 +126,6 @@ class PublicObjectReadTests(catalog_tests.PublicCatalogRuntimeTests):
 
     def test_native_set_then_inherit_paths_and_nonreachable_mixed_paths(self):
         connection,host,assembly,tx=self.seed()
-        # Each graph has consumer -> bridge -> storage. Native SET and native
-        # column access are independent controls for the public guard decision.
         for label,first_inherit,first_set,last_inherit,last_set,exposed in (
             ('set_set',False,True,False,True,True),
             ('set_inherit',False,True,True,False,True),

@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Owned SCRAM RC completion with real public groups; no action admission claim."""
 from pathlib import Path
 import secrets
 import time

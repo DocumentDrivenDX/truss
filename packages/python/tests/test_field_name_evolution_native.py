@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""One public name-only evolution workflow retaining keys and original receipts."""
 import json, os
 from truss import Ok, Error, CatalogDocument, CatalogRegistration, CatalogAcceptanceRefused, ObjectFound, QueryRows, HistoryEntity, HistoricalRecord
 from truss.contracts import MapValue, TextValue
@@ -60,7 +59,6 @@ class FieldNameEvolutionTests(base.PublicCreateGroupTests):
         self.assertIsInstance(history,HistoricalRecord,repr(history))
         replay=a.apply_in_transaction(t,semantic,request,documents=originals,bun_executable=os.environ.get('TRUSS_BUN_EXECUTABLE','bun'))
         self.assertIsInstance(replay.value.response,CommittedReceiptReplay,repr(replay));h.detach();c.commit()
-        # An existing retained value must not become hidden by a new field name.
         c,h,a,t=self.consumer()
         context=a.group_context_in_transaction(t).value
         retained=self.apply(a,t,context.input((UpdateObject(target=StoredObjectReference(identity=found.object.identity),set=(AuthoredValue(name='occupied',value=TextValue(kind='string',text='retained')),),unset=()),),MapValue(entries=())),context.request('retain-unknown-name'))
@@ -73,7 +71,6 @@ class FieldNameEvolutionTests(base.PublicCreateGroupTests):
         self.assertIsInstance(refused,Ok,repr(refused));self.assertIsInstance(refused.value,CatalogAcceptanceRefused,repr(refused))
         self.assertEqual({(v.field_id,v.rule,v.affected_object_count) for v in refused.value.violations},{('A-extra','property.retained_name_collision',1)})
         h.detach();c.rollback()
-        # A moved name cannot be reused by a new member in either authored order.
         for new_first in (False,True):
             c,h,a,t=self.consumer()
             reuse=json.loads(json.dumps(renamed)); elements=reuse['modules'][0]['elements']
@@ -90,7 +87,6 @@ class FieldNameEvolutionTests(base.PublicCreateGroupTests):
             h.detach();c.rollback()
 
     def test_unset_after_name_change_preserves_historical_property_pin(self):
-        """An old image's removed field need not occur in new-revision metadata."""
         from dataclasses import replace
         c,h,a,t=self.ready(self.fields)
         operation=self.create('remove-note')

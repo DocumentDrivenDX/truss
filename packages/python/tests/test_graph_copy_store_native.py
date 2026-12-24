@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Native tests for the copy-store installation and its database boundaries."""
 import json
 from contextlib import contextmanager
 
@@ -102,8 +101,6 @@ def login(database, *memberships):
                              options=f'-c statement_timeout=10000 -c truss.runtime_digest={digest}') as connection:
             yield connection
     finally:
-        # Tests that register feed consumers and audit roles retain those rows
-        # until the entire per-test database is removed.
         database.execute(sql.SQL('DROP ROLE {}').format(sql.Identifier(role)))
 
 
@@ -351,7 +348,6 @@ def native_call(connection, name, args):
 
 
 def writer_grants(database, writer):
-    """Find granted functions whose installed call graph reaches a Truss write."""
     import re
 
     routines = database.execute("""SELECT p.proname,p.prosrc,
@@ -435,7 +431,6 @@ def assert_other_write_paths_refuse(database, writer, writer_role, model, before
     probes, documents = group_probes(writer, model)
     release = release_args()
     group_context = json.loads(native_call(writer, 'group_context', release))
-    # Even an empty chunk writes work/receipt ledgers on an ordinary store.
     empty_chunk = {key: group_context[key] for key in ('layoutProfile', 'valueProfile')}
     empty_chunk.update(interfaceVersion='truss-batched-import-input/0.1.0', loadId='probe',
                        importProfile=native_call(database, 'runtime_batched_import_profile', ()),
@@ -463,8 +458,6 @@ def assert_other_write_paths_refuse(database, writer, writer_role, model, before
             result = json.loads(native_call(writer, name, args))
             assert result == {'outcome': 'unavailable', 'reason': 'profile'}, (name, result)
         elif name.startswith('recover_'):
-            # Static reachability includes recovery's call into shared
-            # admission. Receipt-only admission never executes a miss.
             result = json.loads(native_call(writer, name, args))
             assert result == {'outcome': 'unavailable', 'reason': 'request_not_observed'}, (name, result)
         else:
@@ -481,7 +474,6 @@ def assert_other_write_paths_refuse(database, writer, writer_role, model, before
 
 
 def test_every_other_write_path_refuses(database):
-    """@covers CONTRACT-016-AC19"""
     model = copy_model()
     install_copy_store(database, model)
     _, writer_role = module_roles(database)
@@ -491,7 +483,6 @@ def test_every_other_write_path_refuses(database):
 
 @pytest.mark.parametrize('copy', [True, False], ids=['copy', 'ordinary'])
 def test_history_and_feed_refuse(database, copy):
-    """@covers CONTRACT-016-AC19"""
     from base64 import b64decode
     from hashlib import sha256
     from uuid import uuid4
@@ -525,8 +516,6 @@ def test_history_and_feed_refuse(database, copy):
         prior = consumer.value.checkpoint.content
         audit = assembly.grant_module_audit_access_in_transaction(tx, ModuleAuditGrant(document_id='docs', module_id='docs', auditor_role=audit_role))
         assert isinstance(audit, Ok) and not hasattr(audit.value, 'reason'), audit
-    # The direct group-audit facade is private. Exercise its installed body
-    # with the same enrolled auditor as the public paging routine.
     database.execute(sql.SQL('GRANT EXECUTE ON FUNCTION truss.read_mutation_group_audit(uuid,int,text,text) TO {}')
                      .format(sql.Identifier(audit_role)))
 

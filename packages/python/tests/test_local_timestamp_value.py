@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Standalone local carrier; native and legacy transport remain unqualified."""
 import unittest
 from dataclasses import FrozenInstanceError, asdict
 

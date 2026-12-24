@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Native containment after malformed original group-result decoding."""
 import json
 import os
 import shutil

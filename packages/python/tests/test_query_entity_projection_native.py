@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""HF-04 selected facts and explicit relationships through the shared compiler."""
 from unittest.mock import patch
 from truss import Ok, QueryRows, QueryPage, QueryRefused, QueryEntityProjection, QueryRelatedKeys
 from truss.groups import CreateEdge, NullOrderKey, StoredObjectReference, Delete, GroupSuccess

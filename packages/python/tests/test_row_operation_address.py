@@ -30,8 +30,6 @@ class RowOperationAddressTests(unittest.TestCase):
         from truss._row_operation_address import DOMAIN, MAXIMUM_BYTES
         overhead = 13 + len(DOMAIN) + len('1') + len('0')
         self.assertEqual(len(encode('a' * (MAXIMUM_BYTES - overhead), '1', '0')), MAXIMUM_BYTES)
-        # Serializer must never be reached for an oversized escaped result or
-        # invalid surrogate. This checks the refusal boundary, not all heap work.
         with patch('truss._row_operation_address.json.dumps', side_effect=AssertionError('serializer reached')):
             for installation in ('a' * (MAXIMUM_BYTES - overhead + 1),
                                  '\x01' * (MAXIMUM_BYTES // 6), '\ud800'):
