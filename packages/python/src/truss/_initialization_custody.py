@@ -162,7 +162,6 @@ def bracket(cursor,sources,manifest,execute):
     positions=[i for i,s in enumerate(sources) if sha256(s.encode()).hexdigest()==GROUPS_SHA]
     if len(positions)!=1:raise ValueError('Exactly one unchanged original groups.sql unit required')
     i=positions[0]
-    # Pre-DDL unsupported timezone refusal: original source checks precede this.
     if _zone(cursor) not in ZONES:raise ValueError('Unqualified initialization zone')
     execute(cursor,sources[:i])
     try:

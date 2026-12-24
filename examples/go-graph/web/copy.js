@@ -22,7 +22,6 @@ async function run(tx, op, input = {}) {
   return answer.value
 }
 
-// One shared instance per workspace. Release every tab's proxy on a format reset.
 let connection
 const reset = new BroadcastChannel('fieldnotes-reset')
 reset.onmessage = () => connection?.db.close()

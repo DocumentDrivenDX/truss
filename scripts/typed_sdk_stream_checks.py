@@ -50,8 +50,6 @@ def check_streams(*,admin,person,target,page_entry,Parameters,checks,out):
     checks.append('short final-bound native FETCH proves exhaustion and completes normally after cleanup')
     stream=streamed.stream(page_entry,values,max_rows=10**50)
     assert next(stream).id=='bar' and leased
-    # Independent writer adds a matching object by public API in the broader
-    # campaign; this basic cursor control checks actual early-close custody.
     stream.close()
     assert not leased and person.info.transaction_status==psycopg.pq.TransactionStatus.IDLE
     assert person.execute('SELECT count(*) FROM pg_catalog.pg_cursors').fetchone()==(0,)
@@ -146,8 +144,6 @@ def check_large_streams(*,admin,person,target,Parameters,checks,out,documents,do
     all_rows=list(queries.selected_export_stream(streamed,status='export',after=None,max_rows=10**50))
     assert len(all_rows)==2501 and [r.id for r in all_rows]==sorted([f'k{i:04}' for i in range(2500)]+['k1750z'])
     checks.append('new native stream observes committed writer; huge bound does not truncate finite source')
-    # Revoke during real typed page processing, after native FETCH but before
-    # publication. The final fresh native scope must discard the entire page.
     def revoke():admin.execute('REVOKE sdk_reader,sdk_writer FROM sdk_person')
     injection=revoke
     try:
@@ -172,8 +168,6 @@ def check_large_streams(*,admin,person,target,Parameters,checks,out,documents,do
         stream.close();admin.execute('GRANT sdk_reader,sdk_writer TO sdk_person WITH SET FALSE')
     assert not leased and person.execute('SELECT count(*) FROM pg_catalog.pg_cursors').fetchone()==(0,)
     checks.append('between-page native revocation raises after complete admitted prefix; terminal portal cleanup confirmed')
-    # A result validator is real caller code executed under the native page
-    # operation. Its failure cannot publish even one row from that page.
     def invalid_dto():raise ValueError('injected typed DTO failure after native fetch')
     injection=invalid_dto
     try:
