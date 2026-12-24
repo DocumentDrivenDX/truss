@@ -58,8 +58,6 @@ def main():
     for label, filename, addition, expected in cases:
         with tempfile.TemporaryDirectory(prefix='truss-module-control-') as temporary:
             source = Path(temporary) / 'truss'
-            # The checker inspects recursive Python sources only. Embedded
-            # database/compiler assets are not inputs to this AST-only gate.
             source.mkdir()
             for original in SOURCE.rglob('*.py'):
                 if '__pycache__' in original.parts:

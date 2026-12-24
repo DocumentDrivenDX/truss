@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Fail if the committed tree contains a file over 1 MiB that is not matched by
-# .size-allowlist (shell glob patterns), or if the tree exceeds the total budget.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 MAX_FILE=$((1024 * 1024))
