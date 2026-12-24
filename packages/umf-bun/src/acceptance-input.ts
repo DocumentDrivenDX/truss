@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-/** Host-only complete wire inspection, not semantic/native acceptance authority. */
 import {createRequire} from 'node:module';
 import {readFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
@@ -11,7 +10,6 @@ const digest=(bytes:Uint8Array)=>createHash('sha256').update(bytes).digest('hex'
 export class AcceptanceInputInspectionError extends Error {
  constructor(readonly reason:'schema'|'artifact_integrity'|'document_identity'|'resource'|'document_encoding'|'source_custody'){super(reason)}
 }
-/** dependenciesPackage is trusted host startup configuration, never document input. */
 export async function createAcceptanceInputInspector(dependenciesPackage:string,schemaUrl:URL=new URL('../../../docs/helix/02-design/contracts/acceptance-input-v0.1.schema.json',import.meta.url)){
  const schemaBytes=await readFile(schemaUrl);
  if(digest(schemaBytes)!==SCHEMA_SHA)throw Error('Original acceptance schema pin mismatch');

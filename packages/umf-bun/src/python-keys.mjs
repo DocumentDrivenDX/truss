@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-/** Truss UMFK1 realization over actual validated UMF 0.10 source. */
 import {createHash} from 'node:crypto';
 import {readJsonValue,validateSemanticTypesDocument as validateDocument,encodeCoreKeyTupleBody} from './producer.js';
 const fail=()=>{throw Error('Unsupported current native key input');};

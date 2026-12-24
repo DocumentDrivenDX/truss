@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-/** Closed report wire to native codec input; not acceptance/provenance admission. */
 import {createRequire} from 'node:module';
 import {readFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
@@ -21,7 +20,6 @@ export async function createCanonicalAcceptanceReportHandoff(dependenciesPackage
  return createPinnedReportHandoff(dependenciesPackage,schemaPins,'acceptance-report-v0.1.schema.json');
 }
 
-/** Explicit candidate composition. No released-profile or producer admission. */
 export async function createProposedComposedAcceptanceReportHandoff(dependenciesPackage:string){
  return createPinnedReportHandoff(dependenciesPackage,{
   ...schemaPins,

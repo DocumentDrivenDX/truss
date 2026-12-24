@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-/** Actual archive/input bijection and original producer observations; no accepted report. */
 import {createHash} from 'node:crypto';
 import {requireOriginalCatalogPreparation,type createCatalogInputPreparation} from './catalog-input';
 import type {CatalogStageConnection} from './catalog-new-stage';
@@ -27,7 +26,6 @@ export async function collectCatalogReportDocumentBasis(connection:CatalogStageC
  return Object.freeze({provisionalRevision:revision,nativeObservation,documents:Object.freeze(documents),observations:Object.freeze(observations),scope:'original_report_document_basis_only' as const});
 }
 
-/** Recheck the original cut before using its document evidence in report assembly. */
 export async function recheckCatalogReportDocumentBasis(connection:CatalogStageConnection,basis:Awaited<ReturnType<typeof collectCatalogReportDocumentBasis>>){
  const original=basis.nativeObservation;
  await connection.unsafe('SELECT truss.runtime_require_catalog_observation($1::text,$2::text,$3::text)',[original.writerXid,original.operationOrdinal,original.effectGeneration]);
