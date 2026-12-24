@@ -2,8 +2,8 @@ github.com/DocumentDrivenDX/pgserver/go v0.1.1 h1:AAIInvPBVINz97LpU0sdyhwLnmwx5L
 github.com/DocumentDrivenDX/pgserver/go v0.1.1/go.mod h1:uK2SSHNXVGvDGTH9UjStGDd55Jj+ggxQCIqqgbw09bk=
 github.com/DocumentDrivenDX/truss/hosts/go v0.2.0 h1:+rHAVmLyyQMh8CsbyH4pGHGjT/3wE57wAS50uvx9EEQ=
 github.com/DocumentDrivenDX/truss/hosts/go v0.2.0/go.mod h1:isM0R+XJdFXtMRByTmZRnI61Z9zD28Zk52FTOwSgls4=
-github.com/DocumentDrivenDX/weft/bindings/go v0.4.62 h1:U3pA/A22LkoQFxIm+8nq2o39PxiOA0dMMMeJKduapUk=
-github.com/DocumentDrivenDX/weft/bindings/go v0.4.62/go.mod h1:mzzVF1qgR/LMVZehr56eLs4C6b5GgcRghJl1JP1P8dE=
+github.com/DocumentDrivenDX/weft/bindings/go v0.4.63 h1:ioI8cyIQi1M+x/Zj9oRlE/GjLlXHxr6TiM5lZsj7SOI=
+github.com/DocumentDrivenDX/weft/bindings/go v0.4.63/go.mod h1:mzzVF1qgR/LMVZehr56eLs4C6b5GgcRghJl1JP1P8dE=
 github.com/davecgh/go-spew v1.1.0/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=
 github.com/davecgh/go-spew v1.1.1 h1:vj9j/u1bqnvCEfJOwUhtlOARqs3+rkHYY13jYWTU97c=
 github.com/davecgh/go-spew v1.1.1/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=

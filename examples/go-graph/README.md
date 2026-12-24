@@ -15,7 +15,7 @@ and pgserver. Go downloads them from the public module proxy.
 
 ```sh
 export GOWORK=off GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org
-git clone --depth 1 --branch v0.4.60 https://github.com/DocumentDrivenDX/weft.git .weft
+git clone --depth 1 --branch v0.4.63 https://github.com/DocumentDrivenDX/weft.git .weft
 WEFT="$(cd .weft && pwd)"
 ```
 
@@ -33,7 +33,7 @@ CGO_ENABLED=0 go build -mod=readonly -trimpath -ldflags='-s -w' -o go-graph .
 ./go-graph -dir "$HOME/.fieldnotes" -port 7341
 ```
 
-Weft v0.4.60 pins Rust 1.90.0. `rustup run` selects its Cargo and Rust
+Weft v0.4.63 pins Rust 1.90.0. `rustup run` selects its Cargo and Rust
 compiler even if another `rustc` appears first on `PATH`. Using the
 other compiler can fail with `can't find crate for core` for the WASM target.
 
