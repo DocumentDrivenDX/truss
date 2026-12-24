@@ -7,7 +7,7 @@ source. Detailed per-release notes before 0.0.56 are in git history
 (`docs/helix/05-deploy/releases/`, tag `v0.0.55` and earlier). Releases up to 0.0.50 were also published
 as `truss-toolkit`, which is retired.
 
-## Unreleased
+## 0.3.0
 
 - **Truss runs no JavaScript.** `mini-racer` (embedded V8) is no longer a dependency, and the package
   ships no `.js` or `.mjs` modules. Catalog preparation reads and validates UMF documents with UMF's
