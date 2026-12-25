@@ -7,8 +7,8 @@ Usage: release-go-host.py (--dry-run | --version vX.Y.Z) [--python PYTHON] [--ke
 The commit is detached: HEAD plus a force-added hosts/go/release/ (ADR-013 D3). Staging, vet and
 build go through scripts/check-go-host.py, the single build path. The smoke test serves the
 commit from a throwaway repository, runs `go get` of it in a fresh module and calls the host.
---dry-run stops there: it creates no tag and pushes nothing. --version also creates the local tag
-hosts/go/<version> on the release commit; it never pushes, and prints the push command instead.
+--dry-run stops there: it creates no tag and pushes nothing. --version also creates the local annotated tag
+hosts/go/<version> on the release commit (HEAD must be on origin/main, and the version must match pyproject.toml); it never pushes, and prints the push command instead.
 """
 import argparse
 import os
@@ -47,8 +47,13 @@ parser.add_argument('--python', default=sys.executable)
 parser.add_argument('--keep', action='store_true', help='keep the temporary worktree and smoke module')
 args = parser.parse_args()
 
-if args.version and not re.fullmatch(r'v\d+\.\d+\.\d+', args.version):
-    fail('--version must look like v0.3.0')
+if args.version:
+    match = re.fullmatch(r'v(\d+\.\d+\.\d+)(-rc\.\d+)?', args.version)
+    if not match:
+        fail('--version must look like v0.3.0 or v0.3.0-rc.1')
+    python_version = re.search(r'^version = "([^"]+)"', (root / 'packages/python/pyproject.toml').read_text(), re.M)
+    if not python_version or python_version.group(1) != match.group(1):
+        fail(f'{args.version} does not match the umf-truss version in packages/python/pyproject.toml (ADR-013 D3)')
 if shutil.which('go') is None:
     fail('Go is not on PATH')
 if out(['git', 'status', '--porcelain'], cwd=root):
@@ -58,6 +63,9 @@ tag = f'hosts/go/{args.version}' if args.version else None
 if tag and subprocess.run(['git', 'rev-parse', '-q', '--verify', f'refs/tags/{tag}'], cwd=root,
                           capture_output=True).returncode == 0:
     fail(f'tag {tag} already exists')
+
+if tag and subprocess.run(['git', 'merge-base', '--is-ancestor', 'HEAD', 'origin/main'], cwd=root).returncode:
+    fail('HEAD is not on origin/main; a release tag must not publish unmerged history')
 
 scratch = Path(tempfile.mkdtemp(prefix='release-go-host-'))
 worktree = scratch / 'tree'
@@ -99,7 +107,7 @@ try:
     print(called)
 
     if tag:
-        run(['git', 'tag', tag, commit], cwd=root)
+        run(['git', *identity, 'tag', '-a', '-m', f'Go host {args.version}', tag, commit], cwd=root)
         print(f'created local tag {tag} at {commit}; publish it with: git push origin {tag}')
     else:
         print('dry run: no tag created, nothing pushed')

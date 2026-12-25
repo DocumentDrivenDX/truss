@@ -56,9 +56,9 @@ No history, bead IDs, review findings, dividers, commented-out code or unlinked 
 - A support claim in README or docs needs a CI test that exercises it; otherwise call it experimental.
 - Releases: bump `packages/python/pyproject.toml`, add a CHANGELOG section, tag `vX.Y.Z` on main;
   `release.yml` does the rest for Python.
-- For an approved Go release, start from the matching clean release commit in a detached worktree.
-  Run `python3 scripts/build-go-runtime.py` and `python3 scripts/build-go-runtime.py --check`.
-  Force-add only `hosts/go/release/`, commit on the detached head and tag that commit
-  `hosts/go/vX.Y.Z`. Publish only the Go tag. Keep the generated copy off main (ADR-013 D3).
+- For an approved Go release, run `python3 scripts/release-go-host.py --version vX.Y.Z` from the
+  release commit on main. It builds the release-only commit, smoke-tests `go get` of it and creates
+  the local annotated tag `hosts/go/vX.Y.Z`. Publish only that Go tag. Keep the generated copy off
+  main (ADR-013 D3).
 - Design docs are in `docs/helix/` (PRD, features, ADRs, architecture, contracts). Update the ADR or
   contract when behaviour changes.
