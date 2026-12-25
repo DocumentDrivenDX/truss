@@ -30,17 +30,14 @@ The Rust and TypeScript hosts build against a Weft checkout linked at `.weft` in
 ln -s /path/to/weft .weft
 ```
 
-Use Weft v0.4.62 for the checked host operations. CI checks out the revision named
-by `WEFT_REF` in `.github/workflows/hosts.yml`.
-
-Note the split: host tests run against Weft 0.4.62, while the packaged Python wheel
-compiles and ships its queries pinned to `umf-weft==0.4.63`
-(`packages/python/pyproject.toml`). Each side is tested at its own pin.
+Use the Weft release named in `pins.json` for the checked host operations. CI checks out that
+release, and `scripts/check-pins.py` fails when the Python package, the Go modules, the loader
+manifests or the workflows disagree with `pins.json`.
 
 - Go downloads the published `github.com/DocumentDrivenDX/weft/bindings/go`
   version pinned in `go.mod` from the normal Go proxy.
 - The experimental Go `local` package downloads the published
-  `github.com/DocumentDrivenDX/pgserver/go` v0.1.1 from the normal Go proxy.
+  `github.com/DocumentDrivenDX/pgserver/go` from the normal Go proxy.
   That module supplies its fork license and notice, the PostgreSQL license,
   and the bundled components' third-party notices.
 - TypeScript: `sh hosts/typescript/scripts/build-weft.sh` (wasm-bindgen-cli

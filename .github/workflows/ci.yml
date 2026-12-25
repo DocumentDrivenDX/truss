@@ -43,6 +43,8 @@ jobs:
         env:
           COMMENT_BASE: ${{ github.event.pull_request.base.sha || (github.event.before != '' && github.event.before != '0000000000000000000000000000000000000000' && github.event.before) || 'origin/main' }}
         run: bun run lint:comments
+      - name: Pin alignment
+        run: python scripts/check-pins.py
       - name: Size guard
         run: bash scripts/size-guard.sh
       - name: Build wheel and sdist
