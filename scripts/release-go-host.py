@@ -75,7 +75,9 @@ try:
 
     served = scratch / 'served.git'
     run(['git', 'init', '-q', '--bare', str(served)])
-    run(['git', 'fetch', '-q', str(worktree), f'{commit}:refs/heads/release'], cwd=served)
+    run(['git', 'fetch', '-q', '--update-shallow', str(worktree), f'+{commit}:refs/heads/release'], cwd=served)
+    if out(['git', 'rev-parse', '--verify', 'refs/heads/release'], cwd=served) != commit:
+        fail('the served repository does not hold the release commit')
 
     consumer = scratch / 'consumer'
     consumer.mkdir()
@@ -88,7 +90,13 @@ try:
                GIT_CONFIG_VALUE_0=repo_url)
     run(['go', 'mod', 'init', 'example.invalid/consumer'], cwd=consumer, env=env)
     run(['go', 'get', f'{module}@{commit}'], cwd=consumer, env=env)
-    run(['go', 'run', '.'], cwd=consumer, env=env)
+    resolved = out(['go', 'list', '-m', '-f', '{{.Version}}', module], cwd=consumer, env=env)
+    if commit[:12] not in resolved:
+        fail(f'go resolved {module} to {resolved}, not the release commit')
+    called = out(['go', 'run', '.'], cwd=consumer, env=env)
+    if '"integer"' not in called:
+        fail(f'the consumer call printed {called!r}')
+    print(called)
 
     if tag:
         run(['git', 'tag', tag, commit], cwd=root)
