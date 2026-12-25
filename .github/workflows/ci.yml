@@ -439,4 +439,4 @@ jobs:
           "$RUNNER_TEMP/v/bin/pip" wheel --no-deps --wheel-dir "$RUNNER_TEMP/umf-wheel" ./umf/python
           "$RUNNER_TEMP/v/bin/pip" install --force-reinstall --no-deps "$RUNNER_TEMP"/umf-wheel/umf_core-*.whl
       - name: Truss database fixtures on LocalPostgres
-        run: "$RUNNER_TEMP/v/bin/python" scripts/run-db-fixtures.py umf fixtures/truss-db/smoke
+        run: $RUNNER_TEMP/v/bin/python scripts/run-db-fixtures.py umf fixtures/truss-db/smoke
