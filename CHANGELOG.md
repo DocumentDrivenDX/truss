@@ -14,6 +14,10 @@ as `truss-toolkit`, which is retired.
   is accepted beside up to 40,000 bytes of other content; a larger group is refused `invalid` with
   detail `resource` and nothing written (CONTRACT-016 "String property size", AC21). Behaviour is
   unchanged.
+- **Graph qualification run for a host-supplied server.** `packages/python/tests/graph_qualification.py`
+  installs, registers a catalog, runs the closure check and every graph operation, and writes a
+  receipt. CI runs it on a local server shaped like Lakebase (AC22). Lakebase is still not
+  qualified.
 
 ## 0.3.0
 

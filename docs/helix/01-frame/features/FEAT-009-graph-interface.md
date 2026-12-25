@@ -123,7 +123,9 @@ application writes as a module writer role and reads as a module reader role.
   without truncation (CONTRACT-016 "String property size"). A document body of
   about 300 KB fits.
 - **Support claims**: PostgreSQL 18.6, host, driver, Weft version and corpus
-  receipt. Lakebase is not claimed until qualified.
+  receipt. A server is qualified only by the qualification run and a CI job
+  that repeats it (CONTRACT-016 "Qualifying a server"). Lakebase is not claimed
+  until qualified.
 
 ## User Stories
 
@@ -206,4 +208,6 @@ resolved on 2026-12-08):
     many-cardinality fields; floats use the UMF number type the application
     declares, carried exactly by CONTRACT-010.]
 12. Lakebase: PostgreSQL version, role creation and `SECURITY DEFINER`
-    behavior. [Probe before claiming; 0.0.57 claims pgserver 18.6 only.]
+    behavior. [Probe before claiming; 0.0.57 claims pgserver 18.6 only. The
+    qualification run (CONTRACT-016) is the probe; it passes in CI on a
+    Lakebase-shaped local server and has not yet run on Lakebase.]

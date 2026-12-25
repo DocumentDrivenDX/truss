@@ -1,4 +1,6 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
+import json
+import os
 from uuid import uuid4
 from urllib.parse import urlparse, urlunparse
 
@@ -8,6 +10,7 @@ import unittest
 from truss import (CatalogRuntimeConfiguration, InstallRefused, Ok,
                    Error, adopt_psycopg_host, create_reference_assembly)
 from native_fixture import configure_shared_psycopg_fixture, connect as connect_native
+import graph_qualification
 
 
 class ManagedPlatformGrantsNativeTests(unittest.TestCase):
@@ -844,6 +847,37 @@ class ManagedPlatformGrantsNativeTests(unittest.TestCase):
             'SELECT pg_catalog.has_table_privilege(%s, %s, %s)',
             (self.rogue_role, 'truss.catalog_runtime_installation', 'SELECT')).fetchone()[0])
 
+
+    def test_graph_qualification_run_passes_under_the_platform_triggers(self):
+        """@covers CONTRACT-016-AC22"""
+        platform = self._lakebase_platform()
+        person = 'gq_person_' + self.suffix
+        self.worker_admin.run(f'CREATE ROLE "{person}" LOGIN')
+        self.host.detach()
+        self.connection.rollback()
+        options = graph_qualification.OPTIONS
+        with psycopg.connect(**self.installer_params, autocommit=True, options=options) as admin, \
+                psycopg.connect(**{**self.installer_params, 'user': person}, autocommit=True, options=options) as login:
+            receipt = graph_qualification.qualify(admin, login, tolerated_grantees=platform, role_prefix='gq_' + self.suffix)
+        self.assertTrue(receipt['passed'], json.dumps(receipt, indent=2))
+        self.assertEqual([s['step'] for s in receipt['steps']],
+                         ['server', 'install', 'roles', 'catalog', 'module_access', 'closure', 'write', 'replay', 'reads'])
+        self.assertFalse(receipt['server']['installerSuperuser'])
+        self.assertLessEqual({'lb_platform_schema', 'lb_platform_table', 'lb_platform_sequence'},
+                             {t[0] for t in receipt['server']['eventTriggers']})
+
+
+@unittest.skipUnless(os.environ.get('TRUSS_QUALIFY_ADMIN_URI') and os.environ.get('TRUSS_QUALIFY_PERSON_URI'),
+                     'set TRUSS_QUALIFY_ADMIN_URI and TRUSS_QUALIFY_PERSON_URI to qualify a host-supplied server')
+class HostSuppliedServerQualification(unittest.TestCase):
+    def test_graph_qualification_on_the_supplied_server(self):
+        """@covers CONTRACT-016-AC22"""
+        grantees = tuple(filter(None, os.environ.get('TRUSS_QUALIFY_TOLERATED_GRANTEES', '').split(',')))
+        options = graph_qualification.OPTIONS
+        with psycopg.connect(os.environ['TRUSS_QUALIFY_ADMIN_URI'], autocommit=True, options=options) as admin, \
+                psycopg.connect(os.environ['TRUSS_QUALIFY_PERSON_URI'], autocommit=True, options=options) as person:
+            receipt = graph_qualification.qualify(admin, person, tolerated_grantees=grantees)
+        self.assertTrue(receipt['passed'], json.dumps(receipt, indent=2))
 
 if __name__ == '__main__':
     import unittest

@@ -215,6 +215,34 @@ does: every operation, key, field name and value, and an envelope of about 1.1 K
 A body larger than the limit must be split by the application or stored outside the graph and
 referred to by a property; Truss does not split values (RES-01: no truncation).
 
+### Qualifying a server
+
+A server, such as a managed PostgreSQL service, is qualified for the graph interface only when the
+qualification run passes on it and a CI job runs it again (AGENTS.md: a support claim needs a CI
+test). The run is `packages/python/tests/graph_qualification.py`. It takes an installer login to a
+fresh database (`TRUSS_QUALIFY_ADMIN_URI`) and an ordinary person login (`TRUSS_QUALIFY_PERSON_URI`),
+plus the platform roles to tolerate (CONTRACT-008), and writes one JSON receipt:
+
+| Step | Checks |
+|---|---|
+| `server` | PostgreSQL 18.x at or above 18.6 (ADR-012); no `truss` schema yet; records the installer's attributes and the enabled event triggers |
+| `install` | Fresh installation with the tolerated grantees, confirmed by a new transaction |
+| `roles`, `catalog`, `module_access` | Module reader and writer roles; the person registers the qualification catalog as registrar and then writes as a module writer only |
+| `closure` | The scoped closure check (ADR-011 D8, AC11) passes for those roles and the person |
+| `write`, `replay` | Two nodes (one with a 300,000-byte body) and one association edge in one group; replay of the same request returns the original result |
+| `reads` | Object, edge, neighborhood, history and feed reads return the body exactly |
+
+The receipt names the server version, the installer's attributes, the event triggers and the
+versions of Python, psycopg, libpq, `umf-truss` and `umf-weft`. The run does not drop what it
+creates; use a disposable database.
+
+CI runs it on every pull request against a local PostgreSQL 18.7 shaped like Lakebase: an installer
+with `CREATEROLE`, no superuser and membership in the platform's superuser-like role, and
+superuser-owned `ddl_command_end` triggers that grant the platform's gateway, superuser, reader and
+writer roles on every new object, as recorded in CONTRACT-008 (2026-12-10). That proves the run
+and the managed-service install path; it does not qualify Lakebase. **Lakebase is not qualified**
+until the run passes on a real Lakebase database and a CI job repeats it there. ROADMAP lists the remaining steps.
+
 ### Copy stores
 
 **Status:** installation, catalog validation, write guards, position reset, SQL replace and the SQL changes reader are implemented.
@@ -1018,7 +1046,8 @@ pin) and the state-table privacy assertions run on the installed copy store.
   `test_graph_acceptance_native.py` (AC1 enforcement report for a bounded
   association, AC5 concurrent identical requests, AC6 across two relationships,
   AC9 rollback, AC10 decimal, timestamp with offset and integer beyond 2^53) and
-  `test_graph_closure_native.py` (AC11) and `test_graph_string_limit_native.py` (AC21).
+  `test_graph_closure_native.py` (AC11), `test_graph_string_limit_native.py` (AC21) and
+  `test_managed_platform_grants_native.py` (AC22).
 - Known gaps: relationship multiplicity counts edge rows, not distinct
   endpoints; the import path, traversal and query still refuse association
   relationships; `history.revisions` reads retained committed history below
@@ -1207,3 +1236,9 @@ a committed replace and after a replace in the same transaction.
   with its own kind of caller. Expected: the content of every guarded table is the same before and
   after. The reads are refused with `this store keeps no history`, and no checkpoint moves. Acceptance works only before the first replace. The same calls give the same results in
   an ordinary store as without the new SQL.
+- **CONTRACT-016-AC22** Input: the qualification run on a fresh database whose installer has
+  `CREATEROLE`, no superuser and membership in the platform's superuser-like role, under event
+  triggers that grant the platform's gateway, superuser, reader and writer roles on each new
+  object, with those four roles tolerated. Expected: every step passes and the receipt names the
+  server, installer and triggers. With `TRUSS_QUALIFY_ADMIN_URI` and `TRUSS_QUALIFY_PERSON_URI`
+  set, the same run passes on that server.
