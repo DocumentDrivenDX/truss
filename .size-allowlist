@@ -1,4 +1,4 @@
-# Shell glob patterns (matched with `case`) for tracked files allowed to exceed 1 MiB.
+# Shell glob patterns matched by bash [[ == ]] pattern matching, for tracked files allowed to exceed 1 MiB.
 packages/browser/owners/*
 packages/python/src/truss/_migrations/*.json
 packages/python/src/truss/_current_*_owner/*.mjs

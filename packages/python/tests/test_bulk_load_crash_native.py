@@ -10,7 +10,7 @@ import pytest
 from truss._bulk_load_catalog import BulkLoadRefused
 from truss._bulk_load_driver import WRITER_LOCK_KEY, load_single_transaction
 from test_graph_copy_store_native import database, install_copy_store, postgres  # noqa: F401  (pytest fixtures)
-from test_bulk_load_driver_native import (NS_BYTES, KEY_BYTES, SCOPE_PROPS, _bytea,  # noqa: F401  # driver-native helpers and constants re-exported for collection
+from test_bulk_load_driver_native import (NS_BYTES, KEY_BYTES, SCOPE_PROPS, _bytea,
                                           object_line, segments_for, surface_shape)
 from test_bulk_load_process_native import loader_binary  # noqa: F401 -- builds the crate; skips without it
 

@@ -19,7 +19,8 @@ from test_bulk_load_driver_native import NS_BYTES, KEY_BYTES, SCOPE_PROPS
 from test_bulk_load_driver_native import _bytea, object_line, surface_shape
 from test_bulk_load_driver_native import _docs_model_with_target_multiplicity, multiplicity_segments
 from test_bulk_load_process_native import loader_binary  # noqa: F401  pytest fixture
-from test_graph_copy_store_native import database, install_copy_store  # noqa: F401  # pytest fixtures re-exported so collection finds them
+from test_graph_copy_store_native import database  # noqa: F401  # pytest fixture re-exported so collection finds it
+from test_graph_copy_store_native import install_copy_store
 from test_graph_copy_store_native import postgres  # noqa: F401  pytest fixture
 
 WRITTEN_TABLES = ('object', 'edge', 'key_bucket_guard', 'object_key_bucket',
