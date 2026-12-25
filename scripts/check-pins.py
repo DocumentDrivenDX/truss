@@ -55,6 +55,11 @@ def main():
     prepared = PINS['umf_prepared_wasm']
     if prepared['tag'] != f"umf-v{PINS['umf_core']['version']}":
         errors.append(f"umf_prepared_wasm.tag {prepared['tag']} does not name umf_core {PINS['umf_core']['version']}")
+    if not re.fullmatch(r'[0-9a-f]{40}', PINS['umf_harness']['ref']):
+        errors.append('umf_harness.ref is not a full commit hash')
+    ci = (ROOT / '.github/workflows/ci.yml').read_text()
+    if PINS['umf_harness']['ref'] in ci or 'umf_harness.ref' not in ci:
+        errors.append('.github/workflows/ci.yml must read umf_harness.ref from pins.json, not hard-code it')
     workflow = (ROOT / '.github/workflows/hosts.yml').read_text()
     for stale in re.findall(r'^\s*(?:WEFT_REF|UMF_PREPARED_REF):\s*\S+', workflow, re.M):
         errors.append(f'.github/workflows/hosts.yml hard-codes a pin: {stale.strip()}')
