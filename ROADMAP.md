@@ -20,6 +20,9 @@ Unbuilt work, in no committed order. Nothing here is supported today.
   disclosure once UMF ships a native security evaluator (both report `QueryUnavailable` until then).
 - **Graph interface, later steps** (ADR-011, CONTRACT-016; Python host shipped in 0.0.57 over Weft's
   graph pairs): the Rust, TypeScript and Go hosts; pair an edge's two halves without relying on retained
-  creation history; qualify on Lakebase.
+  creation history; qualify on Lakebase. The qualification run (CONTRACT-016 "Qualifying a server")
+  passes in CI on a local server shaped like Lakebase; it still has to pass on a real Lakebase
+  database, with a CI job that repeats it there
+  ([plan](docs/helix/02-design/graph-lakebase-qualification.md)).
 - **Embedded Go library** (ADR-013, proposed): Weft as WebAssembly, project replacement, change
   copies for a browser, and an optional private PostgreSQL. ADR-013 describes the design and release checks.

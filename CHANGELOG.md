@@ -7,6 +7,13 @@ source. Detailed per-release notes before 0.0.56 are in git history
 (`docs/helix/05-deploy/releases/`, tag `v0.0.55` and earlier). Releases up to 0.0.50 were also published
 as `truss-toolkit`, which is retired.
 
+## Unreleased
+
+- **Graph qualification run for a host-supplied server.** `packages/python/tests/graph_qualification.py`
+  installs, registers a catalog, runs the closure check and every graph operation, and writes a
+  receipt. CI runs it on a local server shaped like Lakebase (AC22). Lakebase is still not
+  qualified.
+
 ## 0.3.0
 
 - **The Go host is held and experimental, and no Go tag was cut for 0.3.0.** `hosts/go` on main is
