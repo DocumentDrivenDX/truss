@@ -1,5 +1,4 @@
 -- SPDX-License-Identifier: MIT OR Apache-2.0
--- Copy-store installation, catalog and write boundary (CONTRACT-016).
 UPDATE truss.setting
  SET value=to_jsonb(coalesce(nullif(current_setting('truss.install_key_reuse',true),''),'forbid'))
  WHERE key='key_reuse';
@@ -324,7 +323,6 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.person_graph_reset_positions(text,text) FROM PUBLIC;
 
--- ADR-014 Part A2 / graph-bulk-load.md fast mode, F2: the fast-load controls.
 
 CREATE FUNCTION truss.runtime_bulk_lock_active(selected_pid integer)
 RETURNS boolean LANGUAGE sql VOLATILE SECURITY DEFINER
@@ -418,7 +416,6 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_bulk_worker_admit(bigint) FROM PUBLIC;
 
--- it (CONTRACT-016).
 CREATE FUNCTION truss.runtime_bulk_reader_admit()
 RETURNS bigint LANGUAGE plpgsql VOLATILE
 SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET row_security=off AS $$

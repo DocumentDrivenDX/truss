@@ -9,8 +9,12 @@ UMF documents. The shipped product is the Python package `umf-truss` (`packages/
 - `pip install "dist/*.whl[local,native,query]" pytest pytest-xdist`, then
   `cd packages/python/tests && pytest -n 4 -m "not slow"`
 - `python packages/python/examples/quickstart.py /tmp/truss-demo` must keep working.
+- After any change to installed SQL, run `python scripts/inventory-routines.py` (without `--check`, with the checkout
+  installed editable) and commit `docs/helix/02-design/inventory/routines.json`; CI runs it with `--check`.
 - CI (`.github/workflows/ci.yml`) runs the same on Linux. Run native checks only on your own
   platform. Never start PostgreSQL on TCP; `LocalPostgres` uses a private Unix socket.
+- A draft pull request gets quick checks only. Mark it ready for review to get the full run.
+  A new push cancels the older run of the same pull request.
 
 ## Supported database
 PostgreSQL 18.7 is the tested server (ADR-012 admits any PostgreSQL 18.x at or above 18.6 across all runtime, local `pgserver-pg18>=18.6.1,<19`, and internal paths): `pgserver-pg18` (18.7.0 on PyPI) for local use or a host-supplied connection. The host owns any pool.
