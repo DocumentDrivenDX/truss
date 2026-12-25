@@ -23,19 +23,20 @@ ddx:
 
 ## Shared Rust logic and native I/O hosts — ADR-015, 2026-12-24
 
-[ADR-015](adr/ADR-015-shared-rust-logic-native-io-hosts.md) supersedes the
-ADR-010 section below. All logic is pure Rust owned by UMF, including Truss's
+[ADR-015](adr/ADR-015-shared-rust-logic-native-io-hosts.md) sets the target
+that will replace the ADR-010 section below as the stages land; today's layering
+is still the ADR-010 section. In the target, all logic is pure Rust owned by UMF, including Truss's
 storage access logic in its own crate. Weft supplies generic logical SQL
 lowering. Truss owns the host contracts, the database-backed fixture runs and
-minimal native I/O hosts. Each language reaches the logic through one interface:
+minimal native I/O hosts. Each language will reach the logic through one interface:
 the Python native wheel, TypeScript over WebAssembly, and Go over cgo with a C
-ABI. A host runs the statements the core returns on its platform's driver and
-returns text rows to the core; it holds no logic. The ADR-010 text below is
-history.
+ABI. A host will run the statements the core returns on its platform's driver and
+return text rows to the core, holding no logic. None of this is built yet; Go is
+held until UMF has a Go interface (D16).
 
-## Thin hosts over Weft — ADR-010, 2026-12-03 (superseded by ADR-015)
+## Thin hosts over Weft — ADR-010, 2026-12-03 (current layering; superseded by ADR-015 once its stages land)
 
-This section governed over the TypeScript package map in "Level 2" and over any
+This section governs over the TypeScript package map in "Level 2" and over any
 earlier text that places shared computation in a Truss package.
 
 | Layer | Owner | Contents |
