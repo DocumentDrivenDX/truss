@@ -20,11 +20,16 @@ UMF documents. The shipped product is the Python package `umf-truss` (`packages/
 PostgreSQL 18.7 is the tested server (ADR-012 admits any PostgreSQL 18.x at or above 18.6 across all runtime, local `pgserver-pg18>=18.6.1,<19`, and internal paths): `pgserver-pg18` (18.7.0 on PyPI) for local use or a host-supplied connection. The host owns any pool.
 
 ## Decisions in force
-- ADR-001: TypeScript (strict ESM, Bun) for the portable core, which has no I/O and no host globals;
-  database adapters are separate packages. Never hold stored integers, decimals or timestamps in a
-  JS `number`/`Date`; adapters return text that the core parses exactly.
-- ADR-003 (amends ADR-001's Python restriction): the tested Python 3.11+ implementation is the shipped
-  engine. Consume Weft's Python bridge for query compilation; do not reimplement Weft or UMF semantics.
+- ADR-015 (supersedes ADR-010 and the remaining decisions of ADR-001) is the direction, staged by
+  `docs/helix/02-design/shared-rust-logic-plan.md`: all logic becomes pure Rust owned by UMF,
+  including Truss's storage access logic in its own crate, reached through one interface per language
+  (Python native wheel, TypeScript WebAssembly, Go cgo over a C ABI), with hosts reduced to minimal
+  native I/O. None of that exists yet. Go is held as it is until UMF's Go interface exists (D16).
+  Never hold stored integers, decimals or timestamps in a JS `number`/`Date`; hosts return text that
+  the core parses exactly.
+- Today's rules, until the stage that moves each part: the Python package is the shipping path;
+  consume Weft's Python bridge for query compilation (until family L0 moves it) and do not
+  reimplement Weft or UMF semantics (ADR-003); installed routines remain the database-side logic.
 - ADR-002: generic catalog storage. Adding a type, property, key or relationship adds catalog rows,
   never columns, tables, partitions or per-type indexes. Objects are one table keyed on
   `(id, type_id)`; business identity (UMF keys) is in `object_key`; values are one JSONB map per object
@@ -41,9 +46,11 @@ PostgreSQL 18.7 is the tested server (ADR-012 admits any PostgreSQL 18.x at or a
   surviving definer (classes T, R, F, B, I) and the LP policies and grants (ADR-015 D13).
 
 ## Boundaries
-- Truss consumes UMF and never defines UMF semantics; carry missing concepts in a truss-owned UMF
-  extension vocabulary and propose them upstream. UMF owns metadata semantics and SQL generation,
-  Weft owns logical SQL lowering, Truss owns their composition.
+- UMF owns metadata semantics, SQL generation and all logic, in Rust, including Truss's storage
+  access logic in its own crate. Weft owns generic logical SQL lowering. Truss owns the host
+  contracts, the database-backed fixture runs and minimal native I/O hosts. Truss consumes UMF;
+  Truss storage semantics are specified and implemented in UMF's workspace. Carry missing concepts
+  in a truss-owned UMF extension vocabulary and propose them upstream.
 - Truss is property-oriented: the property value and edge are the unit of storage and mutation;
   document-shaped views are derived. It is not part of Axon.
 - Never silently lose meaning: keep UMF documents verbatim, retain data that binds to no known field,
