@@ -39,7 +39,7 @@ class _Carrier:
     __slots__ = ()
     def __post_init__(self) -> None:
         annotations = _annotations(type(self))
-        for member in fields(self):  # type: ignore[arg-type]
+        for member in fields(self):  # type: ignore[arg-type]  # base _Carrier is undecorated; its instances are frozen-slot dataclass subclasses
             if not _shape(getattr(self, member.name), annotations[member.name]):
                 raise ValueError('Invalid contract field shape')
 

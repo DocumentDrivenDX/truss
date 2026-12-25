@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
+import importlib
 import os
 from pathlib import Path
 
@@ -49,7 +50,7 @@ def _has_temporal_owner():
 
 def _has_umf_access():
     try:
-        import umf_access  # noqa: F401
+        importlib.import_module('umf_access')
         return True
     except ImportError:
         return False
