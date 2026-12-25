@@ -11,6 +11,8 @@ UMF documents. The shipped product is the Python package `umf-truss` (`packages/
 - `python packages/python/examples/quickstart.py /tmp/truss-demo` must keep working.
 - CI (`.github/workflows/ci.yml`) runs the same on Linux. Run native checks only on your own
   platform. Never start PostgreSQL on TCP; `LocalPostgres` uses a private Unix socket.
+- A draft pull request gets quick checks only. Mark it ready for review to get the full run.
+  A new push cancels the older run of the same pull request.
 
 ## Supported database
 PostgreSQL 18.7 is the tested server (ADR-012 admits any PostgreSQL 18.x at or above 18.6 across all runtime, local `pgserver-pg18>=18.6.1,<19`, and internal paths): `pgserver-pg18` (18.7.0 on PyPI) for local use or a host-supplied connection. The host owns any pool.
@@ -32,8 +34,9 @@ PostgreSQL 18.7 is the tested server (ADR-012 admits any PostgreSQL 18.x at or a
   carriers, complete historical envelopes, trusted embedding host.
 - ADR-011: the graph interface (CONTRACT-016) runs on the UMF engine. Edges with ids are UMF
   association relationships; writes are key-addressed group operations; feed positions are opaque
-  strings; the schema stays `truss` for 0.0.57. Its write path is exposed only after a closure check
-  scoped to its installed routines passes in CI.
+  strings; the schema stays `truss` for 0.0.57. Its write path is exposed only after the routine
+  closure check passes in CI: today scoped to its installed routines; after family LP, to every
+  surviving definer (classes T, R, F, B, I) and the LP policies and grants (ADR-015 D13).
 
 ## Boundaries
 - Truss consumes UMF and never defines UMF semantics; carry missing concepts in a truss-owned UMF
@@ -56,9 +59,9 @@ No history, bead IDs, review findings, dividers, commented-out code or unlinked 
 - A support claim in README or docs needs a CI test that exercises it; otherwise call it experimental.
 - Releases: bump `packages/python/pyproject.toml`, add a CHANGELOG section, tag `vX.Y.Z` on main;
   `release.yml` does the rest for Python.
-- For an approved Go release, start from the matching clean release commit in a detached worktree.
-  Run `python3 scripts/build-go-runtime.py` and `python3 scripts/build-go-runtime.py --check`.
-  Force-add only `hosts/go/release/`, commit on the detached head and tag that commit
-  `hosts/go/vX.Y.Z`. Publish only the Go tag. Keep the generated copy off main (ADR-013 D3).
+- For an approved Go release, run `python3 scripts/release-go-host.py --version vX.Y.Z` from the
+  release commit on main. It builds the release-only commit, smoke-tests `go get` of it and creates
+  the local annotated tag `hosts/go/vX.Y.Z`. Publish only that Go tag. Keep the generated copy off
+  main (ADR-013 D3).
 - Design docs are in `docs/helix/` (PRD, features, ADRs, architecture, contracts). Update the ADR or
   contract when behaviour changes.

@@ -211,7 +211,9 @@ cancelled or is large (over 32 MiB) is closed.
 ### D3. Module path, versions and releases
 
 - The path stays `github.com/DocumentDrivenDX/truss/hosts/go`. Go requires the directory in
-  the tag: `hosts/go/v<version>`, the same number as the `umf-truss` release it matches.
+  the tag: `hosts/go/v<version>`, the same number as the `umf-truss` release it matches. A Go
+  tag is optional: `umf-truss` 0.3.0 has none, by owner decision, while the Go host is held
+  (ADR-015 D16). `scripts/release-go-host.py` builds and checks the release commit.
 - The module embeds a copy of the runtime release from
   `packages/python/src/truss/_catalog_runtime`. A check fails when the two differ. Its file
   `installation.json` is read by the Python installer and by Weft.

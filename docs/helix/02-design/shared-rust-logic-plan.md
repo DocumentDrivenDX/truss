@@ -25,7 +25,7 @@ those rulings (ADR-015 D15 to D20).
 | Stage | Delivers | Size | Depends on |
 |---|---|---|---|
 | 1 | **First Node-free delivery**: a `umf-truss` release containing PR 136 | S (under 1 week) | Nothing. Waits neither for stage 0 nor for PR 153 |
-| 0 | The function-by-function inventory with per-family sizes, then ADR-015 accepted with its acceptance edits (D12) | M (2 weeks) | UMF ADR-010 merged with the Truss crate recorded (UMF PR 354; ADR-015 D3). The owner's questions are decided |
+| 0 | The function-by-function inventory with per-family sizes, then ADR-015 accepted with its acceptance edits (D12) | M (2 weeks) | UMF ADR-010 merged with the Truss crate recorded (UMF PR 354, merged; ADR-015 D3). The owner's questions are decided |
 | 2 | Contract fixtures, run through the Python host's public interface | L (4 to 6 weeks), sliced | Stage 0 |
 | 3 | The shared logic in Rust, one operation family at a time, behind the Python host, starting with L0 (relocating Weft's Truss code) and with the privilege boundary (LP) no later than L2 | XL (16 to 26 weeks; least certain number, re-estimated per family in stage 0) | Stage 2 slice for each family; the stage 3 prerequisites (ADR-015 D13); UMF |
 | 4 | TypeScript, Go and Rust hosts as minimal I/O over UMF's interfaces | M each (2 to 4 weeks) | The first family in stage 3, in each interface |
@@ -33,7 +33,7 @@ those rulings (ADR-015 D15 to D20).
 
 The critical path is stages 0, 2 and 3. It is bound by UMF's capacity, because
 the logic is written there (ADR-015 D3). Re-expressing about 18k lines of
-PL/pgSQL and 31k lines of Python as Rust, inside the only shipping path, is the
+PL/pgSQL and 26k lines of Python (the stage 0 inventory's moving modules) as Rust, inside the only shipping path, is the
 plan's least certain estimate. Stage 0 gives a size per family before the owner
 accepts the total. Stage 4 starts as soon as L0 to L2 exist in the interfaces a
 host needs. The first milestone after stage 1 is **install and read with
@@ -71,7 +71,9 @@ release and drops `mini-racer`.
 
 ## Stage 0: acceptance and inventory
 
-- The owner answers ADR-015's questions. The D12 edits land in the same change.
+- [x] The owner answers ADR-015's questions (2026-12-23; ADR-015 decisions D1 to D20).
+- [ ] ADR-015 accepted: waits for UMF PR 405 (marks UMF ADR-010 and SD-039 accepted) and the D12 edits.
+- [ ] The remaining D12 edits (AGENTS.md, ADR-010 superseded, ADR-001, ADR-003, ADR-011, ADR-013 blocks, CONTRACT-015, CONTRACT-016, FEAT-009, architecture, PRD, hosts README).
 - **Counting rule.** The counts come from catalog queries on an installed
   database, not text patterns (text patterns give 57, 62 or 63 triggers).
 - **Function-by-function inventory** of the 530 installed routines (release baseline) and 228
@@ -88,8 +90,9 @@ release and drops `mini-racer`.
 **Gate:**
 - The inventory is committed as data with its counting rule, and gives a size
   for each family.
-- UMF ADR-010 records the Truss storage crate (ADR-015 D3).
-- The home repository of the per-language host runners is settled with UMF
+- [x] UMF ADR-010 records the Truss storage crate (ADR-015 D3; its decision 5, UMF PR 354, merged 2026-12-25).
+- [ ] The inventory is committed as data (above).
+- [ ] The home repository of the per-language host runners is settled with UMF
   ADR-010's open question 2 (ADR-015 D3, D14). L0 already changes what the
   Python host calls.
 
@@ -246,7 +249,7 @@ routines.
 
 | Request | Needed by |
 |---|---|
-| Record the Truss storage crate in UMF ADR-010 (ADR-015 D3's one-line addition) | Stage 0 |
+| Record the Truss storage crate in UMF ADR-010 (ADR-015 D3's one-line addition); done in UMF PR 354 | Stage 0 |
 | The one dispatch, the native-failure classifier, and the fixture format, fixture runner and comparison, in every interface (UMF ADR-010 decision 4) | L0 |
 | An operation that reports the core's contract versions | L1 |
 | Key tuples in every interface | L3 |
@@ -270,3 +273,61 @@ Truss compile/check pairs leave Weft in L0.
 | An error in the shared logic reaches every host | Fixtures written from the contracts by someone other than the logic's author; UMF's fixtures through every interface; the audit |
 | The Python host mixes old and new paths on one database | One family switches per release, with a migration where the stored form changes (D8) |
 | cgo distribution for Go | ADR-015 D11's table |
+
+## Stage 0 inventory: Python modules and generators
+
+The module-by-module list is `docs/helix/02-design/inventory/modules.json`: 228
+modules and 37,551 lines (`wc -l`), plus the 43 `scripts/build-*` generators with
+their plan family and consumer. Its counting rule is in the file. Calls were
+corrected by hand where a module was read; the rest follow the rule.
+
+| ADR-015 D4 class | Modules | Lines | Family | Disposition |
+|---|---|---|---|---|
+| I/O host | 42 | 9.6k | keep | Stays, an upper bound (see below) |
+| API facade, pins | 21 | 1.5k | keep | Stays |
+| UMF semantics | 20 | 2.5k | L3 | Moves |
+| Query and read shaping | 16 | 2.3k | L2 | Moves |
+| Installation, migration | 18 | 3.6k | L1 | Moves |
+| Catalog, preparation | 30 | 5.6k | L4 | Moves |
+| Write planning and operations | 32 | 5.6k | L5 | Moves |
+| Security, access, audits | 49 | 7.0k | L6 | Moves |
+
+Of 228 modules, 63 stay (11.1k lines) and 165 move (26.5k lines). Of the 165,
+84 also issue statements or import an I/O library, so their logic moves and the
+host keeps the execution; 81 have neither. Lines are per file and are not split
+between the part that moves and the part that stays.
+
+**The I/O host is an upper bound.** Of its 42 modules, 22 (5.6k lines) have an
+I/O import or statement calls. The other 20 (4.0k lines) are classed by name and
+docstring: custody, arbitration, recovery and ordinal sequencing around the
+driver's connection. Two modules, `psycopg_host` and `host_operations`, stay but
+carry logic that moves (fixed catalog and identity SQL, and the SQLSTATE to
+outcome mapping); their 1.5k lines are not split. Five modules that held logic
+were moved out of the class: `_native_admission_request`,
+`_native_string_request` (L5) and `_schema_memory` (L4).
+
+**What this does to the plan.**
+
+- The Python that stays is 7.1k lines at least (the 22 evidenced I/O modules plus
+  the facade) and 11.1k at most, before any residue moves out of the two modules
+  above. ADR-015 D4's "roughly 5k to 10k lines" is not met at its low end, and
+  its 22-module, 5.9k-line I/O row is replaced by 42 modules and 9.6k lines at most.
+- Other rows moved more than the I/O host: UMF semantics 48 to 20 modules (6.9k to
+  2.5k lines), write planning 9.3k to 5.6k lines, install and catalog 29 to 48
+  modules (6.0k to 9.1k lines), security 37 to 49 modules (5.2k to 7.0k lines),
+  API 39 to 21 modules. D4's rows were assigned by name; these are by module.
+- The amendment to ADR-015 D4's Python table, its 5k to 10k sentence and D5's
+  host row is not made here, because PR 163 and PR 167 edit that ADR. It lands
+  with the S0-CLASS slice, which also rules on the I/O host's 20 name-only modules.
+
+**Generators.** Of 43, 9 map to L1, 8 to L6, 6 to L5, 6 to L4, 4 to L0 (Weft
+packaging), 1 to L3, 2 to the Go release path (deleted by G12a), 6 to layout
+class B pending D13, and 1 CI archive stays.
+
+**Stage 0 gate: partly met.** The inventory is committed as data with its
+counting rule, and gives Python lines per family. Still open: a stage 3 effort
+per family (S0-CLASS), the routine inventory (PR 171), and the home of the host
+runners.
+
+**Not proven.** Statement calls are a text match on `.execute(` and similar
+calls, so helpers named otherwise are found only where a module was read.

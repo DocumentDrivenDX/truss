@@ -4,13 +4,14 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -68,6 +69,7 @@ jobs:
   # The first run clones the UMF repository; the cargo cache keeps later runs cheap.
   bulk-loader:
     needs: build-lint
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -252,6 +254,7 @@ jobs:
   # fail closed when their prerequisites are missing.
   bulk-differential:
     needs: build-lint
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -335,6 +338,7 @@ jobs:
 
   python:
     needs: build-lint
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -384,6 +388,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             packages/python/examples
+            fixtures/truss-db/dump
             README.md
       - uses: actions/setup-python@v5
         with:
@@ -402,3 +407,7 @@ jobs:
           cd "$RUNNER_TEMP"
           "$RUNNER_TEMP/q/bin/python" examples/quickstart.py "$RUNNER_TEMP/truss-demo" | tee out.json
           "$RUNNER_TEMP/q/bin/python" -c 'import json;d=json.load(open("out.json"));assert d=={"catalog":"accepted","mutation":"committed","lookup":"found","query":"relationship","feed_transactions":d["feed_transactions"],"ack":"committed"} and d["feed_transactions"]>=1,d'
+      - name: Canonical dump of two independent quickstart installs (CONTRACT-017)
+        run: |
+          "$RUNNER_TEMP/q/bin/python" fixtures/truss-db/dump/prove.py "$RUNNER_TEMP/examples/quickstart.py" \
+            "$RUNNER_TEMP/dump-a" "$RUNNER_TEMP/dump-b" "$RUNNER_TEMP/dump-c"

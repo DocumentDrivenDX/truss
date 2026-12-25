@@ -23,13 +23,28 @@ work on it.
 - **The bulk path is experimental** (`bulk_load.go`, `bulk_guest.go`, `loader/`). It gets no new
   features and may be deleted rather than ported.
 
-## No Go tag for 0.3.0
+## Releases
 
-No `hosts/go/v0.3.0` tag was cut. The module stays at `hosts/go/v0.2.0`. Go is held, a new tag
-would invite use, and the sources changed since `v0.2.0` (the bulk multiplicity gate, stream and
-refusal-order fixes, a trimmed `umf.go`) have not been released as a Go version. If you are pinned
-at `hosts/go v0.2.0`, nothing is wrong: that tag is still the latest Go release. Do not expect a
-Go tag per Python release.
+Go tags exist for `hosts/go/v0.1.0-rc.1`, `v0.1.0`, `v0.1.1` and `v0.2.0`. **0.3.0 has no Go tag**:
+the owner decided to skip it. The module stays at `hosts/go/v0.2.0`, which is still the latest Go
+release; do not expect a Go tag per Python release. The Go host stays held until UMF has a Go
+interface (ADR-015), and a new tag would invite use of it. The sources changed since `v0.2.0`
+(the bulk multiplicity gate, stream and refusal-order fixes, a trimmed `umf.go`) have not been
+released as a Go version.
+
+A Go release is one script, run from a clean checkout of the release commit:
+
+```bash
+python3 scripts/release-go-host.py --dry-run
+```
+
+It adds a detached worktree at `HEAD`, stages, vets and builds through
+`scripts/check-go-host.py` (the single build path), force-adds the gitignored `hosts/go/release/`
+(ADR-013 D3) and commits that on the detached head. It then serves the commit from a throwaway
+repository, runs `go get` of it in a fresh module and calls the host. `--dry-run` creates no tag
+and pushes nothing, and CI runs it. `--version vX.Y.Z` also creates the local tag
+`hosts/go/vX.Y.Z` on the release commit and prints the push command; the script never pushes.
+Keep the release commit off main.
 
 ## Building
 

@@ -109,6 +109,12 @@ registering a consumer.
 GRAPH-10 (FR-64). The host supplies the connection; installation and catalog
 acceptance run at provisioning, never when the application opens a graph; the
 application writes as a module writer role and reads as a module reader role.
+A caller is enrolled in a module by membership of its reader or writer role,
+through any chain and regardless of inherit or set options; a writer is also a
+reader (CONTRACT-016, [Module roles and enrolment](../../02-design/contracts/CONTRACT-016-graph-interface.md#module-roles-and-enrolment)).
+After family LP the database enforces module isolation and read disclosure
+through row-level security policies, while integrity within a module belongs to
+the shared logic and the audit.
 
 ### Non-Functional Requirements
 
@@ -123,7 +129,9 @@ application writes as a module writer role and reads as a module reader role.
   without truncation (CONTRACT-016 "String property size"). A document body of
   about 300 KB fits.
 - **Support claims**: PostgreSQL 18.6, host, driver, Weft version and corpus
-  receipt. Lakebase is not claimed until qualified.
+  receipt. A server is qualified only by the qualification run and a CI job
+  that repeats it (CONTRACT-016 "Qualifying a server"). Lakebase is not claimed
+  until qualified.
 
 ## User Stories
 
@@ -206,4 +214,6 @@ resolved on 2026-12-08):
     many-cardinality fields; floats use the UMF number type the application
     declares, carried exactly by CONTRACT-010.]
 12. Lakebase: PostgreSQL version, role creation and `SECURITY DEFINER`
-    behavior. [Probe before claiming; 0.0.57 claims pgserver 18.6 only.]
+    behavior. [Probe before claiming; 0.0.57 claims pgserver 18.6 only. The
+    qualification run (CONTRACT-016) is the probe; it passes in CI on a
+    Lakebase-shaped local server and has not yet run on Lakebase.]
