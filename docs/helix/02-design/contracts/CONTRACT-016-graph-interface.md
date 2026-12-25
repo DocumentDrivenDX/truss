@@ -793,7 +793,7 @@ Preflight matches the driver's policy -- installed-store digests, canary keys th
 loader's Rust encoder, the installation marker and the compiled UMF pin -- and runs outside
 the fence, keeping the SQL-parity canary leg out of the measured load window. Publication
 validates the closing summary against the delivered receipts, reserves both allocation
-sequences past the report's high-water marks and lets `runtime_graph_bulk_end` restore the
+sequences past the stored maxima and lets `runtime_graph_bulk_end` restore the
 captured indexes, constraints and triggers plus prove item parity server-side; no
 critical-path database scan for UMF, keys, item parity or audit happens app-side. Refusals
 named in Python (`BULK_PARALLEL_BOUNDS`, `BULK_RECEIPT_MISMATCH`, shared or busy connections)

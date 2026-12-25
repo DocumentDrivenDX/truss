@@ -124,6 +124,8 @@ def test_fast_copy_matches_single_transaction(database, postgres, loader_binary)
         assert parallel.units == len(fast_corpus(twin, '0'))
         for table in WRITTEN_TABLES:
             assert normalized_rows(database, table) == normalized_rows(twin, table), table
+        assert twin.execute("SELECT nextval('truss.id_seq') > 910001, "
+                            "nextval('truss.key_storage_row_seq') > 920001").fetchone() == (True, True)
         assert receipt_totals(single) == receipt_totals(parallel)
         assert counts_by_table(twin) == {table: single.receipts[table].rows
                                          for table in WRITTEN_TABLES}
