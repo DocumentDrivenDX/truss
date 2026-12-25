@@ -71,8 +71,8 @@ release and drops `mini-racer`.
 
 ## Stage 0: acceptance and inventory
 
-- [x] The owner answers ADR-015's questions (2026-12-23).
-- [x] ADR-015 accepted (2026-12-24), after UMF ADR-010 merged (UMF PR 354).
+- [x] The owner answers ADR-015's questions (2026-12-23; ADR-015 decisions D1 to D20).
+- [ ] ADR-015 accepted: waits for UMF PR 405 (marks UMF ADR-010 and SD-039 accepted) and the D12 edits.
 - [ ] The remaining D12 edits (AGENTS.md, ADR-010 superseded, ADR-001, ADR-003, ADR-011, ADR-013 blocks, CONTRACT-015, CONTRACT-016, FEAT-009, architecture, PRD, hosts README).
 - **Counting rule.** The counts come from catalog queries on an installed
   database, not text patterns (text patterns give 57, 62 or 63 triggers).
@@ -90,7 +90,7 @@ release and drops `mini-racer`.
 **Gate:**
 - The inventory is committed as data with its counting rule, and gives a size
   for each family.
-- [x] UMF ADR-010 records the Truss storage crate (ADR-015 D3; its decision 5, UMF PR 354).
+- [x] UMF ADR-010 records the Truss storage crate (ADR-015 D3; its decision 5, UMF PR 354, merged 2026-12-25).
 - [ ] The inventory is committed as data (above).
 - [ ] The home repository of the per-language host runners is settled with UMF
   ADR-010's open question 2 (ADR-015 D3, D14). L0 already changes what the
