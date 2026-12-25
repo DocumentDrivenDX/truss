@@ -21,14 +21,17 @@ permissions:
   contents: read
 
 concurrency:
-  group: pages-${{ github.ref }}
-  cancel-in-progress: false
+  group: pages-${{ github.event_name == 'pull_request' && github.run_id || github.ref }}
+  queue: max
 
 env:
   HUGO_VERSION: 0.167.0
 
 jobs:
   build:
+    concurrency:
+      group: pages-build-${{ github.event.pull_request.number || github.run_id }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
