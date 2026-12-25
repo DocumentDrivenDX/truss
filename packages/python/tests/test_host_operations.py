@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Program loop of truss.host_operations without a database (fake statement executor)."""
 import json
 import unittest
 

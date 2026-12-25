@@ -1,9 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Distinct relationship source byte archive; not native/SQL authority.
-
-Trusted original relationship producer custody remains a host premise. Native
-installer/epoch/fact/release composition is separate and currently unavailable.
-"""
 from dataclasses import dataclass,field,replace
 from hashlib import sha256
 from ._owner_evidence_json import decode_owner_evidence_json,same_owner_evidence
@@ -21,10 +16,10 @@ def capture_relationship_source_comparison(request,output):
 
 @dataclass(frozen=True,slots=True)
 class PreparedRelationshipSecuritySource:
- original_request:bytes # physical original catalog request
+ original_request:bytes
  accepted_catalog_assessment:bytes
- native_dependencies:bytes # original authored relationship compiler request
- original_response:bytes # original separate relationship producer output
+ native_dependencies:bytes
+ original_response:bytes
  native_guard:tuple[bytes,bytes,int]|None=None
  security_ready:bool=field(default=False,init=False)
 

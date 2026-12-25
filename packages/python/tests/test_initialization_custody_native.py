@@ -1,9 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""JH installed-custody controls. UNEXECUTED until genuine cohort admission.
-
-Uses only the existing campaign worker. No simulated initializer/server clock.
-Administrator mutation controls test consistency, not protection from that admin.
-"""
 import copy
 import json
 import os
@@ -116,14 +111,9 @@ class InitializationCustodyNativeTests(unittest.TestCase):
         self.assertEqual(backup['initializationCustody']['witnessHex'],original.raw.hex())
         self.assertEqual(backup['initializationCustody']['sha256'],original.digest)
         self.assertEqual(backup['originalHorizonRelation'],list(original.original_relation))
-        # A changed database binding is refused rather than inferred/remapped.
         self.assertEqual(json.loads(original.raw)['databaseOid'],self.c.execute("SELECT oid FROM pg_database WHERE datname=current_database()").fetchone()[0])
 
     def test_install_witness_zone_is_independent_of_the_server_default(self):
-        # A server whose default zone is US/Eastern must not bind installation:
-        # the installer pins its own qualified zone in-session, restores the
-        # caller's zone before returning, and the witness retains the pinned
-        # zone for every later derivation.
         database=self.c.execute('SELECT pg_catalog.current_database()').fetchone()[0]
         name=psycopg.sql.Identifier(database)
         self.c.execute(psycopg.sql.SQL('ALTER DATABASE {} SET timezone = {}').format(
@@ -149,14 +139,10 @@ class InitializationCustodyNativeTests(unittest.TestCase):
         host,a,tx=assembly(self.c)
         observed=[];original_observe=custody.observe;host_default=host._deadline_ms
         def record_observation(cursor):
-            # Actual native observations remain untouched. Capture the real
-            # guarded operation deadline identity, never replace its clock.
             deadline=cursor._deadline
             self.assertFalse(deadline.stopped);self.assertTrue(deadline.timer.is_alive())
             result=original_observe(cursor);observed.append((cursor,deadline,deadline.end,result));return result
         def reject_store(cursor,*args):
-            # Check the statement bound AFTER both original clock observations;
-            # insert no SQL between groups.sql and either native clock read.
             cursor.execute("SELECT setting::int FROM pg_catalog.pg_settings WHERE name='statement_timeout'",prepare=False)
             statement_ms=cursor.fetchone()[0];self.assertGreater(statement_ms,0);self.assertLessEqual(statement_ms,10000)
             self.assertEqual(len(observed),2)

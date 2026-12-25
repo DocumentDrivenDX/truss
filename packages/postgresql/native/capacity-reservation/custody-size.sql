@@ -1,5 +1,3 @@
--- Candidate length-only custody accounting; no frame construction or transport.
--- Original column validator dependency must be installed and registered first.
 CREATE FUNCTION truss.custody_size_original(kind text, lengths integer[])
 RETURNS bigint LANGUAGE plpgsql VOLATILE SECURITY INVOKER
 SET search_path=pg_catalog,pg_temp AS $$

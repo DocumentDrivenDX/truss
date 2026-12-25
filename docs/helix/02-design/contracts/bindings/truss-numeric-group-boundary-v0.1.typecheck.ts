@@ -1,4 +1,3 @@
-/** Compile-only adapter seam; supplied exact tokens are fixtures, not conversion/admission proof. */
 import type {ExactIntegerToken,ExactDecimalToken} from './truss-numeric-carriers-v0.1';
 import type {AuthoredValue} from './truss-group-input-v0.1';
 const integer:ExactIntegerToken={integerToken:'9007199254740993'};

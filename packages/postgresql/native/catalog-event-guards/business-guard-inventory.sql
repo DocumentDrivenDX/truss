@@ -1,4 +1,3 @@
--- Exact original event footprint check; no claim of uninterrupted DDL custody.
 CREATE FUNCTION truss.runtime_require_catalog_only_business_guards_candidate() RETURNS void
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE name text; rel oid; procedure oid; kind "char";

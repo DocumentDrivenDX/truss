@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Explicit selected temporal transport; ordinary ExactValue stays unchanged."""
 from .contracts import LocalTimestampValue, validate_local_timestamp_text
 from ._record_schema import _wire_cell
 
@@ -22,11 +21,6 @@ def local_timestamp_cell(cell):
 
 
 def logical_object_cell(value, *, local=False):
-    """Shared direct-read cell decoder with an explicit provider discriminator.
-
-    Local is top-level only. Ordinary container descendants and retained unknown
-    content keep their old exact value domain irrespective of installed release.
-    """
     if type(value) is not dict:
         if value is None or type(value) in (str,bool):return value
         raise ValueError('Admitted direct object primitive required')

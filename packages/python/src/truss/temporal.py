@@ -1,10 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Public, explicitly selected temporal value contracts.
-
-These immutable DTOs do not select or qualify a native temporal provider. The
-ordinary contracts remain closed; callers must use the temporal assembly route
-for any future execution of these values.
-"""
+"""Public, explicitly selected temporal value contracts."""
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -375,7 +370,6 @@ class OwnedImportRuntimeContext(_Carrier):
 
 
 class TemporalValues:
-    """Inert facade over the temporal operation port owned by the assembly."""
 
     def __init__(self, assembly: object) -> None:
         self._assembly = assembly
@@ -525,12 +519,10 @@ def freeze_group_request(
     input: GroupSemanticInput, request: GroupRequestSelection, *,
     documents: tuple[CatalogDocument, ...],
 ) -> Outcome[FrozenGroupRequest | InvalidGroupInput]:
-    """Freeze only temporal group inputs through the temporal wire owner."""
     from ._temporal_runtime import freeze_group_request as freeze_temporal_group_request
     return freeze_temporal_group_request(input, request, documents=documents)
 
 
-# Public convenience reexports for signatures and annotations.
 __all__ = [
     "ABSENT", "Absent", "AliasObjectReference", "AuthoredValue", "CreateObject",
     "CurrentCatalog", "GroupOperation", "GroupPrecondition", "GroupRequestSelection",

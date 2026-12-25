@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Public group composition over protected native calls and original UMF encoding."""
 from dataclasses import dataclass, fields, is_dataclass
 from hashlib import sha256
 import base64
@@ -112,7 +111,6 @@ def _closed_object(value, fields, description, optional=()):
 
 
 def _decode_group_result(raw):
-    """Decode a byte-bounded, duplicate-free JSON result with no number tokens."""
     def unique_object(pairs):
         result={}
         for key,value in pairs:
@@ -129,7 +127,6 @@ def _decode_group_result(raw):
 
 
 def _native_receipt_observation(encoded, digest, token, durability):
-    """Validate the exact observation shape emitted by object_group_finish."""
     if (type(encoded) is not str or len(encoded) > 1_398_104
             or type(digest) is not str or len(digest) != 64
             or any(char not in '0123456789abcdef' for char in digest)):
@@ -415,7 +412,6 @@ def apply_group(host,transaction,input,request,documents,manifest,digest,pin_cur
             elif type(member) is MapValue:
                 if type(member.entries) is not tuple or len(member.entries)>1024:return False
                 if any(type(entry) is not MapEntry or type(entry.key) is not str for entry in member.entries):return False
-                # Native admission reports duplicate map keys as invalid input.
                 pending.extend((entry.value,depth+1) for entry in member.entries)
             else:return False
             if count+len(pending)>4096:return False
@@ -461,15 +457,11 @@ def apply_group(host,transaction,input,request,documents,manifest,digest,pin_cur
     result=host._run_operation(transaction,apply, function_call=True)
     if temporal and isinstance(result,Error) and result.error.code=='execution_obligation' and result.error.sql_state in ('42883','3F000'):
         return Ok(GroupUnavailable(reason='profile'))
-    # Revocation can remove EXECUTE before the native facade can return its
-    # typed refusal. Only translate a permission failure the host contained;
-    # unresolved transaction/connection failures retain their execution outcome.
     if (isinstance(result,Error) and result.error.code=='execution_obligation'
             and result.error.sql_state=='P1403'):
         return Ok(GroupFailed(failure=UnauthorizedPerson()))
     return result
 
-# A real selected provider; native readiness and authority are checked per call.
 from typing import Callable, Literal, overload
 from .contracts import SequenceValue,CapabilitySelection
 from .execution import TransactionHandle
@@ -507,11 +499,6 @@ def _frame_invalid(code):
         diagnostic=_artifact(_bytes({'code':code})))
 
 def freeze_group_request(input,request,*,documents,temporal=False):
-    """Pure existing native-wire serialization before Truss state resolution.
-
-    This freezes consumed wire inputs, not application-specific lookup semantics.
-    Retain the returned immutable frame, including source/request artifacts.
-    """
     from .groups import FrozenGroupRequest
     input_type,request_type=GroupSemanticInput,RequestPresent
     if temporal:

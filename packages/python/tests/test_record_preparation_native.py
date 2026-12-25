@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Production value preparation uses one immutable schema and live admission."""
 import json
 from unittest.mock import patch
 
@@ -39,7 +38,7 @@ class RecordPreparationTests(base.PublicCreateGroupTests):
                 RequestNone(), documents=self.documents)
             self.assertIsInstance(first, Ok, repr(first) + ' ' + str(host._custody.last_attempt.error))
             self.assertIsInstance(first.value, GroupSuccess)
-            self.assertEqual(len(queries),4) # Cold basis + mutation + savepoint pair.
+            self.assertEqual(len(queries),4)
             queries.clear()
             identities = tuple(item.identity for item in first.value.response.semantic.results)
             updated = assembly.apply_in_transaction(tx, context.input(tuple(
@@ -65,9 +64,6 @@ class RecordPreparationTests(base.PublicCreateGroupTests):
         self.assertEqual(calls.get('runtime_owned_application_values'), 49)
         self.assertEqual(calls.get('owned_object_values', 0), 0)
         self.assertEqual(calls.get('runtime_owned_object_value_delta', 0), 0)
-        # Exercise deferred settlement before observing its counters. Readback
-        # intentionally follows this assertion: rendering validates read values
-        # independently and must not be mistaken for write semantic replay.
         connection.execute('SET CONSTRAINTS ALL IMMEDIATE')
         settled = dict(connection.execute('''SELECT p.proname, sum(s.calls) FROM pg_stat_xact_user_functions s
             JOIN pg_proc p ON p.oid=s.funcid WHERE s.schemaname='truss' GROUP BY p.proname''').fetchall())
@@ -75,8 +71,6 @@ class RecordPreparationTests(base.PublicCreateGroupTests):
         self.assertEqual(settled.get('owned_object_values', 0), 0)
         self.assertEqual(settled.get('runtime_owned_object_value_delta', 0), 0)
         self.assertEqual(settled.get('valid_property_value', 0), 0)
-        # Read validation is independent of the write counters above. The
-        # ordinary key lookup is also one guarded function, not five commands.
         queries.clear()
         found=assembly.lookup_key_in_transaction(tx,document_id='adoc',module_id='m',
             record_id='A',key_id='z-alt',values=('first-0',))
@@ -103,9 +97,6 @@ class RecordPreparationTests(base.PublicCreateGroupTests):
                 context.input((self.create(),), MapValue(entries=())), RequestNone()), GroupSuccess)
             state = assembly._record_schema_state
             host.detach(); connection.commit()
-            # Function statistics include this backend's unflushed prior work.
-            # Flush it while idle so the next transaction's exact counters
-            # observe only its own warm write, not the preceding cold write.
             connection.execute('SELECT pg_stat_force_next_flush()')
             connection.execute('BEGIN')
             host = adopt_psycopg_host(connection, statement_timeout_ms=10000, operation_timeout_ms=30000)
@@ -202,7 +193,6 @@ class RecordPreparationTests(base.PublicCreateGroupTests):
         self.assertEqual(len(observed), 1)
         self.assertEqual(assembly._record_schema_state, {})
         self.assertEqual(connection.execute('TABLE earlier_work').fetchall(), [('kept',)])
-        # The caller makes the next explicit attempt; no internal retry occurred.
         self.assertIsInstance(self.apply(assembly, tx, second, RequestNone()), GroupSuccess)
         host.detach(); connection.commit()
         self.assertEqual(self.admin.execute('SELECT count(*) FROM truss.object').fetchone()[0], 2)

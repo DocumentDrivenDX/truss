@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Installation data shared with the Weft installer."""
 from hashlib import sha256
 from importlib.resources import files
 import json

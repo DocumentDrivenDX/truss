@@ -1,44 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""M1a: a measurement-only bench of the shipped bulk-load driver path.
-
-This runner times the production path end to end -- ``truss._bulk_load_driver``'s
-``load_single_transaction``, the release ``truss-bulk-loader`` binary built from this
-checkout's ``loader/`` crate, and the installed copy-store catalog -- against an invented
-corpus this script generates itself. The corpus generator is a faithful port of the
-reference generator in ``bulk-client/main.go`` (``gen``), so the data is seeded and repeatable
-without needing Go; a corpus produced by ``go run . gen`` converts identically because the
-converter reads the same JSONL record fields (``s k p i t n sp si tp ti l``).
-
-Measurement only: it never touches the Git tree except reading it, writes every artifact under
-``--work`` (outside version control), and reports for each trial what it measured rather than
-asserting any performance claim. Support claims need a CI test; see README.md.
-
-Usage (Linux host; PostgreSQL 18.x through LocalPostgres' private Unix socket, never TCP):
-
-    export CARGO_TARGET_DIR=/mnt/scratch/cargo-target/$(basename "$PWD") \\
-           CARGO_INCREMENTAL=0 CARGO_BUILD_JOBS=4
-    cargo build -j 4 --release --manifest-path loader/Cargo.toml
-    python scripts/measure-bulk-load/bench-shipped.py \\
-        --work /tmp/truss-bench-work --documents 25 --folders 5 --runs 1
-
-Catalog setup: the store is installed from ``catalog/docs.umf.json`` (the four-record-type,
-two-relationship model built by ``scripts/build-go-catalog.py``) through the same adoption,
-prepare and accept flow the native tests use; ``bun`` must be on PATH (or set
-``TRUSS_BUN_EXECUTABLE``). Catalog installation, corpus generation, the corpus-to-authored-
-ABI conversion, sequence probing and the post-load count check are all outside the clock;
-the clock covers exactly one ``load_single_transaction`` call -- writer lock, preflight
-canary and pin probes, copy_begin, surface capture and drop, loader rendering overlapped
-with draining table-grouped COPY batches, constraint/index rebuild, ANALYZE, staging cleanup
-and commit. The first phase ends at the first COPY segment; the next phase includes later
-batch rendering. Only encoding each request's JSON payload happens inside that call.
-
-The timed trial is reusable (F4m entry point): :func:`prepare_plan` builds everything outside
-the clock and :func:`timed_trial(connection, plan)` runs exactly the timed region, returning a
-dict of phase seconds, receipts, the loader report and sampled memory maxima for the driver,
-loader and postmaster tree. The result reports PSS where the kernel exposes it and RSS
-otherwise. Roots with no clean sample say ``unavailable``.
-"""
+"""Measurement-only bench of the shipped bulk-load driver path."""
 from __future__ import annotations
 
 import argparse
@@ -59,12 +21,6 @@ CATALOG_MODEL_PATH = SCRIPT_DIR / 'catalog' / 'docs.umf.json'
 SHARDS = 24
 WRITTEN_TABLES = ('object', 'edge', 'key_bucket_guard', 'object_key_bucket', 'graph_copy_item')
 
-# ---------------------------------------------------------------------------
-# Corpus generation: a direct port of bulk-client/main.go's `gen`. Same seed
-# derivation, same word list, same layout, so repeated runs produce identical
-# invented data and a Go-generated corpus interchanges with this one.
-# ---------------------------------------------------------------------------
-
 MASK64 = (1 << 64) - 1
 WORDS = ('anchor basin cedar dune estuary fen granite hollow inlet juniper kettle lichen '
          'marsh notch outlook peat quartz ridge slack tide upstream valley weir willow brook '
@@ -73,8 +29,6 @@ WORDS = ('anchor basin cedar dune estuary fen granite hollow inlet juniper kettl
 
 
 class SplitmixRng:
-    """Go's rng: splitmix64-family step, state seeded per document."""
-
     def __init__(self, state: int):
         self.state = state & MASK64
 
@@ -127,22 +81,17 @@ def make_doc(i: int) -> tuple[str, str]:
 
 
 def link_targets(i: int, documents: int) -> list[int]:
-    """The deduplicated document-to-document targets of document i, minus self."""
     t1, t2 = (i + 1) % documents, (i * 7 + 3) % documents
     targets = [t1] if t2 == t1 else [t1, t2]
     return [t for t in targets if t != i]
 
 
 def expected_link_records(documents: int, folders: int) -> int:
-    """The link and membership records `gen` emits: two document links per document
-    (deduplicated, minus self) plus one folder membership per document."""
     total = sum(len(link_targets(i, documents)) for i in range(documents))
-    return total + documents  # the membership link is emitted even at folder 0
+    return total + documents
 
 
 def generate_corpus(directory: Path, documents: int, folders: int) -> dict[str, int]:
-    """Write the corpus JSONL files exactly as `bulk-client gen` lays them out:
-    ``folders.jsonl``, sharded ``docs.N.jsonl`` and sharded ``links.N.jsonl``."""
     directory.mkdir(parents=True, exist_ok=True)
 
     def put(name: str, record: dict) -> None:
@@ -176,9 +125,6 @@ def generate_corpus(directory: Path, documents: int, folders: int) -> dict[str, 
 
 
 def read_corpus(corpus_dir: Path):
-    """Yield the corpus records in load order: folders, then documents, then links
-    (endpoints before the associations that reference them). Shard file order is
-    sorted, so the order does not depend on directory iteration."""
     def rows(path: Path):
         with path.open(encoding='utf-8') as handle:
             for line in handle:
@@ -193,7 +139,6 @@ def read_corpus(corpus_dir: Path):
 
 
 def corpus_named_counts(records) -> dict[str, int]:
-    """Named record counts keyed by UMF record type, plus raw generator kinds."""
     named = {'Document': 0, 'Folder': 0, 'Link': 0, 'Membership': 0}
     kinds = {'doc': 0, 'folder': 0, 'links': 0, 'in': 0}
     element_of = {'doc': 'Document', 'folder': 'Folder', 'links': 'Link', 'in': 'Membership'}
@@ -205,18 +150,11 @@ def corpus_named_counts(records) -> dict[str, int]:
 
 
 def expected_table_counts(documents: int, folders: int) -> dict[str, int]:
-    """The five table counts the corpus must produce: one object, key bucket row,
-    guard row and copy item per logical record (documents, folders and association
-    records alike) and one edge per association record."""
     links = expected_link_records(documents, folders)
     logical = documents + folders + links
     return {'object': logical, 'object_key_bucket': logical, 'key_bucket_guard': logical,
             'graph_copy_item': logical, 'edge': links}
 
-
-# ---------------------------------------------------------------------------
-# Converter: generator records to the loader's authored ABI records.
-# ---------------------------------------------------------------------------
 
 def _present(field_element: str, text: str) -> dict:
     return {'field': {'module': 'docs', 'element': field_element},
@@ -228,10 +166,6 @@ def _absent(field_element: str) -> dict:
 
 
 def loader_records_from_corpus(records, first_id: int) -> list[dict]:
-    """Convert generator records into the loader request's record objects, assigning
-    object ids contiguously from ``first_id`` in read order. Association records carry
-    their relationship endpoints as source/target key-cell carriers; the Link-kind and
-    Membership members follow the catalog model's admitted states."""
     out: list[dict] = []
     next_id = first_id
     for record in records:
@@ -262,17 +196,11 @@ def loader_records_from_corpus(records, first_id: int) -> list[dict]:
     return out
 
 
-# ---------------------------------------------------------------------------
-# Server facts: verify what actually runs, never assume the shipped profile.
-# ---------------------------------------------------------------------------
-
-MIN_SUPPORTED_VERSION_NUM = 180006  # ADR-012: any PostgreSQL 18.x >= 18.6
+MIN_SUPPORTED_VERSION_NUM = 180006  # ADR-012
 MAX_SUPPORTED_VERSION_NUM = 190000
 
 
 def server_facts(connection) -> dict:
-    """Read and verify the running server's identity, durability settings and buffers.
-    Raises RuntimeError when the server is outside the supported band or not durable."""
     row = connection.execute(
         "SELECT version(), current_setting('server_version_num')::int, current_setting('fsync'), "
         "current_setting('synchronous_commit'), current_setting('wal_level'), "
@@ -294,14 +222,7 @@ def server_facts(connection) -> dict:
     return facts
 
 
-# ---------------------------------------------------------------------------
-# Scratch store: catalog installation mirroring the native test fixtures.
-# ---------------------------------------------------------------------------
-
 def install_catalog(connection, model_path: Path = CATALOG_MODEL_PATH) -> None:
-    """Install the empty copy store and accept the bench catalog, the same flow the
-    native fixtures run (install with key reuse allowed, then a login role granted the
-    registrar role prepares and accepts through it)."""
     import os as _os
     import psycopg
     from psycopg import sql
@@ -344,10 +265,6 @@ def install_catalog(connection, model_path: Path = CATALOG_MODEL_PATH) -> None:
     finally:
         connection.execute(sql.SQL('DROP ROLE {}').format(sql.Identifier(person)))
 
-
-# ---------------------------------------------------------------------------
-# Loader binding resolution.
-# ---------------------------------------------------------------------------
 
 PINNED_REV = re.compile(r'rev = "([0-9a-f]{7,40})"')
 
@@ -396,16 +313,13 @@ def _git_head(root: Path) -> str | None:
 
 
 def resolve_umf_root(explicit: str | None = None) -> str:
-    """Find a UMF checkout whose HEAD matches the loader's pinned revision. Explicit path
-    wins; otherwise probe TRUSS_BULK_LOADER_UMF_ROOT and the sibling workspaces layout,
-    accepting git worktrees (whose .git is a file)."""
     candidates: list[Path] = []
     if explicit:
         candidates.append(Path(explicit))
     env = os.environ.get('TRUSS_BULK_LOADER_UMF_ROOT')
     if env:
         candidates.append(Path(env))
-    workspace = REPO_ROOT.parent.parent  # .../workspaces
+    workspace = REPO_ROOT.parent.parent
     candidates += sorted(workspace.glob('umf')) + sorted(workspace.glob('umf/*'))
     pinned = pinned_revision()
     checked: list[tuple[Path, bool]] = []
@@ -429,15 +343,7 @@ def resolve_umf_root(explicit: str | None = None) -> str:
         f'checked: {seen}. Pass --umf-root pointing at a checkout of {pinned}.')
 
 
-# ---------------------------------------------------------------------------
-# Plan preparation (outside the clock) and the timed trial (the F4m entry point).
-# ---------------------------------------------------------------------------
-
 class _PreparedPlan:
-    """Everything the timed region needs, already prepared outside the clock: the authored
-    ABI records (only each request's JSON payload encoding happens inside the call), the
-    stored source documents, and the loader context with probed id bases."""
-
     def __init__(self, umf_root: str, binary: str, records: list[dict], sources: dict,
                  context: dict, records_count: int):
         self.umf_root = umf_root
@@ -449,14 +355,12 @@ class _PreparedPlan:
 
 
 def prepare_plan(connection, umf_root: str, binary: str, records) -> _PreparedPlan:
-    """Probe both allocation sequences, read the installed catalog and stored documents,
-    and derive the loader context. All of this happens before the clock starts."""
     from truss._bulk_load_catalog import loader_context, read_bulk_catalog
 
     id_base = connection.execute("SELECT nextval('truss.id_seq')").fetchone()[0]
     bucket_base = connection.execute("SELECT nextval('truss.key_storage_row_seq')").fetchone()[0]
     authored = loader_records_from_corpus(records, first_id=id_base + 1)
-    edge_id_base = id_base + len(authored) + 1  # edges draw past every object id
+    edge_id_base = id_base + len(authored) + 1
     with connection.cursor() as cursor:
         catalog = read_bulk_catalog(cursor)
         context = loader_context(cursor, catalog, pinned_revision())
@@ -469,16 +373,7 @@ def prepare_plan(connection, umf_root: str, binary: str, records) -> _PreparedPl
 
 
 class _RootTracker:
-    """Sample the roots around the timed region: this driver process, the loader spawns
-    (direct children of the driver) and the postmaster tree. Memory is PSS where the
-    kernel exposes it and RSS otherwise; the metric actually sampled is reported, and a
-    root that never got a clean sample stays ``'unavailable'`` instead of a fake zero.
-    Each peak is the maximum across samples. The postmaster-tree peak uses per-sample
-    sums across the whole tree (postmaster plus every descendant) to attribute shared
-    pages proportionally. The sampler also tracks the largest single process in the
-    tree. Short-lived processes between samples can be missed."""
-
-    SAMPLE_INTERVAL = 0.02  # minimum pause in seconds
+    SAMPLE_INTERVAL = 0.02
     MAX_SAMPLE_PAUSE = 0.25
     SAMPLE_DUTY_CYCLE = 0.1
 
@@ -488,7 +383,7 @@ class _RootTracker:
         self.loader_pids: set[int] = set()
         self._peaks = {'driver': None, 'loader': None,
                        'postmaster_process': None, 'postmaster_tree': None}
-        self.metric: str | None = None  # 'pss' or 'rss', whichever the samples used
+        self.metric: str | None = None
         self.samples = 0
         self.sample_errors = 0
         self.postmaster_pid = postmaster_pid
@@ -496,9 +391,6 @@ class _RootTracker:
         self._thread: threading.Thread | None = None
 
     def _measure(self, proc):
-        """One metric for every sample, decided on the first: PSS where the kernel
-        exposes it (a PSS sum attributes shared pages proportionally; an RSS sum would
-        count them once per process), otherwise plain RSS."""
         psutil = self._psutil
         if self.metric is None:
             try:
@@ -551,7 +443,6 @@ class _RootTracker:
                 self.samples += 1
             except psutil.Error:
                 self.sample_errors += 1
-            # PSS scans can dominate a large load when the benchmark polls constantly.
             sample_seconds = time.perf_counter() - sample_started
             pause = sample_seconds / self.SAMPLE_DUTY_CYCLE - sample_seconds
             self._stop.wait(min(self.MAX_SAMPLE_PAUSE, max(self.SAMPLE_INTERVAL, pause)))
@@ -561,7 +452,6 @@ class _RootTracker:
         self._thread.start()
 
     def stop(self) -> None:
-        """Stop sampling and join the thread; called after the clock stops."""
         self._stop.set()
         if self._thread:
             self._thread.join(timeout=5)
@@ -576,16 +466,6 @@ class _RootTracker:
 
 
 def timed_trial(connection, plan: _PreparedPlan, postmaster_pid: int | None = None) -> dict:
-    """The timed region: exactly one ``load_single_transaction`` call, fully prepared
-    beforehand (bindings built, sampler started before the clock; the clock stops the
-    instant the call returns, before joining the sampler). Returns the phase seconds,
-    the driver's per-table receipts, the loader report and the root observations.
-
-    Phase names follow where work actually lands: the first phase carries lock,
-    preflight, surface drop and rendering through the first batch's first segment;
-    the second overlaps COPY draining with rendering later batches; the third is the
-    rebuild tail.
-    This is the callable F4m reuses; keep everything expensive outside it."""
     from truss._bulk_load_catalog import LoaderBinding
     from truss._bulk_load_driver import load_single_transaction
     from truss._bulk_load_process import LoaderRun, loader_request
@@ -594,9 +474,6 @@ def timed_trial(connection, plan: _PreparedPlan, postmaster_pid: int | None = No
     runs: list = []
 
     class SegmentStream:
-        """Wraps the loader run to mark first/last segment while keeping the driver's
-        ``getattr(segments, 'report')`` contract intact."""
-
         def __init__(self, run):
             self._run = run
 
@@ -624,7 +501,7 @@ def timed_trial(connection, plan: _PreparedPlan, postmaster_pid: int | None = No
         report = load_single_transaction(connection, segments_of, loader=binding)
         finished = time.perf_counter()
     finally:
-        tracker.stop()  # joined even when the load raises; the clock already stopped
+        tracker.stop()
 
     first = marks.get('first_segment', started)
     last = marks.get('last_segment', finished)
@@ -648,18 +525,10 @@ def timed_trial(connection, plan: _PreparedPlan, postmaster_pid: int | None = No
                       **tracker.peaks()}}
 
 
-# ---------------------------------------------------------------------------
-# Counts check after the clock.
-# ---------------------------------------------------------------------------
-
 def table_counts(connection) -> dict[str, int]:
     return {table: connection.execute(f'SELECT count(*) FROM truss.{table}').fetchone()[0]
             for table in WRITTEN_TABLES}
 
-
-# ---------------------------------------------------------------------------
-# CLI.
-# ---------------------------------------------------------------------------
 
 def parse_args(argv=None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(

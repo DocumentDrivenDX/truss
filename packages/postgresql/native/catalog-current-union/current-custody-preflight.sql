@@ -1,4 +1,3 @@
--- Administrative candidate: pending feed registration from immutable original custody.
 CREATE FUNCTION truss.runtime_require_posthead_custody_preflight(w text,o text,g text)
 RETURNS void
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER
@@ -87,7 +86,6 @@ BEGIN
   'profile',profile->'clockProfile','originalWriteAt',to_char(custody.original_write_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'))));
  IF clock_bytes IS DISTINCT FROM custody.original_fact_clock_bytes THEN
   RAISE EXCEPTION 'original retained clock profile and timestamp correspondence required' USING ERRCODE='55000'; END IF;
- -- Read-only independent correspondence; the registered bytes remain custody originals.
  SELECT * INTO STRICT revision_row FROM truss.schema_rev r WHERE r.rev=revision;
  SELECT r.report_bytes INTO STRICT original_report FROM truss.catalog_acceptance_report r WHERE r.rev=revision;
  IF (SELECT count(*) FROM truss.catalog_acceptance_report)<>1
@@ -119,8 +117,6 @@ BEGIN
  SELECT * INTO STRICT configuration FROM truss.operation_configuration t
   WHERE t.original_writer_xid=op.original_writer_xid AND t.operation_ordinal=op.operation_ordinal;
  original_configuration:=record_send(configuration);
- -- Reverse only the proved head generation delta in a local copy. All other
- -- actual fields remain untouched and must match the original owner envelope.
  op.effect_generation:=custody.capture_generation;original_op:=record_send(op);original_revision:=record_send(revision_row);
  SELECT array_agg(record_send(d) ORDER BY d.ord) INTO original_documents FROM truss.schema_doc d WHERE d.rev=revision;
  IF original_documents IS NULL OR cardinality(original_documents) NOT BETWEEN 1 AND 512 THEN

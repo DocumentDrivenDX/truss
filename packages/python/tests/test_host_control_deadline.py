@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Original bounded control transport; actual deferred native commit stall."""
 import unittest
 from unittest.mock import patch
 from time import monotonic
@@ -16,7 +15,6 @@ class HostControlDeadlineTests(custody.NativeBoundaryFixture,unittest.TestCase):
         self.producer=custody.HostControlCustody(self.executor)
         self.session=custody.NativeHostSession(self.executor,self.tracker,self.service,control_producer=self.producer)
     baseline=custody.HostControlCustodyTests.baseline
-    # Run inherited native control composition against the deadline-enabled gate.
     def clock(self,now):
         return patch('truss._native_deadline.monotonic_ns',side_effect=lambda:now[0])
     def test_actual_deferred_commit_stall_retains_original_unknown(self):

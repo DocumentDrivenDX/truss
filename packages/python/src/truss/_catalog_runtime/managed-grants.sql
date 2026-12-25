@@ -1,6 +1,4 @@
 -- SPDX-License-Identifier: MIT OR Apache-2.0
--- Appended after all historical runtime sources so both fresh and migrated
--- installations receive this column at the same final native attribute number.
 ALTER TABLE truss.catalog_runtime_installation ADD COLUMN managed_grants jsonb NOT NULL
  DEFAULT '{"interfaceVersion":"truss-managed-grants/0.1","roles":[],"observations":[]}'::jsonb
  CHECK((jsonb_typeof(managed_grants)='object' AND managed_grants->>'interfaceVersion'='truss-managed-grants/0.1'

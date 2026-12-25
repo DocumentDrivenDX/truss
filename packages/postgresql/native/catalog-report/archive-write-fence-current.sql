@@ -1,4 +1,3 @@
--- Private exact installed fence comparison; verifier/source authority is separate.
 CREATE FUNCTION truss.runtime_require_selected_archive_write_fence() RETURNS void
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE archive_oid oid; archive_owner oid; routine_oid oid; routine record;

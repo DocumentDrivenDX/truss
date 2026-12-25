@@ -1,9 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Explicit named fixture revisions; the frozen original archive stays intact.
-
-This is test authoring, not a Truss name fallback. Each added authored name is
-the fixture element ID; the revised bytes receive their own source revision.
-"""
 from hashlib import sha256
 from decimal import Decimal
 import json
@@ -21,7 +16,6 @@ def named_revision(fixture):
                 missing.append((module['id'],element['id']))
                 element['name']=element['id']
     revised=json.dumps(source,indent=2,ensure_ascii=False).encode()
-    # Adding names must not round unknown extension numbers through binary64.
     expected=json.loads(original,parse_float=Decimal)
     missing_set=set(missing)
     for module in expected['modules']:

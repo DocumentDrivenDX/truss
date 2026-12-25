@@ -1,11 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Private exact-producer replay; no database, SQL execution or permission.
-
-The engine's Python executable, Truss sources, installed native binary and their
-filesystem custody are trusted deployment inputs. A hash alone does not prove
-where a binary came from. The pinned binary below is the retained reviewed
-Weft build; this API accepts no alternate compiler callable or claimed profile.
-"""
 from dataclasses import dataclass
 from hashlib import sha256
 import json
@@ -51,13 +44,6 @@ class PreparationCompilerReplay:
 
 
 def replay_preparation_program(program, *, native_module_path):
-    """Reproduce all original bytes with the one pinned actual native producer.
-
-    A fresh isolated process loads the verified extension directly rather than
-    trusting a supplied factory, imported Python wrapper or precomputed SQL.
-    The trusted installation must exclude replacement during load/use. This
-    private receipt is not authenticated by serializing it and admits no guard.
-    """
     if (type(program) is not OriginalPreparationProgram or program.compiler_source_pin != _SOURCE
             or type(native_module_path) is not str or not Path(native_module_path).is_absolute()):
         raise ValueError('Original program and pinned native producer required')

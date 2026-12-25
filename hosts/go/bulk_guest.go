@@ -14,31 +14,14 @@ import (
 	"github.com/tetratelabs/wazero"
 )
 
-// Go wazero binding for the bulk-loader guest (truss.loader-abi/1 over the
-// umf.prepared-abi/1 convention). The binding wraps exactly one caller-supplied
-// artifact whose SHA-256 pin may be asserted up front; it owns neither release
-// embedding nor load driving (those belong to the bulk-load driver in
-// bulk_load.go).
-//
-// Memory protocol. Identical to the prepared-evaluator binding: the guest
-// exports no allocator and retains no caller spans, so the host grows its own
-// pages above mapped memory for input and output spans (see umfArena).
-
 const (
-	loaderProfile = "truss.loader-abi/1"
-	loaderGuest   = "truss-bulk-loader"
-	// loaderResourceMembers names the five engine-resource members in the
-	// guest's RESOURCE_MEMBERS order; each member carries the exact text of
-	// one pinned-revision spec file.
+	loaderProfile       = "truss.loader-abi/1"
+	loaderGuest         = "truss-bulk-loader"
 	loaderResourceCount = 5
-	// loaderDefaultOutCap sizes the batch output span: segments render COPY
-	// text for whole batches, which runs far larger than a key tuple.
 	loaderDefaultOutCap = 4 << 20
 	loaderOutOfSpace    = "LOADER_OUT_OF_SPACE"
 )
 
-// BulkRevisions is the loader guest's revisions report: the dependency it
-// actually compiled, read from its build-time embeds rather than any manifest.
 type BulkRevisions struct {
 	Guest           string   `json:"guest"`
 	GuestVersion    string   `json:"guestVersion"`
@@ -49,16 +32,11 @@ type BulkRevisions struct {
 	EngineResources []string `json:"engineResources"`
 }
 
-// BulkSegment is one (table, chunk) pair the transport streams verbatim into
-// COPY ... FROM STDIN. Chunk is COPY text: LF-terminated rows, control bytes
-// escaped, NUL refused at every guest gate.
 type BulkSegment struct {
 	Table string `json:"table"`
 	Chunk string `json:"chunk"`
 }
 
-// BulkBatchReport is one batch's report body: row count, per-table counts and
-// the two sequence high-water marks over the whole run (0 means nothing stored).
 type BulkBatchReport struct {
 	Rows                int64            `json:"rows"`
 	IDHighWater         int64            `json:"id_high_water"`
@@ -66,9 +44,6 @@ type BulkBatchReport struct {
 	Tables              map[string]int64 `json:"tables"`
 }
 
-// composeBulkReports merges per-batch reports into the whole-run report frame
-// the same way main.rs composes them: rows sum, table counts sum, and both
-// high-water marks are maxima over the run.
 func composeBulkReports(reports []BulkBatchReport) BulkBatchReport {
 	whole := BulkBatchReport{Tables: map[string]int64{}}
 	for _, report := range reports {
@@ -86,9 +61,6 @@ func composeBulkReports(reports []BulkBatchReport) BulkBatchReport {
 	return whole
 }
 
-// BulkLoaderHost compiles one pinned loader artifact once and opens runs from
-// it. Each Open instantiates a fresh instance: runs are sequential within a
-// load and an instance lives exactly as long as its run.
 type BulkLoaderHost struct {
 	wasm   []byte
 	digest string
@@ -96,10 +68,6 @@ type BulkLoaderHost struct {
 	cap    int64
 }
 
-// NewBulkLoaderHost pins one loader artifact. When pin is non-empty it must
-// equal the artifact's SHA-256 hex digest (either case); compilation stays lazy
-// until the first Revisions or Open call. UMFOptions.Memory and .OutCapacity
-// follow the prepared-evaluator rules; OutCapacity zero selects 4 MiB.
 func NewBulkLoaderHost(wasm []byte, pin string, o UMFOptions) (*BulkLoaderHost, error) {
 	if len(wasm) == 0 {
 		return nil, errors.New("bulk loader wasm artifact is empty")
@@ -121,13 +89,8 @@ func NewBulkLoaderHost(wasm []byte, pin string, o UMFOptions) (*BulkLoaderHost, 
 	return h, nil
 }
 
-// Digest reports the pinned artifact's SHA-256 hex digest.
 func (h *BulkLoaderHost) Digest() string { return h.digest }
 
-// Revisions opens and immediately closes a gated instance, answering with the
-// dependency the artifact compiled: its embedded UMF revision and the five
-// resource digests it checks caller-supplied resources against. A run needs no
-// catalog state, so this works against an uninstalled store too.
 func (h *BulkLoaderHost) Revisions(ctx context.Context) (*BulkRevisions, error) {
 	instance, revisions, err := h.instantiate(ctx)
 	if err != nil {
@@ -137,8 +100,6 @@ func (h *BulkLoaderHost) Revisions(ctx context.Context) (*BulkRevisions, error) 
 	return revisions, nil
 }
 
-// instantiate gates a fresh instance on the exact loader ABI revision contract
-// so an incompatible artifact fails closed before any handle exists.
 func (h *BulkLoaderHost) instantiate(ctx context.Context) (_ *umfInstance, _ *BulkRevisions, err error) {
 	defer umfStartupError(&err)
 	e := h.engine
@@ -195,9 +156,6 @@ func (h *BulkLoaderHost) instantiate(ctx context.Context) (_ *umfInstance, _ *Bu
 	return instance, &revisions, nil
 }
 
-// BulkLoaderRun is one open loader run bound to one guest instance and one
-// handle until Close. Batches serialize through the guest's own run mutex; the
-// host never shares a run across goroutines.
 type BulkLoaderRun struct {
 	instance *umfInstance
 	handle   uint64
@@ -206,10 +164,6 @@ type BulkLoaderRun struct {
 	closed   bool
 }
 
-// Open places the context, resources and sources spans plus one small output
-// span and commits the returned handle only once the guest delivered it. Every
-// gate RecordLoader::open runs -- marker skew, resource digests, NUL scan --
-// fires here, so a run only exists against verified inputs.
 func (h *BulkLoaderHost) Open(ctx context.Context, contextText, resourcesText, sourcesText []byte) (*BulkLoaderRun, error) {
 	instance, _, err := h.instantiate(ctx)
 	if err != nil {
@@ -260,10 +214,6 @@ func (h *BulkLoaderHost) Open(ctx context.Context, contextText, resourcesText, s
 	return run, nil
 }
 
-// Batch renders one records array through the open run and answers with its
-// segments and per-batch report. A named refusal leaves the run untouched (the
-// guest rolls its reservation state back), so the caller may retry or refuse.
-// A trap or a memory fault closes the instance immediately.
 func (r *BulkLoaderRun) Batch(ctx context.Context, xid string, records []byte) ([]BulkSegment, BulkBatchReport, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -311,9 +261,6 @@ func (r *BulkLoaderRun) Batch(ctx context.Context, xid string, records []byte) (
 	return payload.Segments, payload.Report, nil
 }
 
-// Close drops the run's handle and its instance. Closing twice is a no-op;
-// using a closed run refuses errUMFClosed exactly as the guest refuses a reused
-// handle with INVALID_HANDLE.
 func (r *BulkLoaderRun) Close() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -327,15 +274,11 @@ func (r *BulkLoaderRun) Close() error {
 	return r.instance.module.Close(context.Background())
 }
 
-// discard closes an instance without invoking guest code. Callers either own
-// an unpublished run or hold its mutex.
 func (r *BulkLoaderRun) discard() {
 	_ = r.instance.module.Close(context.Background())
 	r.closed = true
 }
 
-// bulkOutcome decodes the loader's envelope. OUT_OF_SPACE carries no envelope,
-// so the host supplies the loader refusal code.
 func bulkOutcome(status int, buffer []byte) (*umfEnvelope, error) {
 	if status == umfStatusOutOfSpace {
 		return nil, &BulkLoadRefusal{Reason: loaderOutOfSpace, Detail: "guest response exceeds the output span"}

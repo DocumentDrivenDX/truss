@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Fixed private pending writer input; no registered family or authority."""
 from dataclasses import dataclass
 import re
 from ._native_pg8000 import NativeBoundaryRefusal
@@ -33,8 +32,6 @@ def encode_string_replacement(value, ordinal):
     if (len(text)>65536 or type(value.original_token) is not bytes
         or not 1<=len(value.original_token)<=262144):
         raise NativeBoundaryRefusal('Pending input byte capacity exhausted')
-    # Account for every fixed delimiter, casts, wrapper and Q framing before
-    # allocating hexadecimal copies. No arbitrary SQL is admitted.
     fixed=("SELECT writer_xid, ordinal, context_hex FROM truss.runtime_write_existing_string_pending("
            +ordinal+'::pg_catalog.int8,'+value.state_id+'::pg_catalog.int8,'
            +value.expected_version+"::pg_catalog.int8,pg_catalog.convert_from(pg_catalog.decode('"

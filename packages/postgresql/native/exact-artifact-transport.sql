@@ -1,4 +1,3 @@
--- Private byte transport only; digests/canonical spelling do not issue custody.
 CREATE FUNCTION truss.runtime_artifact_base64(original bytea) RETURNS text
 LANGUAGE plpgsql IMMUTABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE native_text text; canonical text;
@@ -6,8 +5,6 @@ BEGIN
  IF original IS NULL THEN RAISE EXCEPTION 'original bytes required' USING ERRCODE='22023'; END IF;
  IF octet_length(original)>4194304 THEN RAISE EXCEPTION 'artifact byte capacity' USING ERRCODE='54000'; END IF;
  native_text:=pg_catalog.encode(original,'base64');
- -- Selected PostgreSQL native formatter inserts LF. Remove exactly that byte,
- -- then check the complete alphabet/padding grammar and full original parity.
  canonical:=pg_catalog.replace(native_text,chr(10),'');
  IF canonical !~ '^([A-Za-z0-9+/]{4})*([A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$'
    OR pg_catalog.decode(canonical,'base64') IS DISTINCT FROM original THEN

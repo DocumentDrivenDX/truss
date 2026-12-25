@@ -27,3 +27,8 @@ test('preflight exact ASCII length covers scalar encodings and nested empty cont
   expect(result.nativeTreeText.length).toBeLessThanOrEqual(4194304);
  }
 });
+test('shared fixture agrees with the TypeScript implementation',async()=>{
+ const cases=await Bun.file(new URL('../packages/python/tests/fixtures/canonical-wire-tree.json',import.meta.url)).json() as {wireHex:string,expected:unknown}[];
+ expect(cases.length).toBeGreaterThan(0);
+ for(const {wireHex,expected} of cases)expect({...prepareCanonicalWireTree(Uint8Array.fromHex(wireHex))}).toEqual(expected);
+});

@@ -1,9 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""``truss-py``: the Python host's CONTRACT-015 command-line program.
-
-``truss-py <operation> [--database-url URL] [--input JSON]``. Exit codes: 0 ok,
-1 error, 2 refused, 3 configuration or usage error. Prints one JSON line.
-"""
+"""``truss-py``: the Python host's CONTRACT-015 command-line program."""
 import json
 import os
 import sys

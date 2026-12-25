@@ -1,13 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Slice H2: crash and cleanup tests for the single-transaction load driver.
-
-A failure injected right after each phase of ``load_single_transaction`` rolls
-the whole load back to the empty graph with the write surface intact, and the
-graph still accepts its next load. A writer whose connection is terminated from
-another connection mid-COPY or mid-DDL leaves the same empty graph and intact
-surface behind. A reader blocks on the dropped-object locks until commit and
-then sees the whole graph, and a second writer is refused by the advisory lock
-while a load holds it. Invented rows only."""
 import re
 import threading
 import time
@@ -27,11 +18,10 @@ WRITTEN = ('object', 'edge', 'key_bucket_guard', 'object_key_bucket', 'graph_cop
 
 
 class CrashInjected(Exception):
-    """Stands in for a process death right after one phase completed."""
+    pass
 
 
 class CrashingConnection:
-    """Delegates to a real connection but raises once the chosen statement returns."""
 
     def __init__(self, inner, trigger):
         self._inner, self._trigger = inner, trigger
@@ -46,8 +36,6 @@ class CrashingConnection:
         return getattr(self._inner, name)
 
 
-# One trigger per phase of load_single_transaction, fired after the phase ran.
-# Matching is by substring because str() of a composed query is its repr.
 PHASE_TRIGGERS = {
     'copy-begin': lambda text: 'runtime_graph_copy_begin' in text,
     'drop-surface': lambda text: 'DROP CONSTRAINT' in text or 'DROP INDEX' in text,
@@ -71,8 +59,6 @@ def _writer_lock_held(connection):
 
 
 def _surface_locked(connection):
-    """True once some backend holds ACCESS EXCLUSIVE on truss.object, the state
-    in which a reader select on the graph blocks until that backend commits."""
     return connection.execute(
         'SELECT count(*) FROM pg_catalog.pg_locks WHERE locktype=$$relation$$ AND granted '
         'AND mode=$$AccessExclusiveLock$$ AND relation=$$truss.object$$::regclass '
@@ -90,10 +76,6 @@ def _wait_until(predicate, timeout=60):
 
 
 def _graph_facts(connection):
-    """Catalog facts for the invented graph. Read before the load starts: dropping
-    a foreign key into a catalog table locks that table ACCESS EXCLUSIVE until
-    commit, so a separate connection cannot read the catalog mid-load (by design:
-    readers block and see everything only at commit)."""
     type_id = connection.execute("SELECT type_id FROM truss.type_def WHERE element='Document'").fetchone()[0]
     rev = connection.execute('SELECT min(rev) FROM truss.schema_rev').fetchone()[0]
     key_num = connection.execute('SELECT min(key_num) FROM truss.key_def WHERE type_id=%s',
@@ -103,9 +85,6 @@ def _graph_facts(connection):
 
 
 def _rendered_segments(facts, xid):
-    """The H1 segment shape rendered from facts read before the load locked the
-    schema (a foreign key dropped into a catalog table locks that table ACCESS
-    EXCLUSIVE until commit, so nothing may read the catalog mid-load)."""
     type_id, rev, key_num, rel_type_id = facts
     guard_ns, guard_key = sha256(NS_BYTES).hexdigest(), sha256(KEY_BYTES).hexdigest()
     return [
@@ -122,7 +101,6 @@ def _rendered_segments(facts, xid):
 
 
 def _paused_loader(proceed, facts):
-    """The same segments, held until the test releases the loader."""
 
     def paused_loader(xid):
         assert proceed.wait(timeout=60)
@@ -139,9 +117,9 @@ def test_a_failure_after_any_phase_leaves_the_empty_graph(database, phase, loade
         load_single_transaction(crashing, lambda xid: segments_for(database, xid))
     assert all(count == 0 for count in _written_counts(database).values())
     assert database.execute('SELECT writing FROM truss.graph_copy_state').fetchone() == (False,)
-    assert surface_shape(database) == before  # every dropped index and constraint came back
+    assert surface_shape(database) == before
     report = load_single_transaction(database, lambda xid: segments_for(database, xid))
-    assert report.receipts['object'].rows == 2  # the graph still accepts its next load
+    assert report.receipts['object'].rows == 2
 
 
 def test_a_reader_blocks_until_commit_and_then_sees_the_whole_graph(database, loader_binary):
@@ -154,7 +132,7 @@ def test_a_reader_blocks_until_commit_and_then_sees_the_whole_graph(database, lo
         try:
             load_single_transaction(psycopg.connect(database.info.dsn, application_name='h2-holder'),
                                     _paused_loader(proceed, facts))
-        except BaseException as exc:  # surfaced on the main thread below
+        except BaseException as exc:
             errors.append(exc)
 
     holder = threading.Thread(target=run_load)
@@ -209,8 +187,6 @@ def test_a_second_writer_is_refused_while_a_load_holds_the_lock(database, loader
         with pytest.raises(BulkLoadRefused) as caught:
             load_single_transaction(rival, lambda xid: [])
         assert caught.value.reason == 'BULK_WRITER_BUSY'
-        # The refusal fires at the lock gate before any statement touches a table,
-        # so the committed load below is the only writer this database ever saw.
     finally:
         rival.close()
     proceed.set()
@@ -223,7 +199,6 @@ WRITER_APP = 'h2-disconnected'
 
 
 def _writer_activity(connection):
-    """(pid, wait_event_type, query) of the load's writer backend, if registered."""
     return connection.execute(
         'SELECT pid, wait_event_type, query FROM pg_catalog.pg_stat_activity '
         'WHERE application_name=%s', (WRITER_APP,)).fetchone()
@@ -231,16 +206,11 @@ def _writer_activity(connection):
 
 @pytest.mark.parametrize('phase', ('mid-copy', 'mid-ddl'))
 def test_a_disconnected_writer_rolls_the_load_back_to_the_empty_graph(database, phase, loader_binary):
-    """Real connection loss instead of an exception raised on a live connection:
-    another connection terminates the writer while its COPY stream holds delivered
-    rows (mid-copy) or while its DDL waits on a lock taken by that other
-    connection (mid-ddl). The aborted transaction must leave the empty graph with
-    the full write surface intact, and the graph must still accept its next load."""
     install_copy_store(database)
     before = surface_shape(database)
     facts = _graph_facts(database)
-    arrived = threading.Event()   # set once the first COPY chunk reached the wire
-    proceed = threading.Event()   # released after the kill so the client notices
+    arrived = threading.Event()
+    proceed = threading.Event()
     errors, completed = [], []
 
     def segments_loader(xid):
@@ -253,7 +223,7 @@ def test_a_disconnected_writer_rolls_the_load_back_to_the_empty_graph(database, 
         def stalled():
             yield rows[0]
             arrived.set()
-            proceed.wait(timeout=60)  # held mid-COPY until the killer runs below
+            proceed.wait(timeout=60)
             yield from rows[1:]
 
         return [(table, stalled()), *segments[1:]]
@@ -263,15 +233,13 @@ def test_a_disconnected_writer_rolls_the_load_back_to_the_empty_graph(database, 
         try:
             completed.append(load_single_transaction(connection,
                                                      stalled_loader if phase == 'mid-copy' else segments_loader))
-        except BaseException as exc:  # surfaced on the main thread below
+        except BaseException as exc:
             errors.append(exc)
         finally:
             connection.close()
 
     blocker = None
     if phase == 'mid-ddl':
-        # Hold a shared lock on truss.object first, so the load's first DROP of an
-        # object constraint queues behind it: the writer sits mid-DDL, blocked.
         blocker = psycopg.connect(database.info.dsn)
         blocker.execute('LOCK TABLE truss.object IN ACCESS SHARE MODE')
 
@@ -298,7 +266,7 @@ def test_a_disconnected_writer_rolls_the_load_back_to_the_empty_graph(database, 
     assert errors and all(isinstance(exc, psycopg.Error) for exc in errors), errors
     assert all(count == 0 for count in _written_counts(database).values())
     assert database.execute('SELECT writing FROM truss.graph_copy_state').fetchone() == (False,)
-    assert surface_shape(database) == before  # every dropped index and constraint came back
-    assert _writer_activity(database) is None  # the killed backend is gone
+    assert surface_shape(database) == before
+    assert _writer_activity(database) is None
     report = load_single_transaction(database, lambda xid: segments_for(database, xid))
-    assert report.receipts['object'].rows == 2  # the graph still accepts its next load
+    assert report.receipts['object'].rows == 2

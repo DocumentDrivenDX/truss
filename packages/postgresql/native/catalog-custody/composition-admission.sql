@@ -62,7 +62,6 @@ BEGIN
   OR jsonb_array_length(manifest->'routines') NOT BETWEEN 1 AND 1024
   OR jsonb_typeof(manifest->'custodySchema') IS DISTINCT FROM 'object' THEN
   RAISE EXCEPTION 'complete independently compiled reference required' USING ERRCODE='55000'; END IF;
- -- Original compiler source receipt is metadata, not a target-produced proof.
  FOR resource IN SELECT * FROM jsonb_array_elements(manifest->'sourceFiles') LOOP
   IF jsonb_typeof(resource) IS DISTINCT FROM 'object' OR (SELECT count(*) FROM jsonb_object_keys(resource))<>2
    OR NOT resource ?& ARRAY['path','sha256'] OR jsonb_typeof(resource->'path') IS DISTINCT FROM 'string'
@@ -72,7 +71,6 @@ BEGIN
  END LOOP;
  IF EXISTS(SELECT 1 FROM jsonb_array_elements(manifest->'sourceFiles') s GROUP BY s->>'path' HAVING count(*)<>1) THEN
   RAISE EXCEPTION 'unique original compiler sources required' USING ERRCODE='55000'; END IF;
- -- Fixed adjunct path closure is generated from the owner composition roster.
  expected_paths:=ARRAY[
  'docs/helix/02-design/contracts/catalog-revision-custody-storage-v0.1.proposal.umf.json',
  'docs/helix/02-design/models/truss-layout-core-structural-0.9.proposal.umf.json',
@@ -119,8 +117,6 @@ BEGIN
   declaration_bytes:=declaration_bytes+octet_length(routine_json->>'definition')::bigint;
   IF declaration_bytes>4194304 THEN RAISE EXCEPTION 'original routine aggregate capacity' USING ERRCODE='54000'; END IF;
  END LOOP;
- -- Check original collector definitions with native deparsing before invoking
- -- those collectors to compare the complete schema and transitive routine set.
  FOR resource IN SELECT value FROM jsonb_array_elements(jsonb_build_array(
   'runtime_collect_catalog_custody_declarations_candidate','runtime_collect_catalog_custody_schema_candidate')) LOOP
   SELECT r INTO STRICT expected_collector FROM jsonb_array_elements(manifest->'routines') r

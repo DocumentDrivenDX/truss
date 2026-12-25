@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Atomic owned imports composed through the existing protected group executor."""
 import base64,json
 from hashlib import sha256
 from uuid import uuid4
@@ -91,12 +90,9 @@ def run_owned_import(host,transaction,input,documents,manifest,digest,pin_cursor
             cursor.fetchone()
     def execute(cursor,observed):
         pin_cursor(cursor);context[0]=native_context(cursor);c=context[0]
-        # Reuse identical selected references only inside this protected
-        # transaction operation. No authorization decision survives the call.
         key_cache={}
         if any(_wire(value)!=c[name] for value,name in ((input.layout_profile,'layoutProfile'),(input.import_profile,'ownedImportProfile'),(input.value_profile,'valueProfile'),(input.catalog,'catalog'))) or any(_wire(r.payload_profile)!=c['ownedImportPayloadProfile'] for r in input.records):raise ValueError('Selected original owned import context required')
         cursor.execute('SELECT pg_current_xact_id()::text',prepare=False);transaction_id='truss-pending-transaction:'+c['sourceEpoch']+':'+cursor.fetchone()[0]
-        # Resolve identities across the input before decoding any replacement.
         for index,record in enumerate(input.records):
             if type(record) is OwnedObjectImportRecord:
                 cursor.execute('SELECT truss.person_temporal_import_object_identity(%s,%s,NULL,%s,%s)' if temporal else 'SELECT truss.person_import_object_identity(%s,%s,NULL,%s,%s)',(envelope(record.identity),sources[record.identity.type.owner.document_id],manifest['releaseId'],digest),prepare=False)

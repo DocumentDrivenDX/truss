@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Synthetic frame controls: no native/provider/authentication qualification."""
 import struct
 import unittest
 from types import SimpleNamespace
@@ -72,4 +71,3 @@ class NativeSourceCensusFrameTests(unittest.TestCase):
     def test_shape_only_can_capture_forged_bytes(self):
         g=gate();feed(g,b'T',descriptor());feed(g,b'D',row((b'0',b'6',b'forged'.hex().encode())))
         feed(g,b'C',b'SELECT 1\0');feed(g,b'Z',b'T');self.assertEqual(bytes(g.image),b'forged')
-        # Synthetic complete framing is not actual NativeCall/session custody.

@@ -1,19 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""A1 acceptance gate: the experimental bulk-load audit entry point on a private
-native cluster (PostgreSQL 18.x over a Unix socket, TCP disabled).
-
-Each test installs the store against the bulk-differential fixture catalog (four record
-types, no relationships), loads the invented corpus's loader-accepted records through
-the real ``truss-bulk-loader`` binary via PR 99's ``load_single_transaction``, and audits
-the committed store through :func:`truss._bulk_load_audit.audit_bulk_load`: clean across
-bounded pages, counted against the caller-held ``LoadReport`` receipt, refused before any
-SQL when the Weft bridge is absent, and never clean when the stored records cannot be
-read. F3a covers both orderings of audit and begin, catalog access before disclosure,
-partial installations, and barrier cleanup.
-Prerequisites follow the S1b gates -- cargo-built loader plus a qualified UMF
-checkout (``TRUSS_BULK_DIFF_UMF_REPO`` / ``TRUSS_BULK_LOADER_UMF_ROOT``); missing
-prerequisites fail unless ``TRUSS_ALLOW_SKIP_DIFFERENTIAL=1`` opts out.
-"""
 import json
 import os
 import re
@@ -46,14 +31,11 @@ CATALOG = json.loads((FIXTURES / 'catalog.json').read_text(encoding='utf-8'))
 ALL_RECORDS = [json.loads(line)
                for line in (FIXTURES / 'records.jsonl').read_text(encoding='utf-8').splitlines()
                if line.strip()]
-# The four records the loader accepts (the other five die in UMF evaluation or hit an
-# unsupported cell family, exactly as the S1b differential gate pins them).
 LOADED = ('rec_num_alpha', 'rec_num_boundary', 'rec_bool_true', 'rec_bool_false')
 
 
 @pytest.fixture(scope='module')
 def audit_env():
-    """The release loader binary, the qualified UMF root and the pinned revision."""
     umf_root, _ = differential_prerequisites('the bulk-load audit gate')
     match = PINNED_REV.search((REPO_ROOT / 'loader' / 'Cargo.toml').read_text(encoding='utf-8'))
     assert match, 'loader/Cargo.toml pins no umf-core revision'
@@ -66,7 +48,6 @@ def audit_env():
 
 @pytest.fixture
 def loaded(database, audit_env, audit_catalog):
-    """The invented corpus and its caller-held PR 99 ``LoadReport``."""
     return load_corpus(database, audit_env)
 
 
@@ -79,14 +60,11 @@ def audit_catalog(database):
 
 
 def load_corpus(database, audit_env):
-    """Load the invented corpus through the real loader binary and return the PR 99
-    ``LoadReport`` -- the receipt the caller holds from the initial load."""
     segments_of, binding = prepare_node_corpus(database, **audit_env)
     return load_single_transaction(database, segments_of, loader=binding)
 
 
 def prepare_node_corpus(database, *, binary, umf_root, commit):
-    """Prepare the same complete node corpus for either bulk load driver."""
     records = [record for record in ALL_RECORDS if record['id'] in LOADED]
     assert len(records) == len(LOADED)
     id_base = database.execute("SELECT nextval('truss.id_seq')").fetchone()[0]
@@ -102,8 +80,6 @@ def prepare_node_corpus(database, *, binary, umf_root, commit):
     def segments_of(xid):
         return LoaderRun(loader_request(umf_root, context, sources, xid, records), binary=binary)
 
-    # An explicit binding keeps the preflight's canary and pin legs on this checkout's
-    # resources regardless of which environment variable named them.
     with database.cursor() as cursor:
         binding = LoaderBinding(umf_root=umf_root,
                                 context=loader_context(cursor, read_bulk_catalog(cursor), commit),
@@ -114,18 +90,14 @@ def prepare_node_corpus(database, *, binary, umf_root, commit):
 def test_audit_clean_across_pages(database, audit_env, loaded):
     audit = audit_bulk_load(database, release_input=release_input_from_installed_catalog(),
                             limit='1', umf_root=audit_env['umf_root'])
-    # Four copy items, one record per page under limit 1: the loop followed opaque
-    # continuations until null rather than trusting a single page to hold everything.
     assert audit.pages >= len(LOADED)
     assert audit.report['policy'] == {'mode': 'full'}
     assert audit.report['verifiedFully'] is True
     assert audit.report['findingsTotal'] == 0
     assert audit.report['scanned'] == len(LOADED)
-    # An omitted receipt audits the store but compares nothing.
     assert audit.receipt_status == NOT_SUPPLIED
     assert all(entry['match'] is None for entry in audit.counts.values())
     assert audit.clean
-    # The transaction closed and the host-owned connection is idle again.
     require_idle_connection(database)
 
 
@@ -140,10 +112,6 @@ def test_audit_counts_against_receipt(database, audit_env, loaded):
     assert matched.counts['graph_copy_item']['stored_rows'] == loaded.receipts['graph_copy_item'].rows == len(LOADED)
     assert matched.clean
 
-    # A caller-held receipt from a different load breaks the comparison even though
-    # every stored record still audits clean: the receipt applies to an unmodified
-    # load, and drift stays distinct from dirty findings. The store itself is guarded
-    # against raw writes, so the drift rides on the receipt the caller holds.
     shifted = LoadReport(xid=loaded.xid,
                          receipts={**loaded.receipts,
                                    'graph_copy_item': CopyReceipt(table='graph_copy_item',
@@ -159,15 +127,12 @@ def test_audit_counts_against_receipt(database, audit_env, loaded):
 
 
 def test_audit_bridge_required(database, audit_env, loaded, monkeypatch):
-    # Stand in for a umf-weft distribution without the records.read binding: the audit
-    # must refuse with its named reason before issuing any SQL.
     with monkeypatch.context() as patched:
         patched.setattr(host_operations, '_weft_pair', lambda operation: None)
         with pytest.raises(BulkLoadRefused) as refused:
             audit_bulk_load(database, release_input=release_input_from_installed_catalog(),
                             umf_root=audit_env['umf_root'])
         assert refused.value.reason == 'BULK_AUDIT_WEFT_BRIDGE_MISSING'
-    # And for one whose compiled bindings exist but whose audit bridge does not.
     import weft
     with monkeypatch.context() as patched:
         patched.setattr(weft, 'prepare_record_audit_json', None, raising=False)
@@ -175,14 +140,11 @@ def test_audit_bridge_required(database, audit_env, loaded, monkeypatch):
             audit_bulk_load(database, release_input=release_input_from_installed_catalog(),
                             umf_root=audit_env['umf_root'])
         assert refused.value.reason == 'BULK_AUDIT_WEFT_BRIDGE_MISSING'
-    require_idle_connection(database)  # no transaction was ever opened
+    require_idle_connection(database)
     assert database.execute('SELECT count(*) FROM truss.graph_copy_item').fetchone()[0] == len(LOADED)
 
 
 def test_audit_read_failure_is_not_clean(database, audit_env, loaded):
-    # Make the snapshot unreadable for the reader: the records.read program fails at
-    # its first statement, and the failure maps to a named refusal -- never a report,
-    # never a clean verdict.
     database.execute('ALTER TABLE truss.graph_copy_item RENAME TO gone_graph_copy_item')
     with pytest.raises(BulkLoadRefused) as refused:
         audit_bulk_load(database, release_input=release_input_from_installed_catalog(),
@@ -191,30 +153,12 @@ def test_audit_read_failure_is_not_clean(database, audit_env, loaded):
     assert '42P01' in refused.value.detail
     _assert_reader_released(database, database)
 
-# --------------------------------------------------------------------------- A1s storage half
 
 _GUARD_TRIGGER_TABLES = ('object', 'edge', 'object_key_bucket', 'key_bucket_guard',
                          'graph_copy_item')
 
 
 def _inject_defect(database, statements):
-    """Inject defects into the committed store, adapted from
-    ``scripts/measure-bulk-load/audit-inject.sh`` for this fixture corpus.
-
-    The scratch script bypasses guards with ``session_replication_role = replica``; a
-    probe on this cluster showed that does not work here: ``truss.runtime_copy_guard()``
-    is installed ``ENABLE ALWAYS``, so it fires under any role and refuses with
-    ``copy-store writes require a guarded graph writer``. The working recipe instead
-    disables every ``runtime_*`` trigger on the guarded tables in its own transaction
-    (ALTER TABLE cannot share a transaction with pending trigger events on the same
-    table), runs each defect statement, then restores the triggers. The database fixture
-    is private per test, so the window without guards never leaves this test. Returns
-    ``(statement, rowcount)`` pairs so callers pin which injections actually fired.
-
-    Unlike the scratch script's offset-500 targets (written against a large measured
-    load), every statement here targets the first/minimal row so the four-record
-    fixture corpus is actually modified.
-    """
     import psycopg
     results = []
     with psycopg.connect(database.info.dsn, autocommit=True) as injector:
@@ -229,9 +173,6 @@ def _inject_defect(database, statements):
                 disabled.append((table, trigger_name))
         try:
             for statement in statements:
-                # FK enforcement rides on internal RI triggers, so bypass it with the
-                # replica role inside the DML transaction -- exactly what lets the
-                # prototype defects create the orphans the audit must see.
                 with injector.transaction():
                     injector.execute('SET LOCAL session_replication_role = replica')
                     cursor = injector.execute(statement)
@@ -257,14 +198,8 @@ _METADATA = 'STORAGE_FACT_METADATA'
 _COUNT_MISMATCH = 'STORAGE_FACT_COUNT_MISMATCH'
 _RECEIPT_MISMATCH = 'STORAGE_FACT_RECEIPT_MISMATCH'
 
-# Sentinel: the record-side read refuses before any report can render, so the defect
-# surfaces as BULK_AUDIT_READ_REFUSED -- a missing-companion failure that can never
-# look clean, in either direction.
 _READ_REFUSED = 'refused'
 
-# The eleven prototype defects from scripts/measure-bulk-load/audit-inject.sh, re-targeted
-# at the first row of the four-record corpus. Each entry pins what the bounded structural
-# projection sees; degenerate cases are documented, not hidden.
 _DEFECT_CASES = [
     pytest.param('delete_object_row',
                  [f'DELETE FROM truss.object WHERE id = {_FIRST_NODE}'],
@@ -361,7 +296,6 @@ _DEFECT_CASES = [
 
 
 def _defect_statements(name):
-    """The injected statements of one named prototype defect."""
     for case in _DEFECT_CASES:
         if case.values[0] == name:
             return case.values[1]
@@ -374,9 +308,6 @@ def _defect_statements(name):
                          ids=[case.values[0] for case in _DEFECT_CASES])
 def test_audit_storage_defects(database, audit_env, loaded, name, statements,
                                expected_codes, fires, expected_coverage, rationale):
-    # The eleven prototype defects, each injected through the guard-disable recipe and
-    # audited with the caller-held receipt. What the structural half must see is pinned
-    # per defect; what it must not claim is pinned just as firmly.
     results = _inject_defect(database, statements)
     affected = sum(rowcount for _, rowcount in results)
     assert (affected > 0) is fires, f'{name}: injection changed {affected} rows'
@@ -387,7 +318,7 @@ def test_audit_storage_defects(database, audit_env, loaded, name, statements,
                             release_input=release_input_from_installed_catalog(),
                             receipt=loaded, umf_root=audit_env['umf_root'])
         assert refused.value.reason == 'BULK_AUDIT_READ_REFUSED'
-        require_idle_connection(database)  # the read-only transaction rolled back
+        require_idle_connection(database)
         return
 
     audit = audit_bulk_load(database, release_input=release_input_from_installed_catalog(),
@@ -400,21 +331,14 @@ def test_audit_storage_defects(database, audit_env, loaded, name, statements,
         assert audit.storage['verified'] is False
         assert audit.storage['findingsTotal'] >= len(expected_codes)
     elif not fires:
-        # Degenerate injections leave the store untouched: the audit stays clean and the
-        # zero-row companion arms are the honest result, documented in the case tuple.
         assert audit.clean
         assert audit.storage['verified'] is True
     else:
-        # Fires but invisible to bounded structural facts (identity permutation, payload
-        # text): the report says so through its coverage state instead of claiming more.
         assert audit.storage['findingsTotal'] == 0
-    require_idle_connection(database)  # audits stayed read-only
+    require_idle_connection(database)
 
 
 def test_audit_receiptless_coverage(database, audit_env, loaded):
-    # Whole-record removal is detected with a receipt; without one the coverage limit is
-    # reported, never laundered into a complete-looking verdict. And a missing companion
-    # never looks clean whether or not a receipt was supplied.
     release = release_input_from_installed_catalog()
     umf_root = audit_env['umf_root']
 
@@ -423,15 +347,10 @@ def test_audit_receiptless_coverage(database, audit_env, loaded):
     assert receiptless.receipt_status == NOT_SUPPLIED
     assert receiptless.counts['graph_copy_item']['receipt_rows'] is None
     assert receiptless.extra_items_since_load is None
-    # Documented coverage limit: one record was removed, the store is internally
-    # consistent, and no receipt exists to cross-check against. The report states the
-    # absence -- it does not report completeness.
     assert receiptless.storage['receiptCoverage'] == 'absent'
     assert receiptless.storage['verified'] is False
     assert receiptless.storage['findingsTotal'] == 0
 
-    # Structural companions fail loudly even without a receipt: a missing guard digest
-    # leaves every record readable, so the report renders -- with findings, never clean.
     _inject_defect(database, _defect_statements('delete_guard_row'))
     companionless = audit_bulk_load(database, release_input=release, umf_root=umf_root)
     codes = {finding['code'] for finding in companionless.storage['findings']}
@@ -441,18 +360,9 @@ def test_audit_receiptless_coverage(database, audit_env, loaded):
     require_idle_connection(database)
 
 
-# The literal-bytes orphan bucket for test_sample_keeps_structural_checks. A deleted
-# guard row cannot carry a reproducible digest: namespace_bytes embeds the install's
-# random installationId, so the digest changes with every store install. This bucket's
-# bytes are chosen by the test instead, and both anti-joins that name an unguarded,
-# objectless bucket then report sha256(namespace_bytes || key_bytes) of these literals --
-# a value computed offline (printf '%s%s' <namespace> <key> | sha256sum), never by
-# running the production projection's SQL against the store.
 _ORPHAN_BUCKET_NAMESPACE = 'truss/a1s-sample-test/orphan-namespace/v1'
 _ORPHAN_BUCKET_KEY = 'umf-key-tuple-v1:hex:a1ssampletestorphanbucket'
 _ORPHAN_BUCKET_CONTEXT = 'truss a1s sample-test original context'
-#: Offline sha256sum of the two literals above: lowercase hex, even length, at most 64
-#: characters, per the wire spec's example-digest shape.
 _ORPHAN_BUCKET_DIGEST = '8812be15e3d5a136b2fc6ec605fbd3302fd3ad40cab909b8437ca6fac4055808'
 _ORPHAN_BUCKET_INSERT = (
     'INSERT INTO truss.object_key_bucket '
@@ -463,9 +373,6 @@ _ORPHAN_BUCKET_INSERT = (
 
 
 def test_sample_keeps_structural_checks(database, audit_env, loaded):
-    # Bounded pages sample the record stream; the structural projection is whole-store by
-    # construction. A paged audit and a full-window audit over the same damaged store must
-    # agree exactly on storage facts, and tiny pages must not shrink any check.
     release = release_input_from_installed_catalog()
     umf_root = audit_env['umf_root']
     results = _inject_defect(database, [_ORPHAN_BUCKET_INSERT])
@@ -481,11 +388,6 @@ def test_sample_keeps_structural_checks(database, audit_env, loaded):
     findings = paged.storage['findings']
     codes = {finding['code'] for finding in findings}
     assert codes == {_ORPHAN}
-    # Independent expected value: the offline-computed digest of the test-chosen bucket
-    # bytes -- not a re-run of the production anti-join and digest SQL, which would only
-    # agree with the projection by sharing its bugs. Every orphan finding names exactly
-    # this identity, so the structural projection saw the whole store, not the sampled
-    # record window; each reported digest also keeps the wire-spec shape.
     identities = {finding['identity'] for finding in findings
                   if finding['code'] == _ORPHAN}
     assert identities == {_ORPHAN_BUCKET_DIGEST}
@@ -497,9 +399,6 @@ def test_sample_keeps_structural_checks(database, audit_env, loaded):
 
 
 def test_clean_bulk_audit_with_receipt(database, audit_env, loaded):
-    # The positive control: an untouched load audited with its caller-held receipt is
-    # verified complete on both halves -- every record scanned clean and every structural
-    # invariant holding against the receipt.
     audit = audit_bulk_load(database, release_input=release_input_from_installed_catalog(),
                             receipt=loaded, umf_root=audit_env['umf_root'])
     assert audit.receipt_status == MATCHED
@@ -515,8 +414,6 @@ def test_clean_bulk_audit_with_receipt(database, audit_env, loaded):
     require_idle_connection(database)
 
 
-# The fabricated state row exercises the gate's state check. The concurrency tests
-# below use the installed begin control to exercise the real barrier and DDL.
 
 _LOADING_ROW = ("INSERT INTO truss.graph_bulk_load(singleton_id,state,generation,owner_pid,"
                 "owner_backend_start,trigger_surface,constraint_surface,index_surface) "
@@ -547,7 +444,6 @@ def test_audit_loading_refused_before_scan(database, audit_env, loaded, monkeypa
         assert 'generation 7' in refused.value.detail
         _assert_reader_released(database, database)
 
-    # A fabricated settled row can coexist with a clean audit of this unchanged corpus.
     database.execute("UPDATE truss.graph_bulk_load SET state='loaded', finished_at=now()")
     audit = audit_bulk_load(database, release_input=release, receipt=loaded, umf_root=umf_root)
     assert audit.clean
@@ -557,7 +453,6 @@ def test_audit_loading_refused_before_scan(database, audit_env, loaded, monkeypa
 
 
 def test_audit_snapshot_stays_coherent(database, audit_env, audit_catalog, monkeypatch):
-    """Begin waits for the real audit even before its transaction-level gate runs."""
     release = release_input_from_installed_catalog()
     admit_reader = _bulk_load_audit._admit_reader
     with (other_connection(database) as owner, other_connection(database) as observer,
@@ -582,7 +477,6 @@ def test_audit_snapshot_stays_coherent(database, audit_env, audit_catalog, monke
 
 
 def test_audit_waiting_for_begin_observes_loading(database, audit_env, audit_catalog):
-    """Commit a real begin while the audit is queued behind its exclusive barrier."""
     release = release_input_from_installed_catalog()
     with (other_connection(database) as owner, other_connection(database) as reader,
           ThreadPoolExecutor(max_workers=1) as pool):

@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Ordinary callers cannot write private journal or settlement tables."""
 import psycopg
 from psycopg import sql
 
@@ -30,8 +29,6 @@ class JournalRowGuardTests(base.ObjectMutationTests):
             (f'{schema}.{name}',)).fetchone()[0]) for schema, name in relation_names]
         self.assertEqual(privileges, [(schema, name, False) for schema, name in relation_names])
 
-        # No per-row journal oracle is installed. Engine procedures own the
-        # write path; supported deferred settlement validates completed attempts.
         journal_guards = self.admin.execute("""SELECT count(*) FROM pg_trigger t
             JOIN pg_class c ON c.oid=t.tgrelid JOIN pg_namespace n ON n.oid=c.relnamespace
             WHERE n.nspname='truss' AND c.relname LIKE 'journal%' AND NOT t.tgisinternal

@@ -1,16 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Graph interface qualification run against a host-supplied PostgreSQL (CONTRACT-016 "Qualifying a server").
-
-The run takes an installer connection to a fresh database and a login for an ordinary person.
-It installs Truss, registers a two-type graph catalog, grants module access, runs the scoped
-closure check and exercises every graph operation, including the string property limit. It
-returns one JSON receipt; ``passed`` is true only if every step passed.
-
-    TRUSS_QUALIFY_ADMIN_URI=... TRUSS_QUALIFY_PERSON_URI=... \\
-        python graph_qualification.py --tolerated-grantee ROLE ... --receipt receipt.json
-
-Run it only against a disposable database: it installs Truss and creates two NOLOGIN roles.
-"""
+"""CONTRACT-016"""
 import argparse
 from contextlib import contextmanager
 import json
@@ -31,11 +20,23 @@ from truss.graph import (EdgePageResult, EdgeType, ExpectAbsent, ExpectVersion, 
                          RevisionPage)
 from truss.graph_closure import inspect_graph_closure
 
+USAGE = '''Graph interface qualification run against a host-supplied PostgreSQL (CONTRACT-016 "Qualifying a server").
+
+The run takes an installer connection to a fresh database and a login for an ordinary person.
+It installs Truss, registers a two-type graph catalog, grants module access, runs the scoped
+closure check and exercises every graph operation, including the string property limit. It
+returns one JSON receipt; ``passed`` is true only if every step passed.
+
+    TRUSS_QUALIFY_ADMIN_URI=... TRUSS_QUALIFY_PERSON_URI=... \\
+        python graph_qualification.py --tolerated-grantee ROLE ... --receipt receipt.json
+
+Run it only against a disposable database: it installs Truss and creates two NOLOGIN roles.
+'''
 CATALOG = Path(__file__).with_name('fixtures') / 'graph-qualification.umf.json'
 DOCUMENT = NodeType('gq', 'docs', 'Document')
 LINK = EdgeType('gq', 'docs', 'links')
 MINIMUM_SERVER_VERSION = 180006
-ATLAS_BODY_BYTES = 300_000
+DOCUMENT_BODY_BYTES = 300_000
 LARGEST_ACCEPTED_BYTES = 1_000_000
 GROUP_INPUT_LIMIT = 1_048_576
 OPTIONS = '-c statement_timeout=60000'
@@ -56,7 +57,6 @@ def success(result):
 
 
 def body(size):
-    """Markdown-like UTF-8 text of exactly ``size`` bytes, with multibyte characters, quotes and line ends."""
     line = '## Section "é" — a line of document text with ünïcode and a tab\t.\n'
     unit = line.encode()
     text = line * (size // len(unit))
@@ -64,12 +64,10 @@ def body(size):
 
 
 def escaped_size(text):
-    """UTF-8 bytes of ``text`` inside a JSON string: the unit the group input limit counts."""
     return len(json.dumps(text, ensure_ascii=False).encode()) - 2
 
 
 def body_escaped(size):
-    """A ``body`` whose JSON-escaped size is exactly ``size`` bytes."""
     raw = size
     while escaped_size(body(raw)) > size:
         raw -= escaped_size(body(raw)) - size
@@ -125,7 +123,6 @@ def versions():
 
 
 def qualify(admin, person, *, tolerated_grantees=(), role_prefix='truss_qualify'):
-    """Run every step on autocommit connections ``admin`` (installer) and ``person``; return the receipt."""
     receipt = {'profile': 'truss.graph-qualification/0.1', 'versions': versions(), 'steps': [], 'passed': False}
     documents = (CatalogDocument('gq', 'r1', CATALOG.read_bytes()),)
     reader, writer = f'{role_prefix}_reader', f'{role_prefix}_writer'
@@ -182,7 +179,7 @@ def qualify(admin, person, *, tolerated_grantees=(), role_prefix='truss_qualify'
     def graph(tx_assembly):
         return GraphInterface(tx_assembly, documents=documents)
 
-    atlas = body(ATLAS_BODY_BYTES)
+    atlas = body(DOCUMENT_BODY_BYTES)
     largest = body_escaped(LARGEST_ACCEPTED_BYTES)
 
     def write():
@@ -262,7 +259,7 @@ def qualify(admin, person, *, tolerated_grantees=(), role_prefix='truss_qualify'
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(description=USAGE, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--tolerated-grantee', action='append', default=[], metavar='ROLE',
                         help='Platform role whose grants on new objects the install keeps (CONTRACT-008); repeat as needed')
     parser.add_argument('--role-prefix', default='truss_qualify')

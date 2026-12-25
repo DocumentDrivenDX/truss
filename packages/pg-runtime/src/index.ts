@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-/** Host-only PostgreSQL driver. Portable Truss package imports no pg dependency. */
 export {inspectOriginalQueryFile,type OriginalQueryInspection,createFileQueryJournal,type OriginalQueryJournal,type LocalQueryCustody} from './journal';
 import type {OriginalQueryJournal} from './journal';
 import {originalQuery,requireOriginalCompletion} from './native-query';
@@ -7,20 +6,11 @@ import {randomUUID} from 'node:crypto';
 import type {Socket} from 'node:net';
 import {Pool, DatabaseError, type PoolClient, type PoolConfig} from 'pg';
 import type {NativeConnectionSource,NativeConnection,StatementResult} from '@documentdrivendx/truss-postgresql';
-/** Experimental read-only subject preflight. The host must qualify the exact
- * private routine and its immutable deployment; names/shape alone are not trust.
- * It returns one ordered TEXT key tuple for SESSION_USER, or no rows. */
 export interface OrdinarySubjectPreflight {
   readonly schema:string; readonly routine:string; readonly keyColumns:readonly string[];
-  /** Explicit native input carrier; output keys remain TEXT. Default: text. */
   readonly actorCarrier?:'text'|'name';
 }
-/** Experimental deployment-qualified zero-argument principal observation.
- * Caller identity remains outside the definer; names alone are not trust. */
 export interface OrdinaryPrincipalObserver { readonly schema:string; readonly routine:string }
-/** Immutable native TEXT observation, not an authority lease or policy credential.
- * Consumers must interpret ordered keys using the original semantic model and
- * independently qualify helper deployment and held subject/source authority. */
 export interface OrdinarySubjectObservation {
   readonly version:'truss.native.subject-observation/0.1';
   readonly principal:string;
@@ -31,11 +21,8 @@ export interface OrdinarySubjectObservation {
 export function createPgConnectionSource(config:PoolConfig,options:{journal?:OriginalQueryJournal;ordinaryPrincipal?:string;ordinarySubject?:OrdinarySubjectPreflight;ordinaryPrincipalObserver?:OrdinaryPrincipalObserver;originalResponseTimeoutMs?:number}={}): {
   readonly source:NativeConnectionSource;
   readonly quarantinedCount:()=>number;
-  /** Only this host's active, idle, successfully preflighted transaction.
-   * Previously returned snapshots remain observations, never held-use authority. */
   readonly observeOrdinarySubject:(connection:NativeConnection)=>OrdinarySubjectObservation;
   readonly close:()=>Promise<void>;
-  /** Explicit transport shutdown only; uncertain native outcomes remain unresolved. */
   readonly shutdownQuarantinedTransports:()=>Promise<void>;
 } {
   const responseTimeout=options.originalResponseTimeoutMs===undefined?5000:options.originalResponseTimeoutMs;
@@ -46,8 +33,6 @@ export function createPgConnectionSource(config:PoolConfig,options:{journal?:Ori
     if(typeof value!=='string'||!value.length||value.includes('\0')||[...value].some(c=>c.charCodeAt(0)>=0xd800&&c.charCodeAt(0)<=0xdfff)||new TextEncoder().encode(value).length>63)throw Error('Invalid subject preflight identity');
     return '"'+value.replaceAll('"','""')+'"';
   };
-  // Copy the selection before any asynchronous acquisition; caller mutation
-  // cannot change an already constructed host's routine or key ordering.
   const subject=options.ordinarySubject===undefined?undefined:Object.freeze({
     schema:nativeIdentifier(options.ordinarySubject.schema),routine:nativeIdentifier(options.ordinarySubject.routine),
     actorCarrier:options.ordinarySubject.actorCarrier===undefined?'text':options.ordinarySubject.actorCarrier,
@@ -80,8 +65,6 @@ export function createPgConnectionSource(config:PoolConfig,options:{journal?:Ori
       try{requireOriginalCompletion(frames,sql==='COMMIT'||sql==='ROLLBACK'?'I':'T',expected);}
       catch(error){quarantine.add(client);throw error;}
     };
-    // A configured ordinary-principal source observes the actual
-    // native session identity. This pin selects context, never a caller credential/policy.
     const verifyPrincipal=async(requireCurrent:boolean,status:'I'|'T'='I')=>{
       const frames=await query(observer
         ? 'SELECT SESSION_USER AS original_actor,CURRENT_USER AS effective_actor,p.native_superuser,p.native_bypass,p.native_encoding FROM '+observer.schema+'.'+observer.routine+'() p'
@@ -98,7 +81,6 @@ export function createPgConnectionSource(config:PoolConfig,options:{journal?:Ori
       requireOriginalCompletion(frames,'T');
       const descriptions=frames.filter(frame=>frame.kind==='T'),rows=frames.filter(frame=>frame.kind==='D');
       if(descriptions.length!==1||JSON.stringify(descriptions[0].fields.map(field=>field.name))!==JSON.stringify(subject.keyColumns)||descriptions[0].fields.some(field=>field.typeOid!=='25'||field.format!=='0')||rows.length!==1||rows[0].fields.length!==subject.keyColumns.length||rows[0].fields.some(field=>typeof field.hex!=='string'||field.hex.length>131072))throw Error('Original subject binding unavailable');
-      // Validate native UTF-8 without converting identities through JS numbers.
       const keyValues=rows[0].fields.map(field=>new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(Buffer.from(field.hex!,'hex')));
       observedSubject=Object.freeze({version:'truss.native.subject-observation/0.1' as const,principal:principal!,
         keyColumns:subject.keyColumns,keyValues:Object.freeze(keyValues),
@@ -113,15 +95,10 @@ export function createPgConnectionSource(config:PoolConfig,options:{journal?:Ori
         await verifyPrincipal(true);
       }catch(error){
         quarantine.add(client);admissionClosed=true;
-        // Preserve original checkout/custody on reset or identity uncertainty.
-        // It cannot return to the pool; explicit transport shutdown remains available.
         throw error;
       }
     };
     if(principal!==undefined)await resetPrincipal();
-    // Another pending reset can close admission while this checkout awaits its
-    // original response. Never publish a lease after that closure; retain its
-    // checkout for explicit quarantine shutdown alongside the failing one.
     if(admissionClosed){quarantine.add(client);throw Error('Host admission closed');}
     const connection:NativeConnection={
       async begin(options){ready();if(started)throw Error('Already begun');
@@ -154,7 +131,6 @@ export function createPgConnectionSource(config:PoolConfig,options:{journal?:Ori
         ready();try{await control('COMMIT','COMMIT');started=false;observedSubject=undefined;return 'committed';}
         catch(error){
           if(!(error instanceof DatabaseError)||!error.code||! /^(23|40)[0-9A-Z]{3}$/.test(error.code))throw error;
-          // Queue on this original connection and confirm rollback before classified settlement.
           await control('ROLLBACK','ROLLBACK');started=false;observedSubject=undefined;
           return {status:'rejected',sqlState:error.code};
         }
@@ -163,8 +139,6 @@ export function createPgConnectionSource(config:PoolConfig,options:{journal?:Ori
       async release(){ready();if(started)throw Error('Active connection cannot release');if(principal!==undefined)await resetPrincipal();ended=true;client.off('error',onError);client.release();active.delete(client);},
       async quarantine(){quarantine.add(client);}
     };
-    // Each original socket parser/journal belongs to one operation until all
-    // original frames settle. Refuse overlap locally; do not queue native work.
     let busy=false;
     const exclusive=<A extends unknown[],R>(operation:(...args:A)=>Promise<R>)=>async(...args:A):Promise<R>=>{
       ready();if(busy)throw Error('Original native operation still pending');
@@ -197,8 +171,6 @@ export function createPgConnectionSource(config:PoolConfig,options:{journal?:Ori
         const timeout=setTimeout(()=>{stream.off('close',closed);reject(Error('Original transport shutdown unresolved'));},5000);
         const closed=()=>{clearTimeout(timeout);resolve();};stream.once('close',closed);stream.destroy();
       });
-      // Actual local close only: retain the original quarantine object and its
-      // unresolved native outcome, while removing its dead pool checkout.
       client.release(true);active.delete(client);
     }
     await pool.end();poolEnded=true;

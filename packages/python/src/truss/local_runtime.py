@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Explicit, retained-data pgserver lifecycle; no Truss install or migration."""
 from dataclasses import dataclass
 import hashlib
 import importlib.metadata
@@ -39,23 +38,16 @@ _PORT = 5432
 
 
 def _private_environment() -> dict[str, str]:
-    """Keep shell-provided libpq/PostgreSQL settings out of owned clusters."""
     environment = os.environ.copy()
     for name in tuple(environment):
         if name.startswith('PG'):
             environment.pop(name, None)
-    # Installations pin their own qualified session zone, so any server default
-    # installs identically; initdb takes its default time zone from TZ, so pin
-    # an owned cluster to a qualified one as well.
     if environment.get('TZ') != 'America/New_York':
         environment['TZ'] = 'UTC'
     return environment
 
 
 def _runtime_root() -> Path:
-    # Keep the socket path short enough for AF_UNIX even when the caller places
-    # PGDATA inside a deeply nested checkout. /private/tmp is the real macOS
-    # temporary directory; /tmp is used on other Unix platforms.
     if os.name == 'nt':
         raise LocalRuntimeError('The isolated local runtime requires Unix-domain sockets')
     base = Path('/private/tmp') if sys.platform == 'darwin' else Path('/tmp')
@@ -91,21 +83,13 @@ def _socket_directory(data_directory: Path) -> Path:
         try:
             socket_directory.mkdir(mode=0o700)
         except FileExistsError:
-            # Another independent LocalPostgres may have created this exact
-            # path at the same time. Ownership and mode are checked below.
             pass
     _owned_directory(socket_directory, create=False)
     return socket_directory
 
 
 class LocalPostgres:
-    """Own one isolated local cluster; connections and transactions belong to callers.
-
-    Install ``umf-truss[local]``. Each data directory owns a PostgreSQL 18
-    cluster and a private, short Unix-socket directory. The context stops the
-    server and retains data; it never initializes or upgrades Truss. A context
-    cannot be reentered or restarted; use a new context for restart.
-    """
+    """Own one isolated local cluster; connections and transactions belong to callers."""
 
     def __init__(self, data_directory: str | Path):
         self._requested_directory = Path(data_directory).expanduser()
@@ -133,7 +117,6 @@ class LocalPostgres:
 
     def _run(self, command: str, *arguments: str, timeout: int | None = None,
              check: bool = True) -> subprocess.CompletedProcess[str]:
-        # initdb can take over a minute on a loaded machine; TRUSS_LOCAL_TIMEOUT_S overrides the default.
         if timeout is None:
             timeout = int(os.environ.get('TRUSS_LOCAL_TIMEOUT_S', '300'))
         if self._binary_directory is None:
@@ -142,8 +125,6 @@ class LocalPostgres:
         if not executable.is_file():
             raise LocalRuntimeError(f'Pinned PostgreSQL binary is missing: {executable}')
         argv = [str(executable), *arguments]
-        # pg_ctl can deadlock when stdout/stderr use pipes during daemon start;
-        # file-backed streams are the supported pattern used by pgserver.
         with tempfile.TemporaryFile(mode='w+t') as stdout, tempfile.TemporaryFile(mode='w+t') as stderr:
             result = subprocess.run(argv, check=False, stdout=stdout, stderr=stderr,
                                     text=True, timeout=timeout, env=_private_environment())
@@ -258,7 +239,6 @@ class LocalPostgres:
             raise
 
     def close(self):
-        """Stop the owned server and retain data and custody when stop is uncertain."""
         self._info = None
         if self._server_process:
             if (self.directory / 'postmaster.pid').exists():

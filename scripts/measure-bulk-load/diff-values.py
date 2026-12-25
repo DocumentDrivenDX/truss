@@ -1,10 +1,5 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Differential test of value validity: the same logical cells go to the installed PL/pgSQL (runtime_graph_batch_values and
-runtime_graph_replace_key) and to UMF's record-value evaluator (umf-loader built with --features patched, mode `values`).
-usage: diff-values.py SOCKET UMF_REPO UMF_DOC PATCHED_LOADER
-Environment: TRUSS_PG_BIN (directory of psql, default: from PATH), TRUSS_PG_USER, TRUSS_PG_DB (defaults: the local store's names).
-Needs a store whose catalog is the one in catalog/docs.umf.json (examples: bulk-client load into a scratch store)."""
 import json, os, shutil, subprocess, sys, tempfile
 PG_BIN = os.environ.get('TRUSS_PG_BIN') or (os.path.dirname(shutil.which('psql') or 'psql') + '/')
 PG_USER = os.environ.get('TRUSS_PG_USER', 'truss_local_admin')
@@ -14,7 +9,7 @@ def psql(sql):
     r = subprocess.run([PG_BIN + 'psql', '-h', sock, '-U', PG_USER, '-d', PG_DB, '-X', '-Atq', '-c', sql], capture_output=True, text=True)
     return r.stdout.strip(), r.stderr.strip()
 S = lambda t: ('string', {'kind': 'string', 'text': t}, {'string': t})
-cases = [  # name, field, plpgsql cell, UMF carrier
+cases = [
  ('ordinary', 'title', *S('hello')[1:]), ('empty string', 'title', *S('')[1:]), ('astral emoji', 'title', *S('\U0001F600')[1:]),
  ('combining e + acute', 'title', *S('é')[1:]), ('70,000 chars', 'title', *S('a' * 70000)[1:]), ('CR LF tab', 'title', *S('a\r\n\tb')[1:]),
  ('U+2028', 'title', *S(' ')[1:]), ('U+FFFE noncharacter', 'title', *S('￾')[1:]), ('NUL character', 'title', *S('a\u0000b')[1:]),

@@ -23,6 +23,13 @@ ddx:
 
 # ADR-010: Truss is a design realized by thin per-platform hosts over Weft
 
+## Proposed for supersession by ADR-015 — 2026-12-23
+
+[ADR-015](ADR-015-shared-rust-logic-native-io-hosts.md) (proposed) would
+replace this ADR. Under it, all logic is shared pure Rust from UMF, Weft keeps
+only generic lowering, and each host is minimal native I/O. This ADR stays in
+force until the owner accepts ADR-015.
+
 | Field | Value |
 |-------|-------|
 | Status | **Accepted — owner direction 2026-12-03** |
@@ -156,8 +163,8 @@ pins. Weft already consumes UMF, and one binding per host keeps hosts thin.
 
 - One implementation of every algorithm, in Weft, with Weft's existing binding
   and packaging pipeline.
-- The V8/`mini-racer` dependency leaves Python once UMF operations reach Truss
-  through Weft.
+- The V8/`mini-racer` dependency has left Python (ADR-003 amendment of
+  2026-12-23): UMF validation runs in `umf-core`, not embedded JavaScript.
 - New hosts are small: a driver adapter, custody and API shape.
 
 **Negative**

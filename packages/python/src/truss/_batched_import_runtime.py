@@ -181,7 +181,6 @@ def run_batched_import(host,transaction,input,documents,manifest,digest,pin_curs
                         else:raise ValueError('Closed native chunk outcome required')
                     if tuple(sorted(o.input_index for o in decoded))!=tuple(sorted(indices)):
                         raise ValueError('Complete original chunk indices required')
-                    # Decode all context fields under the savepoint before publishing effects.
                     _context(value['context']);_configuration(value['context'])
                     pending=(PendingBatch(batch_id=invocation+':'+str(chunk),input_indices=indices,host_transaction_id=value['hostTransactionId'])
                         if indices else EmptyLoadDisposition(load_attempt_id=invocation,disposition='pending',evidence=value['hostTransactionId']))

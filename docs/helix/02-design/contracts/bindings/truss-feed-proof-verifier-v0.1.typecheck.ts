@@ -1,4 +1,3 @@
-/** Host-service consumer witnesses only; runtime trust remains profile-qualified. */
 import type {HostFeedProofVerifier,FeedProofVerifierRegistration} from './truss-feed-proof-verifier-v0.1';
 import type {ApplicationProofSubmission,VerifiedApplication} from './truss-feed-worker-v0.1';
 import type {HostRecoveryRegistry} from './truss-recovery-registry-v0.1';

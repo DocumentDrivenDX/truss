@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Basic public one-call traversal of a diamond/cycle on stock PostgreSQL18."""
 from truss import (Ok,Error,ObjectFound,TraversalHop,TraversalComplete,TraversalLimited,
     adopt_psycopg_host,create_reference_assembly,CatalogRuntimeConfiguration)
 from truss.groups import CreateEdge,AliasObjectReference,NullOrderKey,GroupSuccess
@@ -59,8 +58,6 @@ class PublicTraversalTests(create_tests.PublicCreateGroupTests):
                 for ref in key['fields']:
                     if ref['element']=='A-value':ref['module']='secret'
         connection,host,assembly,tx=self.ready(private_field)
-        # Give the creator both declaration owners, then remove only the field
-        # owner. Object rows are produced through the ordinary public group API.
         host.detach();connection.rollback()
         self.admin.execute('BEGIN');admin_host=adopt_psycopg_host(self.admin)
         admin_assembly=create_reference_assembly(CatalogRuntimeConfiguration(),admin_host).value;admin_tx=admin_host.adopt_transaction().value
@@ -72,7 +69,6 @@ class PublicTraversalTests(create_tests.PublicCreateGroupTests):
         connection,host,assembly,tx=self.consumer()
         allowed=assembly.get_object_in_transaction(tx,document_id='adoc',module_id='m',record_id='A',object_id=int(identity.id))
         self.assertIsInstance(allowed.value,ObjectFound);host.detach();connection.rollback()
-        # Retain current record-module authority; remove field-module policy.
         self.admin.execute("DELETE FROM truss.module_access WHERE document_id='adoc' AND module='secret'")
         connection,host,assembly,tx=self.consumer()
         refused=assembly.get_object_in_transaction(tx,document_id='adoc',module_id='m',record_id='A',object_id=int(identity.id))

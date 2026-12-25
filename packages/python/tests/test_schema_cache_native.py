@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Revision initialization compiles schema once; record work keeps authority live."""
 import json
 import psycopg
 from truss.groups import GroupSuccess
@@ -95,8 +94,6 @@ class SchemaCacheTests(base.PublicCreateGroupTests):
         def snapshot():
             return self.admin.execute('SELECT rev,type_id,metadata,value_readers,valid_properties,ctid::text FROM truss.runtime_type_schema ORDER BY rev,type_id').fetchall()
         original = snapshot()
-        # Catalog extraction remains a registrar operation. Load once under
-        # that authority; ordinary writes subsequently reuse the immutable data.
         from psycopg import sql
         self.admin.execute(sql.SQL('GRANT {} TO consumer WITH SET FALSE').format(sql.Identifier(self.installation.registrar_role)))
         observed = a.catalog_view_in_transaction(t, a.catalog_view_request())
@@ -131,8 +128,6 @@ class SchemaCacheTests(base.PublicCreateGroupTests):
             self.assertEqual(set(metadata['propertyAccess']), set(metadata['propertyOrder']))
             self.assertTrue(all(access == {'itemsValid': True, 'readers': readers}
                                 for access in metadata['propertyAccess'].values()))
-            # Key compilation keeps the complete authored field meaning and
-            # ordered native facets, independently of the cached lookup path.
             document_id, module_id = self.admin.execute(
                 'SELECT document_id,module FROM truss.type_def WHERE type_id=%s', (type_id,)).fetchone()
             source_text, umf_version = self.admin.execute(

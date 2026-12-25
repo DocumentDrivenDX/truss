@@ -58,10 +58,9 @@ not a claim.
    - `closure`: a platform grant that reaches the module roles or `PUBLIC` on a
      graph routine. This would need a CONTRACT-008 or ADR-011 decision, not a
      silent exemption.
-   - `catalog`: catalog preparation uses embedded JavaScript (`mini-racer`,
-     ADR-011). It runs on the machine that runs the harness, not on Lakebase,
-     so it is not a server risk. It is a risk for a Databricks App host, which is
-     out of scope here.
+   - `catalog`: catalog preparation runs in the harness process through
+     `umf-core` (Truss runs no JavaScript since 0.3.0), not on Lakebase, so it is
+     not a server risk.
    - Connection lifetime: OAuth tokens last about an hour, and Autoscaling
      compute can suspend when idle. The harness takes minutes, so neither shows
      up in it. A long-lived application must reconnect. The host owns the pool

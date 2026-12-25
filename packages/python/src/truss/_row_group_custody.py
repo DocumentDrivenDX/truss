@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Private proposed group carrier projection; no native admission or authority."""
 from dataclasses import dataclass
 from ._acceptance_json import AcceptanceJsonError, decode_row_operation_json
 from ._row_operation_address import OperationAddress, decode_row_operation_address
@@ -16,12 +15,6 @@ class GroupCustody:
 
 
 def decode_row_group_custody(original: bytes) -> GroupCustody:
-    """Retain original bytes; check closed fields, exact artifact and address codec.
-
-    Matching hashes establish byte correspondence only. The selected original
-    profile, family meaning, installation, actual transaction and native registry
-    must still be independently admitted. No future completion seal is accepted.
-    """
     try:
         o = _closed(decode_row_operation_json(original), (
             'interfaceVersion', 'profile', 'addressDomain', 'operationIdentity',

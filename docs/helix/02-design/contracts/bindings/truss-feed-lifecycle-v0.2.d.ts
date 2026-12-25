@@ -1,11 +1,11 @@
-/** CONTRACT-006/007 candidate: versioned progress throughout lifecycle. */
+// CONTRACT-006
+// CONTRACT-007
 import type {Outcome,TransactionHandle} from './truss-execution-v0.1';
 import type {FeedConsumerState} from './truss-feed-registration-v0.1';
 import type {ConsumerAppliedBoundaryV02} from './truss-feed-key-transition-v0.2';
 import type {FeedAdministrationRequest,FeedAdministrationResult,FeedAdministrationReceipt,
  FeedPendingAdministrationResult,FeedAdministrationObservation} from './truss-feed-administration-v0.1';
 import type {SeedRestartRequest,SeedRestartResult,SeedRestartObservation} from './truss-seed-restart-v0.1';
-/** Distributes over correlated variants; unrelated fields and their original semantics stay intact. */
 type ReplaceField<T,K extends PropertyKey,V>=T extends unknown ? K extends keyof T ? Omit<T,K> & {[P in K]:V} : T : never;
 export type FeedConsumerStateV02=Extract<FeedConsumerState,{readonly state:'awaiting_seed'}> |
  (Omit<Extract<FeedConsumerState,{readonly state:'active'}>,'applied'> & {readonly applied:ConsumerAppliedBoundaryV02});
@@ -63,7 +63,6 @@ export interface SeedSourceConfirmationV02 {
 export interface FeedRegistrationRequestV02 extends Omit<import('./truss-feed-registration-v0.1').FeedRegistrationRequest,'interfaceVersion'> {
  readonly interfaceVersion:'truss-feed-registration/0.2.0';
 }
-/** Initial awaiting-seed envelopes contain no progress; qualified native admission still selects v0.2. */
 export interface FeedConsumerRegistrationV02 {
  registerInTransaction(transaction:TransactionHandle,request:FeedRegistrationRequestV02):Promise<Outcome<import('./truss-feed-registration-v0.1').FeedRegistrationResult>>;
  observeRegistration(transaction:TransactionHandle,consumer:Extract<FeedConsumerStateV02,{readonly state:'awaiting_seed'}>):Promise<Outcome<import('./truss-feed-registration-v0.1').FeedRegistrationObservation>>;
@@ -83,12 +82,10 @@ export interface FeedLifecycleToolingV02 {
  readonly workers:import('./truss-feed-host-composition-v0.2').FeedWorkerAdministrationV02;
  readonly extraction:SeedExtractionToolingV02;
  readonly confirmation:SeedSourceConfirmationV02;
- /** Artifact/state-only envelopes reused exclusively under the captured v0.2 composition. */
  readonly abandonment:import('./truss-seed-abandonment-v0.1').SeedAbandonmentTooling;
  readonly restart:SeedRestartToolingV02;
 }
 export type FeedLifecycleConstructionV02={readonly status:'ok';readonly value:FeedLifecycleToolingV02} |
  {readonly status:'error';readonly code:'disposed'|'unsupported_profile'|'incompatible_selection'|'registration';readonly value?:never};
-/** Inert projection; original registration must belong to this exact live assembly instance. */
 export declare function createFeedLifecycleToolingV02(assembly:import('./truss-reference-assembly-v0.1').ReferenceAssembly,
  registration:import('./truss-feed-host-composition-v0.2').FeedHostCompositionRegistrationV02):FeedLifecycleConstructionV02;

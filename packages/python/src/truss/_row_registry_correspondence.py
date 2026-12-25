@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Private complete-cohort projection matching; supplied rows are not authority."""
 from dataclasses import dataclass
 from ._operation_registry import COLUMNS, decode_operation_registry
 from ._row_operation_address import MAXIMUM_BYTES, check_custody_addresses
@@ -22,8 +21,6 @@ class RegistryCorrespondence:
 
 
 def _original(hex_cell):
-    # Structural registry decoding checks ASCII, even length and hex spelling.
-    # Refuse before allocating a body exceeding the independent syntax ceiling.
     if len(hex_cell) > 2 * MAXIMUM_BYTES:
         raise ValueError('Original registry carrier bound')
     return bytes.fromhex(hex_cell)
@@ -73,7 +70,6 @@ def _match_manifest(body, installation, actual_xid, cohort, by_ordinal):
 
 
 def check_registry_correspondence(body, installation, actual_xid, rows, maximum_rows, maximum_bytes):
-    """Complete supplied cohort and one manifest; native capture/authority external."""
     if type(body) is not CustodyBody:
         raise ValueError('Original manifest projection required')
     cohort, index = _decode_cohort(installation, actual_xid, body.profile, body.layout,
@@ -89,14 +85,6 @@ class TouchOperationCorrespondence:
 
 def check_touch_operation_correspondence(touches, installation, actual_xid, profile, layout,
                                          rows, maximum_touches, maximum_rows, maximum_bytes, maximum_contributors):
-    """Decode all supplied operations once, including when no touch exists.
-
-    Profile/layout are independently supplied projections, not authenticated
-    installation evidence. Complete native touch/operation visibility and same cut,
-    authority, owner codec, resource accounting and readiness are external.
-    Returned touch contributors share retained original cohort objects; no phase
-    or noncontributor is discarded and this performs no mutation or finalization.
-    """
     from ._row_touch_registry import RegistryTouch
     from ._row_operation_custody import Profile, Artifact
     if (type(profile) is not Profile or type(layout) is not Artifact
@@ -105,8 +93,6 @@ def check_touch_operation_correspondence(touches, installation, actual_xid, prof
         raise ValueError('Original touch cohort/profile required')
     if type(maximum_contributors) is not int or not 0<=maximum_contributors<=9007199254740991:
         raise ValueError('Original contributor allowance required')
-    # Bound the combined expansion before decoding the operation registry.
-    # This is a logical entry allowance, not whole allocator/work qualification.
     remaining=maximum_contributors
     for touch in touches:
         if (type(touch) is not RegistryTouch or type(touch.custody) is not CustodyBody
@@ -134,12 +120,6 @@ def check_touch_operation_correspondence(touches, installation, actual_xid, prof
 
 
 def resolve_unfinished_operation(correspondence):
-    """OC02 selection from an independently admitted complete captured cohort.
-
-    Commit uses the entire cohort instead; it must not call this observer selector.
-    Native custody/current authority and liveness remain external, and neither
-    this projection type nor a phase label grants permission to produce effects.
-    """
     if type(correspondence) is not RegistryCorrespondence:
         raise ValueError('Original complete registry correspondence required')
     selected = None

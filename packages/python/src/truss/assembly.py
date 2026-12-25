@@ -1,9 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Inert Python ReferenceAssembly; graph providers remain unavailable.
-
-Construction captures host-supplied service registrations without calling them.
-Count/text bounds do not establish complete Python heap or native qualification.
-"""
+"""Inert Python ReferenceAssembly; graph providers remain unavailable."""
 from __future__ import annotations
 from dataclasses import dataclass
 from threading import Lock
@@ -78,7 +74,6 @@ class ReferenceAssembly:
     def _select(self,selection: CapabilitySelection,family: str) -> CapabilityUnavailable:
         with self._lock:
             if self._disposed:return CapabilityUnavailable(reason='disposed')
-            # No registered graph provider is shipped by this inert profile.
             return CapabilityUnavailable(reason='selection')
     def direct_reads(self,selection: CapabilitySelection) -> CapabilityUnavailable:return self._select(selection,'direct_read')
     def catalog(self,selection: CapabilitySelection) -> CapabilityUnavailable:return self._select(selection,'catalog')
@@ -99,7 +94,6 @@ class ReferenceAssembly:
     def dispose(self) -> AssemblyDisposed:
         with self._lock:
             self._disposed=True
-            # Inert assembly owns no native resources. Never dispose its executor.
             return AssemblyDisposed()
 
 @dataclass(frozen=True,slots=True,kw_only=True)
@@ -123,7 +117,6 @@ def create_reference_assembly(configuration: InstallationInspectionConfiguration
 def create_reference_assembly(configuration: CatalogRuntimeConfiguration,executor: PsycopgHost,host_services: None = None) -> Ok[CatalogReferenceAssembly] | AssemblyConstructionError: ...
 
 def create_reference_assembly(configuration: ReferenceAssemblyConfiguration | InstallationInspectionConfiguration | CatalogRuntimeConfiguration,executor: object,host_services: HostServices | None = None) -> Ok[ReferenceAssembly | InstallationInspectionAssembly | CatalogReferenceAssembly] | AssemblyConstructionError:
-    """Construct the selected assembly without opening or settling a connection."""
     if type(configuration) is CatalogRuntimeConfiguration and host_services is None:
         try:return Ok(CatalogReferenceAssembly(configuration,executor))
         except ValueError:return _error('incompatible_selection','catalog_runtime')
@@ -177,11 +170,7 @@ def create_reference_assembly(configuration: ReferenceAssemblyConfiguration | In
 
 
 class InstallationInspectionAssembly:
-    """Caller-owned transaction diagnostic; no graph providers or readiness claim.
-
-    Disposal waits for an in-flight inspection to finish. It then refuses later
-    inspections without issuing SQL and leaves the caller-owned host attached.
-    """
+    """Caller-owned transaction diagnostic; no graph providers or readiness claim."""
     def __init__(self,configuration: InstallationInspectionConfiguration,host: PsycopgHost,*,_issuer: object = None) -> None:
         if _issuer is not _ASSEMBLY_ISSUER:raise ValueError('Use create_reference_assembly')
         self._configuration=configuration

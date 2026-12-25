@@ -1,21 +1,11 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""End-to-end prototype of the bulk-load pipeline, timed per phase, on a COPY of a
-loaded measurement store (never a real store). It uses the installed UMF functions
-(validation, key derivation, item text) set-based in N concurrent sessions, writes
-shadow tables, builds indexes, verifies, and simulates the publish rename.
-
-usage: bulk-e2e.py SOCKET_DIR DATA_DIR N [export]
-  export: write the staged documents to DATA_DIR/stage.K.bin (K = 0..23) first.
-Output: one `PHASE name seconds` line per phase and `TOTAL seconds`.
-Prerequisite: prep-setup.sql has been run (bulk_scratch.stage).
-"""
 import re, shutil, subprocess, sys, time, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import floor
 
 sock, data, N = sys.argv[1], sys.argv[2], int(sys.argv[3])
-PG_BIN = os.environ.get('TRUSS_PG_BIN') or (os.path.dirname(shutil.which('psql') or 'psql') + '/')   # directory of psql
+PG_BIN = os.environ.get('TRUSS_PG_BIN') or (os.path.dirname(shutil.which('psql') or 'psql') + '/')
 PG_USER = os.environ.get('TRUSS_PG_USER', 'truss_local_admin')
 PG_DB = os.environ.get('TRUSS_PG_DB', 'truss_local')
 PSQL = [PG_BIN + 'psql', '-h', sock, '-U', PG_USER, '-d', PG_DB, '-X', '-Atq', '-v', 'ON_ERROR_STOP=1']
@@ -29,7 +19,6 @@ def sql(text, **v):
     return p.stdout.strip()
 
 def par(jobs):
-    """jobs: list of (sqltext, vars). Run concurrently; return outputs."""
     procs = []
     for text, v in jobs:
         cmd = PSQL + [x for k, val in v.items() for x in ('-v', f'{k}={val}')]
@@ -54,14 +43,12 @@ def phase(name):
     global t_last
     now = time.time(); marks.append((name, now - t_last)); print(f'PHASE {name} {now - t_last:.2f}', flush=True); t_last = now
 
-# P0 (not timed): shadow tables, empty staging.
 rev = sql("SELECT max(rev) FROM truss.object")
 ddl = "DROP SCHEMA IF EXISTS shadow CASCADE; CREATE SCHEMA shadow; " + ";".join(floor.TABLES[k].format(u='', s='shadow') for k in floor.TABLES) + \
       "; DROP TABLE IF EXISTS bulk_scratch.stage2; CREATE UNLOGGED TABLE bulk_scratch.stage2 (seq int, key_cells jsonb, vals jsonb);"
 sql(ddl)
 t_start = time.time(); t_last = t_start
 
-# P1: documents reach the server (COPY into an unlogged staging table, N sessions).
 jobs = []
 for j in range(N):
     files = [k for k in range(24) if k % N == j]
@@ -70,7 +57,6 @@ for j in range(N):
 par(jobs); sql("CREATE UNIQUE INDEX ON bulk_scratch.stage2 (seq)")
 phase('stage_copy')
 
-# P2: validate, derive keys, render, write shadow rows (N sessions, disjoint seq ranges).
 WORK = r"""
 WITH t AS MATERIALIZED (SELECT t.type_id, t.document_id, t.module, t.element, k.key_num, k.prop_ids
    FROM truss.type_def t JOIN truss.key_def k USING (type_id)
@@ -105,7 +91,6 @@ outs = par(jobs)
 phase('validate_render_write')
 assert all(o.endswith('invalid=0') for o in outs), outs
 
-# P3: indexes (one session per table, parallel workers inside), FK validation, ANALYZE.
 PM = "SET maintenance_work_mem='1GB'; SET max_parallel_maintenance_workers=4;"
 par([(PM + ";".join(d.format(s='shadow') for d in floor.INDEXES[k]) + ";", {}) for k in ['object', 'guard', 'bucket', 'item']])
 phase('indexes')
@@ -114,7 +99,6 @@ phase('fk_validate')
 par([(f"ANALYZE shadow.{t};", {}) for t in ['object', 'key_bucket_guard', 'object_key_bucket', 'graph_copy_item']])
 phase('analyze')
 
-# P4: verification of the stored rows against the checked text, N sessions over id ranges.
 vtext = open(os.path.join(HERE, 'verify-range.sql')).read()
 vtext = re.sub(r'truss\.(object_key_bucket|graph_copy_item|object)\b', r'shadow.\1', vtext)
 lo0, hi0 = 10000001, 10000000 + DOCS
@@ -123,7 +107,6 @@ outs = par(jobs)
 phase('verify')
 assert all('mismatches=0' in o for o in outs), outs
 
-# P5: publish simulation: renames in one transaction (the real step swaps catalog identities and flips the guard state).
 sql("BEGIN; " + "".join(f"ALTER TABLE shadow.{t} RENAME TO {t}_published; " for t in ['object', 'key_bucket_guard', 'object_key_bucket', 'graph_copy_item']) + "COMMIT;")
 phase('publish_rename')
 total = time.time() - t_start

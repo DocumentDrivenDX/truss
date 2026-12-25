@@ -1,6 +1,4 @@
 -- SPDX-License-Identifier: MIT OR Apache-2.0
--- Truss entity projection source. Integrated by the next versioned query profile.
--- All reads below use the caller query's statement snapshot, including own writes.
 CREATE FUNCTION truss.query_object_attribution(binding jsonb,selected_type int,selected_id bigint)
 RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER
 SET search_path=pg_catalog,pg_temp SET row_security=off SET TimeZone='UTC' AS $$
@@ -26,7 +24,6 @@ BEGIN
  FOR selected_version IN SELECT DISTINCT v FROM unnest(ARRAY[1::bigint,object_row.ver::bigint]) v LOOP
   expected_actor:=NULL;registration.registration_id:=NULL;result:=NULL;transition_journal:=NULL;journals:=NULL;owned_mutation:=false;atomic_creation:=false;
   IF selected_version=1 THEN
-   -- Modern creations have an indexed, immutable transition coordinate.
    SELECT a.* INTO attempt FROM truss.runtime_object_transition t
     JOIN truss.runtime_object_attempt a ON a.id=t.attempt_id
     WHERE t.object_id=selected_id AND t.type_id=selected_type AND t.before_object IS NULL AND a.complete;
@@ -129,8 +126,6 @@ BEGIN
   IF selected_version=object_row.ver AND (after_image->>'id' IS DISTINCT FROM object_row.id::text
    OR after_image->>'type_id' IS DISTINCT FROM object_row.type_id::text OR after_image->>'ver' IS DISTINCT FROM object_row.ver::text)
   THEN RAISE EXCEPTION 'current entity attribution identity differs' USING ERRCODE='55000';END IF;
-  -- Original attribution can depend on roots that no longer own this object.
-  -- Their original identities must be covered by final selected-scope checks.
   FOR historical_image IN SELECT value FROM jsonb_array_elements(jsonb_build_array(after_image,
    CASE WHEN owned_mutation THEN transition_before_object ELSE NULL END)) WHERE value<>'null'::jsonb LOOP
    historical_ownership:=truss.runtime_object_ownership_at(historical_image);
@@ -206,8 +201,6 @@ BEGIN
  IF source_ledger.entity_id IS NOT NULL THEN
   SELECT * INTO STRICT attempt FROM truss.runtime_object_attempt WHERE id=source_ledger.group_attempt_id;
   IF attempt.context->'mutationProfile'=truss.runtime_owned_profile() THEN
-   -- Modern source rows were admitted with the atomic group. Resolve their
-   -- indexed result without decoding the entire group or replaying its payload.
    SELECT p.result INTO STRICT result FROM truss.runtime_owned_operation p
     WHERE p.attempt_id=attempt.id AND p.operation_index=source_ledger.operation_index
      AND p.writer_xid=source_ledger.writer_xid;
@@ -219,8 +212,6 @@ BEGIN
    OR result->'identity'->>'typeId' IS DISTINCT FROM selected_type::text
    OR result->'identity'->'owner' IS DISTINCT FROM jsonb_build_object('documentId',owner.document_id,'moduleId',owner.module)
   THEN RAISE EXCEPTION 'original import creation linkage required' USING ERRCODE='55000';END IF;
-  -- Keep the historical scalar-import qualification separate. Modern trusted
-  -- imports read their immutable source facts directly, including owned roots.
   IF attempt.context->'mutationProfile' IS DISTINCT FROM truss.runtime_owned_profile() THEN
   IF attempt.next_index<>1 OR source_ledger.operation_index<>0 THEN
    RAISE EXCEPTION 'legacy singleton import creation required' USING ERRCODE='55000';END IF;
@@ -256,7 +247,6 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.query_object_attribution(jsonb,int,bigint) FROM PUBLIC;
 
--- Convert only a proven complete bounded result; never discard truncation.
 CREATE FUNCTION truss.query_complete_related_keys(value jsonb,maximum int,key_arity int) RETURNS jsonb
 LANGUAGE plpgsql IMMUTABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE result jsonb;item jsonb;

@@ -8,6 +8,11 @@ for the install command and a five-minute quickstart, and [CHANGELOG](../../CHAN
 pip install "umf-truss[local,native,query]"
 ```
 
+`umf-core` 0.10.24, UMF's Rust package, is a required dependency (it validates documents; Truss runs no
+JavaScript). It publishes wheels for Linux x86_64 and aarch64 with glibc 2.34 or newer and for macOS arm64;
+elsewhere (macOS x86_64, Windows, musl Linux, older glibc) pip builds it from source, which needs a Rust
+toolchain and is untested. CI tests Linux x86_64.
+
 | Extra | Adds |
 | --- | --- |
 | `native` | `psycopg` 3.3, the supported PostgreSQL driver |
@@ -167,10 +172,9 @@ API is exercised by the test suite.
 ## Catalog meaning and evolution
 
 A `CatalogDocument(document_id, document_revision, content)` carries exact
-original UTF-8 document bytes. Preparation runs the bundled UMF owner producer
-inside embedded V8; registration requires no external JavaScript runtime. Ordinary key
-operations derive keys in PostgreSQL, while catalog admission uses the broader
-UMF producer.
+original UTF-8 document bytes. Preparation reads and validates each document
+with UMF's Rust package `umf-core` in process; no JavaScript runs. Ordinary key
+operations derive keys in PostgreSQL.
 The Python registration preparation routes require an explicitly authored,
 nonempty `name` on every Record and Field, including unreferenced Fields. UMF
 itself still permits unnamed elements. A refusal raises

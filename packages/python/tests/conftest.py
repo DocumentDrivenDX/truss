@@ -1,14 +1,12 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Test selection: `slow` is nightly-only; a few modules skip with a stated reason when an optional dependency is missing."""
 import os
 from pathlib import Path
 
 import pytest
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'scripts'))  # native_fixture
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'scripts'))
 
-# Native tests start their own PostgreSQL clusters from these binaries (Unix sockets only).
 if not os.environ.get('TRUSS_CENSUS_POSTGRES_BIN'):
     try:
         import pgserver
@@ -16,14 +14,12 @@ if not os.environ.get('TRUSS_CENSUS_POSTGRES_BIN'):
     except ImportError:
         pass
 
-# Modules too slow for the pull-request job (add from `--durations` output); nightly runs `-m slow`.
 SLOW_MODULES: set[str] = {
     'test_stress_registration_native',
     'test_catalog_view_capacity_native',
     'test_bulk_create_sql_native',
 }
 
-# Timing-sensitive tests that flake on a shared 4-vCPU runner under xdist; nightly runs them.
 SLOW_TESTS: set[str] = {
     'test_group_preview_native.py::GroupPreviewNativeTests::test_preview_accepts_3072_conditions',
     'test_group_preconditions_native.py::GroupPreconditionTests::test_owned_3072_mixed_preconditions_succeed',
@@ -33,14 +29,12 @@ SLOW_TESTS: set[str] = {
     'test_embedded_owner.py::EmbeddedOwnerTests::test_isolate_deadline_interrupts_nonterminating_code',
 }
 
-# Temporal catalog/query modules need the pinned umf-core 0.10.8 inspection owner, whose installed files
-# (including the platform-specific native library) are checked against _temporal_owner/manifest.json.
+# ADR-003
 TEMPORAL_OWNER_MODULES = {
     'test_local_timestamp_query_native', 'test_temporal_catalog_acceptance_native',
     'test_temporal_prepared_writer_native', 'test_temporal_source_guard_native',
     'test_temporal_source_security_native', 'test_temporal_target_release_native',
 }
-# Needs umf-access 0.10.11 (the typed-sdk extra), which is not published yet.
 UMF_ACCESS_MODULES = {'test_temporal_engine_native'}
 
 
@@ -61,7 +55,6 @@ def _has_umf_access():
         return False
 
 
-# Modules that expect an owned, socket-only worker cluster (TRUSS_NATIVE_WORKER): one per pytest process.
 NEEDS_WORKER = {'test_managed_platform_grants_native', 'test_initialization_custody_native',
                 'test_initialization_custody_derivation_native'}
 _worker = None
@@ -104,8 +97,13 @@ def pytest_collection_modifyitems(config, items):
             if temporal_owner is None:
                 temporal_owner = _has_temporal_owner()
             if not temporal_owner:
-                item.add_marker(pytest.mark.skip(
-                    reason='umf-core 0.10.8 inspection owner with the pinned native library not available on this platform'))
+                from truss.preparation import PreparationRejected
+                if umf_access is None:
+                    umf_access = _has_umf_access()
+                item.add_marker(pytest.mark.xfail(
+                    strict=True,
+                    raises=PreparationRejected if umf_access else (PreparationRejected, ModuleNotFoundError),
+                    reason='temporal route unavailable: owner manifest pins umf-core 0.10.8 (ADR-003)'))
         if module in UMF_ACCESS_MODULES:
             if umf_access is None:
                 umf_access = _has_umf_access()

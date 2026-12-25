@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Composed private prepared-Execute cancellation; no public C02 claim."""
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
@@ -28,7 +27,6 @@ class NativeCancellationTests(NativeBoundaryFixture, unittest.TestCase):
 
     def slow_statement(self):
         sql='SELECT :value::pg_catalog.text FROM pg_catalog.pg_sleep(1.5)'
-        # Explicit native qualification fixture, never a shipped SQL registration.
         with patch.dict(self.runner.QUALIFIED_STATEMENTS,{sql:'SELECT'}):
             return self.runner.register(sql,'SELECT')
 

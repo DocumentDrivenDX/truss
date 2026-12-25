@@ -1,4 +1,3 @@
-/** Private consumer boundaries only; no native/lifecycle support inference. */
 import type {HostOperationArbitration, OperationAttempt, OperationLease,
  OperationArbitrationRegistration, OperationAdmissionResult} from './truss-operation-arbitration-v0.1';
 declare const service:HostOperationArbitration;

@@ -1,5 +1,3 @@
--- Unexecuted PG17 column ACL expansion; original pg_class oid[] <=256.
--- Retain every native attribute, including system/dropped entries. No fake object OID.
 SELECT a.attrelid::pg_catalog.text AS relation_oid,
        a.attnum::pg_catalog.text AS attribute_number,
        a.attname AS original_attribute_name,

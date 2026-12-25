@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Native invocation-summary audit disclosure and rollback controls."""
 from dataclasses import replace
 
 from truss import (Error, Ok, ModuleAccessGrant, ModuleAuditGrant, LoadAuditInvocationSummary,

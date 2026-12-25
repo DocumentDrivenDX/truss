@@ -1,4 +1,4 @@
-/** CONTRACT-006 host-owned application; source acknowledgment remains separate. */
+// CONTRACT-006
 import type {ExactArtifact,ProfilePin} from './truss-acceptance-input-v0.1';
 import type {FeedAssemblyAssessment,FeedIntervalCoverage} from './truss-feed-transaction-v0.1';
 import type {WorkerInstallation,ApplicationProofSubmission} from './truss-feed-worker-v0.1';
@@ -8,7 +8,6 @@ export interface FeedApplicationRequest {
  readonly transaction:Extract<FeedAssemblyAssessment,{readonly state:'complete'}>;
  readonly applicationProfile:ProfilePin;
 }
-/** Source coverage remains untrusted until independent source and downstream admission. */
 export interface FeedCoverageApplicationRequest {
  readonly interfaceVersion:'truss-feed-coverage-application/0.1.0';
  readonly installation:Extract<WorkerInstallation,{readonly outcome:'installed'}>;
@@ -17,7 +16,6 @@ export interface FeedCoverageApplicationRequest {
 }
 export type FeedApplicationResult = {
  readonly outcome:'applied'|'equal';
- /** Submission is evidence for registered host verification, not a VerifiedApplication. */
  readonly proofSubmission:ApplicationProofSubmission;
  readonly committedApplicationEvidence:ExactArtifact;
 } | {
@@ -33,7 +31,6 @@ export interface HostFeedApplicationAdapter {
  readonly downstreamProfile:ProfilePin;
  readonly applicationProfile:ProfilePin;
  apply(request:FeedApplicationRequest):Promise<FeedApplicationResult>;
- /** Atomically persists complete coverage under the same native fence as apply. */
  advanceCoverage(request:FeedCoverageApplicationRequest):Promise<FeedApplicationResult>;
  reconcileApplication(recoveryReference:string):Promise<FeedApplicationResult>;
 }

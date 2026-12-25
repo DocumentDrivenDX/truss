@@ -12,9 +12,12 @@ Unbuilt work, in no committed order. Nothing here is supported today.
 - **Managed services** (hosted PostgreSQL such as Lakebase) are not qualified.
 - **Thin hosts, later slices** (ADR-010): `object.read`, `catalog.view`, `catalog.accept`,
   `group.apply`/`import.apply` (only after installed-closure qualification) and `feed.*`/`history.*`, each
-  as a Weft operation pair first and then on all four hosts. After `catalog.accept`, remove Python's
-  embedded V8 owners and `mini-racer`. Publishing channels for the Go, TypeScript and Rust hosts are
+  as a Weft operation pair first and then on all four hosts. Publishing channels for the Go, TypeScript and Rust hosts are
   undecided.
+- **No JavaScript, follow-ups** (ADR-003 amendment of 2026-12-23): re-pin the installed
+  `validatorProfile` to `umf-core` and enrol the `umf-core` 0.10.24 temporal inspector in the next
+  catalog runtime release (the temporal route refuses until then); restore current-policy query and
+  disclosure once UMF ships a native security evaluator (both report `QueryUnavailable` until then).
 - **Graph interface, later steps** (ADR-011, CONTRACT-016; Python host shipped in 0.0.57 over Weft's
   graph pairs): the Rust, TypeScript and Go hosts; pair an edge's two halves without relying on retained
   creation history; qualify on Lakebase. The qualification run (CONTRACT-016 "Qualifying a server")

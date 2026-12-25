@@ -1,5 +1,4 @@
 -- SPDX-License-Identifier: MIT OR Apache-2.0
--- Compile immutable schema metadata once at revision initialization.
 CREATE TABLE truss.runtime_type_schema (
  rev int NOT NULL REFERENCES truss.schema_rev(rev),type_id int NOT NULL,
  metadata jsonb NOT NULL,value_readers jsonb NOT NULL,valid_properties boolean NOT NULL,PRIMARY KEY(rev,type_id));
@@ -16,14 +15,9 @@ CREATE FUNCTION truss.runtime_owned_index_type_schema() RETURNS trigger
 LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE basis jsonb;current_head boolean;compiled_records jsonb[]:='{}';missing_pins boolean;document_row record;records jsonb;relations jsonb;readers jsonb;closed boolean;items_valid boolean;
 BEGIN
- -- The accepted head already contains the installed, validated native rows.
- -- Historical initialization retains its original reconstruction; the current
- -- revision does not parse and rebuild the complete catalog a second time.
  current_head:=NEW.rev=(SELECT rev FROM truss.schema_head WHERE id=1)
   AND NOT EXISTS(SELECT 1 FROM truss.schema_rev WHERE rev>NEW.rev);
  IF NOT current_head THEN basis:=truss.catalog_all_expected_records(NEW.rev);END IF;
- -- Compile the entire revision as one typed relation. Every source/native
- -- check below is the same check as the former per-type statement loop.
  WITH types AS MATERIALIZED (
   SELECT t.* FROM truss.type_def t WHERE current_head AND t.kind='record' AND NOT t.provisional AND (t.retired_rev IS NULL OR t.retired_rev>NEW.rev)
   UNION ALL
@@ -64,7 +58,6 @@ BEGIN
    'typeId',type_id::text,'keyNumber',key_num::text,'fields',jsonb_agg(field_source ORDER BY ordinal),
    'facets',jsonb_agg(coalesce(facets,'{}') ORDER BY ordinal),'umfVersion',umf_version) metadata
   FROM components GROUP BY type_id,key_num,umf_version,prop_ids
-  -- Unsupported accepted forms keep their original lazy key-operation refusal.
   HAVING bool_and(qualified IS TRUE) AND count(*)=cardinality(prop_ids)),
  key_codecs AS MATERIALIZED (
   SELECT type_id,jsonb_object_agg(key_num::text,metadata) metadata FROM codecs GROUP BY type_id),

@@ -1,5 +1,4 @@
 -- SPDX-License-Identifier: MIT OR Apache-2.0
--- Derived immutable coordinates and pins; original fragments remain only in schema_doc.
 CREATE TABLE truss.runtime_definition_source (
  rev int NOT NULL,ord int NOT NULL,doc_id text COLLATE pg_catalog."C" NOT NULL,module_id text COLLATE pg_catalog."C" NOT NULL,
  element_id text COLLATE pg_catalog."C" NOT NULL,kind text COLLATE pg_catalog."C" NOT NULL,key_id text COLLATE pg_catalog."C" NOT NULL DEFAULT '',
@@ -46,7 +45,6 @@ CREATE TRIGGER runtime_definition_source_no_truncate BEFORE TRUNCATE ON truss.ru
  FOR EACH STATEMENT EXECUTE FUNCTION truss.catalog_immutable();
 REVOKE ALL ON TABLE truss.runtime_definition_source FROM PUBLIC;
 
--- All row writers join one transaction gate; autovacuum takes no such gate.
 CREATE FUNCTION truss.runtime_owned_graph_write_exclusion() RETURNS trigger
 LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 BEGIN

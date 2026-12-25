@@ -1,12 +1,9 @@
 -- SPDX-License-Identifier: MIT OR Apache-2.0
--- F7 complete-source guards; candidate source, not enrolled by old native0.75.
 CREATE FUNCTION truss.query_temporal_scope(binding jsonb) RETURNS void
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET row_security=off AS $$
 BEGIN
  PERFORM truss.require_temporal_capability(binding->>'releaseId',binding->>'releaseSha256');
  PERFORM truss.query_scope_at_abi(binding,truss.query_temporal_abi());
- -- F3v reader gate: the choke point for every temporal query profile and
- -- continuation cursor that reads retained rows, after full ABI authorization.
  PERFORM truss.runtime_bulk_reader_admit();
 END;
 $$;
@@ -122,8 +119,6 @@ BEGIN
     PERFORM truss.query_temporal_canonical_text(kind,cell->>'text');
    END IF;
   END LOOP;
-  -- PL/pgSQL's tuplestore buffers the complete function before the executor
-  -- obtains its first row. No business filter/seek/limit enters this function.
   id:=object_row.id;props:=object_row.props;RETURN NEXT;
  END LOOP;
  FOR root_entry IN SELECT value FROM jsonb_each(roots) LOOP

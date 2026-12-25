@@ -1,4 +1,3 @@
-/** D-07 candidate: requires atomic manifest production, not current layout. */
 import type {ExactArtifact, ProfilePin} from './truss-acceptance-input-v0.1';
 import type {TypedIdentity} from './truss-history-v0.1';
 import type {FeedContext} from './truss-feed-observation-v0.1';
@@ -25,22 +24,18 @@ export interface FeedManifestMember {
 export interface FeedTransactionManifest {
   readonly interfaceVersion: 'truss-feed-transaction/0.1.0';
   readonly context: FeedContext;
-  /** Producing committed top-level full transaction ID. */
   readonly xid: string;
   readonly manifestProfile: ProfilePin;
-  /** Original configuration needed by member interpretation, never today's settings. */
   readonly configurationPrerequisites: readonly {
     readonly configuration: SelectedMutationConfiguration;
     readonly artifact: ExactArtifact;
   }[];
   readonly members: readonly [FeedManifestMember, ...FeedManifestMember[]];
-  /** Complete required definition artifacts, including revision-only inputs. */
   readonly prerequisites: readonly {
     readonly revision: string; readonly artifact: ExactArtifact;
   }[];
   readonly manifestSha256: string;
 }
-/** Fragment receipt is never a durable transaction acknowledgment. */
 export interface FeedTransactionFragment {
   readonly manifest: FeedTransactionManifest;
   readonly records: readonly {
@@ -53,7 +48,6 @@ export interface FeedFragmentCursor {
   readonly xid: string;
   readonly manifestSha256: string;
   readonly deliveryProfile: ProfilePin;
-  /** Last delivered manifest ordinal, not journal seq or an acknowledged boundary. */
   readonly afterOrdinal: string;
 }
 export interface FeedFragmentRequest {
@@ -84,14 +78,12 @@ export type FeedAssemblyAssessment = {
   readonly state: 'complete'; readonly manifest: FeedTransactionManifest;
   readonly orderedPayloads: readonly [ExactArtifact, ...ExactArtifact[]];
 };
-/** Distinct candidate domain; cannot be substituted for journal-only positions. */
 export interface FeedTransactionBoundary {
   readonly domain: 'complete-feed-transaction/0.1.0';
   readonly context: FeedContext;
   readonly xid: string;
   readonly manifestSha256: string;
 }
-/** Every required transaction strictly below the frontier is accounted for. */
 export interface FeedCoverageBoundary {
   readonly domain: 'complete-feed-coverage/0.1.0';
   readonly context: FeedContext;
@@ -107,7 +99,6 @@ export interface FeedIntervalCoverage {
   readonly observedSafeWatermarkXid: string;
   readonly sourceEnumerationEvidence: ExactArtifact;
   readonly retentionProtectionEvidence: ExactArtifact;
-  /** Exactly all required producing transactions in this protected interval. */
   readonly transactions: readonly {
     readonly xid: string;
     readonly manifestSha256: string;

@@ -485,7 +485,6 @@ class RealWorkflows(PublicCatalogRuntimeTests):
                 (SELECT coalesce(sum(octet_length(document)),0) FROM truss.schema_doc),
                 (SELECT coalesce(sum(pg_column_size(metadata)+pg_column_size(value_readers)),0) FROM truss.runtime_type_schema),
                 (SELECT coalesce(sum(pg_column_size(metadata)),0) FROM truss.runtime_document_schema)''').fetchone()))
-        # Configure ordinary public access. The consumer is never the private owner.
         for role in ('perf_reader','perf_writer'):
             self.admin.execute(psycopg.sql.SQL('CREATE ROLE {} NOLOGIN').format(psycopg.sql.Identifier(role)))
             self.addCleanup(self.cleanup_workload_role,role)
@@ -497,14 +496,11 @@ class RealWorkflows(PublicCatalogRuntimeTests):
         self.admin.execute('GRANT perf_writer TO consumer WITH SET FALSE')
         self.admin.execute(psycopg.sql.SQL('REVOKE {} FROM consumer').format(psycopg.sql.Identifier(self.installation.registrar_role)))
         connection,host,assembly,tx=self.consumer()
-        # Keep cleanup for the current facade without retaining a detached host
-        # and its custody state for every batch in the million-object run.
         self.addCleanup(lambda:host.detach())
         type_refs={d.reference.authored_identity:d.reference for d in view.definitions if d.reference.kind=='type' and d.reference.owner.document_id==document_id}
         type_to_record={ref.type_id:identity for identity,ref in type_refs.items()}
         type_ref=type_refs[record]
         fields={e['id']:e for e in module['elements'] if e['kind']=='field'}
-        # Binding fallback uses ID, never modifies or fills in the original schema.
         code='p0' if workload else fields[record+'.code'].get('name',record+'.code')
         name='p1' if workload else fields[record+'.name'].get('name',record+'.name')
         def apply(operations):
@@ -589,8 +585,6 @@ class RealWorkflows(PublicCatalogRuntimeTests):
             if workload:
                 expected={value.name:(value.value.text if isinstance(value.value,TextValue) and value.value.kind=='string' else value.value.value if hasattr(value.value,'kind') and value.value.kind=='boolean' else value.value) for value in workload_values(workload,i)}
                 if actual!=expected:raise AssertionError('Stress workload values changed or disappeared')
-        # Exercise the list route the embedding application actually uses, including
-        # relationship columns supplied by complete-entity itself.
         from truss.query import QueryRows,QueryRefused,QueryRelatedKeys
         quote=lambda value:'"'+value.replace('"','""')+'"'
         selected_record=next(e for e in module['elements'] if e['id']==record and e['kind']=='record')
@@ -690,7 +684,6 @@ class RealWorkflows(PublicCatalogRuntimeTests):
         identity=identities[0]
         version=read(identity).version
         host.detach();connection.commit()
-        # Reuse the connection, but include BEGIN, adoption, public update and COMMIT.
         for i in range(args.write_samples):
             def committed_update():
                 nonlocal host,assembly,tx,version

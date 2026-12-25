@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Property-envelope decoder controls only; no native/owner binding is simulated."""
 import copy
 from decimal import Decimal
 import json
@@ -84,8 +83,6 @@ class TemporalQueryValueTests(unittest.TestCase):
     def test_selected_compiler_refuses_dual_weft_distribution_before_import(self):
         from truss._temporal_compiler import CHECKERS
         import builtins
-        # Deliberately UNIT metadata only: this exercises refusal before any
-        # compiler import, never a synthetic successful owner enrollment.
         raw=json.dumps({'distribution':'umf-weft','version':'UNIT','sourceCommit':'0'*40,
             'installedFiles':{},'checkers':CHECKERS}).encode()
         class UnitFile:

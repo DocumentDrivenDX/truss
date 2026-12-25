@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Closed Python projection of the original PostgreSQL group result wire."""
 import base64
 import hashlib
 import json
@@ -183,8 +182,6 @@ class GroupResultWireTests(unittest.TestCase):
         duplicate = applied.replace(b'"outcome":"success"', b'"outcome":"failed","outcome":"success"', 1)
         with self.assertRaisesRegex(ValueError, 'Valid exact native group result'):
             _result(duplicate, request_present=True)
-        # The valid native result grammar has no JSON numbers. Exercise the
-        # decoder directly so closed-object validation cannot mask this check.
         with self.assertRaisesRegex(ValueError, 'Valid exact native group result'):
             _decode_group_result(b'{"outcome":"success","number":1}')
 

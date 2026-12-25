@@ -1,10 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Private supported-API source response observation, not authority admission.
-
-One statement observes selected whole-database catalogs. Native scan/heap work,
-source writers, external executables and a held coherent authority/data cut are
-not qualified here. The host owns transaction settlement and containment.
-"""
 from dataclasses import dataclass
 from hashlib import sha256
 from importlib.resources import files

@@ -126,8 +126,6 @@ func TestJoinAndStopLegacySettings(t *testing.T) {
 		return l
 	}
 
-	// Open must join a live 0.1.0 server (128MB shared_buffers, worker io_method)
-	// and see its committed data rather than replacing the generation.
 	l := startLegacy()
 	joined, err := openTestStore(ctx, o)
 	must(t, err)
@@ -168,7 +166,6 @@ func TestJoinAndStopLegacySettings(t *testing.T) {
 	must(t, err)
 	lock.Close()
 
-	// Stop must also shut down an idle 0.1.0 server.
 	startLegacy()
 	must(t, Stop(ctx, o.Dir))
 	lock, err = serverLock(ctx, s.gen, s.rec)

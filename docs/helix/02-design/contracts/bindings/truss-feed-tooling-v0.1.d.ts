@@ -1,4 +1,4 @@
-/** CONTRACT-007 tooling projection over an existing assembly; inert construction. */
+// CONTRACT-007
 import type {ReferenceAssembly} from './truss-reference-assembly-v0.1';
 import type {CapabilitySelection} from './truss-capability-readiness-v0.1';
 import type {FeedAdministrativeTooling} from './truss-feed-administration-v0.1';
@@ -24,7 +24,6 @@ export type FeedToolingConstructionResult = {
  readonly status:'error';
  readonly code:'disposed'|'unsupported_profile'|'incompatible_selection';
 };
-/** No database/host service access, implicit worker, seed or transaction startup. */
 export declare function createFeedLifecycleTooling(
  assembly:ReferenceAssembly,
  selection:CapabilitySelection & {readonly family:'feed'}

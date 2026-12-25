@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Focused public controls for the bounded install-only operation timeout."""
 
 import unittest
 from threading import RLock

@@ -1,25 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""S1b acceptance gate, record path (ADR-014 Part A): every S1a corpus record
-through the ``truss-bulk-loader`` binary against ``person_graph_apply_batch``.
-
-The value gate compares evaluators case by case; this gate compares stores. Each
-records.jsonl instance goes through the real loader binary in its own installed
-database and through ApplyBatch separately. Every measured outcome of both sides is
-pinned per record (:data:`PINNED_LOADER_OUTCOMES`), so a flipped verdict, a changed
-refusal code or detail, a record that starts loading, or a record ApplyBatch stops
-accepting fails here -- the divergence table stays a measurement, never a guess.
-For the records both paths accept, the loader-loaded store and a freshly applied
-store must agree row for row on the content projections: object props, key bucket
-guards, key buckets and copy-store items, keyed only by content columns.
-Per-installation columns (namespace epochs, xids, object ids) differ by
-construction and are deliberately not compared.
-
-Prerequisites follow the value gate: cargo plus a UMF checkout
-(``TRUSS_BULK_DIFF_UMF_REPO``) whose resources supply the runtime evaluation; when
-the checkout is a git work tree its HEAD must be the pinned revision, so neither
-path can silently measure unqualified resources. Missing prerequisites fail unless
-``TRUSS_ALLOW_SKIP_DIFFERENTIAL=1`` opts out; CI runs this gate in full.
-"""
 import base64
 import json
 import os
@@ -49,9 +28,6 @@ RECORDS = [json.loads(line) for line in (FIXTURES / 'records.jsonl').read_text()
 PINNED_REV = re.compile(r'rev = "([0-9a-f]{7,40})"')
 
 ONE_ROW_EACH = {'object': 1, 'key_bucket_guard': 1, 'object_key_bucket': 1, 'graph_copy_item': 1}
-# Measured per-record outcomes (probe-verified, not guessed): the loader loads only
-# scalar-carrier records; temporal cells die in UMF record evaluation and collection
-# carriers hit LOADER_CELL_FAMILY_UNSUPPORTED, while ApplyBatch accepts all nine.
 PINNED_LOADER_OUTCOMES = {
     'rec_num_alpha': ('loaded', ONE_ROW_EACH),
     'rec_num_boundary': ('loaded', ONE_ROW_EACH),
@@ -69,7 +45,6 @@ BOTH_ACCEPTED = ('rec_num_alpha', 'rec_num_boundary', 'rec_bool_true', 'rec_bool
 
 @pytest.fixture(scope='module')
 def cluster():
-    """One private cluster hosting every database this gate installs."""
     root = Path(tempfile.mkdtemp(prefix='truss-s1b-loader-'))
     runtime = LocalPostgres(root / 'data')
     runtime.__enter__()
@@ -82,7 +57,6 @@ def cluster():
 
 @pytest.fixture(scope='module')
 def loader_env():
-    """The release binary built from this checkout, plus the qualified UMF root."""
     umf_repo, _script = differential_prerequisites('the S1b record-path gate')
     repo_root = Path(__file__).resolve().parents[3]
     match = PINNED_REV.search((repo_root / 'loader' / 'Cargo.toml').read_text(encoding='utf-8'))
@@ -101,8 +75,6 @@ def loader_env():
 
 
 def provision(uri, name):
-    """A freshly installed database holding the bulkdiff catalog and the four
-    module-access roles; returns the owner connection and the role map."""
     with psycopg.connect(uri, autocommit=True) as control:
         control.execute(sql.SQL('CREATE DATABASE {}').format(sql.Identifier(name)))
     connection = psycopg.connect(uri, dbname=name, autocommit=True, options='-c statement_timeout=10000')
@@ -127,7 +99,6 @@ def drop_database(uri, name):
 
 
 def literal(cell):
-    """Mirror scripts/bulk-diff-evaluator literal(): truss cell -> UMF value carrier."""
     kind = cell['kind']
     if kind == 'null':
         return None
@@ -190,7 +161,6 @@ def load_records(connection, env, records):
 
 
 def dump_rows(connection):
-    """The content projections only: no namespace epoch, xid or object id."""
     return {
         'objects': connection.execute(
             'SELECT t.element, o.props::text FROM truss.object o JOIN truss.type_def t USING(type_id) ORDER BY 1,2').fetchall(),
@@ -214,7 +184,6 @@ def test_loader_binary_outcome_is_pinned_per_record(cluster, loader_env, record)
             receipts = load_records(connection, loader_env, [record])
             measured = ('loaded', {table: receipt.rows for table, receipt in receipts.items()})
         except BulkLoadRefused as refused:
-            # A refusal rolls the transaction back to the empty graph; nothing half-written survives.
             for table in WRITTEN:
                 assert connection.execute(f'SELECT count(*) FROM truss.{table}').fetchone()[0] == 0
             assert connection.execute('SELECT writing FROM truss.graph_copy_state').fetchone()[0] is False
@@ -236,9 +205,6 @@ def test_apply_batch_accepts_every_record_and_keeps_the_divergence(cluster):
             assert outcome['outcome'] == 'applied' and outcome['created'] == '1' and outcome['unchanged'] == '0', \
                 (record['id'], outcome)
             accepted.add(record['id'])
-        # The recorded divergences must still diverge: every record the loader refuses
-        # is one ApplyBatch accepts. A loader that starts loading one fails its pin;
-        # an ApplyBatch that drops one fails here instead of going stale silently.
         assert REFUSED_BY_LOADER <= accepted, sorted(REFUSED_BY_LOADER - accepted)
     finally:
         connection.close()
@@ -259,8 +225,6 @@ def test_both_accepted_records_agree_row_for_row(cluster, loader_env):
         outcome = apply_batch(apply_store, apply_roles, shared)
         assert outcome['outcome'] == 'applied' and outcome['created'] == '4' and outcome['unchanged'] == '0', outcome
         loader_rows, apply_rows = dump_rows(loader_store), dump_rows(apply_store)
-        # Content equality is order-free: the SQL ORDER BY leaves ties (same type
-        # element and key_num), so canonicalise through sorted representations.
         def canonical(rows):
             return sorted(repr(row) for row in rows)
 

@@ -1,8 +1,3 @@
--- usage: psql -v lo=ID -v hi=ID -f verify-range.sql
--- The comparison of runtime_graph_copy_verify_rows (rebuild each item from stored object,
--- key bucket and definition rows and compare with the checked text), with the expected
--- side read from the stored rows instead of a jsonb delta. Counts mismatches; 0 is clean.
--- Timing it over disjoint id ranges shows how verification divides across sessions.
 SELECT max(rev) AS rev FROM truss.object \gset
 SELECT clock_timestamp() AS t0 \gset
 WITH delta AS MATERIALIZED (

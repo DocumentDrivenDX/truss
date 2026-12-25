@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Catalog view request contracts; shapes alone confer no catalog authority."""
 from dataclasses import dataclass, field
 from typing import Literal
 import base64
@@ -101,7 +100,6 @@ _definition_sources={}
 
 @dataclass(frozen=True,slots=True,kw_only=True,weakref_slot=True)
 class CatalogDefinitionSource(_Carrier):
-    """Source identity; compatibility bytes are extracted only when requested."""
     identity: str
     sha256: str
 
@@ -144,10 +142,7 @@ class CatalogView(_Carrier):
 
     @property
     def schema(self):
-        """Immutable in-memory native/qualified indexes and original declarations.
-
-        Schema metadata confers no write authority; current admission is separate.
-        """
+        """Immutable in-memory native/qualified indexes and original declarations."""
         from ._schema_memory import schema_index
         return schema_index(self)
 

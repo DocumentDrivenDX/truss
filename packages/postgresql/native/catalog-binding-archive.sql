@@ -1,4 +1,3 @@
--- Private provisional byte custody. No vocabulary interpretation or acceptance publication.
 CREATE TABLE truss.catalog_binding_archive (
  revision int PRIMARY KEY REFERENCES truss.schema_rev(rev),
  vocabulary jsonb NOT NULL CHECK(jsonb_typeof(vocabulary)='object'),
@@ -95,7 +94,6 @@ BEGIN
  IF decoded IS DISTINCT FROM original_binding OR artifact->>'sha256' IS DISTINCT FROM encode(sha256(decoded),'hex') THEN
   RAISE EXCEPTION 'original admitted binding bytes required' USING ERRCODE='55000';
  END IF;
- -- Match the complete original document cohort, without rewriting its source.
  IF jsonb_typeof(input->'documents') IS DISTINCT FROM 'array' OR jsonb_array_length(input->'documents') NOT BETWEEN 1 AND 512
   OR (SELECT count(*) FROM truss.schema_doc d WHERE d.rev=runtime_stage_catalog_binding.revision)<>jsonb_array_length(input->'documents') THEN
   RAISE EXCEPTION 'complete original binding document cohort required' USING ERRCODE='55000';

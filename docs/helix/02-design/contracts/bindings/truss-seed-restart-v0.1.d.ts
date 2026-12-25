@@ -1,4 +1,4 @@
-/** CONTRACT-006 proposed explicit fresh-attempt admission after abandonment. */
+// CONTRACT-006
 import type {ExactArtifact,ProfilePin} from './truss-acceptance-input-v0.1';
 import type {FeedConsumerState} from './truss-feed-registration-v0.1';
 import type {SeedActivationState,SeedAttemptIdentity} from './truss-seed-activation-v0.1';

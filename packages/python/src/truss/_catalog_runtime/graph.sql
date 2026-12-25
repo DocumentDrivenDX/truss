@@ -1,8 +1,5 @@
 -- SPDX-License-Identifier: MIT OR Apache-2.0
 -- Graph interface (CONTRACT-016): key-addressed group requests resolve keys
--- before execution, so a retry may translate to different group input. The
--- original frozen request is returned to its own writer, who replays it through
--- recover_group_request; nothing here executes or changes a request.
 CREATE FUNCTION truss.graph_original_request(selected_request text,expected_release text,expected_digest text) RETURNS bytea
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET row_security=off SET TimeZone='UTC' SET bytea_output=hex AS $$
 DECLARE person oid;installation truss.catalog_runtime_installation%ROWTYPE;ns bytea;rk bytea;
@@ -40,14 +37,8 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.person_graph_original_request(selected_request text, expected_release text, expected_digest text) FROM PUBLIC;
 
--- Committed transactions after an opaque position, oldest first, without consumer
 -- registration (CONTRACT-016 feed.read_after). A position names the next writer
--- xid at or below the snapshot xmin, so every xid below it had finished when it
 -- was issued: a transaction that commits late is never skipped (CONTRACT-006).
--- Only journal facts of entities declared by the selected documents are
--- returned, and the caller must read every module those documents declare. A
--- selected document that declares no modules authorizes nobody: its empty
--- modules array cannot skip admission and refuses with the same P1403.
 CREATE FUNCTION truss.graph_read_after(after_position text,maximum_transactions int,selected_documents jsonb,maximum_bytes int,
  expected_release text,expected_digest text) RETURNS bytea
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET row_security=off SET TimeZone='UTC' SET bytea_output=hex AS $$
@@ -58,8 +49,6 @@ DECLARE installation truss.catalog_runtime_installation%ROWTYPE;lower_xid numeri
  required_modules jsonb[]:='{}';required_pair jsonb;person oid;
 BEGIN
  PERFORM truss.runtime_require_history();
- -- Resolve the actor once: every readership check below runs against live
- -- membership for that same private actor.
  person:=truss.runtime_person(false);
  SELECT * INTO STRICT installation FROM truss.runtime_current_installation();
  IF installation.release_id IS DISTINCT FROM expected_release OR installation.release_sha256 IS DISTINCT FROM expected_digest THEN
@@ -77,9 +66,6 @@ BEGIN
  captured_revision:=(SELECT rev FROM truss.schema_head WHERE id=1);
  frontier:=pg_snapshot_xmin(pg_current_snapshot())::text::numeric;
  IF lower_xid>frontier THEN RAISE EXCEPTION 'issued feed position required' USING ERRCODE='22023';END IF;
- -- Authorize every module each selected document declares from its original
- -- source before the gate, so a selection matching no definition row cannot
- -- reach the loading check and an EXECUTE-only login learns nothing.
  FOR selected_document IN SELECT value#>>'{}' FROM jsonb_array_elements(selected_documents) LOOP
   SELECT d.document INTO source_document FROM truss.schema_doc d
    WHERE d.doc_id=selected_document AND d.rev<=captured_revision ORDER BY d.rev DESC LIMIT 1;
@@ -88,18 +74,12 @@ BEGIN
   FOR feed_module IN SELECT value FROM jsonb_array_elements(source_document::jsonb->'modules') LOOP
    IF NOT truss.runtime_can_read_qualified(selected_document,feed_module->>'id',person) THEN
     RAISE EXCEPTION 'current feed module reader required' USING ERRCODE='P1403';END IF;
-   -- Remember each admitted module so publication re-checks it against live membership.
    required_modules:=array_append(required_modules,jsonb_build_array(selected_document,feed_module->>'id'));
    document_authorized:=true;
   END LOOP;
-  -- An empty modules array authorizes nobody, so it refuses here with the same
-  -- P1403 instead of falling through to the gate without any authorization.
   IF NOT document_authorized THEN RAISE EXCEPTION 'current feed module reader required' USING ERRCODE='P1403';END IF;
  END LOOP;
- -- F3v reader gate: the feed read refuses a durable loading generation after
- -- document admission and before the first journal row is scanned.
  PERFORM truss.runtime_bulk_reader_admit();
- -- A crash can reuse xids below the snapshot xmin that are above every commit, so resume after the last one.
  next_xid:=greatest(lower_xid,coalesce((SELECT j.xid::text::numeric+1 FROM truss.journal j
  WHERE j.xid<frontier::text::xid8 ORDER BY j.xid DESC LIMIT 1),lower_xid));
  FOR writer IN SELECT DISTINCT j.xid FROM truss.journal j
@@ -115,9 +95,6 @@ BEGIN
    FROM truss.journal j WHERE j.xid=writer
     AND (j.entity_kind='o' AND EXISTS(SELECT 1 FROM truss.type_def t WHERE t.type_id=j.entity_type AND t.document_id=ANY(documents))
      OR j.entity_kind='e' AND EXISTS(SELECT 1 FROM truss.rel_def r WHERE r.rel_type_id=j.entity_type AND r.document_id=ANY(documents)));
-  -- Keep items in an expanded array: array_append is amortized constant time, while || copies the prefix.
-  -- The byte check is the empty page for this writer's position, plus each item's text, plus ', ' between
-  -- items. That is the previous full-prefix encoding. The page is serialized once after the loop.
   pos:='truss-graph-feed/0.1:'||(writer::text::numeric+1)::text;
   item:=jsonb_build_object('writerXid',writer::text,'position',pos,'facts',facts);
   item_bytes:=octet_length(convert_to(item::text,'UTF8'));
@@ -135,7 +112,6 @@ BEGIN
  result:=convert_to(jsonb_build_object('transactions',transactions,'next','truss-graph-feed/0.1:'||next_xid::text)::text,'UTF8');
  IF octet_length(result)>maximum_bytes THEN RAISE EXCEPTION 'whole feed page exceeds byte limit' USING ERRCODE='54000';END IF;
  PERFORM truss.runtime_require_catalog_revision(captured_revision);
- -- Do not publish rows authorized only by earlier role membership: a revocation committed while this read ran refuses the page.
  FOR required_pair IN SELECT pair FROM unnest(required_modules) AS admitted(pair) LOOP
   IF NOT truss.runtime_can_read_qualified(required_pair->>0,required_pair->>1,person) THEN
    RAISE EXCEPTION 'current feed module reader required' USING ERRCODE='P1403';END IF;
@@ -155,9 +131,6 @@ $$;
 REVOKE ALL ON FUNCTION truss.person_graph_read_after(after_position text, maximum_transactions integer, selected_documents jsonb, maximum_bytes integer, expected_release text, expected_digest text) FROM PUBLIC;
 
 -- Association edges (CONTRACT-016, ADR-011): an edge of a relationship with an
--- association record is paired with exactly one live object of that record. The
--- record's primary key is one required string field; the edge's order_key holds
--- that key text, so edges list in byte order of their key. Checked at group finish.
 CREATE INDEX edge_association_key ON truss.edge USING btree (rel_type_id, order_key) WHERE order_key IS NOT NULL;
 
 CREATE FUNCTION truss.runtime_association_object(selected_type int,key_text text) RETURNS bigint
@@ -191,13 +164,10 @@ CREATE FUNCTION truss.runtime_association_validate(selected_attempt uuid) RETURN
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE selected record;edge_count bigint;object_count bigint;
 BEGIN
- -- Every live touched edge of an association relationship must carry a non-null order_key.
  IF EXISTS(SELECT 1 FROM truss.runtime_edge_transition t JOIN truss.rel_def r USING(rel_type_id)
   JOIN truss.edge e ON e.id=t.edge_id
   WHERE t.attempt_id=selected_attempt AND r.assoc_type_id IS NOT NULL AND e.order_key IS NULL) THEN
   RAISE EXCEPTION 'association edge requires non-null key' USING ERRCODE='22023';END IF;
- -- Every touched (relationship, key) across before and after images of edge and
- -- association-object transitions must end with 0 edges + 0 objects or 1 edge + 1 object.
  FOR selected IN
   SELECT DISTINCT rel_type_id,assoc_type_id,key_text FROM (
    SELECT r.rel_type_id,r.assoc_type_id,t.before_edge->>'order_key' key_text
@@ -225,8 +195,6 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_association_validate(uuid) FROM PUBLIC;
 
--- Return true only when the current caller may read the relationship, its
--- association record, both endpoint records and their primary-key fields.
 CREATE FUNCTION truss.runtime_can_read_graph_edge_qualified(selected truss.edge,qualified_actor oid) RETURNS boolean
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE relation truss.rel_def%ROWTYPE;owner record;
@@ -254,8 +222,6 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_can_read_graph_edge(truss.edge) FROM PUBLIC;
 
--- Return true only when the caller may still read every association-record value
--- carried in an edge row. Key values are covered by the edge check above.
 CREATE FUNCTION truss.runtime_can_read_graph_values(answer jsonb,qualified_actor oid) RETURNS boolean
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 BEGIN
@@ -267,8 +233,6 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_can_read_graph_values(jsonb,oid) FROM PUBLIC;
 
--- Project only primary-key properties of an endpoint object, after checking
--- read authority on each key property's declaration module.
 CREATE FUNCTION truss.runtime_graph_key_props(selected_object truss.object) RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE selected_key truss.key_def%ROWTYPE;props jsonb:='{}';pid int;prop truss.prop_def%ROWTYPE;owner_doc text;
@@ -289,8 +253,6 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_graph_key_props(truss.object) FROM PUBLIC;
 
--- One association edge as returned by the graph reads: the edge row, its paired
--- object's readable values and both endpoints' primary-key values, by catalog ids.
 CREATE FUNCTION truss.runtime_graph_edge_row(selected truss.edge) RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE relation truss.rel_def%ROWTYPE;item truss.object%ROWTYPE;source_row truss.object%ROWTYPE;target_row truss.object%ROWTYPE;
@@ -331,19 +293,14 @@ BEGIN
  IF NOT FOUND OR relation.assoc_type_id IS NULL THEN RAISE EXCEPTION 'association relationship required' USING ERRCODE='22023';END IF;
  IF NOT truss.runtime_can_read_qualified(relation.document_id,relation.module,person) THEN RAISE EXCEPTION 'current graph reader required' USING ERRCODE='P1403';END IF;
  SELECT document_id,module INTO association_document,association_module FROM truss.type_def WHERE type_id=relation.assoc_type_id;
- -- F3 reader gate: admission precedes the first write-surface table read; the
- -- named busy refusal keeps the host observation mapping across entrypoints.
  PERFORM truss.runtime_bulk_reader_admit();
  SELECT * INTO selected FROM truss.edge WHERE rel_type_id=relation.rel_type_id AND order_key=key_text;
- -- Do not publish an answer authorized only by earlier role membership: re-check
- -- the relationship and its association record before returning anything.
  IF NOT truss.runtime_can_read_qualified(relation.document_id,relation.module,person)
   OR NOT truss.runtime_can_read_qualified(association_document,association_module,person) THEN
   RAISE EXCEPTION 'current graph reader required' USING ERRCODE='P1403';END IF;
  IF NOT FOUND THEN PERFORM truss.runtime_require_catalog_revision(captured_revision); RETURN NULL;END IF;
  row:=truss.runtime_graph_edge_row(selected);
  PERFORM truss.runtime_require_catalog_revision(captured_revision);
- -- Building the row reads further tables: re-check the whole edge before returning it.
  IF NOT truss.runtime_can_read_graph_edge_qualified(selected,person)
   OR NOT truss.runtime_can_read_graph_values(row,person) THEN
   RAISE EXCEPTION 'current graph reader required' USING ERRCODE='P1403';END IF;
@@ -352,9 +309,6 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.graph_edge_by_key(text,text,text,text,text,text) FROM PUBLIC;
 
--- Association edges incident to one node, out/in/both, one or all readable
--- association relationships, ordered by relationship id, document, module then
--- key in byte order, after an optional continuation cursor. Self-loop once.
 CREATE FUNCTION truss.graph_incident_edges(node_id bigint,node_type int,direction text,selected_rel_type int,after_cursor jsonb,
  maximum_edges int,maximum_bytes int,expected_release text,expected_digest text) RETURNS bytea
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET row_security=off SET TimeZone='UTC' SET bytea_output=hex AS $$
@@ -383,10 +337,7 @@ BEGIN
  END IF;
  SELECT * INTO node_owner FROM truss.type_def WHERE type_id=node_type AND retired_rev IS NULL;
  IF NOT FOUND OR NOT truss.runtime_can_read_qualified(node_owner.document_id,node_owner.module,person) THEN RAISE EXCEPTION 'current graph reader required' USING ERRCODE='P1403';END IF;
- -- F3 reader gate: take the barrier before scanning any edges. Catalog
- -- admission above requires READ COMMITTED.
  PERFORM truss.runtime_bulk_reader_admit();
- -- The size check always uses more=true, matching the previous candidate encoding. Append is linear; serialize once.
  wrapper:=octet_length(convert_to(jsonb_build_object('edges','[]'::jsonb,'more',true)::text,'UTF8'));
  FOR selected IN
   SELECT e.* FROM truss.edge e JOIN truss.rel_def r ON r.rel_type_id=e.rel_type_id
@@ -411,15 +362,12 @@ BEGIN
   accepted_body:=accepted_body+item_bytes+item_sep;
   accepted:=accepted+1;
   page_items:=array_append(page_items,item);
-  -- Remember each admitted edge so publication re-checks its readership.
   page_edges:=array_append(page_edges,selected);
  END LOOP;
  rows:=to_jsonb(page_items);
  result:=convert_to(jsonb_build_object('edges',rows,'more',more)::text,'UTF8');
  IF octet_length(result)>maximum_bytes THEN RAISE EXCEPTION 'neighborhood page exceeds byte limit' USING ERRCODE='54000';END IF;
  PERFORM truss.runtime_require_catalog_revision(captured_revision);
- -- Do not publish rows authorized only by earlier role membership: re-check the
- -- node and every admitted edge's readership before returning the page.
  IF NOT truss.runtime_can_read_qualified(node_owner.document_id,node_owner.module,person) THEN
   RAISE EXCEPTION 'current graph reader required' USING ERRCODE='P1403';END IF;
  FOREACH admitted_edge IN ARRAY page_edges LOOP
@@ -451,10 +399,6 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.person_graph_incident_edges(node_id bigint, node_type integer, direction text, selected_rel_type integer, after_cursor jsonb, maximum_edges integer, maximum_bytes integer, expected_release text, expected_digest text) FROM PUBLIC;
 
--- Scoped lookup of the paired edge row or association object created in a
--- committed transaction with the same key. Authorizes only the relationship's
--- and association record's modules (not unrelated modules in the document) and
--- inspects only create/metadata/delete journal rows.
 CREATE FUNCTION truss.graph_association_partner(writer_xid text,selected_document text,selected_module text,selected_relationship text,
  partner_kind text,key_text text,expected_release text,expected_digest text) RETURNS bigint
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET row_security=off SET TimeZone='UTC' SET bytea_output=hex AS $$
@@ -478,13 +422,7 @@ BEGIN
  SELECT * INTO STRICT assoc_owner FROM truss.type_def WHERE type_id=relation.assoc_type_id;
  IF NOT truss.runtime_can_read(relation.document_id,relation.module) OR NOT truss.runtime_can_read(assoc_owner.document_id,assoc_owner.module) THEN
   RAISE EXCEPTION 'current graph reader required' USING ERRCODE='P1403';END IF;
- -- F3v reader gate: the association-partner scan refuses a durable loading
- -- generation after admission and before any journal row is decoded.
  PERFORM truss.runtime_bulk_reader_admit();
- -- An invisible xid answers NULL exactly as an idle store does, but only once
- -- admission has passed: during a loading generation the gate above refuses
- -- before this frontier comparison, so no caller learns the generation from a
- -- silently skipped scan.
  IF target_xid>=frontier THEN RETURN NULL;END IF;
  target_type:=CASE WHEN partner_kind='o' THEN relation.assoc_type_id ELSE relation.rel_type_id END;
  IF partner_kind='o' THEN
@@ -503,11 +441,9 @@ BEGIN
    END LOOP;
   END IF;
   IF found_key=key_text THEN
-   -- Do not publish an answer authorized only by earlier role membership: leave the scan and re-check.
    partner_id:=selected.entity_id;EXIT;
   END IF;
  END LOOP;
- -- An absent partner is an answer too, so it is re-checked the same way.
  IF NOT truss.runtime_can_read(relation.document_id,relation.module) OR NOT truss.runtime_can_read(assoc_owner.document_id,assoc_owner.module) THEN
   RAISE EXCEPTION 'current graph reader required' USING ERRCODE='P1403';END IF;
  RETURN partner_id;
@@ -524,27 +460,7 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.person_graph_association_partner(writer_xid text, selected_document text, selected_module text, selected_relationship text, partner_kind text, key_text text, expected_release text, expected_digest text) FROM PUBLIC;
 
--- Every retained event of one entity below the snapshot frontier, oldest first
 -- by (writer xid, seq), in one call (CONTRACT-020 OQ-2). It is read_history
--- paged to its end inside one statement snapshot: the entity selection, reader
--- authorization, retained-module rules and complete-group checks are those of
--- read_history (runtime_history_entity and runtime_history_group). Bounded by
--- maximum_events and maximum_bytes: exceeding either raises 54000, never a
--- truncated result.
---
--- Output (UTF-8 JSON, as bytea):
---   {"outcome":"events","safeWatermarkXid":"<frontier>",
---    "events":[{"contentBase64","sha256","writerXid","seq","version"},...]}
--- Each event is the member read_history returns in a page: contentBase64 is the
--- retained event bytes (truss-history-event), with a graph-only delete clock
--- projection for Weft 0.4.59. sha256 hashes the returned bytes.
--- writerXid/seq/version are decimal strings. Events are ordered by
--- (writerXid, seq) as integers. An entity with no retained events yields an
--- empty array. There is no cursor: the result is complete or refused.
--- The selection is the read_history E8 object {kind,documentId,moduleId,definitionId,id}.
--- Refusals: 22023 bounds or selection, P1403 unauthorized reader, 0A000 wrong
--- release or profile, 54000 exceeds maximum_events or maximum_bytes, 55P03
--- catalog changed during the read, P1010 or 55000 retained history unavailable.
 CREATE FUNCTION truss.graph_entity_events(selection jsonb,maximum_events int,maximum_bytes int,expected_release text,expected_digest text) RETURNS bytea
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET row_security=off SET TimeZone='UTC' SET bytea_output=hex AS $$
 DECLARE entity jsonb;frontier xid8;captured_revision int;after_xid xid8:='0';after_seq bigint:=0;first_event truss.journal%ROWTYPE;
@@ -553,11 +469,8 @@ DECLARE entity jsonb;frontier xid8;captured_revision int;after_xid xid8:='0';aft
 BEGIN
  IF maximum_events IS NULL OR maximum_events NOT BETWEEN 1 AND 65536 OR maximum_bytes IS NULL OR maximum_bytes NOT BETWEEN 1 AND 16777216 THEN
   RAISE EXCEPTION 'bounded entity events request required' USING ERRCODE='22023';END IF;
- -- Resolve the actor once so every group dependency below is checked against live membership.
  person:=truss.runtime_person(false);
  entity:=truss.runtime_history_entity(selection,expected_release,expected_digest);
- -- F3v reader gate: entity-event reads refuse a durable loading generation
- -- here, after admission and before the first journal group is collected.
  PERFORM truss.runtime_bulk_reader_admit();
  captured_revision:=(SELECT rev FROM truss.schema_head WHERE id=1);frontier:=pg_snapshot_xmin(pg_current_snapshot());
  LOOP
@@ -565,22 +478,16 @@ BEGIN
    AND j.entity_id=(entity->>'id')::bigint AND j.entity_type=(entity->>'typeId')::int AND j.xid<frontier
    AND (j.xid,j.seq)>(after_xid,after_seq) ORDER BY j.xid,j.seq LIMIT 1;
   EXIT WHEN NOT FOUND;
-  -- The group routine refuses at the remaining event and byte allowance.
   items:=truss.runtime_history_group_qualified(entity,first_event.xid,first_event.ver,maximum_events-total_events,greatest(maximum_bytes-total_bytes,0),person);
   IF (first_event.xid,(items->0->>'seq')::bigint)<=(after_xid,after_seq) THEN RAISE EXCEPTION 'complete group cursor required' USING ERRCODE='22023';END IF;
   total_events:=total_events+jsonb_array_length(items);
   total_bytes:=total_bytes+octet_length(items::text);
   IF total_events>maximum_events OR total_bytes>maximum_bytes THEN RAISE EXCEPTION 'entity events exceed bound' USING ERRCODE='54000';END IF;
-  -- Append each member. Chunk concatenation with || copies the events already collected.
   FOR member IN SELECT value FROM jsonb_array_elements(items) LOOP collected:=array_append(collected,member);END LOOP;
   after_xid:=first_event.xid;after_seq:=(items->-1->>'seq')::bigint;
-  -- Remember each collected group so publication re-checks it against live membership.
   collected_groups_xid:=array_append(collected_groups_xid,first_event.xid);
   collected_groups_ver:=array_append(collected_groups_ver,first_event.ver);
  END LOOP;
- -- Weft reads before.updatedAt to date deletions. The complete original
- -- group has already passed history validation, so project the journal clock
- -- only in the response used for graph decoding.
  SELECT coalesce(jsonb_agg(CASE WHEN j.op='delete' THEN
   item.value||jsonb_build_object('contentBase64',replace(encode(projected.bytes,'base64'),chr(10),''),
    'sha256',encode(sha256(projected.bytes),'hex')) ELSE item.value END ORDER BY item.ordinality),'[]'::jsonb),
@@ -599,7 +506,6 @@ BEGIN
  IF octet_length(result)>maximum_bytes THEN RAISE EXCEPTION 'entity events exceed bound' USING ERRCODE='54000';END IF;
  PERFORM truss.runtime_require_catalog_revision(captured_revision);
  PERFORM truss.runtime_history_entity(selection,expected_release,expected_digest);
- -- Do not publish groups authorized only by earlier role membership: re-check every collected group dependency.
  FOR required_group IN 1..coalesce(array_length(collected_groups_xid,1),0) LOOP
   PERFORM truss.runtime_history_group_qualified(entity,collected_groups_xid[required_group],collected_groups_ver[required_group],
    maximum_events,maximum_bytes,person);

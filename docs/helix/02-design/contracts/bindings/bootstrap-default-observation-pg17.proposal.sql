@@ -1,5 +1,3 @@
--- Unexecuted original pg_attrdef address lookup; unique nonnull 1D oid[] <=256.
--- Original relation/attribute and expression meaning must be independently admitted.
 SELECT d.tableoid::pg_catalog.oid::pg_catalog.text AS catalog_class_oid,
        d.oid::pg_catalog.text AS object_oid,
        d.adrelid::pg_catalog.text AS relation_oid,

@@ -1,9 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Explicit ABI1.3 capture. Owner compiler alone interprets temporal tokens.
-
-Capture produces inert original build inputs, never a data-execution permit.
-No ordinary binding/cache entry is repinned or used as a temporal fallback.
-"""
 from collections.abc import Mapping
 from decimal import Decimal
 from hashlib import sha256
@@ -50,8 +45,6 @@ def _parameters(parameters, temporal_parameters):
                 or type(value['kind']) is not str or value['kind'] not in ('date','instant','local')
                 or not _text(value['value'],1048576)):
             raise ValueError('Exact selected temporal parameter shape required')
-        # Preserve exact tokens. Semantic acceptance belongs to strict075 and
-        # Weft, including calendar, width, fraction and offset refusal controls.
         temporal[name]={'kind':value['kind'],'value':value['value']}
     return ordinary,temporal
 
@@ -89,9 +82,6 @@ def capture_sources(host,transaction,*,sql,document_ids,parameters,temporal_para
                  'options':{'allowCandidate':True},
                  'target':{key:BACKEND[key] for key in ('backendId','backendVersion','targetProfile')}}
         request['target'].update(bindingJson=binding_json,bindingSha256=sha256(binding_json.encode('utf8')).hexdigest())
-        # A second native observation checks current person/module/capability
-        # and exact source tuple before these inert inputs leave the operation.
-        # Data execution must still capture/check afresh in its own operation.
         cursor.execute(command,arguments,prepare=False)
         if decode_owner_evidence_json(bytes(cursor.fetchone()[0]))!=bundle:
             return QueryRefused(code='stale_context')

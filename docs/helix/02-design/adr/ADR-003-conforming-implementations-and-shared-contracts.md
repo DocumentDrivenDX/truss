@@ -19,6 +19,50 @@ ddx:
 
 # ADR-003: Other-language implementations conform to shared contracts and a corpus
 
+## Accepted owner amendment — no JavaScript engine, 2026-12-23
+
+This supersedes the 2026-10-17 amendment's acceptance of an embedded JavaScript
+engine. No JavaScript engine is in the Truss dependency closure or its shipped
+code: no `mini-racer` or other embedded engine, no `node`, `npx`, `bun` or
+`deno` process, and no bundled `.js`/`.mjs` modules in the Python package.
+Truss leans on UMF and Weft through their Rust-backed Python packages for domain
+semantics; where neither offers an operation, Truss writes a clean-room
+implementation from the UMF contract or reports the capability unavailable.
+Browser JavaScript (`packages/browser`) is outside this rule.
+
+In the Python package:
+
+- Catalog preparation reads and validates documents with `umf-core`
+  (`umf.read_json_value`, `umf.validate_document`); `umf.ddd` 0.1.0 documents are
+  validated by UMF's Rust `inspectDdd` operation. The AcceptanceInput wire is
+  unchanged. The installation's configured `validatorProfile` still carries the
+  retired bundle's identifiers; preparation refuses any other profile with
+  `invalid_input`, and `PreparationProvenance` names `umf-core` and a digest of
+  its engine resources. Re-pinning the installed profile belongs to the next
+  catalog runtime release.
+- UMFK1 key tuples are encoded by a clean-room Python codec written from UMF
+  CONTRACT-040 (`umf-key-tuple-v1`), the same encoding the installed SQL already
+  derives. It matches UMF's design vectors and the retired bundle's receipts.
+- Current-policy query and disclosure (`query_current_in_transaction`,
+  `query_current_disclosure_in_transaction`) evaluated UMF security policy in
+  JavaScript. UMF has no native evaluator for it, and reimplementing it would
+  define UMF semantics in Truss, so both routes report
+  `QueryUnavailable('compiler')` until UMF ships one.
+- The experimental temporal catalog route inspects documents with the
+  `umf-core` 0.10.8 binary enrolled in `_temporal_owner/manifest.json`, which
+  the required 0.10.24 replaces. The route refuses with `producer_unavailable`;
+  its tests are strict expected failures. Enrolling the 0.10.24 inspector is a
+  catalog runtime release, because the installed catalog refuses its output.
+- `umf-core` publishes wheels only for Linux x86_64/aarch64 (glibc 2.34+) and
+  macOS arm64, fewer platforms than `mini-racer`; elsewhere it builds from
+  source with a Rust toolchain, untested.
+
+`tests/test_no_javascript_engine.py` enforces this in CI: no JavaScript or Wasm
+engine in the declared dependencies, the installed closure or its files; no
+engine import, `ctypes`/`cffi` load or dynamic lookup of process APIs in the
+code; and no process start outside three listed sites (`pg_ctl`, the bulk
+loader, compiler replay), resolved through import aliases.
+
 ## Amended by ADR-010 — 2026-12-03
 
 [ADR-010](ADR-010-thin-hosts-over-weft.md) keeps this ADR's conformance
@@ -30,6 +74,8 @@ UMF's Rust core reached via Weft, which removes the embedded V8 dependency as
 operations migrate.
 
 ## Accepted owner amendment — Bun-free deployment, 2026-10-17
+
+Superseded on 2026-12-23 by the no-JavaScript-engine amendment above.
 
 Python embedders must install and execute Truss without Bun, Node or an external
 JavaScript process. The owner explicitly accepts an embedded Python JavaScript

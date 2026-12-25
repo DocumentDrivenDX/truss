@@ -1,11 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-// Package truss is the Go host for Truss (ADR-010, CONTRACT-015).
-//
-// It runs the statements Weft emits, inside an operation savepoint on the
-// caller's pgx transaction, and returns Weft's outcome. It holds no data SQL,
-// planning or decoding of its own, and never commits or rolls back the
-// caller's transaction.
 package truss
 
 import (
@@ -20,12 +14,10 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-// Protocol is the truss-host protocol this host implements.
 const Protocol = "truss-host/0.3"
 
 const textOID = 25
 
-// Outcome is a CONTRACT-015 terminal outcome.
 type Outcome struct {
 	TransactionUnusable bool            `json:"transaction_unusable,omitempty"`
 	Outcome             string          `json:"outcome"`
@@ -37,7 +29,6 @@ type Outcome struct {
 	Detail              json.RawMessage `json:"detail,omitempty"`
 }
 
-// OutcomeError is returned for refused and error outcomes.
 type OutcomeError struct{ Outcome Outcome }
 
 func (e *OutcomeError) Error() string {
@@ -53,7 +44,6 @@ func (e *OutcomeError) Error() string {
 	return fmt.Sprintf("truss: %s: %s", e.Outcome.Class, e.Outcome.Message)
 }
 
-// ErrTransactionUnusable means savepoint cleanup could not be confirmed.
 var ErrTransactionUnusable = errors.New("truss: caller must roll back")
 
 func (e *OutcomeError) Is(target error) bool {
@@ -107,7 +97,6 @@ func databaseError(err error) Outcome {
 	return out
 }
 
-// PostgreSQL shadows an outer savepoint with the same name until RELEASE.
 func savepoint(ctx context.Context, tx pgx.Tx, fn func() Outcome) Outcome {
 	if _, err := tx.Exec(ctx, "SAVEPOINT truss_host"); err != nil {
 		return databaseError(err)
@@ -125,8 +114,6 @@ func savepoint(ctx context.Context, tx pgx.Tx, fn func() Outcome) Outcome {
 		}
 	}
 	if _, err := tx.Exec(cleanup, "ROLLBACK TO SAVEPOINT truss_host"); err != nil {
-		// pgx closes the connection on cancellation. Only a live session
-		// could still commit the unconfirmed write.
 		if !tx.Conn().IsClosed() {
 			out = Outcome{Outcome: "error", Class: "transport_lost", Message: "Savepoint rollback failed after " + (&OutcomeError{out}).Error()}
 		}
@@ -170,8 +157,6 @@ func (w *weftModule) execute(ctx context.Context, tx pgx.Tx, raw json.RawMessage
 	}
 	queryCtx := ctx
 	if each != nil {
-		// pgx normally closes the connection when the query context ends.
-		// Cancel the server statement instead and drain before savepoint cleanup.
 		var abort context.CancelFunc
 		queryCtx, abort = context.WithCancel(context.WithoutCancel(ctx))
 		defer abort()
@@ -181,8 +166,6 @@ func (w *weftModule) execute(ctx context.Context, tx pgx.Tx, raw json.RawMessage
 			defer close(done)
 			timeout, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			// A cancel arriving before the query starts has no effect.
-			// Bound that race even if the server acknowledges the request.
 			time.AfterFunc(5*time.Second, abort)
 			if err := conn.CancelRequest(timeout); err != nil {
 				abort()
@@ -250,7 +233,6 @@ func (w *weftModule) execute(ctx context.Context, tx pgx.Tx, raw json.RawMessage
 	return object{"rows": out}, Outcome{Outcome: "ok"}
 }
 
-// RunOperation runs one CONTRACT-015 slice 1 operation on the caller's transaction.
 func RunOperation(ctx context.Context, tx pgx.Tx, operation string, input any) Outcome {
 	return defaultWeft.runOperation(ctx, tx, "truss-host/0.1", operation, input)
 }
@@ -339,13 +321,11 @@ func (w *weftModule) run(ctx context.Context, tx pgx.Tx, protocol, operation str
 	})
 }
 
-// InstallationRelation is one relation of the installation footprint.
 type InstallationRelation struct {
 	Name string  `json:"name"`
 	Kind *string `json:"kind"`
 }
 
-// InstallationObservation is the installation.inspect value.
 type InstallationObservation struct {
 	NamespacePresent bool                   `json:"namespace_present"`
 	Relations        []InstallationRelation `json:"relations"`
@@ -353,7 +333,6 @@ type InstallationObservation struct {
 	Scope            string                 `json:"scope"`
 }
 
-// InspectInstallation runs installation.inspect (CONTRACT-015 slice 1).
 func InspectInstallation(ctx context.Context, tx pgx.Tx) (*InstallationObservation, error) {
 	outcome := RunOperation(ctx, tx, "installation.inspect", map[string]any{})
 	if outcome.Outcome != "ok" {

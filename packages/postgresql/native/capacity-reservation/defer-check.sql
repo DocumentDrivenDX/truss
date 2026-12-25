@@ -1,5 +1,3 @@
--- Private tuple-recognition helper, not an original registration/authority factory.
--- Trusted producer supplies independently registered originals under DDL closure.
 CREATE FUNCTION truss.capacity_defer_check_original(
   constraint_oid oid, trigger_oid oid, routine_oid oid, owner_oid oid, routine_bytes bytea
 ) RETURNS void LANGUAGE plpgsql VOLATILE SECURITY INVOKER
@@ -13,7 +11,6 @@ BEGIN
   IF current_setting('session_replication_role')<>'origin' THEN
     RAISE EXCEPTION 'original native trigger execution mode required' USING ERRCODE='55000';
   END IF;
-  -- Qualified names can denote more than one constraint. Reject before SET.
   IF (SELECT count(*) FROM pg_constraint n WHERE n.connamespace='truss'::regnamespace
       AND n.conname='capacity_cache_check')<>1 THEN
     RAISE EXCEPTION 'unique original owned constraint name required' USING ERRCODE='55000';
@@ -45,8 +42,6 @@ BEGIN
       WHERE a.grantee=0 AND a.privilege_type='EXECUTE') THEN
     RAISE EXCEPTION 'original private routine bytes/attributes required' USING ERRCODE='55000';
   END IF;
-  -- Complete original dependency/role/profile/DDL exclusion remains external;
-  -- supplied OIDs and byte equality cannot authenticate their provenance.
   SET CONSTRAINTS truss.capacity_cache_check DEFERRED;
 END;
 $$;

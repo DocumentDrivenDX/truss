@@ -38,8 +38,6 @@ type liveServer struct {
 	served bool
 }
 
-// findServer returns either the exclusive lock of an ended launch or proof
-// of a ready postmaster. Open and Stop both hold the start lock while waiting.
 func findServer(ctx context.Context, g generation, r storeRecord, boot string, once bool) (_ *os.File, _ *liveServer, err error) {
 	wait, cancel := context.WithTimeoutCause(ctx, lifecycleTimeout, ErrLifecycleTimeout)
 	defer cancel()
@@ -78,8 +76,6 @@ func findServer(ctx context.Context, g generation, r storeRecord, boot string, o
 	}
 }
 
-// clearLaunch runs only with an exclusive server lock. A stale postmaster.pid
-// may have outlived a crash, but an unexplained file is left undisturbed.
 func clearLaunch(g generation, boot string) error {
 	dataDir := filepath.Join(g.path, "data")
 	if err := privateDir(dataDir, false); err != nil && !os.IsNotExist(err) {
@@ -141,7 +137,6 @@ func clearLaunch(g generation, boot string) error {
 	return nil
 }
 
-// shutdown is only called by the lifecycle operator.
 func shutdown(ctx context.Context, g generation, r storeRecord, boot string) (err error) {
 	ctx, cancel := context.WithTimeoutCause(ctx, lifecycleTimeout, ErrLifecycleTimeout)
 	defer cancel()
@@ -213,8 +208,6 @@ func stopOne(ctx context.Context, g generation, r storeRecord, boot string) erro
 	return shutdown(ctx, g, r, boot)
 }
 
-// Retention gives an idle postmaster one bounded proof attempt and doesn't
-// wait for its exit. Open, Close and Stop can settle the shutdown later.
 func tryStopIdle(ctx context.Context, g generation, r storeRecord, boot string) {
 	use, err := takeLock(ctx, filepath.Join(g.path, "use.lock"), r.Use, false, false)
 	if err != nil {
@@ -235,7 +228,6 @@ func tryStopIdle(ctx context.Context, g generation, r storeRecord, boot string) 
 	_ = live.conn.Close(ctx)
 }
 
-// Stop shuts down proved idle servers and reports any it could not stop.
 func Stop(ctx context.Context, dir string) error {
 	boot, err := prerequisites(dir)
 	if err != nil {
@@ -300,8 +292,6 @@ func cleanupRecord(g generation) (storeRecord, error) {
 	return r, nil
 }
 
-// A draft with only lock files cannot contain data. Hold every remaining
-// lock before removing their names, and leave directories with other entries alone.
 func removeLockShell(ctx context.Context, g generation) bool {
 	if !g.temp || g.number == 0 || privateDir(g.path, false) != nil {
 		return false
@@ -345,8 +335,6 @@ func discard(ctx context.Context, g generation, boot string, expected *storeReco
 	defer use.Close()
 	lock, err := serverLock(ctx, g, r)
 	if errors.Is(err, errLocked) && g.temp {
-		// An initializing child owns the lock but has no launch record. An
-		// abandoned bootstrap server can be stopped once it proves ready.
 		if _, err := loadLaunch(g); err != nil {
 			return
 		}

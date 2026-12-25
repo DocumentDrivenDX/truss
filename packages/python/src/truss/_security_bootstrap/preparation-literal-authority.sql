@@ -1,17 +1,11 @@
 -- SPDX-License-Identifier: MIT OR Apache-2.0
--- Private literal-only current-check component; not a permit or production gate.
--- Trusted original source/installer/executable custody remains a premise.
--- Install this helper under the existing excluded runtime owner. Never SET ROLE.
 CREATE FUNCTION truss.check_preparation_module_authority(packet pg_catalog.jsonb)
 RETURNS pg_catalog.oid LANGUAGE plpgsql SECURITY DEFINER
 SET search_path=pg_catalog,pg_temp SET lock_timeout='1ms' AS $$
 DECLARE person pg_catalog.oid; requirement pg_catalog.jsonb; target pg_catalog.jsonb;
 BEGIN
  person:=truss.runtime_person(false);target:=packet->'target';
- -- Record mutation retains the existing qualified record-owner writer rule.
  PERFORM truss.runtime_module_writer(target->>'documentId',target->>'moduleId');
- -- Interpreting a Field requires its declaration owner's reader rule. Changing
- -- its value does not invent a writer grant on that declaration module.
  FOR requirement IN SELECT value FROM jsonb_array_elements(packet->'readRequirements') LOOP
   IF NOT truss.runtime_can_read(requirement->'field'->>'documentId',requirement->'field'->>'moduleId') THEN
    RAISE EXCEPTION 'current Field declaration reader required' USING ERRCODE='42501';END IF;
@@ -23,8 +17,6 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.check_preparation_module_authority(jsonb) FROM PUBLIC;
 
--- Install under the excluded privileged owner to acquire native catalog locks.
--- It invokes the exact runtime-owner helper above, preserving session_user.
 CREATE FUNCTION truss.check_preparation_literal_authority(original_anchor pg_catalog.int4,original_nonce pg_catalog.uuid)
 RETURNS pg_catalog.jsonb LANGUAGE plpgsql SECURITY DEFINER
 SET search_path=pg_catalog,pg_temp SET lock_timeout='1ms' SET bytea_output='hex' AS $$
@@ -36,7 +28,6 @@ DECLARE observation pg_catalog.jsonb; packet pg_catalog.jsonb; producer pg_catal
  expected_roles pg_catalog.bytea[]; role_index pg_catalog.int4; role_match pg_catalog.bool:=false;
  needed_actions pg_catalog.text[]:='{}'; action pg_catalog.text; witness pg_catalog.jsonb; subject_mapping pg_catalog.jsonb;
 BEGIN
- -- Home prelocks precede private claim/source reads and policy/role cuts.
  LOCK TABLE ONLY truss.action_family_registration,truss.action_subject_binding,
   truss.action_role_binding IN ACCESS SHARE MODE NOWAIT;
  observation:=truss.observe_preparation_bridge(original_anchor,original_nonce);
@@ -74,8 +65,6 @@ BEGIN
    AND b.authentication_profile='truss.local-scram/0.1'
    AND b.installation_id=(SELECT installation_id FROM truss.catalog_runtime_installation WHERE singleton);
  IF NOT FOUND THEN RAISE EXCEPTION 'current enrolled human required' USING ERRCODE='42501';END IF;
- -- Native human identity and the original issued UMF codec witness are
- -- checked separately. This is correspondence, not logical Subject existence.
  person:=truss.check_preparation_module_authority(packet);
  IF person IS DISTINCT FROM subject.role_oid OR person IS DISTINCT FROM
   (SELECT data_role_oid FROM truss.preparation_attempt_anchor WHERE anchor_id=original_anchor AND anchor_nonce=original_nonce) THEN

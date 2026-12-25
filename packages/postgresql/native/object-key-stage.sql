@@ -1,5 +1,3 @@
--- Private already-encoded membership persistence; installed namespace/codec authority
--- and complete all-key planning remain the original protected producer's obligation.
 CREATE FUNCTION truss.runtime_stage_object_key(owner_id bigint,owner_type_id int,key_number smallint,
   original_namespace bytea,encoded_key bytea,original_context bytea)
 RETURNS text LANGUAGE plpgsql VOLATILE SECURITY INVOKER
@@ -31,7 +29,6 @@ BEGIN
     RAISE EXCEPTION 'unsupported original key reuse policy' USING ERRCODE='55000';
   END IF;
   namespace_route:=sha256(original_namespace);key_route:=sha256(encoded_key);
-  -- A native uniqueness race is a retry/refusal, never proof of empty membership.
   UPDATE truss.key_bucket_guard g SET generation=g.generation
     WHERE g.namespace_sha256=namespace_route AND g.key_sha256=key_route RETURNING g.generation INTO generation;
   IF NOT FOUND THEN

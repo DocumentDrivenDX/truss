@@ -1,7 +1,4 @@
--- CONTRACT-008: PostgreSQL 17 raw column observation proposal, not qualification.
--- $1 is the admitted exact namespace name; bind it as text, never interpolate SQL.
--- Caller owns the protected observation cut and bounded transport/row/byte budgets.
--- OIDs are raw local addresses, not stable physical identities or canonical meaning.
+-- CONTRACT-008
 SELECT n.nspname AS schema_name,
        c.relname AS relation_name,
        c.relkind::text AS relation_kind,
@@ -52,7 +49,3 @@ LEFT JOIN pg_catalog.pg_attrdef AS d
        ON d.adrelid = a.attrelid AND d.adnum = a.attnum
 WHERE n.nspname = $1::pg_catalog.text
 ORDER BY c.oid, a.attnum;
--- No expected-manifest join, kind filter, attnum > 0 or dropped-column exclusion.
--- Preserve rows before classifying table/index/system/internal/dropped attributes.
--- Display forms above are evidence only: ACL and missing values need native codecs.
--- Source this file unchanged in the admitted collector procedure artifact.

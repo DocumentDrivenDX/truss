@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Original pending-read timeout custody; buffered outbound remains unqualified."""
 import io
 import socket
 from ._native_pg8000 import NativeBoundaryRefusal
@@ -39,7 +38,6 @@ class NativeIngressDeadline:
                 raise NativeBoundaryRefusal('Original ingress custody changed')
             remaining = self.deadline.remaining_seconds()
             timeout = remaining if self.host_timeout is None else min(self.host_timeout, remaining)
-            # Cover the setter itself: a lost reply may follow its mutation.
             try:
                 self.socket.settimeout(timeout)
                 count = invoke()
@@ -68,7 +66,6 @@ class NativeIngressDeadline:
         return self._visit(original, submit)
 
     def checkpoint(self):
-        # No I/O or timeout mutation at the direct sink's flush barrier.
         try:
             if (self.failure is not None or self.gate.failed
                     or self.boundary._connection._sock is not self.gate

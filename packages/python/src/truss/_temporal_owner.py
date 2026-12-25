@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Pinned public owner inspection; no semantic resolver or JavaScript sidecar."""
 from hashlib import sha256
 from importlib import metadata
 from importlib.resources import files
@@ -43,15 +42,11 @@ def _source_resources(root,native):
 
 
 def _inspector():
-    # Canonical owner bytes/resources are a reviewed packaging input. An absent
-    # manifest cannot be replaced with an ambient source checkout or old bridge.
     try:
         root=files('truss').joinpath('_temporal_owner')
         from .catalog_runtime import _release
         native,_,_=_release()
         resources,source,source_digest=_source_resources(root,native)
-        # A source enrollment does not issue a compiled binding enrollment.
-        # The final approved combined Core cohort supplies these actual bytes.
         manifest_raw=root.joinpath('manifest.json').read_bytes()
         manifest=decode_owner_evidence_json(manifest_raw)
         manifest_digest=sha256(manifest_raw).hexdigest()
@@ -59,9 +54,6 @@ def _inspector():
             raise ValueError('Exact enrolled inspection owner required')
         if (set(manifest)!={'distribution','version','sourceSha256','sourceCommit','installedFiles','maximumWork'}
                 or manifest['distribution']!='umf-core' or manifest['sourceSha256']!=source_digest
-                # The compiled cohort can compose reviewed descendants while
-                # retaining the same original resource bytes. Bind both: the
-                # binary source identity and this exact resource manifest SHA.
                 or type(manifest['sourceCommit']) is not str or len(manifest['sourceCommit'])!=40
                 or any(c not in '0123456789abcdef' for c in manifest['sourceCommit'])
                 or type(manifest['maximumWork']) is not int or not 1<=manifest['maximumWork']<=sys.maxsize
@@ -104,17 +96,12 @@ def prepare_temporal_catalog(documents, *, bun_executable='bun', source_version=
         try:
             result=engine.inspect_access_views(source,selected,(),source_id='logical')
         except (TypeError,ValueError) as error:
-            # The public owner binding owns its numeric/resource envelope. Never
-            # coerce unsupported source values through binary floats here.
             raise PreparationRejected('producer_unavailable') from error
         raw=json.dumps(result,ensure_ascii=True,separators=(',',':'),allow_nan=False).encode()
         try:
             packets.append(inspection_packet(document,selected=selected,bindings=[],source_id='logical',
                                              owner_profile=profile,result_bytes=raw))
         except ValueError as error:
-            # Keep the owner's full ordered diagnostics, including unknown
-            # members, on the existing public rejection carrier. The cause
-            # retains the whole result bytes rather than an empty replacement.
             error.original_result_json=raw
             diagnostics=tuple(json.dumps(item,ensure_ascii=True,separators=(',',':'),allow_nan=False).encode()
                               for item in result.get('diagnostics',())) if type(result) is dict else ()

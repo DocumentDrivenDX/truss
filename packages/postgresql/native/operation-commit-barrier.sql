@@ -1,5 +1,3 @@
--- Development fail-closed barrier. Replace only with the complete admitted finalizer.
--- A phase flag is never substituted for complete row/non-row/journal/feed proof.
 CREATE FUNCTION truss.runtime_operation_commit_barrier() RETURNS trigger
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER
 SET search_path = pg_catalog, pg_temp

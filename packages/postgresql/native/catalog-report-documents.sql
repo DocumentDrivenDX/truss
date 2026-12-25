@@ -1,4 +1,3 @@
--- Private complete archive inventory; not complete report/input/provenance admission.
 CREATE FUNCTION truss.runtime_collect_report_documents(original_revision int)
 RETURNS TABLE(doc_id text,doc_revision text,content_sha256 text,ord text)
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
@@ -28,7 +27,6 @@ BEGIN
   OR first_ordinal<>0 OR last_ordinal::bigint<>count_documents-1 THEN
   RAISE EXCEPTION 'complete unique ordered document archive required' USING ERRCODE='55000';
  END IF;
- -- Complete preflight precedes result emission; no caller-supplied document inventory.
  FOR source IN SELECT d.* FROM truss.schema_doc d
   WHERE d.rev=original_revision ORDER BY d.ord LOOP
   IF source.doc_id IS NULL OR octet_length(source.doc_id) NOT BETWEEN 1 AND 4096

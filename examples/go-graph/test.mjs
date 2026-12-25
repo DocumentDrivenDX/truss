@@ -33,7 +33,6 @@ context.on('page', p => {
   p.on('pageerror', console.error)
   p.on('console', msg => {if (msg.type()==='error') console.error(msg.text().slice(0,300))})
 })
-// Hold EOF after delivering the changes and final line. The abort signal must end the stream.
 async function stall(page) {
   await page.evaluate(() => {
     const original = window.fetch

@@ -1,9 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Private original acquisition lifecycle; not source/authority admission.
-
-Only mediated native controls preserve this state. Any ordinary subsequent
-call closes it before invocation until a protected dispatcher is qualified.
-"""
 from dataclasses import dataclass
 from ._native_pg8000 import NativeBoundaryRefusal,NativeCall
 
@@ -84,7 +79,6 @@ class NativeEpochAcquisitions:
             self.records=(*self.records,record);gate.original_acquisition=record
             return record
     def before(self,control):
-        # No arbitrary SQL can change source while retaining a live record.
         if control is None:self.invalidate('unqualified-ordinary-call')
     def after(self,control,call,before):
         if (not call.capture_complete or call.driver_raised or call.final_status!=b'T'

@@ -1,6 +1,3 @@
--- Unexecuted PostgreSQL 17 namespace observation proposal.
--- $1: original admitted unique nonnull one-dimensional namespace oid[] <=256.
--- Includes deployment namespace and every reached lookup/definition namespace.
 SELECT n.tableoid::pg_catalog.oid::pg_catalog.text AS catalog_class_oid,
        n.oid::pg_catalog.text AS object_oid,
        n.nspowner::pg_catalog.text AS owner_oid,

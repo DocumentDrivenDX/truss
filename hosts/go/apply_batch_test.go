@@ -2,10 +2,6 @@
 
 package truss
 
-// graph.apply_batch through the Go host
-// (docs/helix/02-design/graph-copy-batch-write.md). Requires
-// TRUSS_TEST_DATABASE_URL (see scripts/with-host-test-cluster.py).
-
 import (
 	"context"
 	"errors"
@@ -69,8 +65,6 @@ func TestApplyBatch(t *testing.T) {
 		must(err)
 		return items, pos
 	}
-	// Each batch owns one short transaction: commit it, then advance the
-	// source checkpoint. A refused part rolls its own transaction back.
 	apply := func(b Batch, commit bool) (*BatchResult, error) {
 		t.Helper()
 		write, err := person.Begin(ctx)
@@ -88,8 +82,6 @@ func TestApplyBatch(t *testing.T) {
 		write, err := person.Begin(ctx)
 		must(err)
 		_, err = g.ApplyBatch(ctx, write, b)
-		// The savepoint cleanup left the caller's transaction usable; the
-		// caller commits the clean transaction instead of resending.
 		var probe int
 		must(write.QueryRow(ctx, "SELECT 1").Scan(&probe))
 		must(write.Commit(ctx))
@@ -110,8 +102,6 @@ func TestApplyBatch(t *testing.T) {
 		t.Fatalf("first part: %d items %q", len(items), pos)
 	}
 
-	// A later part commits after the reader's snapshot; the reader resumes
-	// from its saved position instead of starting over.
 	result, err = apply(secondPart, true)
 	must(err)
 	if *result != (BatchResult{Created: 2}) {
@@ -149,9 +139,6 @@ func TestApplyBatch(t *testing.T) {
 		t.Fatalf("resumed items are not two distinct identities: %+v", items)
 	}
 
-	// Max-one outgoing holds across batches: node 1 already carries link
-	// "one", so a second distinct outgoing link is refused with the qualified
-	// relationship tuple decoded from the runtime's three-part array.
 	var e *BatchError
 	preMultiplicity, _ := copyAll("")
 	err = refuse(Batch{PutLinks: []Link{link("dup", one, three)}})
@@ -173,7 +160,6 @@ func TestApplyBatch(t *testing.T) {
 	}
 	beforeEdit := posAfterSecond
 
-	// One batch changes a value and deletes the link naming the old target.
 	result, err = apply(Batch{PutNodes: []Node{node("1", "edited")}, DeleteLinks: []LinkRef{linkRef("one")}}, true)
 	must(err)
 	if *result != (BatchResult{Changed: 1, Deleted: 1}) {
@@ -193,7 +179,6 @@ func TestApplyBatch(t *testing.T) {
 		t.Fatalf("edit batch: edited=%v removed=%v %+v", edited, removed, items)
 	}
 
-	// Deleting a node and its surviving incident link together is valid.
 	live, _ := copyAll("")
 	if len(live) != 4 {
 		t.Fatalf("live before delete: %d", len(live))
@@ -217,9 +202,6 @@ func TestApplyBatch(t *testing.T) {
 		t.Fatalf("delete batch: %v %v %+v", goneNode, goneLink, items)
 	}
 
-	// A refused part writes nothing: the savepoint rolls back, the caller's
-	// transaction stays usable and may commit, and a corrected retry resumes
-	// from the saved cursor with both identities present.
 	preRefusal, cursor := copyAll("")
 	err = refuse(Batch{PutLinks: []Link{link("bad", node("9", "ghost"), one)}})
 	if !errors.As(err, &e) || e.Reason != "missing_end" {
@@ -260,7 +242,6 @@ func TestApplyBatch(t *testing.T) {
 		t.Fatalf("retry did not resume both identities: %+v", items)
 	}
 
-	// Local refusals never reach the database.
 	_, err = apply(Batch{PutNodes: make([]Node, BatchMaxOperations+1)}, false)
 	if !errors.As(err, &e) || e.Reason != "too_large" {
 		t.Fatalf("want too_large, got %v", err)
@@ -276,9 +257,6 @@ func TestApplyBatch(t *testing.T) {
 	}
 }
 
-// TestApplyBatchWireLimits measures batch sizes under Weft wire semantics:
-// U+2028 rides as literal UTF-8, an oversized cell refuses the batch on its
-// own, and a flood of nodes sharing one large value stops at the limit.
 func TestApplyBatchWireLimits(t *testing.T) {
 	ctx := t.Context()
 	must := func(err error) {
@@ -329,9 +307,6 @@ func TestApplyBatchWireLimits(t *testing.T) {
 	}
 	var e *BatchError
 
-	// Under wire semantics three 120k-character U+2028 titles fit the limit;
-	// Go's escaping would report them nearly twice the size and refuse a
-	// batch the runtime accepts.
 	lineSep := strings.Repeat("\u2028", 120_000)
 	must(apply(Batch{PutNodes: []Node{node("a", lineSep), node("b", lineSep), node("c", lineSep)}}))
 	read, err := person.Begin(ctx)
@@ -352,14 +327,11 @@ func TestApplyBatchWireLimits(t *testing.T) {
 		t.Fatalf("wire-fit batch applied %d nodes", titles)
 	}
 
-	// One cell larger than the whole limit refuses the batch as too_large.
 	err = apply(Batch{PutNodes: []Node{node("big", strings.Repeat("x", BatchMaxBytes))}})
 	if !errors.As(err, &e) || e.Reason != "too_large" {
 		t.Fatalf("want too_large for oversize cell, got %v", err)
 	}
 
-	// Nodes sharing one large value stop charging at the limit instead of
-	// materializing the whole document first.
 	shared := String(strings.Repeat("v", 1<<20))
 	flood := make([]Node, BatchMaxOperations)
 	for i := range flood {
@@ -374,9 +346,6 @@ func TestApplyBatchWireLimits(t *testing.T) {
 	}
 }
 
-// TestBatchWireCosts pins the incremental sizing helpers against wireJSON's
-// actual output, including U+2028, escaped backslashes, quotes, newlines and
-// control characters in keys, field names and cells.
 func TestBatchWireCosts(t *testing.T) {
 	nasty := "a\u2028b\\c\"d\n\u0001é"
 	keys := []Value{String("p"), String(nasty)}
@@ -420,7 +389,6 @@ func TestBatchWireCosts(t *testing.T) {
 			t.Fatalf("%s cost %d vs %d", pair.name, pair.got, want)
 		}
 	}
-	// Whole-document pricing including inter-item commas.
 	input := object{
 		"putNodes":    []object{nodeDoc, nodeDoc},
 		"putLinks":    []object{linkDoc},
@@ -435,12 +403,6 @@ func TestBatchWireCosts(t *testing.T) {
 	}
 }
 
-// TestApplyBatchDiagnosticBounds keeps host diagnostics inside the runtime's
-// envelope: field lists clip to five names with Truncated set, a field list
-// over the budget drops its fields with Truncated set, and one entry given up
-// on entirely stops all later listings, like runtime_graph_batch_refusal.
-// More than 100 refused entries stop listing too. Invalid batches return
-// before any statement runs, so no database is needed.
 func TestApplyBatchDiagnosticBounds(t *testing.T) {
 	ctx := context.Background()
 	g := &Graph{}
@@ -458,8 +420,6 @@ func TestApplyBatchDiagnosticBounds(t *testing.T) {
 		t.Fatalf("clipped diagnostics: %#v", e.Diagnostics)
 	}
 
-	// A field list that outruns the diagnostic budget keeps its entry with
-	// the fields dropped and Truncated set; later entries still list.
 	badNode := func(id, name string) Node {
 		return Node{Ref: Ref{NodeType{"docs", "docs", "Document"}, []Value{String("p"), String(id)}},
 			Fields: []Field{{name, Value{}}}}
@@ -479,9 +439,6 @@ func TestApplyBatchDiagnosticBounds(t *testing.T) {
 		t.Fatalf("listing stopped after a field drop: %#v", e.Diagnostics)
 	}
 
-	// Once one entry cannot fit at all, the budget is spent and no later
-	// entry lists. Size the first diagnostic to fill the budget exactly so
-	// any follow-up must be given up on.
 	base, berr := wireJSON(BatchDiagnostic{Array: "putNodes", Index: 0, Fields: []string{""}})
 	if berr != nil {
 		t.Fatal(berr)

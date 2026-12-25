@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""CLI keeps install refusals structured and success identity intact."""
 import unittest
 
 from truss import InstallRefused, Ok

@@ -1,6 +1,3 @@
--- Context0.3 private byte-capture component; strict origin decoding/profile and installed authority remain separate.
--- Internal operation admission on the original 0.13 registry.
--- No public EXECUTE or capability readiness. Full producer/finalizer follows separately.
 CREATE FUNCTION truss.runtime_admit_operation_with_asserted_origin(
   kind text, definition_bytes bytea, input_bytes bytea, prestate_bytes bytea,
   candidate_bytes bytea, obligation_bytes bytea, group_bytes bytea,
@@ -17,9 +14,6 @@ DECLARE
   item bytea;
   total_bytes bigint := 0;
 BEGIN
-  -- This component observes at an invoker boundary. Never capture a nested
-  -- definer owner as the selected operation actor. Full role OID/grammar and
-  -- original public-entry custody remain separately qualified obligations.
   IF current_user::text IS DISTINCT FROM (CASE
       WHEN current_setting('role')='none' THEN session_user::text
       ELSE current_setting('role') END) THEN
@@ -43,8 +37,6 @@ BEGIN
   IF total_bytes > 4194304 THEN
     RAISE EXCEPTION 'operation artifact aggregate bound' USING ERRCODE='54000';
   END IF;
-  -- Catalog exclusion precedes operation-registry and business locks.
-  -- Never upgrade an earlier shared head admission in this internal profile.
   IF kind='catalog-acceptance' THEN
     IF EXISTS(SELECT 1 FROM pg_locks l WHERE l.pid=pg_backend_pid() AND l.granted
         AND l.relation='truss.schema_head'::regclass AND l.mode IN ('RowShareLock','RowExclusiveLock'))

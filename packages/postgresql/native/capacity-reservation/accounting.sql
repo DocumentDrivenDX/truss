@@ -1,7 +1,3 @@
--- Private accounting component; not a public reservation/authority factory.
--- Original trusted producer supplies prevalidated plan/budgets and exact installed
--- originals. Full inventory/account/security/native-work admission is external.
--- No ordinary-role grant or installer readiness is established by this source.
 CREATE FUNCTION truss.capacity_reserve_original(
   issued_ordinal bigint, context_bytes bytea, plan_bytes bytea,
   row_budget bigint, byte_budget bigint, layout_bytes bytea, resource_bytes bytea
@@ -25,7 +21,6 @@ BEGIN
   IF actual_xid IS NULL THEN
     RAISE EXCEPTION 'original assigned transaction required' USING ERRCODE='55000';
   END IF;
-  -- The original producer must enter before every lower policy/key/owner lock.
   SELECT h.rev INTO STRICT head_revision FROM truss.schema_head h WHERE h.id=1 FOR SHARE;
   SELECT c.* INTO STRICT ledger FROM truss.row_home_capacity c WHERE c.singleton_id=1 FOR UPDATE;
   IF ledger.original_layout_bytes IS DISTINCT FROM layout_bytes
@@ -37,7 +32,6 @@ BEGIN
       AND (o.phase <> 'application_finalized' OR o.operation_ordinal >= issued_ordinal)) THEN
     RAISE EXCEPTION 'original issued operation frontier required' USING ERRCODE='55000';
   END IF;
-  -- Subtract before adding: no overflowing trial sum or capacity eviction.
   IF row_budget > 65536-ledger.retained_rows
     OR byte_budget > 536870912-ledger.retained_custody_bytes THEN
     RAISE EXCEPTION 'original capacity unavailable' USING ERRCODE='54000';
@@ -71,15 +65,12 @@ BEGIN
   END IF;
   actual_xid := pg_current_xact_id_if_assigned();
   IF actual_xid IS NULL THEN RAISE EXCEPTION 'original assigned transaction required' USING ERRCODE='55000'; END IF;
-  -- No FOR UPDATE: the original reserve UPDATE already owns the ledger through
-  -- termination. Observers cannot acquire an earlier capacity lock here.
   SELECT c.* INTO STRICT ledger FROM truss.row_home_capacity c WHERE c.singleton_id=1;
   IF ledger.reservation_writer_xid IS DISTINCT FROM actual_xid
     OR ledger.reservation_context_bytes IS DISTINCT FROM context_bytes
     OR ledger.reservation_plan_bytes IS DISTINCT FROM plan_bytes THEN
     RAISE EXCEPTION 'original held reservation required' USING ERRCODE='55000';
   END IF;
-  -- Unique unfinished scope, not latest ordinal or a caller-selected operation.
   SELECT o.* INTO STRICT operation FROM truss.row_home_operation o
   WHERE o.original_writer_xid=actual_xid AND o.phase <> 'application_finalized';
   IF operation.operation_ordinal IS DISTINCT FROM ledger.reservation_operation_ordinal
@@ -90,15 +81,12 @@ BEGIN
     OR removed_bytes > ledger.retained_custody_bytes THEN
     RAISE EXCEPTION 'original event capacity unavailable' USING ERRCODE='54000';
   END IF;
-  -- Producer independently derives complete OLD/NEW membership and exact row/
-  -- carrier/overhead deltas; arithmetic cannot authenticate these supplied deltas.
   UPDATE truss.row_home_capacity
   SET retained_rows=retained_rows+new_rows,
     retained_custody_bytes=retained_custody_bytes-removed_bytes+positive_growth_bytes,
     reserved_rows=reserved_rows-new_rows,
     reserved_custody_bytes=reserved_custody_bytes-positive_growth_bytes
   WHERE singleton_id=1;
-  -- Shrink never refunds remaining capacity. Immutable initial budgets remain.
 END;
 $$;
 REVOKE ALL ON FUNCTION truss.capacity_transfer_original(bytea,bytea,bigint,bigint,bigint) FROM PUBLIC;
@@ -134,8 +122,6 @@ BEGIN
       WHERE o.original_writer_xid=actual_xid AND o.phase <> 'application_finalized') THEN
     RAISE EXCEPTION 'unfinished transaction scope cannot release reservation' USING ERRCODE='55000';
   END IF;
-  -- Full protected finalizer establishes complete original guards/results; phase
-  -- CHECKs alone do not confer it. Release only remaining, never initial totals.
   UPDATE truss.row_home_capacity SET reserved_rows=0,reserved_custody_bytes=0,
     reservation_writer_xid=NULL,reservation_operation_ordinal=NULL,
     reservation_context_bytes=NULL,reservation_plan_bytes=NULL,

@@ -1,4 +1,3 @@
--- Private new-only retained-state parity. Full lifecycle/report qualification separate.
 CREATE FUNCTION truss.runtime_verify_new_catalog_prestate(original_revision int) RETURNS void
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE op truss.row_home_operation%ROWTYPE; original jsonb; actual jsonb; profile text; retained_bindings jsonb;

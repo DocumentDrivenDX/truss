@@ -1,13 +1,7 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Static original query-source correspondence, never consumer admission."""
 from dataclasses import dataclass
-from functools import lru_cache
 from hashlib import sha256
 import json
-import re
-from pathlib import Path
-from ._current_query_computation import current_query_owner_asset_sha256,verify_current_query_owner_assets
-from ._embedded_release import MANIFEST_SHA256 as EMBEDDED_MANIFEST_SHA256
 from ._owner_evidence_json import decode_owner_evidence_json, same_owner_evidence
 from ._umf_key_tuples import _same_json_meaning
 
@@ -18,67 +12,20 @@ class CurrentQueryOriginals:
     consumer_bytes: bytes
 
 
-_CURRENT_CONSUMER={'profile': 'truss-current-query-consumer/0.2-candidate', 'umfRevision': '9ff2ba12271be889aad81c09695487e14655893d', 'umfBundleSha256': '5c0996adf80552753899d7b3e196b93f7641bdf82d6bbb30dace8c90ad1ff004', 'umfManifestSha256': '16df44d7d0d1ce2a59c9b12129ab803f025d3fdb4a4aefdf98474b9e22fcbc62', 'resultAbi': 'weft.postgresql.current-values/0.2-candidate', 'embeddedRuntime': 'mini-racer==0.14.1', 'embeddedProfile': 'truss.embedded-v8/2', 'embeddedV8Version': '14.4.258.23'}
-_CURRENT_CONSUMER['embeddedManifestSha256']=EMBEDDED_MANIFEST_SHA256
-
-# Current selected Weft0.4.51 only, with exact qualified wheel/module identities.
-# Historical consumer snapshots remain evidence, not runtime compatibility modes.
-_CONSUMER_COHORTS=(
-    {**_CURRENT_CONSUMER,
-        'weftRevision':'557153731e9f5d0583193a1189a07c6ed485d3d3',
-        'weftWheelSha256':'e60e552f02c670b43a43111b08d26d6b415aaa9b9de42f241c37ad1d9fdd2487',
-        'weftModuleSha256':'34691932af5b84a3e8629b318aa69e88a5e2df46e47ffc143b4950aa6defc5aa'},
-    {**_CURRENT_CONSUMER,
-        'weftRevision':'557153731e9f5d0583193a1189a07c6ed485d3d3',
-        'weftWheelSha256':'a23142f12b59444138b588a8a764666b025552a14036f62d83af022153f1a0a5',
-        'weftModuleSha256':'ef293922003832fbd87041a28c6dbde33927fee573270f203aa51daf06bcd445'},
-)
-
-
-@lru_cache(maxsize=1)
 def _actual_consumer_json():
-    try:
-        import weft.weft as native
-        digest=_actual_weft_module_sha256()
-        cohorts=[c for c in _CONSUMER_COHORTS if c['weftModuleSha256']==digest]
-        if (len(cohorts)!=1 or not callable(native.CurrentQueryPreparation.native_request_json)
-                or not callable(native.CurrentQueryPreparation.lower_postgresql_current_rows_candidate_json)):
-            raise ValueError('Actual selected original Weft ABI2 module required')
-        verify_current_query_owner_assets()
-        consumer=cohorts[0]
-        if (current_query_owner_asset_sha256('manifest.json')!=consumer['umfManifestSha256']
-                or current_query_owner_asset_sha256('current-query-child.mjs')!=consumer['umfBundleSha256']):
-            raise ValueError('Actual original UMF consumer required')
-    except (ImportError,AttributeError,OSError) as error:
-        raise ValueError('Actual selected original Weft ABI2 module required') from error
-    return json.dumps(cohorts[0],separators=(',',':')).encode()
-
-
-@lru_cache(maxsize=1)
-def _actual_weft_module_sha256():
-    """Identify the installed native module once; package changes need restart."""
-    try:
-        import weft.weft as native
-        return sha256(Path(native.__file__).read_bytes()).hexdigest()
-    except (ImportError,AttributeError,OSError) as error:
-        raise ValueError('Actual selected original Weft ABI2 module required') from error
+    raise ValueError('Current-query computation is unavailable: UMF security evaluation has no native (non-JavaScript) implementation')
 
 
 def _actual_consumer():
-    # The selected native module and installed UMF assets are immutable for
-    # this process. Return a fresh mapping so callers cannot mutate the cache.
     return decode_owner_evidence_json(_actual_consumer_json())
 
 
 def _match_consumer(consumer):
-    # Compare the whole retained selection with the actual module's exact
-    # cohort. Another known wheel still requires explicit source migration.
     if not same_owner_evidence(consumer,_actual_consumer()):
         raise ValueError('Unsupported exact query consumer selection')
 
 
 def prepare_current_query_originals(opaque_sources_bytes):
-    """Select known installed computation bytes; native registration validates sources."""
     if type(opaque_sources_bytes) is not bytes or not 1<=len(opaque_sources_bytes)<=4194304:
         raise ValueError('Bounded immutable original opaque source bytes required')
     consumer=_actual_consumer()
@@ -128,7 +75,6 @@ def require_current_model_correspondence(initialize_bytes,accepted_request_bytes
 
 
 def check_query_originals(originals, initialize_bytes, accepted_request_bytes):
-    """Check retained transport and source correspondence; owners check semantics."""
     if type(originals) is not CurrentQueryOriginals:
         raise ValueError('Immutable original query sources required')
     for raw in (originals.opaque_sources_bytes, originals.consumer_bytes):
@@ -176,18 +122,5 @@ def check_query_originals(originals, initialize_bytes, accepted_request_bytes):
             or binding['sha256']!=by_role['native-binding']['sha256']):
         raise ValueError('Original static Weft binding correspondence required')
     consumer=decode_owner_evidence_json(originals.consumer_bytes)
-    fields={'profile','umfRevision','umfBundleSha256','umfManifestSha256',
-            'weftRevision','weftWheelSha256','weftModuleSha256','resultAbi',
-            'embeddedRuntime','embeddedProfile','embeddedManifestSha256','embeddedV8Version'}
-    if (type(consumer) is not dict or set(consumer)!=fields
-            or consumer['profile']!='truss-current-query-consumer/0.2-candidate'
-            or any(type(v) is not str or not v for v in consumer.values())
-            or any(re.fullmatch('[0-9a-f]{64}',consumer[k]) is None for k in fields if k.endswith('Sha256'))
-            or re.fullmatch('[0-9a-f]{40}',consumer['umfRevision']) is None
-            or re.fullmatch('[0-9a-f]{40}',consumer['weftRevision']) is None
-            or consumer['resultAbi']!='weft.postgresql.current-values/0.2-candidate'):
-        raise ValueError('Explicit exact query consumer/result ABI selection required')
     _match_consumer(consumer)
-    # Exact installed computation bytes do not authenticate a native query,
-    # admit the policy, or qualify a private executor's result release.
     return originals

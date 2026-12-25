@@ -1,4 +1,3 @@
--- Administrative candidate: pending feed registration from immutable original custody.
 CREATE FUNCTION truss.runtime_register_current_union_revision_custody_candidate(w text,o text,g text)
 RETURNS TABLE(writer_xid text,operation_ordinal text,effect_generation text,parent_record_hex text,member_record_hex text,scope text,feed_qualified boolean)
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER
@@ -90,7 +89,6 @@ BEGIN
   'profile',profile->'clockProfile','originalWriteAt',to_char(custody.original_write_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'))));
  IF clock_bytes IS DISTINCT FROM custody.original_fact_clock_bytes THEN
   RAISE EXCEPTION 'original retained clock profile and timestamp correspondence required' USING ERRCODE='55000'; END IF;
- -- Read-only independent correspondence; the registered bytes remain custody originals.
  SELECT * INTO STRICT revision_row FROM truss.schema_rev r WHERE r.rev=revision;
  SELECT r.report_bytes INTO STRICT original_report FROM truss.catalog_acceptance_report r WHERE r.rev=revision;
  IF (SELECT count(*) FROM truss.catalog_acceptance_report)<>1
@@ -173,7 +171,6 @@ BEGIN
  planned_member.original_fact_key_profile_bytes:=key_profile;planned_member.original_payload_bytes:=payload;
  planned_member.original_payload_profile_bytes:=payload_profile;planned_member.original_payload_sha256:=sha256(payload);
  planned_member.original_owner_context_bytes:=owner_bytes;
- -- Preserve the original custody clock; registration never samples a new clock.
  original_write_at:=custody.original_write_at;
  IF NOT isfinite(original_write_at) OR extract(year FROM original_write_at AT TIME ZONE 'UTC') NOT BETWEEN 1 AND 9999 THEN
   RAISE EXCEPTION 'finite native member write clock required' USING ERRCODE='55000'; END IF;

@@ -1,5 +1,3 @@
--- Transactional import-load audit evidence. Rows are written by the native
--- batch processor in the same transaction as its chunk effects.
 CREATE TABLE truss.runtime_import_audit_access (
  document_id text NOT NULL COLLATE pg_catalog."C",
  module text NOT NULL COLLATE pg_catalog."C",
@@ -10,9 +8,6 @@ CREATE TABLE truss.runtime_import_audit_access (
 );
 REVOKE ALL ON truss.runtime_import_audit_access FROM PUBLIC;
 
--- Query membership rows under this invocation's snapshot. pg_has_role can use
--- a role cache warmed by a nested SECURITY DEFINER call, so it is not used for
--- audit authority decisions.
 CREATE FUNCTION truss.runtime_audit_role_member(selected_actor oid,selected_role oid) RETURNS boolean
 LANGUAGE sql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
  WITH RECURSIVE inherited(role_oid) AS (

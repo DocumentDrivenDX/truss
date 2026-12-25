@@ -1,8 +1,6 @@
 -- SPDX-License-Identifier: MIT OR Apache-2.0
 -- Bounded changes to the copy-store graph (CONTRACT-016).
 
--- No old text, full keys, submitted values or rendered items are held in the plan.
--- Negative node IDs stand for the input indices of planned node inserts.
 CREATE FUNCTION truss.runtime_graph_batch_entries(items jsonb[]) RETURNS TABLE (
  seq bigint,operation int, idx int, kind text, type_id int, record_type int, key_num smallint, key_hash bytea,
  source_type int, source_hash bytea, target_type int, target_hash bytea,
@@ -177,9 +175,6 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_graph_batch_render(jsonb,jsonb,bigint[],bigint[]) FROM PUBLIC;
 
--- The limit is on candidate rows, including those the plan already removes.
--- Count and check the very same capped prefix from the directional index.
--- A 2,049th incident row must survive because the entire batch names at most 2,048 keys.
 CREATE FUNCTION truss.runtime_graph_batch_incident(node_id bigint,outgoing boolean,named_edges jsonb,budget int)
 RETURNS TABLE(scanned int,survives boolean)
 LANGUAGE plpgsql STABLE SET search_path=pg_catalog,pg_temp SET enable_bitmapscan=off AS $$
@@ -261,8 +256,6 @@ BEGIN
   IF side.minimum=0 AND side.maximum IS NULL THEN CONTINUE; END IF;
   scanned:=0;
   IF side.node_id>0 AND side.delta<=coalesce(side.maximum,side.delta) THEN
-   -- Need at most a minimum witness when there is no upper bound, or the
-   -- first overflow witness otherwise. Account for the final degree delta.
    threshold:=greatest(0,side.minimum::bigint-side.delta,side.maximum::bigint+1-side.delta);
    scanned:=truss.runtime_graph_batch_degree(side.node_id,side.rel_id,side.outgoing,least(budget,threshold)::int);
    IF scanned=budget AND scanned<threshold THEN RETURN truss.runtime_graph_batch_refusal('work_limit'); END IF;
@@ -412,7 +405,6 @@ BEGIN
  IF n>2048 THEN RETURN truss.runtime_graph_batch_refusal('too_large'); END IF;
  IF n=0 THEN RAISE EXCEPTION 'graph batch entries required' USING ERRCODE='22023'; END IF;
 
- -- Check every wire envelope before reporting catalog failures.
  FOR op IN 1..4 LOOP
   IF EXISTS(
    SELECT FROM jsonb_array_elements(submitted->truss.runtime_graph_batch_array(op)) a(body)
@@ -483,8 +475,6 @@ BEGIN
  END LOOP;
  IF cardinality(diagnostics)>0 THEN RETURN truss.runtime_graph_batch_refusal('invalid',diagnostics,clipped); END IF;
 
- -- A digest identifies a candidate only. Re-derive and compare the full key
- -- on a match, including repeated authored entries and endpoint references.
  FOR group_of_keys IN
   SELECT array_agg(a.seq::int ORDER BY a.seq) AS ords
   FROM truss.runtime_graph_batch_entries(items) a GROUP BY a.kind,a.type_id,a.key_hash HAVING count(*)>1

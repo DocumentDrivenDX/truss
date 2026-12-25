@@ -1,7 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Python handoff parity with the original TypeScript and native codecs."""
 import json
-import subprocess
 import unittest
 from pathlib import Path
 from truss._canonical_wire_tree import prepare_canonical_wire_tree
@@ -15,12 +13,13 @@ VECTORS=(b'null',b'false',b'[]',b'{"b":"line\\n\\u0000","a":true}',
 
 class CanonicalWireTreeTests(unittest.TestCase):
     def test_original_typescript_handoff_parity(self):
-        for wire in VECTORS:
+        cases=json.loads((ROOT/'packages/python/tests/fixtures/canonical-wire-tree.json').read_text())
+        self.assertEqual([bytes.fromhex(case['wireHex']) for case in cases],list(VECTORS))
+        for case in cases:
+            wire=bytes.fromhex(case['wireHex'])
             with self.subTest(wire=wire):
                 result=prepare_canonical_wire_tree(wire)
-                owner=subprocess.run([__import__('bun_path').BUN,str(ROOT/'packages/python/tests/tools/canonical-wire-tree.ts')],
-                    input=wire,capture_output=True,check=True)
-                expected=json.loads(owner.stdout)
+                expected=case['expected']
                 self.assertEqual(result.original_utf8_hex,expected['originalUtf8Hex'])
                 self.assertEqual(result.native_tree_text,expected['nativeTreeText'])
                 self.assertEqual(result.native_task_count,expected['nativeTaskCount'])

@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Custody syntax profile controls; no native registry or semantic admission."""
 import unittest
 from truss._acceptance_json import (
     AcceptanceJsonError, decode_acceptance_json, decode_row_operation_json,
@@ -36,7 +35,6 @@ class RowOperationJsonTests(unittest.TestCase):
             {'ordinal': '0', 'operationIdentity': 'native-7'},
             {'ordinal': '1', 'operationIdentity': 'native-11'},
         ])
-        # This incomplete body is valid syntax only, never semantic admission.
         self.assertEqual(original[:2], b'{ ')
 
     def test_strict_grammar_remains_shared(self):

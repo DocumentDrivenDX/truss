@@ -8,7 +8,6 @@ export interface SecurityPhysicalType {
   keyFields: { ref: SecurityPhysicalType['type']; column: string }[];
   fields: { ref: SecurityPhysicalType['type']; column: string }[];
   home: { schema: string; table: string };
-  /** Qualified native row-type selection; model-to-native identity is host-owned. */
   discriminator?: { column: string; carrier: 'text' | 'int4' | 'int8'; value: string };
   endpoints?: { role: string; target: SecurityPhysicalType['type']; fields: SecurityPhysicalType['type'][] }[];
 }
@@ -30,16 +29,11 @@ function identifier(v: unknown): string {
   const value = text(v); if (new TextEncoder().encode(value).length > 63) return refuse();
   return '"' + value.replaceAll('"', '""') + '"';
 }
-/** Source must come from the admitted compiler boundary; JSON shape is not authority.
- * Resource keys are native function parameters in their original declared order. */
 export function lowerSecurityRowPredicate(input: {
   logicalPlan: unknown; action: string; target: SecurityPhysicalType['type'];
   subject: SecurityPhysicalType['type']; subjectLoginColumn: string;
   types: readonly SecurityPredicateType[];
-  /** Shared resource homes also require the original row discriminator parameter. */
   resourceDiscriminatorParameter?: number;
-  /** Original resource-row fields, in argument order after keys/discriminator.
-   * Host must prove row/value/codec correspondence; caller assertions are not facts. */
   resourceFieldParameters?: readonly SecurityPhysicalType['type'][];
 }): string {
   const plan = object(input.logicalPlan, ['version', 'rules']);
@@ -167,7 +161,6 @@ export function lowerSecurityRowPredicate(input: {
     const nested = new Map(vars); nested.set(x.slot, { type, alias });
     const child = expression(x.condition, nested, depth + 1); if (child.length > 80000) return refuse();
     const scan = ' FROM ' + table(type) + ' AS ' + identifier(alias) + ' WHERE ' + (type.discriminator ? '(' + selectedRow(type, alias) + ') AND ' : '') + '(' + child + ')';
-    // EXISTS must preserve U when no true row exists but an unknown row does.
     return bounded('(CASE WHEN EXISTS(SELECT 1' + scan + ' IS TRUE) THEN TRUE WHEN EXISTS(SELECT 1' + scan + ' IS NULL) THEN NULL::pg_catalog.bool ELSE FALSE END)');
   };
   const effects = { permit: [] as string[], require: [] as string[], forbid: [] as string[] };
@@ -182,10 +175,6 @@ export function lowerSecurityRowPredicate(input: {
     (effects.permit.length > 1 ? effects.permit.map(p => ' AND (' + p + ') IS NOT NULL').join('') : '') +
     effects.require.map(p => ' AND (' + p + ') IS TRUE').join('') + effects.forbid.map(p => ' AND (' + p + ') IS FALSE').join('');
   const root = resourceSelection ? '($' + input.resourceDiscriminatorParameter + ' OPERATOR(pg_catalog.=) ' + literal(resourceSelection.value) + '::pg_catalog.' + resourceSelection.carrier + ') IS TRUE AND ' : '';
-  // Construction issuance is not authority. These checks establish only the
-  // candidate's local validity; host source/cut/issuer admission remains required.
-  // SQL AND is not an evaluation-order barrier. The host must separately preflight
-  // sources, including the outer resource and any subject not scanned here.
   const validity=[...usedSources].map(source=>'((SELECT valid FROM ('+source.validitySql+') candidate_validity)::pg_catalog.bool) IS TRUE AND ').join('');
   return bounded('(' + validity + root + result + ')');
 }

@@ -1,4 +1,5 @@
-/** Proposed CONTRACT-004/009 input; full runtime/domain validation remains gated. */
+// CONTRACT-004
+// CONTRACT-009
 import type {ExactValue, TypedIdentity} from './truss-history-v0.1';
 import type {ProfilePin} from './truss-acceptance-input-v0.1';
 export type ObjectReference = {
@@ -57,7 +58,6 @@ export interface GroupSemanticInput {
   readonly layoutProfile: ProfilePin;
   readonly mutationProfile: ProfilePin;
   readonly valueProfile: ProfilePin;
-  /** Current-head observation is execution context, not a rewritten retry input. */
   readonly catalog: {readonly selection: 'current'} |
     {readonly selection: 'pinned'; readonly revision: string; readonly modelBundleSha256: string};
   readonly operations: readonly [GroupOperation, ...GroupOperation[]];
@@ -69,6 +69,5 @@ export interface RequestIdentity {
   readonly authorizedScopeIdentity: string;
   readonly requestId: string;
   readonly inputProfile: 'truss-group-input/0.1.0';
-  /** Claimed hash is runtime verified from input; never equality authority. */
   readonly claimedSha256?: string;
 }

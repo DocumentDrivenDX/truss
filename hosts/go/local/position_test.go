@@ -269,7 +269,6 @@ func TestPositionAcrossRestart(t *testing.T) {
 		rec := s.rec
 		must(t, s.Close())
 
-		// Verify real pg_control after clean shutdown matches our parser and store record.
 		sysID, err := strconv.ParseUint(rec.Installed.System, 10, 64)
 		must(t, err)
 		servingInfo, err := os.Lstat(filepath.Join(gen.path, "serving.json"))
@@ -280,7 +279,6 @@ func TestPositionAcrossRestart(t *testing.T) {
 				ok, ctrl, servingInfo.ModTime().Unix())
 		}
 
-		// Reopen cleanly: epoch stays and old position returns no spurious changes.
 		s2, err := openTestStore(ctx, o)
 		must(t, err)
 		after1 := snapshot(t, ctx, s2)
@@ -293,7 +291,6 @@ func TestPositionAcrossRestart(t *testing.T) {
 			t.Fatalf("expected 0 changes right after clean reopen, got %d", len(none))
 		}
 
-		// Write changes, cleanly close again, reopen again, and resume from pos1 and pos2.
 		must(t, s2.Write(ctx, func(tx pgx.Tx) error {
 			_, err := s2.Graph().Replace(ctx, tx, []truss.Scope{{
 				Name:  "alpha",
@@ -371,7 +368,6 @@ func TestPositionAcrossRestart(t *testing.T) {
 		before := snapshot(t, ctx, s)
 		gen, rec, pid := s.gen, s.rec, s.pid
 
-		// Crash the postmaster abruptly with SIGKILL.
 		must(t, unix.Kill(pid, unix.SIGKILL))
 		wait, cancel := context.WithTimeout(ctx, testStartupTimeout)
 		defer cancel()
@@ -419,8 +415,6 @@ func TestPositionAcrossRestart(t *testing.T) {
 		gen := s.gen
 		must(t, s.Close())
 
-		// 1. Copy the whole store directory to another Dir: gets a fresh generation,
-		// so the old position cannot work (ErrNotReady before replace, epoch start-over after).
 		copiedDir := filepath.Join(root, "copy-dst")
 		copied := Options{Dir: copiedDir, Cache: o.Cache, Catalog: catalog}
 		copyTree(t, o.Dir, copied.Dir)
@@ -442,9 +436,6 @@ func TestPositionAcrossRestart(t *testing.T) {
 		wantStartOverEpoch(t, err)
 		must(t, sCopy.Close())
 
-		// 2. Replace only data/ with a clean copy (new data-directory inode while
-		// store.json, launch.json, serving.json and pg_control stay intact):
-		// must reset the epoch and force start-over.
 		dataDir := filepath.Join(gen.path, "data")
 		dataCopy := filepath.Join(root, "copy-data-tmp")
 		copyTree(t, dataDir, dataCopy)
@@ -464,7 +455,6 @@ func TestPositionAcrossRestart(t *testing.T) {
 	})
 
 	t.Run("position before lost writes starts over", func(t *testing.T) {
-		// Case A: position taken before writes that are lost in a crash (kill -9).
 		o := baseOpts("lost-crash")
 		s, err := openTestStore(ctx, o)
 		must(t, err)
@@ -479,7 +469,6 @@ func TestPositionAcrossRestart(t *testing.T) {
 		must(t, err)
 		gen, rec, pid := s.gen, s.rec, s.pid
 
-		// Start a replace that writes new rows and obtains an xid, then kill -9 before commit.
 		tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted, AccessMode: pgx.ReadWrite})
 		must(t, err)
 		_, err = s.Graph().Replace(ctx, tx, []truss.Scope{{
@@ -507,8 +496,6 @@ func TestPositionAcrossRestart(t *testing.T) {
 		}
 		must(t, reopened.Close())
 
-		// Case B: position taken before committed writes that are later lost by
-		// restoring a cleanly shut down pre-write copy of data/.
 		o2 := baseOpts("lost-restore")
 		s1, err := openTestStore(ctx, o2)
 		must(t, err)
@@ -524,11 +511,9 @@ func TestPositionAcrossRestart(t *testing.T) {
 		gen2 := s1.gen
 		must(t, s1.Close())
 
-		// Save a clean shutdown copy of data/ before the next write.
 		backupData := filepath.Join(root, "lost-restore-backup")
 		copyTree(t, filepath.Join(gen2.path, "data"), backupData)
 
-		// Reopen cleanly, commit more writes, and record a position after them too.
 		s2, err := openTestStore(ctx, o2)
 		must(t, err)
 		must(t, s2.Write(ctx, func(tx pgx.Tx) error {
@@ -545,7 +530,6 @@ func TestPositionAcrossRestart(t *testing.T) {
 		}
 		must(t, s2.Close())
 
-		// Lose the committed v2.md write by restoring the earlier clean data/.
 		dataDir2 := filepath.Join(gen2.path, "data")
 		must(t, os.RemoveAll(dataDir2))
 		must(t, os.Rename(backupData, dataDir2))
@@ -597,11 +581,9 @@ func TestPositionAcrossRestart(t *testing.T) {
 			must(t, s.Close())
 		}
 
-		// 1. Missing serving.json resets the epoch.
 		must(t, os.Remove(filepath.Join(gen.path, "serving.json")))
 		reopenExpectReset("missing serving.json")
 
-		// 2. Unreadable serving.json fails cleanRestart (and clearLaunch rebuilds rather than keeping epoch).
 		servingPath := filepath.Join(gen.path, "serving.json")
 		must(t, os.Chmod(servingPath, 0000))
 		if got := cleanRestart(gen, rec, boot); got.epoch != "" {
@@ -609,7 +591,6 @@ func TestPositionAcrossRestart(t *testing.T) {
 		}
 		must(t, os.Chmod(servingPath, 0600))
 
-		// 3. Unreadable pg_control fails cleanRestart.
 		ctrlPath := filepath.Join(gen.path, "data", "global", "pg_control")
 		must(t, os.Chmod(ctrlPath, 0000))
 		if got := cleanRestart(gen, rec, boot); got.epoch != "" {
@@ -617,7 +598,6 @@ func TestPositionAcrossRestart(t *testing.T) {
 		}
 		must(t, os.Chmod(ctrlPath, 0600))
 
-		// 4. Mismatched epoch in serving.json resets the epoch.
 		l, err := loadLaunch(gen)
 		must(t, err)
 		srv, err := loadServing(gen, l)
@@ -626,21 +606,18 @@ func TestPositionAcrossRestart(t *testing.T) {
 		must(t, record(servingPath, srv))
 		reopenExpectReset("mismatched serving.json epoch")
 
-		// 5. Different DataID.Device within the same boot resets the epoch.
 		l, err = loadLaunch(gen)
 		must(t, err)
 		l.DataID.Device++
 		must(t, record(filepath.Join(gen.path, "launch.json"), l))
 		reopenExpectReset("different DataID.Device on same boot")
 
-		// 6. Launch naming a different pgserver archive digest resets the epoch.
 		l, err = loadLaunch(gen)
 		must(t, err)
 		l.Program = filepath.Join(o.Cache, "postgres", zeroDigest, "bin", "postgres")
 		must(t, record(filepath.Join(gen.path, "launch.json"), l))
 		reopenExpectReset("different archive program in launch.json")
 
-		// 7. Different Boot (simulated reboot) with unchanged DataID.Inode keeps the epoch.
 		l, err = loadLaunch(gen)
 		must(t, err)
 		l.Boot = "previous-boot"
@@ -656,7 +633,6 @@ func TestPositionAcrossRestart(t *testing.T) {
 		pos = nextPos
 		must(t, s.Close())
 
-		// 8. Unfinished recovery (DB_SHUTDOWNED_IN_RECOVERY in pg_control) resets the epoch.
 		rawCtrl, err := os.ReadFile(ctrlPath)
 		must(t, err)
 		binary.LittleEndian.PutUint32(rawCtrl[pgControlOffState:], 2) // DB_SHUTDOWNED_IN_RECOVERY
@@ -664,9 +640,6 @@ func TestPositionAcrossRestart(t *testing.T) {
 		must(t, os.WriteFile(ctrlPath, rawCtrl, 0600))
 		reopenExpectReset("DB_SHUTDOWNED_IN_RECOVERY")
 
-		// 9. Archive recovery (recovery.signal + restore_command = 'false') advances
-		// timeline to 2 and resets the epoch on reopen, and also keeps resetting on
-		// subsequent reopens because timeline is no longer 1.
 		autoConf := filepath.Join(gen.path, "data", "postgresql.auto.conf")
 		must(t, os.WriteFile(autoConf, []byte("hot_standby = off\nrestore_command = 'false'\n"), 0600))
 		must(t, os.WriteFile(filepath.Join(gen.path, "data", "recovery.signal"), nil, 0600))
@@ -691,8 +664,6 @@ func TestPositionAcrossRestart(t *testing.T) {
 		gen := s.gen
 		must(t, s.Close())
 
-		// Simulate a data-only in-place restore whose shutdown checkpoint predates
-		// the current launch's serving.json, while keeping data/'s inode intact.
 		servingPath := filepath.Join(gen.path, "serving.json")
 		ctrl, ok := readControlData(filepath.Join(gen.path, "data"))
 		if !ok {
@@ -727,7 +698,6 @@ func TestPositionAcrossRestart(t *testing.T) {
 		gen := s1.gen
 		must(t, s1.Close())
 
-		// Back up data/, launch.json and serving.json (including mtimes) at v1.
 		backupDir := filepath.Join(root, "inplace-backup")
 		copyTree(t, filepath.Join(gen.path, "data"), filepath.Join(backupDir, "data"))
 		backupLaunch, err := os.ReadFile(filepath.Join(gen.path, "launch.json"))
@@ -737,7 +707,6 @@ func TestPositionAcrossRestart(t *testing.T) {
 		backupServingInfo, err := os.Lstat(filepath.Join(gen.path, "serving.json"))
 		must(t, err)
 
-		// Reopen cleanly, write v2, capture a position after v2, then close cleanly.
 		s2, err := openTestStore(ctx, o)
 		must(t, err)
 		must(t, s2.Write(ctx, func(tx pgx.Tx) error {
@@ -751,9 +720,6 @@ func TestPositionAcrossRestart(t *testing.T) {
 		must(t, err)
 		must(t, s2.Close())
 
-		// Restore data/ IN PLACE (preserving data/'s exact inode) and restore the
-		// older launch.json and serving.json with preserved mtime (simulating an
-		// in-place whole-generation restore or snapshot rollback).
 		dataDir := filepath.Join(gen.path, "data")
 		beforeDataInfo, err := os.Lstat(dataDir)
 		must(t, err)
@@ -772,12 +738,8 @@ func TestPositionAcrossRestart(t *testing.T) {
 		must(t, os.WriteFile(filepath.Join(gen.path, "serving.json"), backupServing, 0600))
 		must(t, os.Chtimes(filepath.Join(gen.path, "serving.json"), backupServingInfo.ModTime(), backupServingInfo.ModTime()))
 
-		// Documented operator recovery step: delete serving.json while stopped.
 		must(t, os.Remove(filepath.Join(gen.path, "serving.json")))
 
-		// Reopen and advance past the old position's xid with several replaces:
-		// the old position must still be rejected with StartOverError{epoch},
-		// never silently accepted as caught up.
 		s3, err := openTestStore(ctx, o)
 		must(t, err)
 		defer s3.Close()

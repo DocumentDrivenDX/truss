@@ -1,7 +1,3 @@
--- Private candidate image construction toward row_touch_observe.
--- No data writes or lock acquisition. Codecs inspect native catalogs.
--- Enclosing original producers own complete scope, definition/profile meaning,
--- OLD capture, selected JSON-string codec admission, authority and resource custody.
 CREATE FUNCTION truss.row_image_existing_string_candidate_original(
   old_state truss.row_home_state, old_node truss.row_home_node,
   old_scalar truss.row_home_scalar, expected_state bytea, expected_node bytea,
@@ -25,7 +21,6 @@ BEGIN
     OR old_scalar.text_value IS NULL OR old_scalar.original_source_bytes IS NULL THEN
   RAISE EXCEPTION 'original existing string candidate inputs required' USING ERRCODE='22023';
  END IF;
- -- Measure actual typed values before whole-image serialization.
  state_size:=truss.row_image_state_length_original(old_state);
  node_size:=truss.row_image_node_length_original(old_node);
  scalar_size:=truss.row_image_scalar_length_original(old_scalar);
@@ -39,8 +34,6 @@ BEGIN
  IF new_size<=0 OR retained_size>8388608 THEN
   RAISE EXCEPTION 'original candidate retained image bound' USING ERRCODE='54000';
  END IF;
- -- Selected replacement family uses original UTF-8 JSON string source tokens.
- -- Bound full retained images first; preserve spelling rather than re-encoding.
  old_token:=convert_from(old_scalar.original_source_bytes,'UTF8')::jsonb;
  new_token:=convert_from(replacement_source,'UTF8')::jsonb;
  IF jsonb_typeof(old_token) IS DISTINCT FROM 'string'
@@ -55,7 +48,6 @@ BEGIN
  old_scalar_image:=attributed.original_image;
  candidate:=old_scalar;
  candidate.text_value:=replacement;candidate.original_source_bytes:=replacement_source;
- -- State/node images remain separately labeled from the changed scalar.
  new_state_image:=old_state_image;new_node_image:=old_node_image;
  new_scalar_image:=truss.row_image_scalar_original(candidate);
  IF octet_length(new_scalar_image)<>new_size THEN

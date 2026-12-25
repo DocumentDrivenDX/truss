@@ -1,10 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Exact original owner-artifact coverage diagnostics, never policy interpretation.
-
-The expected artifact digest is an independently selected comparison premise,
-not caller authentication. A complete declaration still cannot qualify producers
-or activate a protected profile. All semantic traversal stays with UMF.
-"""
 from dataclasses import dataclass
 import hashlib,json
 
@@ -19,7 +13,6 @@ class _FactCoverage:
     required: tuple
     missing: tuple
     bindings: tuple
-    # Declared coverage cannot issue native authority.
     admitted: bool = False
 
 
@@ -66,7 +59,7 @@ def _inspect_fact_coverage(original_bytes, expected_sha256, declarations):
         key=(kind,reference)
         if key not in required_set or key in selected:raise ValueError('Foreign or repeated binding declaration')
         selected[key]=producer
-    ordered=tuple(required)  # Preserve original owner enumeration, without normalization.
+    ordered=tuple(required)
     return _FactCoverage(ordered,tuple(k for k in ordered if k not in selected),tuple((k,selected[k]) for k in ordered if k in selected))
 
 
@@ -77,17 +70,11 @@ class _OriginalFactSources:
 
 
 def _inspect_original_fact_sources(original_bytes, expected_sha256, sources):
-    """Source correspondence diagnostics; hashes are not authenticated identity.
-
-    No policy interpretation, mapping qualification or authority is issued.
-    """
     if type(sources) is not _OriginalFactSources:
         raise ValueError('Original policy/resolution source bundle required')
     policy,resolution=sources.policy,sources.resolution
     if any(type(v) is not bytes or not 1<=len(v)<=65536 for v in (policy,resolution)):
         raise ValueError('Bounded original policy/resolution bytes required')
-    # Reuse the closed owner-artifact validator, preserving UMF ownership of
-    # semantic dependency enumeration. Empty declarations do not admit coverage.
     _inspect_fact_coverage(original_bytes,expected_sha256,())
     artifact=json.loads(original_bytes)
     if (artifact['policySha256']!=hashlib.sha256(policy).hexdigest()

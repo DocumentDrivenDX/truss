@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Public create group → caller commit → direct read → original receipt replay."""
 import base64
 from dataclasses import replace
 import hashlib
@@ -90,7 +89,7 @@ class PublicCreateGroupTests(catalog_tests.PublicCatalogRuntimeTests):
         self.assertEqual(observation['basis'],'committed_receipt')
 
     def test_batched_key_conflicts_report_original_first_middle_last_ordinals(self):
-        """@covers US-040-AC2: batch conflicts report original ordinals and leave no effects."""
+        """@covers US-040-AC2"""
         connection,host,assembly,tx=self.ready(document_ids=('adoc',))
         context=assembly.group_context_in_transaction(tx).value
         seed=assembly.apply_in_transaction(tx,context.input((self.create(label='occupied-key',alias='seed'),),MapValue(entries=())),
@@ -117,7 +116,7 @@ class PublicCreateGroupTests(catalog_tests.PublicCatalogRuntimeTests):
         self.assertEqual(self.group_effect_counts(),before)
 
     def test_key_conflict_after_create_delete_tombstone_keeps_original_ordinal(self):
-        """@covers US-040-AC2: a tombstoned batch key retains its original ordinal."""
+        """@covers US-040-AC2"""
         connection,host,assembly,tx=self.ready(document_ids=('adoc',))
         context=assembly.group_context_in_transaction(tx).value
         operations=(self.create(label='tombstoned-key',alias='temporary'),
@@ -136,7 +135,7 @@ class PublicCreateGroupTests(catalog_tests.PublicCatalogRuntimeTests):
         host.detach();connection.commit();self.assertEqual(self.group_effect_counts(),before)
 
     def test_multiple_reserved_conflicts_report_earliest_original_ordinal(self):
-        """@covers US-040-AC2: simultaneous key conflicts choose the earliest ordinal."""
+        """@covers US-040-AC2"""
         connection,host,assembly,tx=self.ready(document_ids=('adoc',))
         context=assembly.group_context_in_transaction(tx).value
         seed=assembly.apply_in_transaction(tx,context.input((self.create(label='simultaneous-key',alias='seed'),),MapValue(entries=())),
@@ -161,7 +160,7 @@ class PublicCreateGroupTests(catalog_tests.PublicCatalogRuntimeTests):
         host.detach();connection.commit();self.assertEqual(self.group_effect_counts(),before)
 
     def test_committed_deleted_key_reservation_still_conflicts(self):
-        """@covers US-040-AC2: committed tombstone reservations block key reuse atomically."""
+        """@covers US-040-AC2"""
         connection,host,assembly,tx=self.ready(document_ids=('adoc',))
         context=assembly.group_context_in_transaction(tx).value
         created=assembly.apply_in_transaction(tx,context.input((self.create(label='committed-deleted-key',alias='retained'),),MapValue(entries=())),
@@ -278,7 +277,7 @@ class PublicCreateGroupTests(catalog_tests.PublicCatalogRuntimeTests):
         self.assertEqual(set(selected),{'creationTransitionProfile','mutationProfile','valueProfile','canonicalizationProfile',
                                         'requestFingerprintProfile','adapterProfile','positionProfile','policyProfile'})
     def test_asymmetric_relationship_minimum_is_checked_on_the_right_endpoint(self):
-        """@covers US-040-AC2: final multiplicity failures omit operation attribution."""
+        """@covers US-040-AC2"""
         def require_target(source):source['modules'][0]['relationships'][0]['targetMultiplicity']['min']=1
         connection,host,assembly,tx=self.ready(require_target)
         counts='SELECT (SELECT count(*) FROM truss.object),(SELECT count(*) FROM truss.edge),(SELECT count(*) FROM truss.journal),(SELECT count(*) FROM truss.request_receipt),(SELECT count(*) FROM truss.runtime_object_attempt)'

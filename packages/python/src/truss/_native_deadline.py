@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Private original monotonic scheduling custody, not I/O termination proof."""
 from time import monotonic_ns
 
 class NativeDeadlineExpired(RuntimeError):
@@ -22,8 +21,6 @@ class NativeOperationDeadline:
             raise NativeDeadlineExpired('Original scheduling allowance expired')
 
     def begin_settlement(self):
-        # One irreversible phase transition; neither cleanup calls nor later
-        # recovery observations can restart the original allowance.
         if self.settlement_cutoff_ns is None:
             self.settlement_cutoff_ns = monotonic_ns() + self.settlement_ms * 1000000
         self.check()

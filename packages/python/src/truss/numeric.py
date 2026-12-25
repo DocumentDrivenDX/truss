@@ -1,11 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Python conveniences for already admitted finite numeric tokens.
-
-This module converts already admitted tokens; it does not admit UMF grammar,
-facets or a native storage domain.
-The caller supplies its selected finite byte bound; original spelling is retained.
-No arithmetic, key normalization or native-domain qualification is performed.
-"""
+"""Python conveniences for already admitted finite numeric tokens."""
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 
@@ -38,7 +32,6 @@ def _bounded_text(token: str, maximum_bytes: int) -> str:
 
 def integer_from_admitted_text(token: str, maximum_bytes: int) -> ExactInteger:
     original = _bounded_text(token, maximum_bytes)
-    # Host conversion only: source grammar/range/facets are admitted upstream.
     try:
         value = int(original, 10)
     except ValueError as error:
@@ -49,7 +42,6 @@ def integer_from_admitted_text(token: str, maximum_bytes: int) -> ExactInteger:
 def decimal_from_admitted_text(token: str, maximum_bytes: int) -> ExactDecimal:
     original = _bounded_text(token, maximum_bytes)
     try:
-        # Constructing from text preserves digits without ambient-context rounding.
         value = Decimal(original)
     except InvalidOperation as error:
         raise ValueError("Exact decimal conversion unavailable") from error
@@ -59,7 +51,6 @@ def decimal_from_admitted_text(token: str, maximum_bytes: int) -> ExactDecimal:
 
 
 def integral_host_value(value: int) -> int:
-    # bool is an int subclass in Python; it cannot enter an integral domain.
     if type(value) is not int:
         raise ValueError("An exact Python int is required")
     return value

@@ -1,4 +1,6 @@
-/** CONTRACT-002/005/007 journal-only incremental paging; not complete feed. */
+// CONTRACT-002
+// CONTRACT-005
+// CONTRACT-007
 import type {ProfilePin,ExactArtifact} from './truss-acceptance-input-v0.1';
 import type {JournalPosition} from './truss-feed-observation-v0.1';
 import type {HistoricalEvent} from './truss-history-v0.1';

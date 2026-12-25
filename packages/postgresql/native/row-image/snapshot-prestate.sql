@@ -1,4 +1,3 @@
--- Private fixed-snapshot variant; original scope/authority/connection/account remain external.
 CREATE FUNCTION truss.runtime_capture_row_images_snapshot_original(selected_state bigint, maximum_rows bigint, maximum_bytes bigint)
 RETURNS TABLE(image_kind text, original_image bytea)
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$

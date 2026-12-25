@@ -1,9 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""TN09/10 authentic installed owner -> generated model -> Truss execution.
-
-No fixture compiler, owner manifest, generated source identity or native
-binding is invented. Missing actual enrollments fail; collection is not proof.
-"""
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import date,datetime,timedelta,timezone
@@ -39,8 +34,6 @@ class TemporalEngineNativeTests(fixture.TemporalNativeFixture):
         row=self.ready_engine()
         sql='SELECT '+','.join(quoted(element)+' AS '+quoted(name) for module,element,name in row.UMF_FIELDS)+' FROM "A"'
         entry,parameters=self.entry(row,sql)
-        # Rewrap authentic compiled bytes with deliberate outer whitespace.
-        # SDK custody must retain that exact inner string, not serialize it.
         inner='\n '+entry.originals()+'\n'
         wrapped=EngineRead.from_original(inner,parameters=entry.parameters,result=row)
         original,program=_original(wrapped.artifact_json)
@@ -173,8 +166,6 @@ class TemporalEngineNativeTests(fixture.TemporalNativeFixture):
 
     def test_hidden_full_composite_key_pages_preserve_repeated_prefixes(self):
         row=self.ready_engine();names={element:name for module,element,name in row.UMF_FIELDS};name=names['A-instant']
-        # Projection annotations and source identity come from actual generated
-        # owner output, never a handwritten temporal validator or fake digest.
         projection=self.projection(row,{'A-instant'})
         sql='SELECT "A-instant" AS '+quoted(name)+' FROM "A" ORDER BY "A-instant" ASC'
         read,parameters=self.entry(projection,sql);expected=self.target(read).read(read,parameters)
@@ -208,8 +199,6 @@ class TemporalEngineNativeTests(fixture.TemporalNativeFixture):
         target=self.target(entry);original=entry.artifact_json
         actual=target.read(entry,parameters)
         self.assertEqual([getattr(v,names['A-label']) for v in actual],['row-2','row-4'])
-        # Reuse this exact compiled entry: changing only runtime parameters
-        # must change results without recapturing or rebuilding its program.
         changed=Parameters(minimum_day=date(2024,1,5),since=datetime(2024,1,1,tzinfo=timezone.utc),
                            wall=datetime(2000,2,29,12,34,56,1))
         self.assertEqual([getattr(v,names['A-label']) for v in target.read(entry,changed)],['row-4'])
@@ -227,8 +216,6 @@ class TemporalEngineNativeTests(fixture.TemporalNativeFixture):
         known_local=(datetime(2000,2,29,12,34,56,1),None,datetime(2024,1,1,0,0,0,1),None,
                      datetime(2000,2,29,12,34,56,1),None)
         oracle_values=tuple(v for index,wall in enumerate(known_local) for v in (f'row-{index}','shared-key',wall))
-        # Values are already known-admitted canonical fixture tokens. Native
-        # SQL typed ordering is an independent test oracle, never admission.
         oracle='SELECT label FROM (VALUES '+','.join(['(%s::text,%s::text,%s::timestamp)']*6)+') v(label,prefix,wall)'
         for direction in ('ASC','DESC'):
             for nulls in ('FIRST','LAST'):
@@ -298,8 +285,6 @@ class TemporalEngineNativeTests(fixture.TemporalNativeFixture):
         different,other_parameters=self.entry(projection,sql.replace(' ASC',' DESC'),page=True)
         other_target=self.target(different);different_first=other_target.page(different,other_parameters)
         self.assertIsNotNone(different_first.next_after)
-        # Give the old native bytes the other honest SDK context identity. The
-        # actual native token must still refuse cross-query reuse independently.
         changed=replace(after,identity_digest=different_first.next_after.identity_digest)
         with patch.object(execution,'_artifact',wraps=execution._artifact) as data_gate:
             with self.assertRaises(TrussReadRefused) as refused:other_target.page(different,other_parameters,after=changed)
@@ -338,8 +323,6 @@ class TemporalEngineNativeTests(fixture.TemporalNativeFixture):
             elif fault=='origin':artifact['parameters'][source['bindingParameter']-1]['origin']={'kind':'forged-origin'}
             elif fault=='column':artifact['columns'][0]['sourceIdentities'][0]['element']='foreign'
             else:program['request']['modules'][0]['documentJson']+='\n'
-            # Public checksums confer no authority. Reseal the tampered genuine
-            # program to force semantic/custody checks beyond a checksum test.
             program.pop('structuralDigest')
             program['structuralDigest']={'owner':'weft-runtime-engine-read','version':'0.4',
                 'sha256':sha256(canonical_json(program).encode()).hexdigest()}

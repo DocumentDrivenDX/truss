@@ -115,7 +115,7 @@
     },
     {
       "file": "catalog-rebind.sql",
-      "startAt": "-- Planned basis"
+      "startAt": "CREATE FUNCTION truss.catalog_rebind_definition"
     },
     {
       "file": "catalog-key-backfill-storage.sql",
@@ -123,7 +123,7 @@
     },
     {
       "file": "catalog-key-backfill.sql",
-      "startAt": "-- Planned basis"
+      "startAt": "CREATE FUNCTION truss.catalog_key_backfill_candidates"
     },
     {
       "file": "preconditions.sql",

@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Public registration of a required retained field and its alternate key."""
 import json, os
 from dataclasses import replace
 from truss import CatalogDocument, Ok, CatalogRegistration, ObjectFound, QueryRows, HistoryEntity, HistoricalRecord
@@ -27,9 +26,6 @@ class CatalogKeyedRebindTests(base.CatalogKeyBackfillTests):
         prepared=catalog.prepare_catalog((self.with_key(),),source_version=self.source_version,bun_executable=os.environ.get('TRUSS_BUN_EXECUTABLE','bun'))
         return catalog.accept_in_transaction(t,prepared,request_key='new-alternate-key',bun_executable=os.environ.get('TRUSS_BUN_EXECUTABLE','bun'))
 
-    # The inherited duplicate workflow also proves that failed acceptance leaves
-    # the original revision selected. The successful workflow differs because
-    # the rebind changes the object version and declared query field.
     def test_register_existing_objects_lookup_and_query(self):
         identities=self.seed(('first','second'));c,h,a,t=self.consumer()
         accepted=self.register(a,t)

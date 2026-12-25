@@ -72,7 +72,6 @@ func checkPrerequisites(path string, uid int, bootIdentity func() (string, error
 	return boot, nil
 }
 
-// Open creates or restarts the private server, keeping graph positions across a proved clean restart.
 func Open(ctx context.Context, o Options) (_ *Store, err error) {
 	boot, err := prerequisites(o.Dir)
 	if err != nil {
@@ -93,7 +92,6 @@ func Open(ctx context.Context, o Options) (_ *Store, err error) {
 		}
 		o.Cache = filepath.Join(o.Cache, "truss")
 	}
-	// Bind checks the Catalog before touching either root.
 	binding, err := localinstall.Bind(o.Catalog, o.Cache)
 	if err != nil {
 		return nil, err
@@ -176,8 +174,6 @@ func Open(ctx context.Context, o Options) (_ *Store, err error) {
 		}
 		abandoned = g.path
 	}
-	// If even a fresh installation fails, keep the diagnostic of the first
-	// startup. Its log belongs to the generation we are leaving in place.
 	defer func() {
 		if err != nil && firstExit != nil {
 			err = firstExit
@@ -270,8 +266,6 @@ func openLaunch(ctx context.Context, g generation, r storeRecord, boot, cache, s
 		if err != nil {
 			return nil, err
 		}
-		// The start lock excluded other openers of this launch. Any existing
-		// shared use locks belong to handles for older, ended launches.
 		started = true
 		proof, err := waitReady(ctx, l, boot, p)
 		if err != nil {
@@ -392,8 +386,6 @@ func loadStore(g generation) (storeRecord, error) {
 	return r, err
 }
 
-// A foreign canonical path bars selection and deletion. The remaining record
-// still identifies its server lock when checking for other live generations.
 func readStore(g generation) (storeRecord, error) {
 	var r storeRecord
 	if err := privateDir(g.path, false); err != nil {
@@ -403,7 +395,6 @@ func readStore(g generation) (storeRecord, error) {
 	if err := readRecord(path, &r); err != nil {
 		return r, err
 	}
-	// Older records included device numbers, which can change after reboot.
 	r.Use.Device, r.Server.Device = 0, 0
 	key, err := digestKey(r.Digests)
 	if err != nil || r.Version != 1 || key != g.key || r.Key != g.key || r.Number != g.number || g.number == 0 ||
@@ -547,10 +538,6 @@ func (s *Store) Write(ctx context.Context, f func(pgx.Tx) error) error {
 	return s.transaction(ctx, pgx.ReadWrite, f)
 }
 
-// grownBackendBytes is between a fresh backend (about 6 MB) and one whose
-// allocator kept the working set of a large read (about 70 MB). A read past
-// this limit closes that connection so the next read starts a small backend.
-// Writes keep their connection. An unreadable footprint keeps it too.
 const grownBackendBytes = 32 << 20
 
 func backendGrew(pid int) bool {
@@ -583,7 +570,6 @@ func (s *Store) transaction(ctx context.Context, mode pgx.TxAccessMode, f func(p
 	if err != nil {
 		return err
 	}
-	// Rollback runs first, then the footprint check, then release or close.
 	defer func() {
 		if mode == pgx.ReadOnly {
 			recycle = backendGrew(int(acquired.Conn().PgConn().PID()))

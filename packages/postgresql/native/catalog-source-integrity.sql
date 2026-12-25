@@ -1,4 +1,3 @@
--- Private archived-text integrity check, not producer/schema/support admission.
 CREATE FUNCTION truss.runtime_verify_catalog_document(revision int,document_id text)
 RETURNS void LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE source truss.schema_doc%ROWTYPE; source_count bigint;

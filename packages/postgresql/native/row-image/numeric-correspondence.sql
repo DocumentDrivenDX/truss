@@ -1,4 +1,3 @@
--- Selected JSON-token numeric row-image component; no codec/facet authority.
 CREATE FUNCTION truss.row_image_numeric_correspondence_original(original_image bytea) RETURNS void
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE cells bytea[]; family text COLLATE pg_catalog."C"; i int; native_value record;

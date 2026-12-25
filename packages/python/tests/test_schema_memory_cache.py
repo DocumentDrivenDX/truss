@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Pure cache identity checks for native catalog revision reuse."""
 import json
 import unittest
 from unittest.mock import patch
@@ -50,7 +49,6 @@ class SchemaMemoryCacheTests(unittest.TestCase):
                 expected_release='release', expected_digest='e' * 64)
             self.assertIsNot(later, original)
 
-            # A rolled-back revision number can name different source bytes.
             reused = _schema_memory.cached_catalog_view(raw('2', 'rolled-back-replacement'), layout,
                 expected_release='release', expected_digest='e' * 64)
             self.assertIsNot(reused, later)

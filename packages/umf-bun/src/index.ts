@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-/** Pinned UMF 0.10 source validation and Truss key-body producer. */
 import {resolve} from 'node:path';
 
 export const UMF_CORE10_CATALOG_SOURCE='b24e07abae445414c41d2f122deae596915c6bd5';
 
-/** Load the sole current UMF producer and validate an original 0.10 document. */
 export async function loadCore10CatalogOwner(directory:string){
  const revision=UMF_CORE10_CATALOG_SOURCE;
  const {hash,captured}=await loadPinnedFunctions(directory,revision,'core10-catalog',[
@@ -24,7 +22,6 @@ export async function loadCore10CatalogOwner(directory:string){
   }});
 }
 
-/** Context-free exact-number conveniences from the current owner source. */
 export async function loadCurrentNumericOwner(directory:string){
  const {hash,captured}=await loadPinnedFunctions(directory,UMF_CORE10_CATALOG_SOURCE,'numeric-current',[
   'exactDecimal','integerFromBigInt','integerToBigInt','admitJavascriptNumber','numericToNumberLossless',

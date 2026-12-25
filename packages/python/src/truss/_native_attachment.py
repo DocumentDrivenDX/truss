@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Original borrowed driver hooks; restoration performs no native I/O."""
 
 class DriverAttachment:
     def __init__(self):
@@ -32,8 +31,6 @@ class DriverAttachment:
 
     def install(self):
         self.phase='installing'
-        # Publish original custody before changing any driver hook. A later
-        # restoration failure leaves this marker blocking accidental reuse.
         name,value=self.updates[0]
         self._publish(name,lambda:setattr(self.connection,name,value))
         self._publish('handlers',lambda:self.connection.message_types.update(self.hooks))
@@ -46,7 +43,6 @@ class DriverAttachment:
         con=self.connection
         if con.message_types is not self.dispatch_table:
             self.phase='unresolved';return False
-        # Never overwrite a foreign replacement, including unmodified handlers.
         for code,original in self.handlers.items():
             current=con.message_types.get(code)
             if current is not original and current is not self.hooks.get(code):

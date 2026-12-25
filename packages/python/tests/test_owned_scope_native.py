@@ -1,4 +1,3 @@
-"""Installed bounded scope closure; administrative graph fixture is rolled back."""
 import copy
 import json
 import psycopg
@@ -31,8 +30,6 @@ class OwnedScopeTests(groups.PublicCreateGroupTests):
         type_id=int(identities[0].type_id)
         ids=[int(i.id) for i in identities]
         relations=dict(self.admin.execute("SELECT rel_id,rel_type_id FROM truss.rel_def WHERE document_id='adoc'").fetchall())
-        # Simulate an owned graph only inside a transaction that is always rolled back.
-        # No public owned-provider claim follows from these administrative fixture rows.
         self.admin.execute('BEGIN')
         self.addCleanup(self.admin.rollback)
         for child in (ids[1],ids[2]):
@@ -68,7 +65,6 @@ class OwnedScopeTests(groups.PublicCreateGroupTests):
         self.assertEqual(orphan.exception.sqlstate,'55000')
         self.admin.execute('ROLLBACK TO SAVEPOINT orphan_membership')
         self.admin.execute('SAVEPOINT unsupported_lifecycle')
-        # The fixture changes catalog semantics only in a rolled-back subtransaction.
         self.admin.execute('ALTER TABLE truss.rel_def DISABLE TRIGGER USER')
         self.admin.execute("UPDATE truss.rel_def SET lifecycle='unspecified' WHERE rel_type_id=%s",(relations['A-B'],))
         with self.assertRaises(psycopg.Error) as refused:

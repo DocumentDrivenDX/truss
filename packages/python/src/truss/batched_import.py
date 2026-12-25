@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Explicit chunked imports; legacy import settlement remains unchanged."""
 from dataclasses import dataclass, field
 from hashlib import sha256
 from typing import Literal, TypeAlias
@@ -90,7 +89,6 @@ class BuiltImportRecords(_Carrier):
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class EmptyLoadDisposition(_Carrier):
-    """Settlement of an admitted zero-record load, never a fabricated record batch."""
     load_attempt_id: str
     disposition: Literal['pending','committed','rolled_back','commit_unknown','transaction_unresolved']
     evidence: str
@@ -98,7 +96,6 @@ class EmptyLoadDisposition(_Carrier):
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class BatchedImportExecutionResult:
-    # Composition preserves the complete legacy tagged result and report contract.
     result: 'ImportExecutionResult'
     empty_load_settlement: EmptyLoadDisposition | None = None
 

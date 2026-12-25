@@ -1,19 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""ADR-014 Part A2 / graph-bulk-load.md fast mode, F1: the fixed truss.graph_bulk_load
-state home is installed private to the installing owner and stays inert (no row) until
-a fast load begins. No fast writer is reachable from this branch; older stores lack
-the relation, and there is no upgrade path between Truss releases before 1.0, so the
-latest tool refuses such stores unchanged.
-
-F1m qualification: the packaged migration cohort pins this layout as its single
-qualified target. There is no upgrade path between Truss releases before 1.0 (PRD
-owner decision 2026-12-12, ADR-008, FEAT-007 CNF-08), so the cohort ships no additive
-migration edge for the state home: `sources` and `edges` stay empty and
-`historicalMigrationsSupported` stays false. Stores installed from an earlier release
-keep neither the relation nor a forward route; the latest tool refuses them unchanged,
-and their data moves only through the documented re-provisioning path (fresh
-database, fresh installation of the current release, reload from source). Fast mode
-is never enabled by these tests."""
+"""ADR-014"""
 import json
 import shutil
 from hashlib import sha256
@@ -32,16 +18,9 @@ from truss._migration_verify import structure
 from truss.migrations import RuntimeMigrations
 from truss.recovery_registry import HostRecoveryRegistry
 
-# Known-answer pins computed outside the code under test (git history and packaged
-# files at F1m/F2 regeneration time, never recomputed through truss):
-#   * the pre-F1 packaged target pinned by _migrations/manifest.json before regeneration;
-#   * the regenerated qualified target pinned by _migrations/manifest.json (re-pinned
-#     when the F3 fast-load reader gate regrew the runtime cohort) and the layout.sql
-#     digest it pins;
-#   * a stand-in endpoint body used where the retired pre-F1 endpoint artifact was.
 PRIOR_TARGET = '61ef89a2372aa44f690b9db1bab20ced3548adff81a9d6786400f19317bbd353'
 PRIOR_RELEASE = 'truss-catalog-runtime/0.76-candidate'
-QUALIFIED_TARGET = 'e8012c609ee2eadfc7d4352f3369df99dc2b920d8020594d0726c2e1e71f750c'
+QUALIFIED_TARGET = '991dbead91cfb05079f2021632a6099687419828322d56f7feacac15cbb55c3c'
 QUALIFIED_LAYOUT_SHA256 = '0534ee7135f4175050b46da09eabfd49910110cbedba759113e3e5255705c128'
 STAND_IN_BODY = b'{"standIn":"pre-F1 endpoint evidence replaced by F1m qualification test"}'
 STAND_IN_SHA256 = '3eb40e866f7a37195a4cca227b6184102356c31a2de527d7397e3c442820c55d'
@@ -67,8 +46,6 @@ def fast_routines(connection):
         WHERE n.nspname='truss' AND p.proname LIKE 'runtime_graph_bulk%%'""").fetchall()
 
 
-# F2 adds exactly these three owner-only controls under the family; nothing else
-# may become reachable there without a spec change.
 FAST_CONTROLS = ['runtime_graph_bulk_abort', 'runtime_graph_bulk_begin', 'runtime_graph_bulk_end']
 
 EXPECTED_COLUMNS = {
@@ -134,7 +111,6 @@ def manifest_digest():
 
 
 def test_fast_state_inventory(database):
-    """The state home is part of the fixed layout and the installation inventory of the active release."""
     installed = install(database)
     relation = database.execute("""SELECT c.relkind, c.relpersistence FROM pg_catalog.pg_class c
         JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
@@ -155,8 +131,6 @@ def test_fast_state_inventory(database):
         JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
         WHERE n.nspname='truss' AND c.relname='graph_bulk_load' AND con.contype='c'""").fetchall()}
     assert set(checks) >= EXPECTED_CHECK_NAMES
-    # Each CHECK admits only its documented values, proven by inserting and seeing
-    # rejection rather than by matching constraint-definition text.
     insert = ('INSERT INTO truss.graph_bulk_load(singleton_id,state,generation,owner_pid,'
               'owner_backend_start,trigger_surface,constraint_surface,index_surface) '
               'VALUES (%s,%s,%s,%s,now(),%s,%s,%s)')
@@ -172,7 +146,6 @@ def test_fast_state_inventory(database):
         (row(surfaces=('{"not": "an array"}', '[]', '[]')), 'graph_bulk_load_trigger_surface_array'),
         (row(surfaces=('[]', '"not an array"', '[]')), 'graph_bulk_load_constraint_surface_array'),
         (row(surfaces=('[]', '[]', '3')), 'graph_bulk_load_index_surface_array'),
-        # The inline singleton column CHECK carries no name of its own; rejection alone proves it.
         (row(singleton_id=2), None),
     ]
     for params, constraint in rejected:
@@ -180,23 +153,18 @@ def test_fast_state_inventory(database):
             database.execute(insert, params)
         if constraint is not None:
             assert err.value.diag.constraint_name == constraint, params
-    # A valid row succeeds: state loaded is an admitted value.
     database.execute(insert, row(state='loaded'))
     assert database.execute(
         'SELECT state FROM truss.graph_bulk_load WHERE singleton_id=1').fetchone() == ('loaded',)
     database.execute('DELETE FROM truss.graph_bulk_load')
-    # The release digest mechanism carries the new layout into the installation inventory.
     digest, manifest = manifest_digest()
     raw_layout = files('truss').joinpath('_catalog_runtime/layout.sql').read_bytes()
     assert sha256(raw_layout).hexdigest() == manifest['files']['layout.sql']
     recorded = database.execute('SELECT release_sha256 FROM truss.catalog_runtime_installation WHERE singleton').fetchone()[0]
     assert recorded == digest
-    # The installation inventory query observes the relation like every other truss relation.
     relations = database.execute(installation_spec(manifest)['relations']).fetchall()
     observed = [row for row in relations if row[0] == 'graph_bulk_load']
     assert len(observed) == 1 and observed[0][1] == 'r' and observed[0][2] == 'p'
-    # Fast mode arrives as exactly the three owner-only F2 controls; nothing else is
-    # reachable under the family, and an ordinary session holds no rights to enable one.
     routines = database.execute("""SELECT p.proname FROM pg_catalog.pg_proc p
         JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
         WHERE n.nspname='truss' AND p.proname LIKE 'runtime_graph_bulk%%'""").fetchall()
@@ -204,7 +172,6 @@ def test_fast_state_inventory(database):
 
 
 def test_fast_state_private(database):
-    """The state home is private to the installing owner: PUBLIC and ordinary roles have no rights."""
     installed = install(database)
     probe = 'bulk_f1_probe'
     database.execute(sql.SQL('CREATE ROLE {} LOGIN').format(sql.Identifier(probe)))
@@ -235,8 +202,6 @@ def test_fast_state_private(database):
 
 
 def test_fast_state_inert(database):
-    """Documented inert initial state: no row exists until a fast load begins, and ordinary
-    catalog activity never creates one. Reader gating belongs to the later fast-mode slices."""
     install(database)
     assert database.execute('SELECT count(*) FROM ONLY truss.graph_bulk_load').fetchone() == (0,)
     triggers = database.execute("""SELECT count(*) FROM pg_catalog.pg_trigger
@@ -259,10 +224,6 @@ def installed_owner(database):
 
 
 def test_fast_state_upgrade_preserves_data(postgres, tmp_path):
-    """The sanctioned move to the state home is a fresh qualified installation (no upgrade
-    path exists before 1.0), and qualifying the current release over a populated, granted
-    store rewrites nothing: every seeded object, edge, journal event and role grant
-    survives, the state home stays inert and private, and no migration receipt is manufactured."""
     from runtime_migration_fixture import seed
     from test_catalog_relational_support import relational_document
 
@@ -281,13 +242,11 @@ def test_fast_state_upgrade_preserves_data(postgres, tmp_path):
             seed(uri, str(model_path), str(seeded))
             expectation = json.loads(seeded.read_text())
             with psycopg.connect(uri, autocommit=True, options='-c statement_timeout=10000') as connection:
-                # The fresh installation records the regenerated qualified target.
                 recorded = connection.execute(
                     'SELECT release_sha256 FROM truss.catalog_runtime_installation WHERE singleton').fetchone()[0]
                 assert recorded == QUALIFIED_TARGET
                 assert sha256(files('truss').joinpath('_catalog_runtime/layout.sql').read_bytes()).hexdigest() \
                     == QUALIFIED_LAYOUT_SHA256
-                # The state home exists, is owned by the installing owner, and is inert.
                 relation = connection.execute("""SELECT c.relkind, c.relpersistence FROM pg_catalog.pg_class c
                     JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
                     WHERE n.nspname='truss' AND c.relname='graph_bulk_load'""").fetchone()
@@ -299,8 +258,6 @@ def test_fast_state_upgrade_preserves_data(postgres, tmp_path):
                     JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
                     WHERE n.nspname='truss' AND c.relname='graph_bulk_load'""").fetchone()[0]
                 assert relation_owner == owner_oid
-                # Every seeded role kind keeps its membership; the state home stays private
-                # to the owner even against those application roles and PUBLIC.
                 members = sorted(row[0] for row in connection.execute("""SELECT r.rolname FROM pg_catalog.pg_auth_members m
                     JOIN pg_catalog.pg_roles r ON r.oid=m.roleid
                     WHERE m.member=(SELECT oid FROM pg_catalog.pg_roles WHERE rolname='migration_person')""").fetchall())
@@ -310,20 +267,14 @@ def test_fast_state_upgrade_preserves_data(postgres, tmp_path):
                         assert connection.execute(
                             'SELECT pg_catalog.has_table_privilege(%s, %s, %s)',
                             (principal, 'truss.graph_bulk_load', privilege)).fetchone()[0] is False
-                # All seeded data survives: two objects, one typed edge, one import source
-                # and committed journal events.
                 assert connection.execute('SELECT count(*) FROM ONLY truss.object').fetchone() == (2,)
                 assert connection.execute('SELECT count(*) FROM ONLY truss.edge').fetchone() == (1,)
                 assert connection.execute(
                     "SELECT count(*) FROM ONLY truss.record_source WHERE load_id='migration-load'").fetchone() == (1,)
                 assert connection.execute('SELECT count(*) > 0 FROM truss.journal').fetchone() == (True,)
-                # The acknowledged feed consumer position really survives: the registered
-                # consumer keeps its advanced cursor from the committed acknowledge.
                 assert connection.execute("""SELECT consumer_id FROM truss.runtime_feed_consumer
                     WHERE consumer_id='migration-feed' AND last_target IS NOT NULL
                     AND last_payload_sha256 IS NOT NULL""").fetchall() == [('migration-feed',)]
-                # Qualifying the release is observation only: state is current, no migration
-                # is prepared, no receipt is manufactured, and the observed inventory is unchanged.
                 tool = RuntimeMigrations(lambda: psycopg.connect(uri, autocommit=True),
                                          HostRecoveryRegistry(tmp_path / 'upgrade.sqlite'))
                 before = inventory_snapshot(connection)
@@ -339,22 +290,13 @@ def test_fast_state_upgrade_preserves_data(postgres, tmp_path):
 
 
 def test_fast_state_old_release_refused(database, tmp_path):
-    """A store qualified before F1 can neither ride the prior manifest nor an additive
-    migration into the state home: the prior packaged pin is refused by load_recipe before
-    any connection, the cohort declares no forward route from the prior generation, and
-    the latest tool refuses a store lacking the relation unchanged instead of repairing it.
-    Fast mode stays disabled throughout."""
     install(database)
-    # The packaged cohort carries exactly the regenerated target endpoint JSON.
     names = {entry.name for entry in files('truss').joinpath('_migrations').iterdir()}
     assert names == {'manifest.json', QUALIFIED_TARGET + '.json'}
     recorded = database.execute(
         'SELECT release_sha256 FROM truss.catalog_runtime_installation WHERE singleton').fetchone()[0]
     assert recorded == QUALIFIED_TARGET
 
-    # The prior manifest cannot qualify a fast load: rebuilt in its historical shape with
-    # a stand-in endpoint whose digest is a known-answer literal, it pins the pre-F1 target
-    # and load_recipe refuses the changed cohort before opening any connection.
     root = tmp_path / 'prior-package'
     shutil.copytree(files('truss').joinpath('_catalog_runtime'), root / '_catalog_runtime')
     migrations = root / '_migrations'
@@ -370,22 +312,15 @@ def test_fast_state_old_release_refused(database, tmp_path):
         with pytest.raises(ValueError, match='Migration target cohort changed'):
             load_recipe()
 
-    # No declared forward route exists from the prior generation, so no additive migration
-    # can ride this cohort; the empty sources/edges are the owner decision, not an omission.
     manifest, _artifacts, _digest = load_recipe()
     assert manifest['sources'] == [] and manifest['edges'] == []
     with pytest.raises(ValueError, match='No declared forward path'):
         plan_route(manifest, PRIOR_TARGET)
 
-    # A store from before the state home lacks the relation. The latest tool refuses it
-    # unchanged: verification drifts before any routine runs, no receipt is manufactured,
-    # and nothing is repaired back into place.
     database.execute('DROP TABLE truss.graph_bulk_load')
     assert database.execute("""SELECT count(*) FROM pg_catalog.pg_class c
         JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
         WHERE n.nspname='truss' AND c.relname='graph_bulk_load'""").fetchone() == (0,)
-    # The migration tool owns and closes its own connections; hand it a factory over the
-    # same database rather than the fixture connection itself.
     params = psycopg.conninfo.conninfo_to_dict(database.info.dsn)
     tool = RuntimeMigrations(lambda: psycopg.connect(**params, autocommit=True),
                              HostRecoveryRegistry(tmp_path / 'refused.sqlite'))
@@ -394,9 +329,6 @@ def test_fast_state_old_release_refused(database, tmp_path):
         tool.status()
     assert receipt_count(database) == 0
     assert inventory_snapshot(database) == before
-    # The F2 controls exist but fail closed here: they are owned by the installing role,
-    # PUBLIC holds no EXECUTE right, so no ordinary session can enable fast mode on a
-    # refused store.
     assert sorted(row[0] for row in fast_routines(database)) == FAST_CONTROLS
     for name in FAST_CONTROLS:
         assert database.execute('SELECT pg_catalog.has_function_privilege(%s, %s, %s)',

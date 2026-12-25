@@ -1,4 +1,4 @@
-/** CONTRACT-006 candidate; administrative authority is established by the host. */
+// CONTRACT-006
 import type {ExactArtifact, ProfilePin} from './truss-acceptance-input-v0.1';
 import type {ConsumerWorkerIdentity, ConsumerAppliedBoundary} from './truss-feed-worker-v0.1';
 export type FeedAdministrationRequest = {
@@ -37,7 +37,6 @@ export type FeedAdministrationResult = {
 } | {
   readonly outcome: 'commit_unknown'; readonly recoveryReference: string;
 };
-/** Persist only successful semantic outcomes; response uncertainty is never an audit outcome. */
 export type FeedAdministrationReceipt = {
   readonly interfaceVersion: 'truss-feed-administration-receipt/0.1.0';
   readonly sourceEpoch: string;
@@ -53,7 +52,6 @@ export type FeedAdministrationReceipt = {
  readonly result:Extract<FeedAdministrationResult,{readonly outcome:'removed'}>;
 });
 
-/** Supplied-scope changes remain pending even when repeating a visible receipt. */
 export type FeedPendingAdministrationResult = {
  readonly outcome:'reseed_registered';
  readonly receipt:Extract<FeedAdministrationReceipt,{readonly result:{readonly outcome:'reseed_registered'}}>;

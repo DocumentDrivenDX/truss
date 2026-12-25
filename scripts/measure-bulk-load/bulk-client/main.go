@@ -1,14 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-// Command bulk-client is the Go side of the bulk-load measurements in
-// docs/helix/02-design/graph-bulk-load.md. Invented data only. Subcommands:
-//
-//	gen    write the corpus as JSON lines files (the "documents on disk")
-//	stage  read those files and COPY them into staging tables, in G goroutines
-//	load   load the same corpus through Graph.ApplyBatch into a fresh local store
-//	       (the reference store the prototype's rows are compared with)
-//
-// It refuses to run unless TRUSS_BATCH_SCALE=1.
 package main
 
 import (
@@ -33,8 +24,8 @@ const shards = 24
 
 type rec struct {
 	Seq    int    `json:"s"`
-	Kind   string `json:"k"`           // doc, folder, links, in
-	P      string `json:"p,omitempty"` // scope of the node, or of the link source
+	Kind   string `json:"k"`
+	P      string `json:"p,omitempty"`
 	ID     string `json:"i"`
 	Title  string `json:"t,omitempty"`
 	Note   string `json:"n,omitempty"`

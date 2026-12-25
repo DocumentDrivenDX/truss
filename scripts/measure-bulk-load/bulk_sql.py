@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""SQL text for the bulk-load prototype (see bulk-e2e2.py). Nothing here ships."""
 import re
 
 TABLES = ['object', 'edge', 'object_key_bucket', 'key_bucket_guard', 'graph_copy_item']
@@ -11,7 +10,6 @@ def to_shadow(text, schema):
 
 
 def statements(text):
-    """Split a pg_dump section into statements, dropping comments and psql meta lines."""
     lines = [l for l in text.split('\n') if not l.startswith('--') and not l.startswith('\\') and not l.startswith('SET ')
              and not l.startswith('SELECT pg_catalog')]
     out, cur = [], []
@@ -26,7 +24,6 @@ def statements(text):
 
 
 def classify(stmts):
-    """Group post-data statements: indexes and key constraints by table, foreign keys, triggers."""
     idx = {t: [] for t in TABLES}
     fks, trig = [], []
     for s in stmts:
@@ -41,7 +38,6 @@ def classify(stmts):
     return idx, fks, trig
 
 
-# Items for nodes, validate cells, derive key, render text, write the four node tables.
 NODE_WORK = r"""
 WITH t AS MATERIALIZED (
   SELECT x.kind, t.type_id, t.document_id, t.module, t.element, k.key_num, k.prop_ids
@@ -74,7 +70,6 @@ SELECT 'W ' || (SELECT count(*) FROM o) || ' ' || (SELECT count(*) FROM g) || ' 
   || ' invalid=' || (SELECT count(*) FILTER (WHERE cardinality(invalid) > 0) FROM p);
 """
 
-# Links: validate, derive keys, check the endpoint pair and both ends, render, write records plus edge rows.
 LINK_WORK = r"""
 WITH r AS MATERIALIZED (
   SELECT x.kind, rd.rel_type_id, rd.document_id, rd.module, rd.rel_id, rd.assoc_type_id, k.key_num, k.prop_ids,
@@ -86,10 +81,8 @@ WITH r AS MATERIALIZED (
   SELECT t.element, t.type_id, t.document_id, t.module, k.key_num
   FROM truss.type_def t JOIN truss.key_def k ON k.type_id = t.type_id AND k.is_primary AND k.retired_rev IS NULL),
  ns AS MATERIALIZED (SELECT r.kind, truss.runtime_graph_copy_key_namespace(r.assoc_type_id, r.key_num) AS namespace FROM r),
- -- Authored values of every link in this load are empty, so the validated result is one value per relationship.
  rv AS MATERIALIZED (SELECT r.kind, v.props, v.named, v.invalid FROM r CROSS JOIN LATERAL truss.runtime_graph_batch_values(r.assoc_type_id, r.prop_ids, '{}'::jsonb) v),
  sl AS MATERIALIZED (SELECT s.* FROM bulk_scratch.stage_link s WHERE s.seq BETWEEN :lo AND :hi),
- -- Each distinct end (type and key cells) is derived and resolved once, however many links name it.
  ends AS MATERIALIZED (
   SELECT e.el, e.cells, nt.type_id, nt.document_id, nt.module, kb.kb, i.object_id
   FROM (SELECT r.src_el AS el, s.src_key AS cells FROM sl s JOIN r ON r.kind = s.kind
@@ -128,7 +121,6 @@ SELECT 'W ' || (SELECT count(*) FROM o) || ' ' || (SELECT count(*) FROM g) || ' 
   || ' ' || (SELECT count(*) FROM i) || ' invalid=' || (SELECT count(*) FILTER (WHERE bad) FROM p);
 """
 
-# The verify_rows comparison, rebuilt from stored rows, for nodes and links. Range over object ids.
 VERIFY = r"""
 WITH d AS MATERIALIZED (
   SELECT i.kind, i.type_id, CASE WHEN i.kind = 'link' THEN rd.assoc_type_id ELSE i.type_id END AS record_type,
@@ -174,8 +166,6 @@ LEFT JOIN :shadow.object tgt ON (tgt.id, tgt.type_id) = (e.target_id, e.target_t
 """
 
 
-# Functions that take a live table's row type, or (a BEGIN ATOMIC body) depend on a live table. DROP TABLE ... CASCADE
-# drops them silently, so publish captures their definitions, owner and ACL first and recreates them afterwards.
 DEPENDENT_FUNCTIONS = r"""
 WITH rt AS (SELECT reltype FROM pg_class WHERE oid IN ('truss.object'::regclass,'truss.edge'::regclass,'truss.object_key_bucket'::regclass,
                                                        'truss.key_bucket_guard'::regclass,'truss.graph_copy_item'::regclass))
@@ -200,15 +190,12 @@ INSTALL_SOURCE = _install_source()
 
 
 def recreate_statements(rows):
-    """rows: output lines of DEPENDENT_FUNCTIONS. Returns SQL that recreates each function with its owner and a public-revoked ACL."""
     out = []
     for line in rows.split('\n'):
         if not line.strip():
             continue
         sig, owner, acl, body = line.split('\t', 3)
         src = INSTALL_SOURCE.get(sig)
-        # pg_get_functiondef of a BEGIN ATOMIC body is not a fixed point (graph_changes_answer gains `AS int8` on one
-        # column), which would change the definition hash the closure check pins. Recreate those from install source.
         out.append(src if src else body.replace('\x01', '\n').rstrip(';') + ';')
         out.append(f'ALTER FUNCTION {sig} OWNER TO {owner};')
         out.append(f'REVOKE ALL ON FUNCTION {sig} FROM PUBLIC;')

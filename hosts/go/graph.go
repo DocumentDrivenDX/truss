@@ -15,7 +15,6 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// Graph uses a prepared catalog on caller-owned transactions.
 type Graph struct{ catalog *Catalog }
 
 func NewGraph(c *Catalog) *Graph { return &Graph{c} }
@@ -46,14 +45,12 @@ type Link struct {
 	Version        string
 }
 
-// Scope holds all nodes in one scope and every link starting there.
 type Scope struct {
 	Name  string
 	Nodes []Node
 	Links []Link
 }
 
-// Value holds an exact CONTRACT-010 cell. The zero value is unset.
 type Value struct{ raw string }
 
 func wireJSON(v any) ([]byte, error) {
@@ -115,7 +112,6 @@ func (v Value) MarshalJSON() ([]byte, error) {
 	return []byte(v.raw), nil
 }
 
-// UnmarshalJSON accepts only closed cells, preserving exact text and map order.
 func (v *Value) UnmarshalJSON(raw []byte) error {
 	m := catalogObject(raw, len(raw), len(raw))
 	if !validCell(m) {
@@ -220,7 +216,6 @@ func (v Value) Entries() []Field {
 	return out
 }
 
-// These types mirror the checked Weft answer.
 type wireRef struct {
 	Type [3]string
 	Key  []Value
@@ -253,7 +248,6 @@ func (i wireItem) fields() []Field {
 	return fields
 }
 
-// Change has exactly one non-nil member.
 type Change struct {
 	Node        *Node
 	Link        *Link
@@ -261,7 +255,6 @@ type Change struct {
 	DeletedLink *LinkRef
 }
 
-// MarshalJSON encodes one Weft copy.apply item.
 func (c Change) MarshalJSON() ([]byte, error) {
 	node := func(r Ref) object {
 		return object{"type": [3]string{r.Type.DocumentID, r.Type.ModuleID, r.Type.RecordID}, "key": nonNil(r.Key)}
@@ -324,13 +317,10 @@ func change(raw json.RawMessage) (Change, error) {
 	return Change{}, &OutcomeError{obligationError("Invalid change")}
 }
 
-// ErrNotReady means no replacement has committed yet.
 var ErrNotReady = errors.New("truss: no committed replacement")
 
-// ErrBusy means another writer holds the store lock.
 var ErrBusy = errors.New("truss: another writer is active")
 
-// StartOverError requires a full copy with an empty position.
 type StartOverError struct{ Reason string }
 
 func (e *StartOverError) Error() string { return "truss: restart with an empty position: " + e.Reason }
@@ -358,7 +348,6 @@ func graphError(out Outcome, err error) error {
 	return err
 }
 
-// Changes streams a full copy when after is empty. Discard all items on error.
 func (g *Graph) Changes(ctx context.Context, tx pgx.Tx, after string, each func(Change) error) (string, error) {
 	if each == nil {
 		return "", &OutcomeError{Outcome{Outcome: "refused", Code: "invalid_request", Message: "A change callback is required"}}
@@ -397,7 +386,6 @@ func (g *Graph) Changes(ctx context.Context, tx pgx.Tx, after string, each func(
 	return v.Position, nil
 }
 
-// ResetPositions invalidates outstanding positions on commit. Requires a registrar login.
 func ResetPositions(ctx context.Context, tx pgx.Tx) error {
 	c := Catalog{weft: defaultWeft}
 	return graphError(c.operation(ctx, tx, "graph.reset_positions", object{}, nil), nil)

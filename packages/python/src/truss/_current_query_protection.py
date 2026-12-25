@@ -1,8 +1,3 @@
-"""Installation-wide lockdown for the initial protected read-only query profile.
-
-The host quiesces ordinary sessions and new connections until activation commits.
-Legacy data interfaces stay unavailable until they have equivalent policy checks.
-"""
 import json
 from importlib.resources import files
 import re
@@ -38,7 +33,6 @@ _HOMES="""WITH RECURSIVE homes(oid) AS (
 """
 
 def require_unprotected_configuration(cursor,*,allow_uninstalled=False):
-    """Serialize every supported regrant path with protection activation."""
     cursor.execute('SELECT pg_catalog.to_regprocedure(%s)',(_MARKER,),prepare=False)
     if cursor.fetchone()!=(None,):
         raise ValueError('Protected query installation requires an explicit protection migration')
@@ -97,10 +91,6 @@ def _private_homes(cursor,owner):
 _INDEX_ATTACHMENTS=('CREATE INDEX object_key_query_string_exception ON truss.object_key_bucket USING btree (type_id, key_num) WHERE (truss.runtime_query_single_string_key(key_bytes) IS NULL)', 'CREATE UNIQUE INDEX object_key_query_string_order ON truss.object_key_bucket USING btree (type_id, key_num, truss.runtime_query_single_string_key(key_bytes) COLLATE "C") WHERE (truss.runtime_query_single_string_key(key_bytes) IS NOT NULL)')
 
 def _routine_attachments(cursor):
-    # EXECUTE revocation does not detach existing triggers/operators/casts.
-    # Only relation-owned attachments on the private native homes are admitted;
-    # The two exact redundant key indexes are private relation attachments.
-    # No arbitrary index or inter-routine dependency exception is admitted.
     source=files('truss').joinpath('_catalog_runtime/query-selective.sql').read_text()
     decoder=source.split('CREATE FUNCTION truss.runtime_query_single_string_key',1)[1].split('AS $$',1)[1].split('$$;',1)[0]
     cursor.execute(_HOMES+'''SELECT EXISTS(
@@ -139,8 +129,6 @@ def _allowed_oids(cursor,owner):
 
 
 def _ordinary_roles(cursor,registration,administrator):
-    # Include unenrolled outsiders: an external delegated read must not expose
-    # protected data merely because its recipient has no Subject enrollment.
     cursor.execute('''SELECT oid FROM pg_catalog.pg_roles WHERE rolcanlogin AND oid<>%s::oid
         AND pg_catalog.has_database_privilege(oid,pg_catalog.current_database(),'CONNECT') ORDER BY oid''',(administrator,),prepare=False)
     roles=cursor.fetchmany(4097)
@@ -152,9 +140,6 @@ def _ordinary_roles(cursor,registration,administrator):
              OR forbidden.rolname IN ('pg_read_server_files','pg_write_server_files','pg_execute_server_program'))
             AND pg_catalog.pg_has_role(%s::oid,forbidden.oid,'MEMBER'))''',(role,),prepare=False)
         if cursor.fetchone()!=(True,):raise ValueError('Ordinary protected LOGIN cannot inherit administrative authority')
-        # A definer may also run through a pre-existing trigger without EXECUTE
-        # permission at firing time. This first profile therefore admits no
-        # external privileged definer, even when its own ACL appears private.
         cursor.execute(_HOMES+''', authority(active_oid,privilege_oid) AS (
             SELECT %s::oid,%s::oid UNION
             SELECT p.proowner,p.proowner FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
@@ -207,10 +192,6 @@ def verify_current_query_protection(cursor,sources,registration):
 
 
 def activate_current_query_protection_in_transaction(host,transaction,*,subject_registration):
-    """Quiesced trusted bootstrap; commit before opening protected callers.
-
-    No commit, disconnection, implicit upgrade or regrant is performed here.
-    """
     from .current_query import CurrentQuerySubjectRegistration
     if type(host) is not PsycopgHost or type(subject_registration) is not CurrentQuerySubjectRegistration:
         return Error(ExecutionFailure('execution_obligation','Original protection host and Subject registration required'))
@@ -234,8 +215,6 @@ def activate_current_query_protection_in_transaction(host,transaction,*,subject_
         if (subject_registration.owner_oid,subject_registration.installation_id,subject_registration.source_receipt)!=(owner,sources.installation_id,sources.source_receipt):
             raise ValueError('Original protected Subject/source correspondence required')
         _private_homes(cursor,owner)
-        # Preserve only explicit metadata grantees on their new guarded shims.
-        # PUBLIC execution is closed even for these admitted metadata functions.
         for original in _METADATA[:2]:
             cursor.execute("SELECT r.rolname FROM pg_catalog.pg_proc p CROSS JOIN LATERAL pg_catalog.aclexplode(coalesce(p.proacl,pg_catalog.acldefault('f',p.proowner))) a JOIN pg_catalog.pg_roles r ON r.oid=a.grantee WHERE p.oid=%s::regprocedure AND a.grantee<>p.proowner AND a.privilege_type='EXECUTE'",(original,),prepare=False)
             for (role,) in cursor.fetchall():

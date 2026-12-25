@@ -1,6 +1,3 @@
--- Snapshot the five written tables of a store that ApplyBatch loaded (bulk-client load), as schema ref, so that
--- compare-ref.sql can compare a bulk load of the same corpus with it. Run on the SCRATCH store BEFORE empty-store.sql.
--- usage: psql ... -f make-ref.sql      (then empty-store.sql, then the bulk load, then compare-ref.sql)
 DROP SCHEMA IF EXISTS ref CASCADE;
 CREATE SCHEMA ref;
 CREATE TABLE ref.object AS SELECT * FROM truss.object;

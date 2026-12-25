@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Private original-context projection and correspondence; never native authority."""
 from dataclasses import dataclass
 from ._acceptance_json import AcceptanceJsonError, decode_row_operation_json
 from ._row_operation_address import OperationAddress, decode_row_operation_address, encode_row_operation_address
@@ -20,11 +19,6 @@ class OperationContext:
 
 
 def decode_row_operation_context(original: bytes) -> OperationContext:
-    """Decode the complete context, preserving each exact original artifact.
-
-    Native address range checks refine the schema's decimal-text shape. Artifact
-    correspondence is not admission of its semantics or its asserted authority.
-    """
     try:
         o = _closed(decode_row_operation_json(original), (
             'interfaceVersion', 'profile', 'installationIdentity', 'originalWriterXid',
@@ -45,12 +39,6 @@ def decode_row_operation_context(original: bytes) -> OperationContext:
 
 
 def check_context_group_manifest(context, group, body, local_position):
-    """Pure byte correspondence; inputs do not authenticate a native registry row.
-
-    Full original scope/registry admission must precede use of this projection.
-    Complete contributor/cohort coverage, readiness and settlement remain outside
-    this component. Local manifest position is distinct from the native ordinal.
-    """
     if (type(context) is not OperationContext or type(group) is not GroupCustody
             or type(body) is not CustodyBody or type(local_position) is not int
             or not 0 <= local_position < len(body.operations)):

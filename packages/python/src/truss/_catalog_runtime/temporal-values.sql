@@ -1,5 +1,3 @@
--- Bounded native identity of original accepted declarations/owner bytes and
--- actual cached property/type metadata. A cache hit never caches authority.
 CREATE FUNCTION truss.temporal_writer_basis_custody() RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp SET row_security=off AS $$
 DECLARE selected_revision int;registration record;metadata jsonb;metadata_bytes bytea;complete_bytes bigint;
@@ -9,9 +7,6 @@ BEGIN
  IF (SELECT count(*) FROM (SELECT 1 FROM truss.prop_def WHERE retired_rev IS NULL LIMIT 65537) p)>65536
   OR (SELECT count(*) FROM (SELECT 1 FROM truss.runtime_type_schema WHERE rev=selected_revision LIMIT 65537) t)>65536 THEN
   RAISE EXCEPTION 'bounded complete temporal schema basis required' USING ERRCODE='54000';END IF;
- -- One statement snapshot: sum each native row's textual bytes plus exact
- -- array separators BEFORE constructing either complete JSON aggregate. The
- -- CASE subqueries are entered only for an admitted complete byte budget.
  WITH bounds AS MATERIALIZED (
   SELECT octet_length(convert_to(jsonb_build_object('properties','[]'::jsonb,'types','[]'::jsonb)::text,'UTF8'))::bigint
    +(SELECT coalesce(sum(octet_length(convert_to(to_jsonb(p)::text,'UTF8'))::bigint+2),0)
@@ -37,7 +32,6 @@ $$;
 REVOKE ALL ON FUNCTION truss.temporal_writer_basis_custody() FROM PUBLIC;
 
 -- SPDX-License-Identifier: MIT OR Apache-2.0
--- PV1 explicit native providers; shared owned engine consumes original bytes.
 CREATE FUNCTION truss.temporal_group_context(expected_release text,expected_digest text) RETURNS bytea
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET row_security=off AS $$
 BEGIN

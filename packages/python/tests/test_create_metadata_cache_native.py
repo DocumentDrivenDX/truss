@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""CREATE uses the exact immutable five-key schema basis compiled at head."""
 import json
 import os
 import psycopg
@@ -68,8 +67,6 @@ class CreateMetadataCacheTests(base.PublicCreateGroupTests):
         type_id = int(reference.value.type_id)
         self.assert_current_basis(type_id, 3)
 
-        # A later accepted source retires the optional field. The current compiled
-        # basis must follow the head rather than retaining the earlier property map.
         source['modules'][0]['elements'] = [element for element in source['modules'][0]['elements']
                                            if element['id'] != 'A-note']
         record = next(element for element in source['modules'][0]['elements'] if element['id'] == 'A')
@@ -88,8 +85,6 @@ class CreateMetadataCacheTests(base.PublicCreateGroupTests):
         self.assertEqual(self.admin.execute('SELECT count(*) FROM truss.object').fetchone(), (0,))
         self.assertEqual(connection.execute('SELECT 42').fetchone(), (42,))
 
-        # The failed retirement attempt does not perturb accepted r2 metadata or
-        # prevent an ordinary create using its exact compiled basis.
         self.documents = (document,)
         result = self.apply(assembly, tx, *self.input(assembly, tx, (self.create(alias='compiled'),)))
         self.assertIsInstance(result, GroupSuccess)

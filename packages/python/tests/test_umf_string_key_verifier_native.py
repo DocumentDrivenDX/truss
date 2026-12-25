@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Native parity/forgery controls; this private verifier enables no mutation API."""
 from pathlib import Path
 import unittest
 import psycopg
@@ -9,7 +8,6 @@ from truss._umf_key_tuples import KeyTupleRequest
 
 
 class NativeUmfStringKeyVerifierTests(catalog_tests.PublicCatalogRuntimeTests):
-    # Reuse the owned local runtime fixture, not the public catalog test methods.
     def setUp(self):
         super().setUp()
         self.admin.execute('CREATE SCHEMA truss')
@@ -83,37 +81,21 @@ class NativeUmfStringKeyVerifierTests(catalog_tests.PublicCatalogRuntimeTests):
                 else:
                     with self.assertRaisesRegex(ValueError,'UMF key tuple refused'):
                         encode_string_key_tuples(json.dumps(source).encode(),(request,),bun_executable=__import__('bun_path').BUN)
-                    # Canonical UMFK1 with a 1025-component count and empty strings.
-                    # The current producer refuses this count before emitting bytes.
                     original=b'UMFK1'+b'\x81\x08'+b'\x04\x00'*1025
                     self.assertFalse(self.matches(original,list(values)))
                     self.assertFalse(self.matches(original,list(values[:-1])))
 
-    def test_exact_tuple_byte_limit_with_direct_original_owner(self):
+    def test_exact_tuple_byte_limit_with_direct_encoder(self):
         import json
-        from importlib.resources import files
-        from truss.preparation import _capture
-        # Direct owner invocation qualifies the native bound, without widening
-        # the Python helper's smaller JSON transport ceiling.
-        source=key_tests.OriginalUmfKeyTupleTests().source().decode()
-        module=str(files('truss').joinpath('_umf_core10','producer.js'))
-        script=('const o=await import('+json.dumps(module)+');'
-            'const r=JSON.parse(await Bun.stdin.text());'
-            'const source=o.readJsonValue(r.sourceText,"json");'
-            'const validation=o.validateSemanticTypesDocument(source);'
-            'if(!validation.valid)throw Error("Invalid current source");'
-            'process.stdout.write(o.encodeCoreKeyTupleBody(source,r.identity,r.values,validation).bytesHex);')
+        from truss._umfk1 import encode_key_tuple_bytes
+        source=json.loads(key_tests.OriginalUmfKeyTupleTests().source())
         for total in (1048576,1048577):
             value='x'*(total-10)
-            payload=json.dumps({'sourceText':source,'identity':{'module':'m','element':'A','key':'z-alt'},'values':[{'string':value}]}).encode()
-            result=_capture([__import__('bun_path').BUN,'--eval',script],input_bytes=payload,limit=3145728,timeout=10)
-            self.assertEqual(result.returncode,0)
-            original=bytes.fromhex(result.stdout.decode())
+            original=encode_key_tuple_bytes(source,{'module':'m','element':'A','key':'z-alt'},[{'string':value}])[1]
             self.assertEqual(len(original),total)
             with self.subTest(bytes=total):self.assertEqual(self.matches(original,[value]),total==1048576)
 
 
-# Parent test cases are deliberately not inherited as tests for this private body.
 for _name in tuple(vars(catalog_tests.PublicCatalogRuntimeTests)):
     if _name.startswith('test_'):setattr(NativeUmfStringKeyVerifierTests,_name,None)
 

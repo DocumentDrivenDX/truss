@@ -1,4 +1,3 @@
--- Original already-interpreted genuinely-new property batch. Not public acceptance.
 CREATE FUNCTION truss.runtime_stage_new_properties(revision int,candidates jsonb)
 RETURNS TABLE(owner_type_id text,field_module text,field_id text,property_id text)
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER
@@ -53,8 +52,6 @@ BEGIN
   IF total_new<>jsonb_array_length(candidates) THEN RAISE EXCEPTION 'duplicate owner field' USING ERRCODE='22023'; END IF;
   SELECT count(*) INTO total_new FROM (SELECT DISTINCT value->>'ownerTypeId',value->'field'->>'name' FROM jsonb_array_elements(candidates)) q;
   IF total_new<>jsonb_array_length(candidates) THEN RAISE EXCEPTION 'duplicate owner field name' USING ERRCODE='22023'; END IF;
-  -- Complete original membership/definition preflight precedes every allocation.
-  -- JSON extraction checks correspondence; UMF validity remains the owner's check.
   FOR candidate IN SELECT value FROM jsonb_array_elements(candidates) LOOP
     SELECT * INTO STRICT owner FROM truss.type_def t WHERE t.type_id=(candidate->>'ownerTypeId')::int;
     SELECT count(*),min(fm.value->>'id') INTO source_matches,original_field_module FROM truss.schema_doc d

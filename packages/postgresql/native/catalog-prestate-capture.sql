@@ -1,4 +1,3 @@
--- Private native catalog start-cut artifact. Encoding/resource/security qualification separate.
 CREATE FUNCTION truss.runtime_capture_catalog_prestate() RETURNS text
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE snapshot jsonb; bytes bytea;

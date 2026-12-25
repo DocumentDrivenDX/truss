@@ -1,4 +1,4 @@
-/** CONTRACT-006 candidate; invalidation alone does not prove safe cleanup. */
+// CONTRACT-006
 import type {ExactArtifact,ProfilePin} from './truss-acceptance-input-v0.1';
 import type {SeedActivationState,SeedAttemptIdentity} from './truss-seed-activation-v0.1';
 import type {Outcome,TransactionHandle} from './truss-execution-v0.1';
@@ -19,7 +19,6 @@ export interface SeedAbandonmentRequest {
  readonly attempt:SeedAttemptIdentity;
  readonly procedureProfile:ProfilePin;
  readonly committedInvalidation:ExactArtifact;
- /** Qualified native original-attempt containment and inactive-stage cleanup proof. */
  readonly downstreamContainment:ExactArtifact;
 }
 export type SeedAbandonmentResult = {

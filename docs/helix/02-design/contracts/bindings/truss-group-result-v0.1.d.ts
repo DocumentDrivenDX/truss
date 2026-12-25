@@ -1,4 +1,3 @@
-/** Proposed complete semantic results; receipt storage/authority remains gated. */
 import type {TypedIdentity} from './truss-history-v0.1';
 import type {ProfilePin, ExactArtifact} from './truss-acceptance-input-v0.1';
 export interface JournalEventReference {
@@ -31,7 +30,6 @@ export type OperationResult = {
   readonly outcome: 'deleted';
   readonly identity: TypedIdentity;
   readonly deletionVersion: string;
-  /** Includes every owned descendant/edge effect required by the protocol. */
   readonly deleted: readonly {readonly identity: TypedIdentity; readonly deletionVersion: string}[];
   readonly events: readonly [JournalEventReference, ...JournalEventReference[]];
 };
@@ -40,7 +38,6 @@ export interface GroupSemanticResult {
   readonly executedCatalogRevision: string;
   readonly layoutProfile: ProfilePin;
   readonly mutationProfile: ProfilePin;
-  /** Exactly one result per original operation, including unchanged entries. */
   readonly results: readonly [OperationResult, ...OperationResult[]];
   readonly aliases: readonly {readonly alias: string; readonly identity: TypedIdentity}[];
 }
@@ -57,13 +54,10 @@ export type GroupResponse = {
 } | {
   readonly disposition:'replayed';
   readonly durability:'committed';
-  /** Available only after independently observed original outer commit. */
   readonly receiptToken?:string;
   readonly replay:{readonly basis:'committed_receipt'; readonly observationProfile:ProfilePin; readonly evidence:ExactArtifact};
 });
 
-/** Host network success projection, admitted only after confirmed outer commit.
- * Narrowing this type alone is not native commit evidence. */
 export type CommittedGroupResponse = GroupResponse & {
   readonly durability:'committed';
 };

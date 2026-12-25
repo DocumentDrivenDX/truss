@@ -1,6 +1,3 @@
--- SQL half of the audit: counts, orphans, duplicates, guard hashes and the columns the loader writes. Each line is
--- 'check_name count'; a clean store prints 0 for every check except the 'rows_*' lines, which print counts.
--- :receipt_items is the item count the load recorded at its end (0 = no receipt: the check is skipped).
 SELECT 'rows_object ' || count(*) FROM truss.object;
 SELECT 'rows_item ' || count(*) FROM truss.graph_copy_item;
 SELECT 'rows_bucket ' || count(*) FROM truss.object_key_bucket;

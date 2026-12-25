@@ -1,9 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Private complete fixture dependency cuts; comparisons do not confer authority.
-
-UMF owns semantic traversal. This composes original dependency coverage with
-native recipes, not authenticated mapping/decoder qualification or policy execution.
-"""
 from dataclasses import dataclass
 from ._security_fact_coverage import _FactBindingDeclaration, _inspect_fact_coverage, _OriginalFactSources, _inspect_original_fact_sources
 from ._psycopg_fact_cut import _FactColumnComparison, _FactRelationComparison, _run_fenced_fact_operation
@@ -34,8 +29,6 @@ def _run_dependency_fact_operation(host, transaction, epoch, original_bytes,
             if column is not None:raise ValueError('Association table presence comparison required')
         else:raise ValueError('Original dependency kind required')
         declarations.append(_FactBindingDeclaration(kind,reference,str(index)))
-        # Copy comparison primitives before any host/native invocation. No issuer
-        # or semantic relationship is inferred from relation/column names.
         base=(relation.schema,relation.name,relation.oid,relation.owner_oid,relation.guard_source)
         columns=relation.columns+((column,) if column is not None else ())
         copied=[]
@@ -58,11 +51,6 @@ def _run_dependency_fact_operation(host, transaction, epoch, original_bytes,
 
 
 def _epoch_dependency_recipe(epoch, expected_sha256, sources=None):
-    """Derive recipes from exact selected native epoch profile bytes.
-
-    Lifecycle issuer, original semantic mapping and decoder/source closure remain
-    unqualified. There is no caller provider override and no authority result.
-    """
     import json
     from ._psycopg_epoch_cut import _EpochComparison
     if type(epoch) is not _EpochComparison:raise ValueError('Exact original epoch comparison required')
@@ -120,8 +108,6 @@ def _epoch_dependency_recipe(epoch, expected_sha256, sources=None):
         if type(r['columns']) is not list or len(r['columns'])>1600:raise ValueError('Bounded original relation columns required')
         relation=_FactRelationComparison(*(r[k] for k in keys[:-1]),tuple(column(c) for c in r['columns']))
         providers.append(_DependencyFactProvider(value['kind'],tuple(reference),relation,None if value['column'] is None else column(value['column'])))
-    # The nested native epoch comparison must match these same exact selected
-    # bytes; a caller-supplied replacement cannot match the installed original.
     return selected,tuple(providers)
 
 
@@ -141,11 +127,6 @@ class _DependencyRelationCells:
 
 
 def _capture_epoch_bound_dependency_cells(host, transaction, epoch, original_bytes, expected_sha256, *, sources=None):
-    """Fixed native raw-cell capture, without caller SQL/decoder callback.
-
-    Selected ordinary bool/int8/text columns only. Raw data carries no trusted
-    semantic fact, policy decision, final disclosure or authorization capability.
-    """
     from psycopg import sql
     if sources is not None:
         if type(sources) is not _OriginalFactSources:
@@ -221,12 +202,6 @@ def _verify_native_profile_caller(cursor, profile_bytes):
 
 
 def _verify_native_scram_profile_caller(cursor, profile_bytes):
-    """Private credential/login check; not subject, endpoint or issuer authority.
-
-    Use only inside the original registered host operation after original profile
-    admission. Native authentication survives HBA changes; this check cannot pin
-    policy for other connections or establish credential custody.
-    """
     import json
     if type(profile_bytes) is not bytes or type(json.loads(profile_bytes).get('caller')) is not dict:
         raise ValueError('Original authenticated caller profile required')

@@ -1,5 +1,4 @@
 #!/bin/bash
-# usage: prep-parallel.sh SOCKET_DIR N [DOCS]  -- run prep-range.sql in N concurrent sessions
 SOCK=$1; N=$2; DOCS=${3:-100000}; HERE=$(cd "$(dirname "$0")" && pwd)
 P="${TRUSS_PG_BIN:-$(dirname "$(command -v psql)")}/psql -h $SOCK -U ${TRUSS_PG_USER:-truss_local_admin} -d ${TRUSS_PG_DB:-truss_local} -X -Atq -v ON_ERROR_STOP=1"
 $P -c "TRUNCATE bulk_scratch.prep"

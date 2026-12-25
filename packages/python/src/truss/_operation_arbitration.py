@@ -1,11 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Private, process-lifetime operation registry; no native authority claim.
-
-One registry belongs to one executor and is shared by its assembled protocols.
-The lock protects transitions, never native calls. A registered completion
-verifier must qualify the complete original native/resource ledger externally.
-Byte reservations below cover encoded metadata/evidence, not Python heap usage.
-"""
 from dataclasses import dataclass, replace
 from threading import Lock
 from uuid import uuid4
@@ -56,8 +49,7 @@ class CompletionContext:
 
 @dataclass(frozen=True)
 class CompletionDecision:
-    """Trusted original producer correspondence, not asserted release authority."""
-    state: str  # caller_idle or transaction_ended
+    state: str
     original_context: CompletionContext
     resources_closed: bool
     boundary_restored: bool
@@ -95,12 +87,6 @@ class _Root:
     reserved_bytes: int = 0
 
 class OperationArbitration:
-    """One exact executor registry; trusted completion verification is external.
-
-    State replacements are fully prepared before one root publication. Native
-    verifier callbacks run outside the lock while the original slot stays held.
-    Encoded-byte reservations are not a whole Python heap qualification.
-    """
     def __init__(self, executor, verify_completion, *, limits=None):
         if type(executor) is not HostExecutor or not callable(verify_completion):
             raise ValueError('Original executor and registered verifier required')
@@ -281,7 +267,6 @@ class OperationArbitration:
             return self._finish_verification(root, current, observed)
 
     def _admit_completion(self, observed, entry):
-        """Bound verifier output before retaining it; invalid output stays unknown."""
         if (type(observed) is not CompletionDecision or observed.original_context is not entry.completion_context
                 or type(observed.state) is not str or observed.state not in ('caller_idle', 'transaction_ended')
                 or type(observed.resources_closed) is not bool or type(observed.boundary_restored) is not bool
@@ -297,7 +282,6 @@ class OperationArbitration:
         return observed
 
     def _finish_verification(self, root, current, observed):
-        """Transition-lock only; preserves a completed verifier across faults."""
         qualified = (type(observed) is CompletionDecision
                      and observed.original_context is current.completion_context
                      and type(observed.state) is str and observed.state in ('caller_idle', 'transaction_ended')

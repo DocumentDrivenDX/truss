@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Original-owner comparison for the bounded required set-value consumer."""
 import copy
 import json
 from pathlib import Path
@@ -51,8 +50,6 @@ class SetValueTests(unittest.TestCase):
             with self.assertRaises(SetValueRefusal):check_set_literal(f,{'string':'x'})
 
     def test_large_compact_exponent_and_original_expansion_boundary(self):
-        # Independent subprocess deadline catches the prior >55-second ratio
-        # conversion without claiming a universal native-operation time bound.
         program='''
 from truss._bulk_set_values import check_set_literal, SetValueRefusal
 base={'kind':'field','scalarType':'integer','cardinality':'one','nullability':'required'}

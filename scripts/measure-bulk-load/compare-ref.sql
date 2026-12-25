@@ -1,5 +1,3 @@
--- Compare the rows a bulk load published (truss.*) with the rows ApplyBatch wrote for the same corpus (ref.*, a
--- snapshot taken before the store was emptied). Ids differ by design; rows are matched by item kind, type and key bytes.
 SELECT 'items_new=' || (SELECT count(*) FROM truss.graph_copy_item) || ' items_ref=' || (SELECT count(*) FROM ref.graph_copy_item);
 SELECT 'item_text_equal=' || count(*) FILTER (WHERE n.item = r.item AND n.live = r.live AND n.version = r.version) || ' of ' || count(*)
  FROM truss.graph_copy_item n JOIN ref.graph_copy_item r USING (kind, type_id, key_bytes);

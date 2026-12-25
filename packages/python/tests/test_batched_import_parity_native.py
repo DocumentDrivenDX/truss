@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Original per-record versus explicit chunked imports on one native cohort."""
 from dataclasses import replace
 import json
 import os

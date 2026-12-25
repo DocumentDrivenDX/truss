@@ -20,7 +20,6 @@ function selector(d:SecurityPhysicalType['discriminator'],alias:string){
 export function lowerSecuritySourceCompleteness(input:{root:SecurityPhysicalType;carrier:{schema:string;table:string;fields:readonly {ref:SecurityPhysicalType['type'];column:string}[];discriminator?:SecurityPhysicalType['discriminator']}}):string{
  try {
  const {root,carrier}=structuredClone(input);
- // A typed root cannot be completed by an untyped carrier with the same key.
  if((root.discriminator!==undefined)!==(carrier.discriminator!==undefined)||!root.keyFields.length||root.keyFields.length>32||!carrier.fields.length||carrier.fields.length>128)return fail();
  if(new Set(root.keyFields.map(f=>ref(f.ref))).size!==root.keyFields.length||new Set(carrier.fields.map(f=>ref(f.ref))).size!==carrier.fields.length||new Set(root.keyFields.map(f=>f.column)).size!==root.keyFields.length||new Set(carrier.fields.map(f=>f.column)).size!==carrier.fields.length)return fail();
  const relation=root.keyFields.map(f=>{
@@ -33,9 +32,6 @@ export function lowerSecuritySourceCompleteness(input:{root:SecurityPhysicalType
  const rootTable=ident(root.home.schema)+'.'+ident(root.home.table);
  const rootSelector=selector(root.discriminator,'collection_root');
  const complete='NOT EXISTS(SELECT 1 FROM '+rootTable+' AS '+ident('collection_root')+' WHERE ('+rootSelector+') AND ((SELECT pg_catalog.count(*) FROM '+table+' AS '+ident('original_row')+' WHERE '+selectedCarrier+') OPERATOR(pg_catalog.<>) 1 OR EXISTS(SELECT 1 FROM '+table+' AS '+ident('original_row')+' WHERE '+selectedCarrier+' AND ('+required+'))))';
- // Completeness in one direction does not exclude additional ineligible rows
- // from an application scan. The selected carrier must also be contained in
- // the eligible root population visible at this same native authority cut.
  const contained='NOT EXISTS(SELECT 1 FROM '+table+' AS '+ident('original_row')+' WHERE ('+selector(carrier.discriminator,'original_row')+') AND NOT EXISTS(SELECT 1 FROM '+rootTable+' AS '+ident('collection_root')+' WHERE ('+rootSelector+') AND '+relation+'))';
  return '('+complete+') AND ('+contained+')';
  } catch { return fail(); }

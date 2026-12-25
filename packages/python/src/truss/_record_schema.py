@@ -1,12 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Immutable application-side value schemas compiled from native definitions.
-
-For an exact selected definition pin, the compiled subset validates authored
-known fields and recursively checks retained cells, then prepares canonical
-property and retained-field patches. Unsupported or invalid input stays on the
-legacy native validation path. Native checks still govern schema freshness,
-write authority, and physical write integrity.
-"""
 from dataclasses import dataclass
 from datetime import date
 import base64
@@ -51,7 +43,6 @@ class ValueValidationResult:
 
 @dataclass(frozen=True, slots=True)
 class PreparedRecordPatch:
-    """Safe-to-use projected write values; ``eligible`` gates the fast path."""
     eligible: bool
     type_id: str
     definition_pin: str
@@ -62,7 +53,6 @@ class PreparedRecordPatch:
     violations: tuple[ValueViolation, ...]
 
     def wire_payload(self):
-        """Return an isolated native-wire copy, never the validated stored tree."""
         return {
             'propsSet': _thaw_json(self.props_set),
             'retainedSet': _thaw_json(self.retained_set),
@@ -212,11 +202,6 @@ def _compile_property(prop, *, temporal=False):
 
 
 def compile_records(records, *, temporal=False):
-    """Compile native prop_def dictionaries once into immutable indexed records.
-
-    Each record has ``typeId``, ``definitionPin`` and ``properties``. The input
-    may be a tuple/list; no original dictionaries are retained or mutated.
-    """
     if type(temporal) is not bool:
         raise SchemaCompilationError('Explicit value-profile discriminator required')
     if type(records) not in (tuple, list):
@@ -256,20 +241,13 @@ class CompiledRecordSchemas:
     _records_by_pin: object
 
     def validate_values(self, type_id, definition_pin, values, *, mode='update'):
-        """Check authored values, including recursively typed retained cells.
-
-        ``mode='create'`` additionally requires all required known properties.
-        A false result means this compiled subset does not admit the values.
-        """
         record = self._record(type_id, definition_pin)
         return _evaluate_values(record, values, mode)[0]
 
     def lookup_record(self, type_id, definition_pin):
-        """Return the immutable selected record index only for its exact pin."""
         return self._record(type_id, definition_pin)
 
     def lookup_record_by_pin(self, definition_pin):
-        """Resolve create operations that carry the exact type pin but no id."""
         if type(definition_pin) is not str or not re.fullmatch(r'[0-9a-f]{64}', definition_pin):
             raise ValueError('Exact current record definition pin required')
         record = self._records_by_pin.get(definition_pin)
@@ -278,12 +256,6 @@ class CompiledRecordSchemas:
         return record
 
     def prepare_patch(self, type_id, definition_pin, values, *, unset=(), mode='update'):
-        """Validate and project authored names to native property/retained maps.
-
-        Unsupported, malformed or invalid input is marked ineligible so callers
-        can retain the native path and its original diagnostic. No partial map
-        is returned as eligible.
-        """
         record = self._record(type_id, definition_pin)
         checked, encoded_values = _evaluate_values(record, values, mode)
         unset_result = self.validate_unsets(type_id, definition_pin, unset)
@@ -316,7 +288,6 @@ class CompiledRecordSchemas:
             try:
                 encoded = json.dumps([props, retained], ensure_ascii=False, sort_keys=True,
                                      separators=(',', ':')).encode('utf-8')
-                # Leave headroom for PostgreSQL jsonb's expanded textual form.
                 eligible = len(encoded) <= _TOKEN_LIMIT // 2
             except (UnicodeError, TypeError, ValueError):
                 eligible = False
@@ -329,7 +300,6 @@ class CompiledRecordSchemas:
             tuple(violations))
 
     def validate_unsets(self, type_id, definition_pin, names):
-        """Check named removals; unknown names preserve retained-field behavior."""
         record = self._record(type_id, definition_pin)
         if type(names) not in (tuple, list):
             raise ValueError('Unset name sequence required')
@@ -374,8 +344,6 @@ def _evaluate_values(record, values, mode):
             continue
         seen.add(name)
         field = record.properties_by_name.get(name)
-        # Only a selected, known local property can encode this top-level
-        # carrier. Retained values and container descendants stay ordinary.
         if record.temporal and field is not None and field.family == 'localTimestamp' and type(entry.value) is LocalTimestampValue:
             try:cell = {'kind':'localTimestamp','text':validate_local_timestamp_text(entry.value.text)}
             except ValueError:cell = None
@@ -412,7 +380,6 @@ def _text_bytes(token):
 
 
 def _wire_cell(value, *, _depth=0, _count=None):
-    """Encode admitted scalar/container carriers without semantic conversion."""
     if _count is None:
         _count = [0]
     _count[0] += 1
@@ -506,8 +473,6 @@ def _scalar(value, family, facets, allow_null):
         if not facets:
             return True
         precision, scale = facets['precision'], facets['scale']
-        # Exact coefficient admission: no rounding; exponent expansion is never
-        # materialized, so large but bounded source tokens remain bounded work.
         mantissa, _, exponent_text = token.lower().partition('e')
         exponent_digits = exponent_text.lstrip('+-').lstrip('0')
         digits = mantissa.lstrip('-').replace('.', '')

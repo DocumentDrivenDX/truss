@@ -1,4 +1,4 @@
-/** CONTRACT-006 candidate; state labels alone prove no activation/durability. */
+// CONTRACT-006
 import type {ProfilePin} from './truss-acceptance-input-v0.1';
 import type {ConsumerWorkerIdentity} from './truss-feed-worker-v0.1';
 export interface SeedAttemptIdentity {
@@ -7,7 +7,6 @@ export interface SeedAttemptIdentity {
   readonly worker: ConsumerWorkerIdentity;
   readonly activationProfile: ProfilePin;
 }
-/** Produced by completed extraction; cannot be required before it exists. */
 export interface SeedStagePins {
   readonly visibilityManifestSha256: string;
   readonly baselineInventorySha256: string;

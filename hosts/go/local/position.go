@@ -19,9 +19,6 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// PostgreSQL 18 ControlFileData layout on 64-bit little-endian platforms
-// (linux/amd64, linux/arm64, darwin/arm64), from src/include/catalog/pg_control.h.
-// PostgreSQL bumps PG_CONTROL_VERSION whenever ControlFileData changes.
 const (
 	pgControlFileSize   = 8192
 	pgControlVersion18  = 1800
@@ -125,10 +122,6 @@ func parseControlData(raw []byte) (controlData, bool) {
 	}, true
 }
 
-// cleanRestart proves, before clearLaunch and spawn touch disk state, that the
-// stopped generation shut down cleanly from a known serving launch of the same
-// store, data directory and pgserver build. Any doubt returns the zero value so
-// serve resets the graph epoch.
 func cleanRestart(g generation, r storeRecord, boot string) restartProof {
 	if g.temp || r.Version != 1 || r.Path != g.finalPath() || r.Digests.Archive != pgserver.SHA256() {
 		return restartProof{}
@@ -237,10 +230,6 @@ func hasNoRecoveryOrPIDFiles(dataDir string) bool {
 	return true
 }
 
-// canKeepLiveEpoch confirms on the newly started postmaster that it is not in
-// recovery, stayed on timeline 1, did not move XIDs backwards relative to the
-// shutdown checkpoint or last replace, and still holds the epoch proved by the
-// previous serving record.
 func canKeepLiveEpoch(ctx context.Context, conn *pgx.Conn, restart restartProof) (bool, error) {
 	if restart.epoch == "" || restart.nextXid < 3 {
 		return false, nil

@@ -1,5 +1,3 @@
--- Private physical-source candidate on an already admitted original operation.
--- Not registered ontology authority, installation, accepted lineage or publication.
 CREATE FUNCTION truss.runtime_pending_association_reference(reference json)
 RETURNS jsonb LANGUAGE plpgsql IMMUTABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 BEGIN
@@ -86,7 +84,6 @@ BEGIN
   OR jsonb_array_length(binding->'mappings') NOT BETWEEN 1 AND 4096 THEN
   RAISE EXCEPTION 'original binary association candidate profile required' USING ERRCODE='0A000';
  END IF;
- -- Every original slice was validated together before interpretation/writes.
  IF jsonb_typeof(binding->'ontologyArtifact') IS DISTINCT FROM 'object'
   OR NOT (binding->'ontologyArtifact') ?& ARRAY['identity','bytesBase64','sha256']
   OR (SELECT count(*) FROM jsonb_object_keys(binding->'ontologyArtifact'))<>3
@@ -112,9 +109,6 @@ BEGIN
   RAISE EXCEPTION 'original ontology JSON object required' USING ERRCODE='22023';
  END IF;
  IF NOT (convert_from(ontology_bytes,'UTF8') IS JSON OBJECT WITH UNIQUE KEYS) THEN
-  -- PostgreSQL16.15 also refuses escaped NUL values under WITH UNIQUE KEYS.
-  -- Refuse this native parser subset; never call such valid source invalid or
-  -- discard it. General admission must consume a registered original owner basis.
   RAISE EXCEPTION 'native ontology unique-key parser profile unavailable' USING ERRCODE='0A000';
  END IF;
  ontology:=convert_from(ontology_bytes,'UTF8')::json;
@@ -244,7 +238,6 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_stage_pending_association_candidate(int) FROM PUBLIC;
 
--- Post-stage original source custody only. Does not certify semantic effects or publication.
 CREATE FUNCTION truss.runtime_collect_pending_association_source_candidate(original_revision int)
 RETURNS TABLE(mapping_pointer text,relationship_id text,mapping_sha256 text,effect_generation text)
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
@@ -276,7 +269,6 @@ BEGIN
   OR archived.original_binding_bytes IS DISTINCT FROM decode(artifact->>'bytesBase64','base64') THEN
   RAISE EXCEPTION 'pending source candidate original archive correspondence required' USING ERRCODE='55000';
  END IF;
- -- Recheck original document custody without applying the authored-only relationship inventory.
  SELECT jsonb_agg(jsonb_build_object('documentId',d.doc_id,'revision',d.doc_revision,'umfVersion',d.umf_version,'originalText',d.document,'validation',d.validation) ORDER BY d.ord)
  INTO documents FROM truss.schema_doc d WHERE d.rev=original_revision;
  PERFORM truss.runtime_require_catalog_document_carrier(documents);
@@ -303,15 +295,12 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_collect_pending_association_source_candidate(int) FROM PUBLIC;
 
--- Qualified private new-effect verification, not registered admission/report/readiness.
 CREATE FUNCTION truss.runtime_collect_pending_association_effect_candidate(original_revision int)
 RETURNS TABLE(family text,identity jsonb)
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE item record; retained truss.rel_def%ROWTYPE; expected truss.rel_def%ROWTYPE;
  original_binding bytea; inventory jsonb; excluded text[]:=ARRAY['rel_type_id','definition_source_kind','pending_writer_xid','pending_operation_ordinal','pending_binding_revision','pending_mapping_pointer','pending_mapping_bytes'];
 BEGIN
- -- Both complete original source custody and original core dependency parity
- -- precede deriving/checking the physical association metadata.
  PERFORM * FROM truss.runtime_collect_pending_association_source_candidate(original_revision);
  PERFORM * FROM truss.runtime_collect_core_catalog_inventory_candidate(original_revision,true);
  SELECT a.original_binding_bytes INTO STRICT original_binding FROM truss.catalog_binding_archive a WHERE a.revision=original_revision;
@@ -346,8 +335,6 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_collect_pending_association_effect_candidate(int) FROM PUBLIC;
 
--- Private value-bearing image of the verified five-family new metadata cohort.
--- Not a complete report, accepted binding authority, or durable readiness token.
 CREATE FUNCTION truss.runtime_collect_pending_association_value_candidate(original_revision int)
 RETURNS TABLE(family text,identity jsonb,physical_value jsonb)
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp SET bytea_output='hex' AS $$
@@ -384,8 +371,6 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_collect_pending_association_value_candidate(int) FROM PUBLIC;
 
--- Private report preparation basis: complete selected source/value correspondence.
--- Caller-carried bytes are comparison data, never accepted report/readiness authority.
 CREATE FUNCTION truss.runtime_collect_pending_association_report_basis_candidate(original_revision int)
 RETURNS bytea
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp SET bytea_output='hex' AS $$
@@ -399,8 +384,6 @@ BEGIN
  FROM truss.runtime_collect_pending_association_value_candidate(original_revision) v;
  SELECT a.original_binding_bytes INTO STRICT original_binding FROM truss.catalog_binding_archive a WHERE a.revision=original_revision;
  SELECT jsonb_agg(to_jsonb(d) ORDER BY d.ord) INTO documents FROM truss.schema_doc d WHERE d.rev=original_revision;
- -- Revalidate complete selected source/metadata and compare the exact captured
- -- inputs; generation alone cannot exclude equal-generation source substitution.
  SELECT coalesce(jsonb_agg(jsonb_build_object('family',v.family,'identity',v.identity,'physicalValue',v.physical_value)
   ORDER BY v.family COLLATE "C",v.identity::text COLLATE "C"),'[]'::jsonb) INTO final_image
  FROM truss.runtime_collect_pending_association_value_candidate(original_revision) v;

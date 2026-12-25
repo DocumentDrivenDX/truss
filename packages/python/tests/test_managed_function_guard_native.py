@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Three-command fixed-function calls with unchanged borrowed-host containment."""
 from unittest.mock import patch
 from truss import psycopg_host
 from truss.execution import Ok,Error
@@ -214,7 +213,6 @@ class CatalogTableFunctionGuardTests(catalog_base.PublicCatalogRuntimeTests):
         replay=assembly.accept_in_transaction(tx,prepared,request_key='table-guard')
         self.assertIsInstance(replay,Ok,repr(replay));self.assertTrue(replay.value.replayed)
         self.assertEqual(replay.value.report_bytes,registered.value.report_bytes)
-        # Replay also obtains the current head through one fixed projection.
         self.assertEqual(len(queries),4)
         host.detach();connection.commit()
 

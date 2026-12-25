@@ -1,5 +1,3 @@
--- Private writer helper: derive expected components from actual object rows.
--- Caller holds the object's mutation lock and the accepted catalog-head lock.
 CREATE FUNCTION truss.verify_object_string_key(selected_object bigint,selected_type int,selected_key smallint,tuple_bytes bytea)
 RETURNS boolean LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE object_row truss.object%ROWTYPE; key_row truss.key_def%ROWTYPE;

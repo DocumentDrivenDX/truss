@@ -1,9 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Private adoption candidate; E06 native arbitration is not yet integrated.
-
-Unit-test ports provide component evidence only. Never advertise these handles
-as admitted protected transactions or expose this executor as a public capability.
-"""
 from dataclasses import dataclass, replace
 from uuid import uuid4
 from threading import Lock
@@ -25,7 +20,6 @@ class _SavepointPublication:
     admission: object = None
 
 class HostExecutor:
-    """One synchronous executor over explicit trusted ports; no connection pool."""
     def __init__(self):
         self._issuer = object()
         self._transactions = {}
@@ -93,7 +87,6 @@ class HostExecutor:
 
     @staticmethod
     def _confirmed_ended(adoption):
-        """Native port history only; quarantine/disposal never means ended."""
         check = getattr(adoption.port, '_original_generation_ended', None)
         try:
             return callable(check) and check(adoption.observation.transaction_identity) is True
@@ -101,18 +94,12 @@ class HostExecutor:
             return False
 
     def _original_custody(self, handle):
-        """Pure issuer lookup for private preparation/recovery, never admission.
-
-        Retained entries remain recognizable after quarantine/disposal. This does
-        not observe native state, acquire exclusion or grant command authority.
-        """
         if type(handle) is not TransactionHandle or handle._issuer is not self._issuer:
             return None
         a = self._transactions.get(handle._key)
         return a if a is not None and a.handle is handle else None
 
     def _refresh_native_liveness(self, custody):
-        """Pure original native generation classification, never SQL/admission."""
         from ._native_transactions import NativeTransactionPort
         if custody is None or type(custody.port) is not NativeTransactionPort:return
         port=custody.port;boundary=port._tracker._boundary
@@ -198,7 +185,6 @@ class HostExecutor:
         candidate[key] = (handle, transaction, self._ordinal)
         success = Ok(handle)
         publication = _SavepointPublication(handle,transaction,candidate,self._ordinal,success)
-        # All handle/map/success custody exists before the first SAVEPOINT.
         retained=(*self._savepoint_publications,publication)
         if not self._admit_savepoint(a,publication,retained):
             return self._error('cancelled','Original adoption cancellation latched')
@@ -227,8 +213,6 @@ class HostExecutor:
         return success
 
     def _admit_savepoint(self, custody, publication, retained):
-        # This is the ordinary control admission point. A later request may
-        # close the next admission, but this bounded Q must settle originally.
         signal=custody.cancellation
         if signal is None:
             publication.admission=custody
@@ -305,6 +289,5 @@ class HostExecutor:
         return self._savepoint_command(transaction, savepoint, False)
 
     def dispose(self) -> None:
-        """Close admission; retain original custody, including unresolved commands."""
         with self._lifecycle_lock:
             self._closed = True

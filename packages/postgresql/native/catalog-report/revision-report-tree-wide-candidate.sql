@@ -1,6 +1,3 @@
--- Distinct selected revision encoder: only original report.bytesBase64 has a larger scalar.
--- No accepted report or public runtime authority.
--- Strings/keys carry original UTF-8 as lowercase hex. Numbers are unsupported.
 CREATE FUNCTION truss.runtime_revision_report_tree_bytes_wide_candidate(tree jsonb,original_report bytea) RETURNS bytea
 LANGUAGE plpgsql IMMUTABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE tasks jsonb[]:=ARRAY[jsonb_build_object('node',tree,'depth','0','path','root')]; task jsonb;

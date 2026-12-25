@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Pure prepared-patch profile/cache controls; no installed native claim."""
 import copy
 import json
 import unittest
@@ -68,6 +67,5 @@ class TemporalRecordPreparationTests(unittest.TestCase):
         self.assertIn('person_temporal_writer_schema_basis',cursor.execute.call_args.args[0])
         cursor.reset_mock();warm=prepare_records(cursor,state,input,raw,documents,'release',digest,temporal=True)
         self.assertEqual(warm,cold);cursor.execute.assert_not_called()
-        # Selecting ordinary preparation never reads the selected temporal cache.
         self.assertIsNone(prepare_records(cursor,state,input,raw,documents,'release',digest))
         cursor.execute.assert_not_called()

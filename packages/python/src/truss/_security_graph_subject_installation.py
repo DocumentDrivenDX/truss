@@ -1,9 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Source-validated graph Subject registration and own-session metadata issuer.
-
-Fresh trusted administrator/compiler/source and DDL/routine custody remain
-premises. Caller owns settlement; this does not admit public security queries.
-"""
 from dataclasses import dataclass,replace
 from hashlib import sha256
 from importlib.resources import files
@@ -154,7 +149,6 @@ def snapshot_graph_subjects(subjects):
 
 
 def verify_registered_graph_subjects_with_cursor(cursor,subjects,*,caller_pid,source):
- """Profile cut belongs to the reserved real caller; role/map cuts are separate."""
  subjects=snapshot_graph_subjects(subjects)
  if type(caller_pid) is not int or not 1<=caller_pid<=2147483647:raise ValueError('Original graph Subject caller backend required')
  issuer=verify_graph_subject_issuer_with_cursor(cursor,subjects)
@@ -171,7 +165,6 @@ def verify_registered_graph_subjects_with_cursor(cursor,subjects,*,caller_pid,so
 
 
 def read_own_graph_subject_with_cursor(cursor,subjects,identity):
- """Native own-session projection only; caller/peer authentication is separate."""
  subjects=snapshot_graph_subjects(subjects)
  verify_graph_subject_issuer_with_cursor(cursor,subjects)
  rows=_text_rows(cursor,'SELECT * FROM truss.graph_subject_current()',limit=2)

@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-/** Exact receipt JSON custody checks; not UMF semantic verification or host containment. */
 import {indexSourceJsonOccurrences,originalSourceOccurrenceBytes} from '../../postgresql/src/acceptance-json';
-/** Normalize a finite JSON decimal without materializing its exponent. */
 function decimal(text:string):string{
  const match=/^(-?)([0-9]+)(?:\.([0-9]+))?(?:[eE]([+-]?[0-9]+))?$/.exec(text);if(!match)throw Error('Original receipt numeric meaning required');
  let digits=(match[2]!+(match[3]??'')).replace(/^0+/,'');if(!digits)return '0';
@@ -9,7 +7,6 @@ function decimal(text:string):string{
  let exponent=BigInt(rawExponent)-BigInt((match[3]??'').length);const tail=/0+$/.exec(digits)?.[0].length??0;
  if(tail){digits=digits.slice(0,-tail);exponent+=BigInt(tail)}return match[1]+digits+'e'+exponent;
 }
-/** Preserve exact bytes independently. Reject a Number parse that changes the decimal value. */
 export function parseOriginalReceiptJson(bytes:Uint8Array):unknown{
  const index=indexSourceJsonOccurrences(bytes);
  for(let i=0;i<index.occurrences.length;i++)if(index.occurrences[i]!.kind==='number'){
@@ -18,7 +15,6 @@ export function parseOriginalReceiptJson(bytes:Uint8Array):unknown{
  }
  return JSON.parse(new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes));
 }
-/** Validate descriptors before reading/freeze; never invoke data getters/toJSON. */
 export function freezeInertReceiptJson(value:unknown):void{
  const active=new Set<object>();let visits=0;
  function visit(v:unknown,depth:number):void{

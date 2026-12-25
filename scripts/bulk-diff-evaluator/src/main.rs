@@ -193,7 +193,6 @@ fn main() {
         for member in member_ids(&src, module, record) {
             if member != field { entries.push(serde_json::json!({"field": {"module": module, "element": member}, "state": "present", "value": serde_json::Value::Null})); }
         }
-        // Required members the case does not probe receive deterministic fillers on both sides.
         for member in member_ids(&src, module, record) {
             if member != field {
                 if let Some(cell) = filler_cell(&src, &member) {

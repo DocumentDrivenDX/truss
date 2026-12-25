@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Strict adapters for native module-audit grants and import-load pages."""
 from __future__ import annotations
 
 import json
@@ -430,7 +429,6 @@ def _reason(error: Error) -> str | None:
 
 
 def grant_module_audit_access(host, transaction, grant, manifest, digest, pin_cursor):
-    """Admin-only grant registration. Membership is checked for every owner on reads."""
     from .psycopg_host import PsycopgHost
     if type(host) is not PsycopgHost or type(grant) is not ModuleAuditGrant:
         return Ok(LoadAuditUnavailable(reason='observation'))
@@ -457,7 +455,6 @@ def grant_module_audit_access(host, transaction, grant, manifest, digest, pin_cu
 
 def read_import_load_chunk(host, transaction, cursor: LoadAuditCursor,
                            page_limit: int, manifest, digest, pin_cursor):
-    """Read one whole committed chunk after native full-owner authorization."""
     from .psycopg_host import PsycopgHost
     if (type(host) is not PsycopgHost or type(cursor) is not LoadAuditCursor
             or type(cursor.invocation_id) is not str
@@ -489,7 +486,6 @@ def read_import_load_chunk(host, transaction, cursor: LoadAuditCursor,
 
 def page_import_load_audit(host, transaction, filters, cursor: LoadAuditListingCursor | None,
                            maximum_entries: int, manifest, digest, pin_cursor):
-    """Discover whole committed chunks at a frozen frontier, with a bound cursor."""
     from .psycopg_host import PsycopgHost
     from dataclasses import asdict
     if (type(host) is not PsycopgHost or type(filters) is not dict
@@ -541,7 +537,6 @@ def page_import_load_audit(host, transaction, filters, cursor: LoadAuditListingC
 
 def read_mutation_group_audit(host, transaction, attempt_id: str, maximum_events: int,
                               manifest, digest, pin_cursor):
-    """Read one whole committed owned-profile mutation attempt for its auditors."""
     from .psycopg_host import PsycopgHost
     if (type(host) is not PsycopgHost or type(attempt_id) is not str
             or type(maximum_events) is not int or not 1 <= maximum_events <= 4096):
@@ -567,7 +562,6 @@ def read_mutation_group_audit(host, transaction, attempt_id: str, maximum_events
 
 def page_mutation_group_audit(host,transaction,filters,cursor: MutationGroupAuditListingCursor | None,
                               maximum_events: int,manifest,digest,pin_cursor):
-    """Discover whole metadata-only mutation groups at a frozen frontier."""
     from .psycopg_host import PsycopgHost
     from dataclasses import asdict
     if (type(host) is not PsycopgHost or type(filters) is not dict

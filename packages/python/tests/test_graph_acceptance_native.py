@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""CONTRACT-016 acceptance cases not covered by the operation tests."""
+"""CONTRACT-016"""
 from truss.contracts import TextValue
 from truss.graph import (EdgeType, ExpectAbsent, ExpectVersion, NodeRef, PutEdge, _exact, GraphApplied, GraphObject, GraphRefused, NodeType, PutObject, RevisionPage)
 import test_graph_interface_native as graph_tests
@@ -8,7 +8,6 @@ EXACT = NodeType('adoc', 'm', 'X')
 
 
 def add_exact(source):
-    """Graph types plus record X with decimal and timestamp fields."""
     graph_tests.add_graph(source)
     module = source['modules'][0]
     module['elements'] += [
@@ -26,7 +25,6 @@ OTHER = EdgeType('adoc', 'm', 'K')
 
 
 def add_two(source):
-    """Graph types plus a second association relationship K (N -> N) with record F."""
     graph_tests.add_graph(source)
     module = source['modules'][0]
     module['elements'] += [
@@ -45,7 +43,6 @@ class GraphAcceptanceTests(graph_tests.GraphInterfaceTests):
         locals()[_name] = None
 
     def test_enforcement_report_covers_the_association(self):
-        """@covers CONTRACT-016-AC1"""
         def bounded(source):
             graph_tests.add_graph(source)
             source['modules'][0]['relationships'][-1]['targetMultiplicity'] = {'min': 0, 'max': 1}
@@ -58,7 +55,6 @@ class GraphAcceptanceTests(graph_tests.GraphInterfaceTests):
         self.assertIn(('key.unique', 'E'), {(e['rule'], e.get('elementId')) for e in entries})
 
     def test_exact_values_round_trip_through_put_read_history_and_feed(self):
-        """@covers CONTRACT-016-AC10"""
         connection, host, assembly, tx = self.ready(add_exact, document_ids=('adoc',))
         graph = self.graph(assembly)
         values = (('id', 'x1'), ('amount', TextValue(kind='decimal', text='-12345678901234567890.000000000000000001')),
@@ -81,7 +77,6 @@ class GraphAcceptanceTests(graph_tests.GraphInterfaceTests):
         host.detach(); connection.rollback()
 
     def test_integer_given_for_a_decimal_field_keeps_chained_versions_exact(self):
-        """@covers CONTRACT-016-AC3 CONTRACT-016-AC10"""
         connection, host, assembly, tx = self.ready(add_exact, document_ids=('adoc',))
         graph = self.graph(assembly)
         applied = self.apply(graph, tx, PutObject(type=EXACT, key=('x1',), values=(('amount', TextValue(kind='integer', text='5')),),
@@ -89,7 +84,6 @@ class GraphAcceptanceTests(graph_tests.GraphInterfaceTests):
         self.assertIsInstance(applied, GraphApplied, repr(applied))
         stored = dict(graph.read_object_by_key(tx, node_type=EXACT, key=('x1',)).value.values)['amount']
         connection, host, assembly, tx, graph = self.committed(host, connection)
-        # The same value again is unchanged, so a later operation on the node in the group still expects version 1.
         chained = self.apply(graph, tx, PutObject(type=EXACT, key=('x1',), values=(('amount', TextValue(kind='integer', text='5')),)),
                              PutObject(type=EXACT, key=('x1',), values=(('amount', stored),), expected=ExpectVersion(1)))
         self.assertIsInstance(chained, GraphApplied, repr(chained))
@@ -97,7 +91,6 @@ class GraphAcceptanceTests(graph_tests.GraphInterfaceTests):
         host.detach(); connection.rollback()
 
     def test_rollback_leaves_no_journal_row_receipt_or_key(self):
-        """@covers CONTRACT-016-AC9"""
         connection, host, assembly, tx = self.ready(graph_tests.add_graph, document_ids=('adoc',))
         host.detach(); connection.rollback()
         before = self.group_effect_counts()
@@ -115,7 +108,6 @@ class GraphAcceptanceTests(graph_tests.GraphInterfaceTests):
         host.detach(); connection.rollback()
 
     def test_concurrent_identical_requests_apply_once(self):
-        """@covers CONTRACT-016-AC5"""
         connection, host, assembly, tx = self.ready(graph_tests.add_graph, document_ids=('adoc',))
         host.detach(); connection.rollback()
         operations = (self.put('a', ExpectAbsent()), self.put('b', ExpectAbsent()), self.link('e1', 'a', 'b', ExpectAbsent()))
@@ -138,7 +130,6 @@ class GraphAcceptanceTests(graph_tests.GraphInterfaceTests):
         self.assertEqual(self.admin.execute('SELECT count(*) FROM truss.edge').fetchone(), (1,))
 
     def test_neighborhood_over_one_or_every_relationship(self):
-        """@covers CONTRACT-016-AC6"""
         connection, host, assembly, tx = self.ready(add_two, document_ids=('adoc',))
         graph = self.graph(assembly)
         node = lambda key: NodeRef(graph_tests.NODE, (key,))

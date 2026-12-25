@@ -1,9 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""TN08 public PV1 composition. Requires the authentic enrolled owner binding.
-
-All happy-path values enter through public DTOs/facade operations. No native
-cell seed, fabricated owner result, or ordinary-provider fallback is used.
-"""
 import os
 import json
 import psycopg
@@ -32,8 +27,6 @@ class LocalTimestampQueryTests(fixture.TemporalNativeFixture):
                     AuthoredValue(name='B-value',value=TextValue(kind='string',text='ordinary-key'))))
         applied,_,_=self.run_group(a.temporal_values(),tx,(sibling,),'ordinary-sibling-on-temporal-runtime')
         self.assertIsInstance(applied,GroupSuccess,repr(applied));sibling_type=int(applied.response.semantic.results[0].identity.type_id)
-        # Actual public native capture, no compiler version bypass or invented
-        # binding. Capturing ordinary metadata remains valid on this document.
         manifest,digest,_=_release()
         with c.cursor() as cursor:
             _pin_cursor(cursor)
@@ -59,7 +52,6 @@ class LocalTimestampQueryTests(fixture.TemporalNativeFixture):
             placeholders='%s::jsonb,%s'+',%s'*len(extra)
             actual=c.execute(f'SELECT id FROM truss.person_{source}({placeholders})',(binding,sibling_type,*extra)).fetchall()
             self.assertEqual(len(actual),1)
-        # Explicit ABI1.3 source keeps the genuine temporal capability.
         temporal_binding,requirements=self.capture(c)
         self.assertEqual(len(c.execute('SELECT id FROM '+self.source(),self.source_arguments(temporal_binding,requirements)).fetchall()),6)
         h.detach();c.rollback()
@@ -83,15 +75,12 @@ class LocalTimestampQueryTests(fixture.TemporalNativeFixture):
         return result.value.object
 
     def test_public_temporal_dry_run_failed_updates_and_per_record_import_effects(self):
-        """TN08 real public writes: preserve pending state on dry-run/refusal."""
         c,h,a,tx=self.ready_temporal();selected=a.temporal_values()
         local=LocalTimestampValue(text='2000-02-29T12:34:56.000001')
         created,_,_=self.run_group(selected,tx,(self.local_create('dry-run-local',local),),'dry-run-local-create')
         self.assertIsInstance(created,GroupSuccess,repr(created))
         identity=created.response.semantic.results[0].identity
         h.detach();c.commit();c,h,a,tx=self.consumer();selected=a.temporal_values()
-        # Fixed read-only observation follows the existing native validation
-        # fixture pattern. No raw-table grants or native happy-path seeds.
         self.admin.execute("""CREATE FUNCTION public.temporal_fixture_state() RETURNS jsonb
           LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $$
           SELECT jsonb_build_object(
@@ -170,7 +159,6 @@ class LocalTimestampQueryTests(fixture.TemporalNativeFixture):
             with self.assertRaises(psycopg.Error) as refused:
                 with c.transaction():native_page(c,invalid)
             self.assertEqual(refused.exception.sqlstate,'P1002')
-        # A genuine native query continuation has a distinct sealed route.
         binding,requirements=self.capture(c)
         packet=json.dumps({'version':'weft.engine-temporal-after/0.2','selectedKey':{'module':'m','record':'A','key':'a-primary'},
             'sortValues':[{'state':'present','value':'2000-02-29'}],'keyValues':['shared-key','row-0']})
@@ -221,7 +209,6 @@ class LocalTimestampQueryTests(fixture.TemporalNativeFixture):
         for obj in objects:
             self.assertEqual(dict(obj.values)['A-date'], TextValue(kind='date', text='2000-02-29'))
             self.assertEqual(dict(obj.values)['A-instant'], TextValue(kind='timestamp', text='2024-01-01T01:00:00.123456+01:00'))
-        # Ordinary reads cannot acquire local meaning merely by installing0.76.
         ordinary = a.get_object_in_transaction(tx, document_id='adoc', module_id='m',
                                               record_id='A', object_id=int(identities[0].id))
         self.assertEqual(ordinary, Ok(ObjectReadUnavailable(reason='profile')))
@@ -258,8 +245,6 @@ class LocalTimestampQueryTests(fixture.TemporalNativeFixture):
         updated, update_input, update_request = self.run_group(selected, tx, (update,), 'local-crud-update')
         self.assertIsInstance(updated, GroupSuccess, repr(updated))
         self.assertEqual(dict(self.selected_read(selected, tx, identity).values)['A-local'], changed)
-        # The selected path uses the unprepared temporal provider. Warm schema
-        # state may never cause an ordinary prepared packet to be relabelled.
         before_cache = dict(a._record_schema_state)
         for _ in range(2):
             self.assertEqual(dict(self.selected_read(selected, tx, identity).values)['A-local'], changed)
@@ -275,8 +260,6 @@ class LocalTimestampQueryTests(fixture.TemporalNativeFixture):
         h.detach(); c.rollback()
         c, h, a, tx = self.consumer(); selected = a.temporal_values()
         self.assertEqual(dict(self.selected_read(selected, tx, identity).values)['A-local'], changed)
-        # Import preserves the same typed local value and original payload;
-        # identity replay skips rather than replacing retained source content.
         context = selected.import_context_in_transaction(tx)
         self.assertIsInstance(context, Ok, repr(context))
         record = selected.object_import_record_in_transaction(tx, document_id='adoc', module_id='m', record_id='A',
@@ -304,8 +287,6 @@ class LocalTimestampQueryTests(fixture.TemporalNativeFixture):
         self.assertIsInstance(reconstructed.value, HistoricalRecord)
         self.assertIn(original.text.encode(), reconstructed.value.record)
         h.detach(); c.commit()
-        # A genuine caller-owned read-only transaction can decode local, and
-        # permission changes remain live across repeated reads.
         self.admin.execute('GRANT group_reader TO consumer WITH SET FALSE')
         self.admin.execute('REVOKE group_writer FROM consumer')
         c.execute('BEGIN READ ONLY'); h = adopt_psycopg_host(c)

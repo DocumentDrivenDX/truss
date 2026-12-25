@@ -1,14 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Private prelocked trigger-coordinated data mutation; no permission/profile issuer.
-
-Trusted direct installation administrator and independently qualified physical
-mutation callback are premises. Selected persistent ordinary homes and original
-function/body/ACL/trigger metadata are checked before and after the callback.
-The distinct selected routine-source epoch must stay unchanged through callback
-execution, independently of the data event count. Complete DDL lifetime/ABA
-closure, exact event inventory and complete participant coverage
-remain separate admission. No count proves which individual effects participated. Caller settles the transaction.
-"""
 from dataclasses import dataclass
 import inspect
 from .execution import Error, ExecutionFailure
@@ -60,7 +50,6 @@ def _write_data_in_transaction(host, transaction, *, installation_identity,
         cursor.execute('SELECT installation_identity_bytes,policy_profile_bytes,generation FROM truss.policy_generation_guard WHERE singleton=1 FOR UPDATE',prepare=False)
         if cursor.fetchmany(2)!=[(installation_identity,authored_profile,expected_generation)]:
             raise ValueError('Original exclusive data writer guard required')
-        # Separate fresh statement after draining original guard-share holders.
         cursor.execute('SELECT 1 FROM truss.policy_publication_claim WHERE NOT settled LIMIT 1',prepare=False)
         if cursor.fetchall():raise ValueError('Original publication operations remain unsettled')
         require_data_writer_homes(cursor,original[0][1],installation_identity,authored_profile,home_oids)
@@ -75,7 +64,6 @@ def _write_data_in_transaction(host, transaction, *, installation_identity,
             return rows[0][0]
         if hook_owner_oid is not None:require_routine_source_hooks(cursor,original[0][1],hook_owner_oid)
         original_source_epoch=source_epoch()
-        # Issue callback DML only after the separate guard/claim commands.
         result=action(cursor)
         if inspect.isgenerator(result) or inspect.iscoroutine(result):
             result.close();raise ValueError('Original data writer action must complete synchronously')
@@ -96,14 +84,12 @@ def _write_data_in_transaction(host, transaction, *, installation_identity,
 
 def write_data_in_transaction(host, transaction, *, installation_identity, authored_profile,
                               expected_generation, expected_event_count, home_oids, action):
-    """Legacy private epoch-only spike; does not attest routine hook installation."""
     return _write_data_in_transaction(host,transaction,installation_identity=installation_identity,authored_profile=authored_profile,
         expected_generation=expected_generation,expected_event_count=expected_event_count,home_oids=home_oids,action=action)
 
 
 def write_data_with_routine_hooks_in_transaction(host, transaction, *, installation_identity, authored_profile,
                                                expected_generation, expected_event_count, home_oids, hook_owner_oid, action):
-    """Private selected hook-bound spike; original hook owner input is a custody premise."""
     if type(hook_owner_oid) is not int or not 1<=hook_owner_oid<=4294967295:
         return Error(ExecutionFailure('execution_obligation','Original bounded routine hook owner required'))
     return _write_data_in_transaction(host,transaction,installation_identity=installation_identity,authored_profile=authored_profile,

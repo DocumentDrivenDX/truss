@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Host-owned imports through the existing protected group and source producers."""
 import base64,json
 from contextlib import nullcontext
 from hashlib import sha256
@@ -23,7 +22,6 @@ class _RecordRefused(Exception):
 
 
 def _group_refusal_state(result):
-    """Reuse the import's existing SQLSTATE classification for typed group results."""
     if isinstance(result,GroupUnavailable):
         return {'profile':'0A000','resource':'54000','observation':'55P03'}.get(result.reason)
     if isinstance(result,GroupFailed):

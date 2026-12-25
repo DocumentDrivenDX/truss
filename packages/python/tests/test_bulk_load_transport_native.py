@@ -1,12 +1,10 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Slice T1: COPY-over-STDIN transport from loader chunks to the owner connection,
-against an installed copy store under its writer gate."""
 import pytest
 
 from truss._bulk_load_catalog import BulkLoadRefused
 from truss._bulk_load_transport import (LOAD_COLUMNS, CopyReceipt, _payload, copy_statement,
                                         stream_load, stream_segment)
-from test_graph_copy_store_native import database, install_copy_store, postgres  # pytest fixtures
+from test_graph_copy_store_native import database, install_copy_store, postgres
 
 
 def object_line(object_id: int, type_id: int, rev: int, title: str, created: str, newline: bool) -> str:
@@ -23,11 +21,11 @@ def test_streamed_loader_chunks_land_verbatim_in_the_copy_store(database):
     second = object_line(8, type_id, rev, 'second', '2026-01-02T00:00:00Z', False)
     with database.transaction():
         xid = database.execute('SELECT truss.runtime_graph_copy_begin()').fetchone()[0]
-        item = (f'node\t{type_id}\t\\\\x{"ab" * 32}\tt\t7\t\\N\t1\t{xid}\t'  # bytea hex as COPY sees it: \\x
+        item = (f'node\t{type_id}\t\\\\x{"ab" * 32}\tt\t7\t\\N\t1\t{xid}\t'
                 '{"node": {"type": ["docs", "docs", "Document"], "key": ["d-1"]}}\n')
         receipts = stream_load(database, [
-            ('object', [first[:10], first[10:] + second]),  # split mid-line; last row unterminated
-            ('graph_copy_item', [item.encode('utf-8')]),    # bytes chunk, not text
+            ('object', [first[:10], first[10:] + second]),
+            ('graph_copy_item', [item.encode('utf-8')]),
         ])
         assert receipts == {'object': CopyReceipt('object', 2, len(first) + len(second)),
                             'graph_copy_item': CopyReceipt('graph_copy_item', 1, len(item.encode()))}
@@ -36,7 +34,6 @@ def test_streamed_loader_chunks_land_verbatim_in_the_copy_store(database):
     assert database.execute('SELECT count(*) FROM truss.object').fetchone() == (2,)
     assert database.execute('SELECT kind, object_id, live, version FROM truss.graph_copy_item').fetchone() \
         == ('node', 7, True, 1)
-    # The receipt counted the unterminated final row; COPY itself accepted it.
     assert database.execute('SELECT count(*) FROM truss.graph_copy_item WHERE xid = %s::xid8', (xid,)).fetchone() == (1,)
 
 
@@ -44,11 +41,11 @@ def test_transport_refusals_stop_the_stream_and_leave_nothing_written(database):
     install_copy_store(database)
     with pytest.raises(BulkLoadRefused) as caught, database.transaction():
         database.execute('SELECT truss.runtime_graph_copy_begin()')
-        stream_segment(database, 'journal', ['1\t2\n'])  # a table the loader never writes
+        stream_segment(database, 'journal', ['1\t2\n'])
     assert caught.value.reason == 'BULK_TABLE_UNKNOWN'
     with pytest.raises(BulkLoadRefused) as caught, database.transaction():
         database.execute('SELECT truss.runtime_graph_copy_begin()')
-        stream_segment(database, 'object', ['7\t1\t{}\t\\N\n', 'nul\u0000line\n'])  # NUL after a clean chunk
+        stream_segment(database, 'object', ['7\t1\t{}\t\\N\n', 'nul\u0000line\n'])
     assert caught.value.reason == 'LOADER_NUL_REFUSED'
     assert database.execute('SELECT count(*) FROM truss.object').fetchone() == (0,)
     assert database.execute('SELECT count(*) FROM truss.graph_copy_item').fetchone() == (0,)

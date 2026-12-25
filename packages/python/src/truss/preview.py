@@ -1,9 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Read-only advisory group-condition preview carriers.
-
-Preview reports what one native observation saw. It does not reserve graph
-state, issue a mutation receipt, or replace apply-time preconditions.
-"""
+"""Read-only advisory group-condition preview carriers."""
 from dataclasses import dataclass, field
 from typing import Literal, TypeAlias
 

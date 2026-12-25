@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Basic public engine-owned import durability and interrupted progress."""
 import os
 from dataclasses import replace
 from unittest.mock import patch
@@ -47,7 +46,6 @@ class EngineImportTests(base.ImportRuntimeTests):
             if commit:
                 calls.append(batch.batch_id)
                 if len(calls)==2:
-                    # A real server rejection during COMMIT confirms rollback.
                     session.connection.execute('INSERT INTO public.engine_commit_probe VALUES(2)')
             return original(session,batch,commit=commit)
         with patch.object(_EngineImportSession,'settle',settle):result=self.run_batches(input,info)

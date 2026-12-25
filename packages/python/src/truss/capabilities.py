@@ -1,9 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Typed providers for the implemented native Python profiles.
-
-These are selected operation surfaces, not authority or readiness credentials.
-Calls always return through the owning assembly's protected execution path.
-"""
+"""Typed providers for the implemented native Python profiles."""
 from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Mapping, Generic, Literal, TypeVar
@@ -50,7 +46,6 @@ class _NativeCapability(Generic[Family]):
 
 @dataclass(frozen=True,slots=True,kw_only=True)
 class NativeCatalogCapability(_NativeCapability[Literal['catalog']]):
-    """Actual UMF preparation, acceptance, original reports and reader views."""
     def prepare_catalog(self, documents: tuple[CatalogDocument, ...], *, bun_executable: str='bun', source_version: str='0.10.0') -> PreparedAcceptance:
         return self._assembly.prepare_catalog(documents, bun_executable=bun_executable, source_version=source_version)
 
@@ -88,7 +83,6 @@ class NativeCatalogCapability(_NativeCapability[Literal['catalog']]):
 
 @dataclass(frozen=True,slots=True,kw_only=True)
 class NativeDirectReadCapability(_NativeCapability[Literal['direct_read']]):
-    """Logical object/key/page, traversal and directed relationship reads."""
     def lookup_import_source_in_transaction(self,transaction: TransactionHandle,*,entity: HistoryEntity,
                                             maximum_bytes: int=1048576) -> Outcome[ImportSourceFound | ImportSourceAbsent | ImportSourceUnavailable]:
         return self._assembly.lookup_import_source_in_transaction(transaction,entity=entity,maximum_bytes=maximum_bytes)
@@ -127,7 +121,6 @@ class NativeDirectReadCapability(_NativeCapability[Literal['direct_read']]):
 
 @dataclass(frozen=True,slots=True,kw_only=True)
 class NativeImportCapability(_NativeCapability[Literal['import']]):
-    """Host-adopted imports with explicit immutable original document inputs."""
     _documents: tuple[CatalogDocument,...] = field(repr=False)
     _bun_executable: str = field(repr=False)
 
@@ -174,7 +167,6 @@ class NativeImportCapability(_NativeCapability[Literal['import']]):
 
 @dataclass(frozen=True,slots=True,kw_only=True)
 class NativeFeedCapability(_NativeCapability[Literal['feed']]):
-    """Complete authority feed and caller-asserted source acknowledgement."""
     def read_feed_in_transaction(self,transaction: TransactionHandle,*,consumer_id: str,maximum_facts: int=4096,
                                  maximum_bytes: int=8388608) -> Outcome[FeedPage | FeedUnavailable]:
         return self._assembly.read_feed_in_transaction(transaction,consumer_id=consumer_id,maximum_facts=maximum_facts,maximum_bytes=maximum_bytes)
@@ -217,7 +209,6 @@ class NativeFeedCapability(_NativeCapability[Literal['feed']]):
 
 @dataclass(frozen=True,slots=True,kw_only=True)
 class NativeHistoryCapability(_NativeCapability[Literal['history']]):
-    """Complete retained entity groups and their original version images."""
     def page_history_in_transaction(self,transaction: TransactionHandle,*,entity: HistoryEntity,cursor: HistoryCursor | None=None,
                                     maximum_events: int=4096,maximum_bytes: int=8388608) -> Outcome[HistoryPage | HistoryUnavailable]:
         return self._assembly.page_history_in_transaction(transaction,entity=entity,cursor=cursor,maximum_events=maximum_events,maximum_bytes=maximum_bytes)
@@ -229,7 +220,6 @@ class NativeHistoryCapability(_NativeCapability[Literal['history']]):
 
 @dataclass(frozen=True,slots=True,kw_only=True)
 class NativeCompiledExecutionCapability(_NativeCapability[Literal['weft_execution']]):
-    """Compile with Weft and execute authorized logical reads on the host transaction."""
     def query_page_in_transaction(self,transaction: TransactionHandle,*,sql: str,document_ids: tuple[str,...],parameters: Mapping[str,str|int|bool|Decimal|TextValue] | None=None,
                                   limit: int=100,cursor: QueryPageCursor | None=None,maximum_scan_rows: int=10000,maximum_bytes: int=1048576,
                                   engine_program: str | None=None,maximum_rows: int | None=None,entity_projection: QueryEntityProjection | None=None) -> Outcome[QueryPage | QueryRefused | QueryUnavailable]:

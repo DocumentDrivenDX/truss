@@ -1,5 +1,4 @@
 -- SPDX-License-Identifier: MIT OR Apache-2.0
--- Pure stock-PostgreSQL exact numeric input domain, never typmod coercion.
 -- Explicit UMF CONTRACT-065 instant recipe; retain original cells/parameter text.
 CREATE FUNCTION truss.query_timestamp_instant_key(token text,profile text) RETURNS jsonb
 LANGUAGE plpgsql IMMUTABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
@@ -48,15 +47,11 @@ BEGIN
   magnitude:=length(coefficient)-scale_value;
   IF greatest(scale_value,0)>16383 OR magnitude>131072 THEN RETURN false;END IF;
  ELSE RETURN false;END IF;
- -- The lexical bounds prevent any implicit scale reduction at native input.
  RETURN pg_input_is_valid(token,'pg_catalog.numeric');
 END;
 $$;
 REVOKE ALL ON FUNCTION truss.query_numeric_value(text,text) FROM PUBLIC;
 
--- Fixed, independently authorized query sources; no arbitrary SQL gateway.
--- Hash of the exact packaged query-abi.json descriptor bytes, independent of
--- unrelated runtime implementation edits. Actual execution still pins runtime.
 CREATE FUNCTION truss.query_abi() RETURNS jsonb
 LANGUAGE sql IMMUTABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$ SELECT '{"identity":"truss-postgresql-logical-query","version":"1.2","sha256":"8266c19d6f1bc4e816d5981cd594b224f09bafd4975e1c851610fa94d1f75f96"}'::jsonb; $$;
 REVOKE ALL ON FUNCTION truss.query_abi() FROM PUBLIC;
@@ -94,7 +89,6 @@ BEGIN
  FOR selected_document IN SELECT value FROM jsonb_array_elements(binding->'documents') LOOP
   SELECT * INTO source FROM truss.schema_doc d WHERE d.doc_id=selected_document->>'documentId' AND d.rev<= (binding->>'catalogRevision')::int ORDER BY d.rev DESC LIMIT 1;
   IF NOT FOUND OR source.doc_revision IS DISTINCT FROM selected_document->>'revision' OR source.content_sha256 IS DISTINCT FROM selected_document->>'sha256' THEN RAISE EXCEPTION 'original query source changed' USING ERRCODE='55P03';END IF;
-  -- Full original source bytes are supplied only under complete selected_document scope.
   FOR module IN SELECT value FROM jsonb_array_elements(source.document::jsonb->'modules') LOOP
    IF NOT truss.runtime_can_read(source.doc_id,module->>'id') THEN RAISE EXCEPTION 'complete selected_document reader required' USING ERRCODE='P1403';END IF;
   END LOOP;
@@ -141,10 +135,6 @@ CREATE FUNCTION truss.query_scope(binding jsonb) RETURNS void
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET row_security=off AS $$
 BEGIN
  PERFORM truss.query_scope_at_abi(binding,truss.query_abi());
- -- F3v reader gate: the single choke point for every query profile that reads
- -- retained rows (objects, edges, seek, export, selective, entity-load and
- -- entity-times families). Authorization runs inside query_scope_at_abi first,
- -- so an unauthorized caller never learns about a loading generation.
  PERFORM truss.runtime_bulk_reader_admit();
 END;
 $$;
@@ -195,8 +185,6 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.query_binding(jsonb,int,int,int,text,text) FROM PUBLIC;
 
--- A validator only identifies immutable input bytes. It never carries reader
--- authority: complete current dependency visibility is checked on every call.
 CREATE FUNCTION truss.query_binding_if_changed(selected_documents jsonb,maximum_scan_rows int,maximum_result_rows int,maximum_bytes int,expected_release text,expected_digest text,validator text) RETURNS bytea
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET row_security=off AS $$
 DECLARE installation truss.catalog_runtime_installation%ROWTYPE;captured_revision int;actor oid;selected_document_id text;
@@ -235,7 +223,6 @@ BEGIN
   result:=convert_to(jsonb_build_object('outcome','snapshot','validator',current_validator,
    'bundle',convert_from(bundle,'UTF8')::jsonb)::text,'UTF8');
  END IF;
- -- Do not publish a warm hint after a role/dependency change during observation.
  IF truss.runtime_person(false) IS DISTINCT FROM actor OR captured_revision IS DISTINCT FROM (SELECT rev FROM truss.schema_head WHERE id=1) THEN
   RAISE EXCEPTION 'query basis changed during observation' USING ERRCODE='55P03';END IF;
  FOR dependency IN SELECT value FROM jsonb_array_elements(readers) LOOP
@@ -248,8 +235,6 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.query_binding_if_changed(jsonb,int,int,int,text,text,text) FROM PUBLIC;
 
--- Called inside STABLE query sources: root facts share the caller statement
--- snapshot. Current role checks at return reuse this captured owner identity.
 CREATE FUNCTION truss.query_object_root(binding jsonb,object_row truss.object) RETURNS jsonb
 LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE root_row truss.object;root_type truss.type_def;pin record;captured_revision int:=(binding->>'catalogRevision')::int;
@@ -276,9 +261,6 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.query_object_root(jsonb,truss.object) FROM PUBLIC;
 
--- ABI1.2 cannot interpret the new physical local family as an ordinary
--- timestamp. Check once per selected Record, including an empty source;
--- ordinary capture and sibling Records retain their original behavior.
 CREATE FUNCTION truss.query_require_ordinary_record(selected_type int) RETURNS void
 LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 BEGIN
@@ -322,7 +304,6 @@ BEGIN
   IF NOT truss.runtime_can_read(root_entry->'owner'->>'documentId',root_entry->'owner'->>'moduleId') THEN
    RAISE EXCEPTION 'current buffered query aggregate root reader required' USING ERRCODE='P1403';END IF;
  END LOOP;
- -- PL/pgSQL buffers this complete validated source before caller predicates run.
  PERFORM truss.query_scope(binding);
 END;
 $$;
@@ -357,7 +338,6 @@ BEGIN
   IF NOT truss.runtime_can_read(root_entry->'owner'->>'documentId',root_entry->'owner'->>'moduleId') THEN
    RAISE EXCEPTION 'current buffered query aggregate root reader required' USING ERRCODE='P1403';END IF;
  END LOOP;
- -- Buffer the complete validated edge bag before correlation and key predicates.
  PERFORM truss.query_scope(binding);
 END;
 $$;
@@ -380,8 +360,6 @@ BEGIN
  FOR row IN SELECT q.* FROM truss.query_objects(binding,selected_type) q LOOP
   id:=row.id;props:=row.props;RETURN NEXT;
  END LOOP;
- -- The preceding SRF validates and bounds the complete source in this snapshot.
- -- Validated typed tuple equality matches emitted C-text/bool/numeric ROW.
  IF EXISTS(SELECT 1 FROM (SELECT (SELECT jsonb_agg(CASE property.scalar_type WHEN 'boolean' THEN o.props->property.prop_id::text->'value' WHEN 'integer' THEN to_jsonb((o.props->property.prop_id::text->>'text')::numeric) WHEN 'decimal' THEN to_jsonb((o.props->property.prop_id::text->>'text')::numeric) ELSE to_jsonb(o.props->property.prop_id::text->>'text') END ORDER BY p.n)
   FROM unnest(key_definition.prop_ids) WITH ORDINALITY p(prop_id,n) JOIN truss.prop_def property ON property.prop_id=p.prop_id AND property.type_id=selected_type) AS key_values
   FROM truss.object o WHERE o.type_id=selected_type) source GROUP BY source.key_values HAVING count(*)>1) THEN

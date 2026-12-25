@@ -1,4 +1,3 @@
--- Private original lexical slice helpers, not registered interpretation/authority.
 CREATE FUNCTION truss.runtime_original_json_value_end(original bytea,start_position int)
 RETURNS int LANGUAGE plpgsql IMMUTABLE STRICT SECURITY INVOKER
 SET search_path=pg_catalog,pg_temp AS $$
@@ -32,8 +31,6 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_original_json_value_end(bytea,int) FROM PUBLIC;
 
--- Source-only, before pending effects: the existing complete core/source gate is
--- deliberately retained. Pending-aware inventory must be implemented separately.
 CREATE FUNCTION truss.runtime_original_mapping_array_start(original bytea)
 RETURNS int LANGUAGE plpgsql IMMUTABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE position int:=1; finish int; member text; size int; found_array boolean:=false;
@@ -47,8 +44,6 @@ BEGIN
   position:=position+1;
  END LOOP;
  IF position>size THEN RAISE EXCEPTION 'unique original mapping JSON required' USING ERRCODE='22023'; END IF;
- -- Whole original lexical depth is bounded before PostgreSQL JSON parsing.
- -- The root object counts as one container; quoted braces never count.
  BEGIN
   PERFORM truss.runtime_original_json_value_end(original,position);
  EXCEPTION WHEN SQLSTATE '22023' THEN
@@ -58,8 +53,6 @@ BEGIN
   RAISE EXCEPTION 'unique original mapping JSON required' USING ERRCODE='22023';
  END IF;
  position:=1;
- -- Scan original UTF-8 bytes rather than json/jsonb reserialization. JSON syntax
- -- and duplicate names (including escaped names) were independently checked.
  WHILE chr(get_byte(original,position-1)) IN (' ',chr(9),chr(10),chr(13)) LOOP position:=position+1; END LOOP;
  position:=position+1;
  WHILE position<=size LOOP
@@ -118,7 +111,6 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_extract_original_association_mapping(bytea,text) FROM PUBLIC;
 
--- All exact object slices, with one whole-source validation pass per batch.
 CREATE FUNCTION truss.runtime_extract_original_association_mapping_batch(original bytea)
 RETURNS TABLE(mapping_index int,mapping_bytes bytea)
 LANGUAGE plpgsql IMMUTABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$

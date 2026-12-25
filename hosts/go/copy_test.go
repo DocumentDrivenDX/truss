@@ -12,7 +12,6 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// @covers ADR-013-V1
 func testCopy(t *testing.T, c *Catalog, cfg *pgx.ConnConfig) {
 	ctx := t.Context()
 	must := func(err error) {
@@ -41,7 +40,6 @@ func testCopy(t *testing.T, c *Catalog, cfg *pgx.ConnConfig) {
 		return Node{Ref: Ref{NodeType{"docs", "docs", "Document"}, []Value{String("p"), String(id)}}, Version: "ignored"}
 	}
 	a, b, d := doc("a"), doc("b"), doc("d")
-	// Force multiple response parts with unread data when the callback stops.
 	a.Fields = []Field{{"title", String(strings.Repeat("x", 300<<10))}}
 	b.Fields = a.Fields
 	q := doc("d")

@@ -1,11 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Native preparation authority *component*, not a fixed-cut/seal issuer.
-
-Trusted engine capture and independently qualified source-head/DDL custody are
-premises. All supplied comparison objects remain non-authoritative. Ordinary
-READ COMMITTED facades stay unchanged. No public activation, lease or seal is
-issued until original data/authority/source/completion custody is composed.
-"""
 from dataclasses import dataclass
 from hashlib import sha256
 from importlib.resources import files
@@ -36,7 +29,6 @@ class PendingPreparationDataAuthorityLock(PendingPreparationAuthorityLock):
 
 @dataclass(frozen=True, slots=True)
 class PreparationDataComparison:
-    """Native comparison copied inside original guarded engine cursor; no lease."""
     identity: tuple[str, ...]
     challenge: str
     previous_application_name: str
@@ -44,19 +36,11 @@ class PreparationDataComparison:
 
 
 def _native_path(cursor):
-    # The new engine-owned profile has no adopted caller/temp context. Reject a
-    # path that could shadow operators/types before evaluating private queries.
     if _text_rows(cursor, 'SELECT (pg_catalog.current_schemas(true))[1]::pg_catalog.text', limit=1) != [('pg_catalog',)]:
         raise ValueError('Original preparation native namespace required')
 
 
 def verify_preparation_mint_exclusion_with_cursor(cursor, caller_oid, issuer_owner_oid):
-    """Negative privilege prerequisite only; never issues a native permit.
-
-    OIDs must come from original native capture/installation custody. This
-    rejects effective mint rights and SET ROLE reachability to the issuer;
-    helper/DDL closure and concurrent exclusions remain separate obligations.
-    """
     _native_path(cursor)
     if any(type(value) is not int or not 0 < value < 2**32
            for value in (caller_oid, issuer_owner_oid)):
@@ -94,7 +78,6 @@ def _data_identity(cursor):
 
 
 def capture_preparation_data_with_cursor(cursor):
-    """Engine-only, bounded native capture; never accepts a claimed principal."""
     identity = _data_identity(cursor)
     previous = _text_rows(cursor, "SELECT pg_catalog.current_setting('application_name')::text", limit=1)
     if len(previous) != 1:
@@ -113,13 +96,11 @@ def verify_preparation_data_with_cursor(cursor, original):
 
 
 def verify_preparation_peer_with_cursor(cursor, original):
-    """Fresh original native peer comparison, not source/authority admission."""
     if type(original) is not PreparationDataComparison:
         raise ValueError('Original preparation data comparison required')
     _native_path(cursor)
     if _text_rows(cursor, "SELECT pg_catalog.current_setting('transaction_isolation')::text,pg_catalog.current_setting('transaction_read_only')::text", limit=1) != [('read committed', 'off')]:
         raise ValueError('Fresh preparation coordinator context required')
-    # Statistics snapshots must not hide an observed context/end change.
     cursor.execute('SELECT pg_catalog.pg_stat_clear_snapshot()', prepare=False)
     rows = _text_rows(cursor, """SELECT a.datid::text,a.usesysid::text,a.pid::text,
         a.backend_start::text,a.xact_start::text,a.application_name::text,
@@ -134,7 +115,6 @@ def verify_preparation_peer_with_cursor(cursor, original):
 
 @dataclass(frozen=True, slots=True)
 class PreparationOwnerObservation:
-    """Whole current catalog owner observation, not an admitted operation scope."""
     installation_id: str
     revision: str
     caller_oid: str
@@ -143,13 +123,6 @@ class PreparationOwnerObservation:
 
 
 def observe_preparation_owners_with_cursor(cursor, issuer, original):
-    """Current native caller/module grants; no consumer-authored owner union.
-
-    Source/head exclusion and exact frozen/current source correspondence must be
-    composed separately. This conservative component enumerates *every* module
-    in latest accepted documents, not just the modules a caller names. It does
-    not establish selected field/relationship/history or ontology action scope.
-    """
     acquire_preparation_authority_lock_with_cursor(cursor, issuer)
     verify_preparation_peer_with_cursor(cursor, original)
     header = _text_rows(cursor, """SELECT i.installation_id::text,h.rev::text,
@@ -274,7 +247,6 @@ def _bootstrap_lock(host, transaction, executor_role, kind):
 
 
 def acquire_preparation_authority_lock_with_cursor(cursor, issuer):
-    """Locks authority inputs without granting freshness, scope or a lease."""
     _verify(cursor, issuer)
     if _text_rows(cursor, 'SELECT oid::text FROM pg_catalog.pg_roles WHERE rolname=CURRENT_USER AND rolname=SESSION_USER', limit=1) != [(str(issuer.caller_oid),)]:
         raise ValueError('Original preparation executor required')

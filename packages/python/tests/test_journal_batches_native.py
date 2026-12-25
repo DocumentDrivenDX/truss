@@ -1,4 +1,3 @@
-"""Bounded journal batches retain complete ordered history and atomicity."""
 import base64
 import hashlib
 import json
@@ -34,7 +33,6 @@ class JournalBatchTests(test_bulk_create_sql_native.BulkUpdateSqlTests):
 
     def assert_boundary(self, count):
         connection, host, assembly, tx, identities = self.initialized_updates(count)
-        # Native transition images use the runtime's fixed UTC serialization.
         self.admin.execute("SET TimeZone='UTC'")
         changed_ids = {int(identity.id) for i, identity in enumerate(identities) if i % 2 == 0}
         original_identities = {int(identity.id): {

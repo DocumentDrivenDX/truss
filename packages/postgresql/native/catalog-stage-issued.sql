@@ -1,5 +1,3 @@
--- Fixed original-driver staging composition. Provisional effects only: no
--- accepted report/head, PA authority, installation readiness or commit seal.
 CREATE FUNCTION truss.runtime_stage_catalog_admitted(
  issued_ordinal bigint, definition_bytes bytea, input_bytes bytea,
  candidate_bytes bytea, obligation_bytes bytea, group_bytes bytea,
@@ -33,7 +31,6 @@ BEGIN
  IF total_bytes>4194304 THEN
   RAISE EXCEPTION 'original declaration plan correspondence required' USING ERRCODE='22023';
  END IF;
- -- Reuse one actual admitted root; no admission or identity factory in this core.
  IF current_user::text IS DISTINCT FROM (CASE WHEN current_setting('role')='none'
   THEN session_user::text ELSE current_setting('role') END) THEN
   RAISE EXCEPTION 'original invoker actor boundary required' USING ERRCODE='55000';
@@ -252,7 +249,6 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_stage_catalog_admitted(bigint,bytea,bytea,bytea,bytea,bytea,bytea,bytea,bytea,bytea,bytea) FROM PUBLIC;
 
--- Existing base-context entry retains capture → admission → staging behavior.
 CREATE FUNCTION truss.runtime_stage_catalog_issued(
  issued_ordinal bigint, definition_bytes bytea, input_bytes bytea,
  candidate_bytes bytea, obligation_bytes bytea, group_bytes bytea,

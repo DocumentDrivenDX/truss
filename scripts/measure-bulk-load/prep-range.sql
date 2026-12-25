@@ -1,7 +1,3 @@
--- usage: psql -v lo=1 -v hi=100000 -f prep-range.sql
--- Validate every authored cell, derive the key, and render the item text with the
--- installed UMF functions, set-based, for documents lo..hi. Same functions the
--- per-entry loops of graph_apply_batch call; no semantics are reimplemented.
 \timing off
 SELECT clock_timestamp() AS t0 \gset
 INSERT INTO bulk_scratch.prep

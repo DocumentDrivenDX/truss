@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-/** Original UMF extension occurrences; preservation never implies interpretation. */
 import {requireOriginalCatalogPreparation,type createCatalogInputPreparation} from './catalog-input';
 import type {AssertionOwner} from '../../../docs/helix/02-design/contracts/bindings/truss-enforcement-report-v0.1';
 type Prepared=ReturnType<Awaited<ReturnType<typeof createCatalogInputPreparation>>['prepare']>;
@@ -25,7 +24,5 @@ export function collectCatalogExtensionInventory(prepared:Prepared){
    for(let ei=0;ei<module.elements.length;ei++)add(module.elements[ei],`/modules/${mi}/elements/${ei}`,owner,'element');
   }
  }
- // Source and payload references come from the already frozen prepared input;
- // retain the whole original artifact, never reserialize a fragment as authored bytes.
  return Object.freeze({entries:Object.freeze(entries),scope:'original_document_module_element_extension_occurrences_only' as const});
 }

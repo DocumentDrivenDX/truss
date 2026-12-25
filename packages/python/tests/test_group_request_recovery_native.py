@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""HF-02 original request recovery; current rows never reconstruct the request."""
 from dataclasses import replace
 import uuid
 from unittest.mock import patch
@@ -184,7 +183,6 @@ class GroupRequestRecoveryNativeTests(fixtures.EdgeMutationTests):
             raise psycopg.OperationalError('Injected loss after actual server commit')
         with patch.object(type(c),'commit',lose_ack):
             with self.assertRaises(psycopg.OperationalError):c.commit()
-        # The caller's pending result never becomes a fabricated committed result.
         self.assertEqual(pending.response.durability,'pending')
         c2,h2,a2,t2=self.consumer();before=self.group_effect_counts();recovered=self.recovery(a2,t2,frame)
         self.assertIsInstance(recovered.response,CommittedReceiptReplay)
@@ -193,14 +191,11 @@ class GroupRequestRecoveryNativeTests(fixtures.EdgeMutationTests):
         h2.detach();c2.commit();self.assertEqual(self.group_effect_counts(),before)
 
     def expire_header_fixture(self):
-        """Administrator fixture only; this does not qualify an expiry writer."""
         with self.assertRaises(psycopg.errors.ObjectNotInPrerequisiteState):
             self.admin.execute("UPDATE truss.request_receipt SET lifecycle_generation=lifecycle_generation")
         guards=self.admin.execute("SELECT tgname,tgenabled FROM pg_trigger WHERE tgrelid='truss.request_receipt'::regclass "
             "AND tgfoid='truss.catalog_immutable()'::regprocedure ORDER BY tgname").fetchall()
         self.assertTrue(guards);self.assertTrue(all(state in ('O','A') for _,state in guards))
-        # Seed the observer-only state atomically and restore every original
-        # immutable guard before another connection can observe the fixture.
         with self.admin.transaction():
             for name,_ in guards:
                 self.admin.execute(psycopg.sql.SQL('ALTER TABLE truss.request_receipt DISABLE TRIGGER {}').format(psycopg.sql.Identifier(name)))

@@ -1,10 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Ordinary graph epoch/archive read cut; not public compiler admission.
-
-Original issuer/installer/routine/DDL/authentication custody are premises.
-Comparisons are copied before host entry; native held cuts and readbacks, not
-Python objects or checksums, establish the selected current-state observation.
-"""
 from dataclasses import dataclass,replace
 from hashlib import sha256
 from importlib.resources import files

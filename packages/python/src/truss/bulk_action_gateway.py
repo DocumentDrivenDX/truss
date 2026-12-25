@@ -1,9 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Private bounded action registration; no native authority or execution issuer.
-
-The trusted host supplies the original owner preparation port. Byte comparison
-is custody, not semantic qualification of that port or native Truss dependencies.
-"""
+"""Private bounded action registration; no native authority or execution issuer."""
 from dataclasses import dataclass
 import hashlib
 import inspect
@@ -54,12 +50,7 @@ def _artifact(original):
 
 
 class ActionRegistration:
-    """Original model/action/preparation custody for a configured gateway.
-
-    The port takes immutable original model Artifact/action-pin bytes and returns
-    original owner preparation Artifact bytes. Missing/deferred ports refuse.
-    This class grants no execution rights and exposes no invoke/connection API.
-    """
+    """Original model/action/preparation custody for a configured gateway."""
     def __init__(self, prepare_owner, maximum=64):
         call = getattr(prepare_owner, '__call__', None)
         if (not callable(prepare_owner) or any(inspect.iscoroutinefunction(f) or
@@ -98,8 +89,6 @@ class ActionRegistration:
                 raise GatewayRefusal('Original immutable owner preparation required')
             expected = _artifact(returned)
             supplied = _artifact(preparation)
-            # Outer Artifact JSON formatting is transport; original payload bytes
-            # and their media/digest remain exact owner correspondence.
             if supplied != expected:
                 raise GatewayRefusal('Preparation differs from original owner output')
             registered = RegisteredAction(model, action_pin, preparation)
@@ -122,11 +111,7 @@ class ActionRegistration:
             return self._entries[handle]
 
     def validate_values(self, ticket, original_values):
-        """Validate all recipe value inputs against exact registered original Fields.
-
-        Entity Key resolution, authority, frames and native transaction admission
-        are not supplied by this result. Original value bytes are returned unchanged.
-        """
+        """Validate all recipe value inputs against exact registered original Fields."""
         registered=self.original(ticket)
         try:
             _, values=_decode(original_values,1048576,'set_values')
@@ -153,11 +138,7 @@ class ActionRegistration:
             raise GatewayRefusal('Original set-value admission refused') from None
 
     def family_policy(self, ticket):
-        """Derive exact known role obligations from retained original source.
-
-        This comparison is not current membership, authentication, replay
-        discovery permission or native registry/operation admission.
-        """
+        """Derive exact known role obligations from retained original source."""
         original = self.original(ticket)
         try:
             model = _artifact(original.model)

@@ -1,5 +1,4 @@
 -- SPDX-License-Identifier: MIT OR Apache-2.0
--- Render frozen row/catalog inputs without observing current data tables.
 CREATE FUNCTION truss.render_object_at_profile(current_object truss.object,selected_type truss.type_def,properties truss.prop_def[],has_row_home boolean,definition_pin text,captured_revision int,maximum_bytes int,expected_release text,expected_digest text,temporal_profile boolean) RETURNS bytea
 LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE property truss.prop_def;cell jsonb;values_json jsonb:='[]';retained_json jsonb:='[]';result bytea;result_document jsonb;
@@ -58,8 +57,6 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.render_scalar_object(truss.object,truss.type_def,truss.prop_def[],boolean,text,int,int,text,text) FROM PUBLIC;
 
--- Root identity and root row have already been frozen in the same observation.
--- Keep the historical rootless renderer's contract intact.
 CREATE FUNCTION truss.render_logical_object_at_profile(current_object truss.object,selected_type truss.type_def,properties truss.prop_def[],has_row_home boolean,definition_pin text,captured_revision int,maximum_bytes int,expected_release text,expected_digest text,root_identity jsonb,temporal_profile boolean) RETURNS bytea
 LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE scalar_copy truss.object; rendered jsonb;result bytea;
@@ -88,7 +85,6 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.render_logical_object(truss.object,truss.type_def,truss.prop_def[],boolean,text,int,int,text,text,jsonb) FROM PUBLIC;
 
--- Public identity read, scalar-string object profile; no mutation authority.
 CREATE FUNCTION truss.get_object_at_profile(selected_document text,selected_module text,selected_record text,selected_id bigint,maximum_bytes int,expected_release text,expected_digest text,temporal_profile boolean) RETURNS bytea
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET row_security=off AS $$
 DECLARE actor_oid oid; selected_type truss.type_def%ROWTYPE; current_object truss.object%ROWTYPE;
@@ -113,7 +109,6 @@ BEGIN
  OR installation.release_id<>'truss-catalog-runtime/0.76-candidate' THEN
   RAISE EXCEPTION 'selected installed object runtime required' USING ERRCODE='0A000'; END IF;
  IF captured_revision<1 THEN RAISE EXCEPTION 'accepted read catalog required' USING ERRCODE='0A000'; END IF;
- -- No object observation until exact document/module membership is established.
  IF current_setting('transaction_read_only')='on' THEN
  SELECT * INTO policy FROM truss.module_access WHERE document_id=selected_document AND module=selected_module;
  ELSE
@@ -127,13 +122,9 @@ BEGIN
  SELECT * INTO selected_type FROM truss.type_def WHERE document_id=selected_document AND module=selected_module
    AND element=selected_record AND retired_rev IS NULL AND kind='record' AND NOT provisional AND since_rev<=captured_revision;
  IF NOT FOUND THEN RETURN NULL; END IF;
- -- Require every declaration owner before any object observation.
  IF NOT truss.runtime_object_values_readable(selected_type.type_id) THEN RETURN NULL;END IF;
  SELECT coalesce(array_agg(p ORDER BY p.prop_id),ARRAY[]::truss.prop_def[]) INTO properties FROM truss.prop_def p WHERE p.type_id=selected_type.type_id AND p.retired_rev IS NULL;
  SELECT d.definition_pin INTO STRICT definition_pin FROM truss.runtime_owned_definition_metadata('type',selected_type.type_id) d;
- -- F3v reader gate: after full admission (release pin, values readability,
- -- ownership metadata), before any retained object row is read. A durable
- -- loading generation refuses every reader with 55P03 BULK_READ_BUSY.
  PERFORM truss.runtime_bulk_reader_admit();
  SELECT o AS object,ro AS root_object,rt AS root_definition,
  false AS row_home

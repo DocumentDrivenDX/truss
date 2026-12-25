@@ -1,4 +1,4 @@
-/** CONTRACT-007 candidate trusted host registry; no native recovery implementation. */
+// CONTRACT-007
 import type {ExactArtifact, ProfilePin} from './truss-acceptance-input-v0.1';
 export type RecoveryTargetContext = {
   readonly databaseIdentity: string;
@@ -25,7 +25,6 @@ export interface RecoveryObligation {
   readonly assemblyProfile: ProfilePin;
   readonly observationProfile: ProfilePin;
   readonly ownership: 'assembly_owned' | 'host_owned';
-  /** Exact admitted attempt/resource evidence; contains no reusable handle. */
   readonly originalEvidence: ExactArtifact;
 }
 export interface RecoveryObservation {
@@ -33,7 +32,6 @@ export interface RecoveryObservation {
   readonly observationId: string;
   readonly expectedPreviousObservationId: string | null;
   readonly observationProfile: ProfilePin;
-  /** Claims below require profile admission of these exact bytes. */
   readonly evidence: ExactArtifact;
   readonly nativeTermination: 'unknown' | 'confirmed';
   readonly resourceRelease: 'unknown' | 'confirmed' | 'host_owned';
@@ -46,11 +44,8 @@ export type RegistryResult<T> = {readonly status: 'ok'; readonly value: T} | {
 export interface HostRecoveryRegistry {
   readonly profile: ProfilePin;
   readonly retention: 'process_lifetime' | 'restart_durable';
-  /** Idempotent complete-evidence registration before native submission. */
   register(obligation: RecoveryObligation): Promise<RegistryResult<{readonly reference: string}>>;
-  /** Serialized immutable append; observations cannot overwrite original evidence. */
   append(reference: string, observation: RecoveryObservation): Promise<RegistryResult<void>>;
-  /** Host-authorized exact context lookup; never a permission to replay. */
   inspect(reference: string, context: RecoveryTargetContext): Promise<RegistryResult<{
     readonly obligation: RecoveryObligation;
     readonly observations: readonly RecoveryObservation[];

@@ -1,42 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! G2r: a wazero-compatible raw ABI over `RecordLoader`, so a Go host reuses the
-//! loader's typed ends, allocation and rendering without a second implementation.
-//! The calling convention follows the G1a prepared guest (`umf.prepared-abi/1`):
-//! plain C signatures over linear-memory spans, i32 status returns, JSON envelopes
-//! of shape `{"profile", "status", ...}`, a monotonic handle table, and the same
-//! status code table (0 OK, 1 BAD_ARGUMENT, 2 DIGEST_MISMATCH, 3 OUT_OF_SPACE,
-//! 4 ENGINE_ERROR, 5 INVALID_HANDLE). One guest instance is single-threaded by
-//! design; hosts should serialize calls per instance.
-//!
-//! Exports:
-//!   `loader_guest_revisions(out, out_cap)` — what this guest compiled: its ABI
-//!     profile, the convention it follows, the umf-core revision and the five
-//!     resource digests embedded at build time, so a host binds its installation
-//!     record to what actually ran.
-//!   `loader_guest_open(context_ptr, context_len, resources_ptr, resources_len,
-//!     sources_ptr, sources_len, out, out_cap)` — opens a loader run. `resources`
-//!     is one JSON object carrying the five engine resources as the exact text of
-//!     each pinned-revision file, keyed by `RESOURCE_MEMBERS`; every text is
-//!     SHA-256 checked against the build-time pin before the engine builds, the
-//!     same gate the native file path owes. Returns `{"handle": <u64>}`.
-//!   `loader_guest_batch(handle, xid_ptr, xid_len, records_ptr, records_len,
-//!     out, out_cap)` — renders one batch through the open loader and returns the
-//!     existing row segments plus the library report as a bounded typed response:
-//!     `{"segments": [{"table", "chunk"}], "report": {...}}`. The report member is
-//!     the library's per-batch report body verbatim; the whole-run report frame
-//!     (per-table totals, high-water maxima, the dependency members) stays the
-//!     host's composition from these batches plus `loader_guest_revisions`, exactly
-//!     as `main.rs` composes it. Chunks are NUL-free COPY text; node-before-link,
-//!     stable ids and every named refusal of `batch_report` carry over unchanged.
-//!   `loader_guest_close(handle)` — drops the run; unknown or closed handles refuse
-//!     `LOADER_ABI_HANDLE` with status INVALID_HANDLE.
-//!
-//! Errors write a named envelope `{"profile", "status": "error", "code", "detail"}`
-//! into the output span and map to their status: span and request-shape defects
-//! BAD_ARGUMENT, `LOADER_UMF_RESOURCE_MISMATCH` DIGEST_MISMATCH, unknown or dropped
-//! handles INVALID_HANDLE, everything else — including every existing loader
-//! refusal token, which travels verbatim in `code` — ENGINE_ERROR. An output span
-//! too small for the response is OUT_OF_SPACE and nothing is written.
+//! G2r: a wazero-compatible raw ABI over `RecordLoader` for Go hosts, following the G1a
+//! prepared-guest convention: C signatures over linear-memory spans, i32 statuses, JSON
+//! envelopes and a monotonic handle table. Exports: `loader_guest_revisions`,
+//! `loader_guest_open`, `loader_guest_batch`, `loader_guest_close`.
 use serde_json::{json, Value as J};
 use std::collections::HashMap;
 use std::sync::{
@@ -46,10 +12,7 @@ use std::sync::{
 
 use crate::{LoaderError, RecordLoader, ENGINE_RESOURCES, PINNED_RESOURCE_DIGESTS, PINNED_UMF_REV};
 
-/// This guest's ABI profile. Calls, statuses, envelopes and handles follow the G1a
-/// prepared guest so one host binding drives both guests alike.
 pub const PROFILE: &str = "truss.loader-abi/1";
-/// The G1a ABI version whose conventions this guest implements.
 pub const CONVENTION: &str = "umf.prepared-abi/1";
 
 pub const STATUS_OK: i32 = 0;
@@ -64,14 +27,8 @@ const CODE_HANDLE: &str = "LOADER_ABI_HANDLE";
 const CODE_REQUEST: &str = "LOADER_REQUEST_INVALID";
 const CODE_INTERNAL: &str = "LOADER_ABI_INTERNAL";
 
-/// Largest input span one call may carry, mirroring the G1a guest's cap. Batch
-/// size in practice is bounded further by guest linear memory and by the host's
-/// chosen output capacity: a response that does not fit is OUT_OF_SPACE, never a
-/// partial write.
 pub const MAX_SPAN_BYTES: usize = 32 * 1024 * 1024;
 
-/// One ABI-level defect: the status it maps to and the named code + detail its
-/// error envelope carries. Loader refusals keep their own reason tokens.
 struct AbiError {
     status: i32,
     code: &'static str,
@@ -106,10 +63,6 @@ impl AbiError {
             detail: detail.into(),
         }
     }
-    /// Maps a loader refusal onto the status table: the resource-digest gate keeps
-    /// its DIGEST_MISMATCH meaning from the G1a convention; every other named
-    /// refusal is an engine error whose code is the refusal token itself, so no
-    /// existing `LOADER_*` name is lost or renamed crossing the boundary.
     fn from_loader(error: LoaderError) -> Self {
         let status = if error.reason == "LOADER_UMF_RESOURCE_MISMATCH" {
             STATUS_DIGEST_MISMATCH
@@ -124,9 +77,6 @@ impl AbiError {
     }
 }
 
-/// One open loader run behind a handle. The mutex hands out exclusive access to
-/// one caller at a time; guests are single-threaded by contract, so contention
-/// never arises in practice.
 struct Entry {
     loader: Mutex<RecordLoader>,
 }
@@ -151,8 +101,6 @@ fn lookup(handle: u64) -> Result<Arc<Entry>, AbiError> {
         .ok_or_else(|| AbiError::handle("loader handle is unknown or closed"))
 }
 
-/// Reads one input span all-or-nothing: non-empty, within the span cap, valid
-/// UTF-8. A null pointer or zero length is a bad argument, never an empty read.
 fn read_span(ptr: *const u8, len: u32, name: &str) -> Result<String, AbiError> {
     if ptr.is_null() || len == 0 {
         return Err(AbiError::argument(format!(
@@ -177,13 +125,10 @@ fn parse_json(text: &str, name: &str) -> Result<J, AbiError> {
         .map_err(|e| AbiError::request(format!("{name} is not valid JSON: {e}")))
 }
 
-/// Validates the output span: a capacity above zero requires a live pointer.
 fn output_span_valid(out: *mut u8, out_cap: u32) -> bool {
     out_cap == 0 || !out.is_null()
 }
 
-/// Writes `bytes` into the output span all-or-nothing; false when they do not fit
-/// or no writable destination exists, leaving the span untouched.
 fn write_output(out: *mut u8, out_cap: u32, bytes: &[u8]) -> bool {
     if bytes.len() > out_cap as usize {
         return false;
@@ -202,9 +147,6 @@ fn write_output(out: *mut u8, out_cap: u32, bytes: &[u8]) -> bool {
     true
 }
 
-/// Finishes a call: writes the success envelope or the named error envelope into
-/// the output span and maps the outcome to its status. Span validation applies to
-/// every branch, so a null destination is never reported as a successful write.
 fn finish(result: Result<J, AbiError>, out: *mut u8, out_cap: u32) -> i32 {
     if !output_span_valid(out, out_cap) {
         return STATUS_BAD_ARGUMENT;
@@ -229,9 +171,6 @@ fn finish(result: Result<J, AbiError>, out: *mut u8, out_cap: u32) -> i32 {
     }
 }
 
-/// What this guest compiled and the convention it follows. Hosts bind their
-/// installation record to these members rather than to a pin copied from a
-/// manifest, exactly as the CLI report frame does for the binary path.
 #[no_mangle]
 pub extern "C" fn loader_guest_revisions(out: *mut u8, out_cap: u32) -> i32 {
     let result = || -> Result<J, AbiError> {
@@ -257,10 +196,6 @@ pub extern "C" fn loader_guest_revisions(out: *mut u8, out_cap: u32) -> i32 {
     finish(result(), out, out_cap)
 }
 
-/// Opens one loader run from in-memory, digest-checked resources. Mirrors the CLI
-/// load request's context and sources members; see the module docs for the
-/// `resources` object and `lib.rs` for the context schema. Everything after the
-/// engine build is the code path `RecordLoader::open` runs unchanged.
 #[no_mangle]
 pub extern "C" fn loader_guest_open(
     context_ptr: *const u8,
@@ -316,12 +251,6 @@ pub extern "C" fn loader_guest_open(
     STATUS_OK
 }
 
-/// Renders one batch through the open loader: the node-before-link contract,
-/// monotonic id allocation across batches of one run and every named refusal of
-/// `batch_report` carry over unchanged, because this call runs exactly that code.
-/// The response carries the batch's segments (each the `(table, chunk)` pair the
-/// transport streams verbatim) plus the library's per-batch report body; the host
-/// composes the whole-run report frame the same way `main.rs` does.
 #[no_mangle]
 pub extern "C" fn loader_guest_batch(
     handle: u64,
@@ -342,8 +271,6 @@ pub extern "C" fn loader_guest_batch(
             return Err(AbiError::request("records span must be one JSON array"));
         };
         let report = {
-            // The mutex serializes access to this run's state; the reservation
-            // advances live here, exactly as the CLI driver drives it per batch.
             let mut loader = entry.loader.lock().unwrap_or_else(|p| p.into_inner());
             let checkpoint = loader.batch_checkpoint();
             let report = loader
@@ -354,9 +281,6 @@ pub extern "C" fn loader_guest_batch(
         };
         let mut segments = Vec::with_capacity(5);
         for (table, chunk) in report.segments() {
-            // Chunk bytes are COPY text rendered from UTF-8 strings with control
-            // bytes escaped and NUL refused at every gate, so they are always valid
-            // UTF-8; the check keeps that invariant honest across the boundary.
             let text = std::str::from_utf8(&chunk)
                 .map_err(|e| AbiError::internal(format!("segment chunk is not UTF-8: {e}")))?;
             segments.push(json!({"table": table, "chunk": text}));
@@ -376,9 +300,6 @@ pub extern "C" fn loader_guest_batch(
     status
 }
 
-/// Drops one open run. A second close, or any use of a closed handle, refuses
-/// `LOADER_ABI_HANDLE` with INVALID_HANDLE; nothing about a refused batch's state
-/// leaks, because a refused `batch_report` leaves the run untouched (lib.rs).
 #[no_mangle]
 pub extern "C" fn loader_guest_close(handle: u64) -> i32 {
     match lookup(handle) {
@@ -396,9 +317,6 @@ mod tests {
     use crate::{decode_frames, encode_report_body, encode_segment_body, Frame, RESOURCE_MEMBERS};
 
     fn umf_root() -> String {
-        // Same resolution as tests/record_path.rs: CI and wheel-payload runs point
-        // this at cargo's checkout of the pinned revision; a repo development
-        // checkout keeps the sibling fallback.
         std::env::var("TRUSS_BULK_LOADER_UMF_ROOT")
             .unwrap_or_else(|_| format!("{}/../../../umf", env!("CARGO_MANIFEST_DIR")))
     }
@@ -411,8 +329,6 @@ mod tests {
         .unwrap()
     }
 
-    /// The five engine resources as the guest open path expects them: the exact
-    /// text of each pinned-revision file under its `RESOURCE_MEMBERS` key.
     fn resources_object() -> J {
         let root = umf_root();
         let mut map = serde_json::Map::new();
@@ -476,8 +392,6 @@ mod tests {
             "target": target.iter().map(|s| json!({"string": s})).collect::<Vec<_>>()})
     }
 
-    /// The parity batches: nodes first, then the link resolving both ends against
-    /// them — the node-before-link contract one open run must hold across calls.
     fn batches() -> Vec<(&'static str, J)> {
         vec![
             (
@@ -494,9 +408,6 @@ mod tests {
         ]
     }
 
-    /// Runs one open export and returns the status plus the parsed envelope; the
-    /// output buffer is zero-padded, so the envelope reads up to the first NUL
-    /// exactly as a host reading guest memory would.
     fn call_open(context: &J, resources: &J, sources: &J, cap: u32) -> (i32, J) {
         let ctx = serde_json::to_vec(context).unwrap();
         let res = serde_json::to_vec(resources).unwrap();
@@ -543,8 +454,6 @@ mod tests {
         (status, envelope)
     }
 
-    /// Rebuilds the framed segment stream from one batch envelope, the way a host
-    /// consumer would: each `(table, chunk)` segment behind its big-endian length.
     fn frames_from_envelope(envelope: &J) -> Vec<u8> {
         let result = envelope["result"]
             .as_object()
@@ -575,7 +484,6 @@ mod tests {
             link(3, "l1", ["p", "1"], ["p", "2"]),
         ];
         loader.batch_rows("71700", &records).unwrap();
-        // Two documents can be link ends; the link itself cannot.
         assert_eq!(loader.end_keys.len(), 2);
         loader
             .batch_rows("71701", &[doc(4, "p", "4", None), json!({})])
@@ -588,8 +496,6 @@ mod tests {
     #[test]
     fn loader_guest_matches_native_frames() {
         let _serial = serial();
-        // Native side: the library API driven exactly as `main.rs` drives it —
-        // segment bodies then the report body per batch, over one open run.
         let mut sources_map = HashMap::new();
         sources_map.insert("docs".to_string(), source_text());
         let mut native = RecordLoader::open(&umf_root(), &context(), &sources_map).unwrap();
@@ -617,7 +523,6 @@ mod tests {
             }
             native_reports.push(report.report());
         }
-        // The whole-run report frame comes last, composed from the run's totals.
         let tables: serde_json::Map<String, J> = table_totals
             .into_iter()
             .map(|(table, (rows, bytes))| (table, json!({"rows": rows, "bytes": bytes})))
@@ -629,8 +534,6 @@ mod tests {
         native_stream.extend_from_slice(&(body.len() as u32).to_be_bytes());
         native_stream.extend_from_slice(&body);
 
-        // Guest side: the same batches through the ABI over one open run, then the
-        // same framing rebuilt from the returned segments and report.
         let (status, envelope) = call_open(&context(), &resources_object(), &sources(), 1 << 20);
         assert_eq!(status, STATUS_OK, "{}", envelope);
         let handle = envelope["result"]["handle"].as_u64().unwrap();
@@ -642,15 +545,11 @@ mod tests {
             guest_reports.push(envelope["result"]["report"].clone());
             guest_stream.extend_from_slice(&frames_from_envelope(&envelope));
         }
-        // The whole-run report frame comes last, composed from the run's totals —
-        // exactly how main.rs composes it over an open run.
         let body = encode_report_body(&whole_report);
         guest_stream.extend_from_slice(&(body.len() as u32).to_be_bytes());
         guest_stream.extend_from_slice(&body);
         assert_eq!(loader_guest_close(handle), STATUS_OK);
 
-        // Byte-identical streams and identical decoded frames: the guest reused the
-        // native rendering, it did not reimplement it.
         assert_eq!(native_stream, guest_stream);
         assert_eq!(
             decode_frames(&native_stream).unwrap(),
@@ -662,8 +561,6 @@ mod tests {
             Some(Frame::Report(_))
         ));
 
-        // Stable ids cross the boundary: reservations advance monotonically across
-        // the two batches of the one open run.
         let (first, second) = (&guest_reports[0], &guest_reports[1]);
         assert!(
             second["id_high_water"].as_i64().unwrap() > first["id_high_water"].as_i64().unwrap()
@@ -674,21 +571,12 @@ mod tests {
         );
     }
 
-    /// The handle table above is process-wide and cargo test runs this module's
-    /// tests as parallel threads by default, so every test here holds this lock
-    /// for its duration: one test's live runs must not disturb another test's
-    /// checks of table state (the original flake at 820668ac compared the table's
-    /// size across a window in which a sibling test held a handle).
     static SERIAL: Mutex<()> = Mutex::new(());
 
     fn serial() -> std::sync::MutexGuard<'static, ()> {
         SERIAL.lock().unwrap_or_else(|p| p.into_inner())
     }
 
-    /// Asserts no run was retained under any handle allocated in `[from, to)`.
-    /// While `serial()` is held, those handles were necessarily drawn by this
-    /// thread's own open calls, so checking exactly them names each undelivered
-    /// run instead of comparing a total that concurrent tests could move.
     fn assert_not_retained(from: u64, to: u64) {
         let table = lock_table();
         for handle in from..to {
@@ -705,14 +593,12 @@ mod tests {
         let ctx = context();
         let src = sources();
 
-        // A missing member refuses by name before any digest work.
         let mut incomplete = resources_object();
         incomplete.as_object_mut().unwrap().remove("constraints");
         let (status, envelope) = call_open(&ctx, &incomplete, &src, 1 << 20);
         assert_eq!(status, STATUS_ENGINE_ERROR);
         assert_eq!(envelope["code"].as_str(), Some("LOADER_RESOURCES_INVALID"));
 
-        // An unknown member refuses likewise.
         let mut extra = resources_object();
         extra
             .as_object_mut()
@@ -722,8 +608,6 @@ mod tests {
         assert_eq!(status, STATUS_ENGINE_ERROR);
         assert_eq!(envelope["code"].as_str(), Some("LOADER_RESOURCES_INVALID"));
 
-        // A member that is not the exact file text refuses the digest gate with the
-        // existing named token, mapped to DIGEST_MISMATCH like the G1a convention.
         let mut tampered = resources_object();
         let constraints = tampered
             .as_object_mut()
@@ -744,15 +628,12 @@ mod tests {
             Some("LOADER_UMF_RESOURCE_MISMATCH")
         );
 
-        // A skewed installation marker refuses with the existing skew token before
-        // any resource work, exactly as the native open does.
         let mut skewed = context();
         skewed["umf_marker"]["commit"] = json!("0000000000000000000000000000000000000000");
         let (status, envelope) = call_open(&skewed, &resources_object(), &src, 1 << 20);
         assert_eq!(status, STATUS_ENGINE_ERROR);
         assert_eq!(envelope["code"].as_str(), Some("LOADER_UMF_SKEW"));
 
-        // Span defects refuse as bad arguments before any work.
         let nul_ctx = vec![b'{', 0, b'}'];
         let res = serde_json::to_vec(&resources_object()).unwrap();
         let src_bytes = serde_json::to_vec(&src).unwrap();
@@ -769,11 +650,6 @@ mod tests {
         );
         assert_eq!(status, STATUS_BAD_ARGUMENT);
 
-        // An output span too small for the receipt refuses OUT_OF_SPACE; a null
-        // destination with capacity refuses BAD_ARGUMENT. Neither call may retain a
-        // run: each check names the handles these very calls drew rather than the
-        // table's size, because sibling tests run against the same process-wide
-        // table in parallel threads and hold live handles of their own.
         let marks_before = NEXT_HANDLE.load(Ordering::SeqCst);
         let (status, _) = call_open(&ctx, &resources_object(), &src, 8);
         assert_eq!(status, STATUS_OUT_OF_SPACE);
@@ -808,8 +684,6 @@ mod tests {
         );
         assert_eq!(status, STATUS_BAD_ARGUMENT);
 
-        // Unknown and closed handles refuse INVALID_HANDLE; a NUL-bearing record
-        // keeps its named refusal across the boundary verbatim.
         assert_eq!(loader_guest_close(999_999), STATUS_INVALID_HANDLE);
         let (status, envelope) = call_open(&ctx, &resources_object(), &src, 1 << 20);
         assert_eq!(status, STATUS_OK);
@@ -827,8 +701,6 @@ mod tests {
     #[test]
     fn loader_guest_native_path_unchanged() {
         let _serial = serial();
-        // The file-rooted open keeps working exactly as before: same context, same
-        // sources, same rendered rows as the guest path over identical inputs.
         let mut sources_map = HashMap::new();
         sources_map.insert("docs".to_string(), source_text());
         let mut native = RecordLoader::open(&umf_root(), &context(), &sources_map).unwrap();
@@ -841,7 +713,6 @@ mod tests {
             .map(|row| (row.table().to_string(), row.copy_line()))
             .collect();
 
-        // The guest path over the same inputs renders the same rows byte for byte.
         let (status, envelope) = call_open(&context(), &resources_object(), &sources(), 1 << 20);
         assert_eq!(status, STATUS_OK, "{}", envelope);
         let handle = envelope["result"]["handle"].as_u64().unwrap();
@@ -859,8 +730,6 @@ mod tests {
                 )
             })
             .collect();
-        // Re-split the table-grouped segments into lines: every rendered row must
-        // retain its within-table order and byte content.
         let guest_lines: Vec<(String, String)> = chunks
             .iter()
             .flat_map(|(table, chunk)| {
@@ -879,9 +748,6 @@ mod tests {
         assert_eq!(expected_lines, guest_lines);
         assert_eq!(loader_guest_close(handle), STATUS_OK);
 
-        // The revisions export names the compiled dependency: the same UMF revision
-        // and digests the embedded constants carry, so a host binding checks what
-        // actually ran rather than trusting a copied pin.
         let mut buf = vec![0u8; 1 << 16];
         let status = loader_guest_revisions(buf.as_mut_ptr(), buf.len() as u32);
         assert_eq!(status, STATUS_OK);

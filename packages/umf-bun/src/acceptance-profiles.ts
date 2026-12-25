@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-/** Trusted host startup pin custody. Resolution alone is not semantic admission. */
 import {createHash} from 'node:crypto';
 import type {AcceptanceInput,ProfilePin,ExactArtifact} from '../../../docs/helix/02-design/contracts/bindings/truss-acceptance-input-v0.1';
 export type AcceptanceProfileRole='layout'|'acceptance'|'validator'|'support'|'policy'|'umf'|'adapter'|'binding'|'transform'|'report';
@@ -10,7 +9,6 @@ export interface AcceptanceProfileRegistration {
  readonly bytes:Uint8Array;
 }
 const originalResolvers=new WeakSet<object>();
-/** Startup byte-custody recognition only; not registered semantic authority. */
 export function requireOriginalAcceptanceProfileResolver(resolver:object):void{
  if(!originalResolvers.has(resolver))throw Error('Original profile byte-custody resolver required');
 }

@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Actual original-owner DDL constructor; no ready installation publication."""
 import json
 import unittest
 from unittest.mock import patch
@@ -20,12 +19,12 @@ class CatalogInstallationInputTests(unittest.TestCase):
         from truss._catalog_source_reference import DATE10_PROFILE
         from truss._installation_spec import installation_spec
         root = files('truss')
-        producer = json.loads(root.joinpath('_umf_core10/producer-manifest.json').read_bytes())
         release = json.loads(root.joinpath('_catalog_runtime/manifest.json').read_bytes())
         settings = installation_spec()['settings']
         self.assertEqual(settings['validatorProfile'], {
             'identity': 'umf-core-document-validation',
-            'version': producer['revision'], 'sha256': producer['bundleSha256']})
+            'version': 'b24e07abae445414c41d2f122deae596915c6bd5',
+            'sha256': '0335643fd700df1eafedb88e6104d532096aa74c6081f8d96372d2779a4d34fd'})
         self.assertEqual(settings['supportProfile']['sha256'], DATE10_PROFILE['sha256'])
         self.assertEqual(settings['layoutProfile'], release['layoutProfile'])
 
@@ -73,7 +72,6 @@ class CatalogInstallationInputTests(unittest.TestCase):
 
 class CatalogInstallationNativeTests(NativeBoundaryFixture,unittest.TestCase):
     def setUp(self):
-        # The constructor owns this administrative transaction; no runtime mediator.
         self.connection=self.Connection(**self.kwargs)
         self.connection.run('SELECT 1')
 
@@ -121,7 +119,6 @@ class CatalogInstallationNativeTests(NativeBoundaryFixture,unittest.TestCase):
             def _transaction_status(self):return connection._transaction_status
             def run(self,sql):
                 if sql.startswith('SELECT pg_catalog.jsonb_build_object(') and "'namespace'" in sql:
-                    # Transactional control makes the otherwise empty rule surface observable.
                     connection.run('CREATE VIEW truss.constructor_rule_control AS SELECT 1 AS value')
                     for category,table,join,identity,expression in (
                         ('defaults','pg_attrdef','JOIN pg_catalog.pg_class c ON c.oid=x.adrelid JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace','x.oid','pg_catalog.pg_get_expr(x.adbin,x.adrelid,false)'),

@@ -1,11 +1,5 @@
--- Metadata-only whole mutation-attempt audit. This is separate from ordinary
--- history: a module auditor can see identities and operation metadata without
--- receiving object values, keys, origins, or source payloads.
 ALTER TABLE truss.runtime_object_attempt ADD COLUMN IF NOT EXISTS audit_observed_at timestamptz;
 ALTER TABLE truss.runtime_object_attempt ALTER COLUMN audit_observed_at SET DEFAULT clock_timestamp();
--- Recover a truthful event observation for retained historical groups that
--- already have journal evidence. No-op groups without a retained timestamp
--- remain unavailable rather than receiving an invented migration-time date.
 DO $$
 BEGIN
  IF NOT truss.runtime_is_copy_store() THEN
@@ -53,8 +47,6 @@ BEGIN
       AND o.writer_xid=attempt.writer_xid AND o.result IS NOT NULL)<>attempt.next_index THEN
   RAISE EXCEPTION 'complete retained operation census required' USING ERRCODE='P1010';END IF;
  IF octet_length(attempt.input_bytes)>1048576 THEN RAISE EXCEPTION 'retained mutation input too large' USING ERRCODE='54000';END IF;
- -- Preserve the actor captured by the native attempt even if its login role
- -- was later renamed or removed. No role-name lookup is part of audit identity.
  SELECT min(p.plan->>'actorName'),count(DISTINCT p.plan->>'actorName') INTO actor_name,owner_count
   FROM truss.runtime_owned_operation p WHERE p.attempt_id=attempt.id AND p.writer_xid=attempt.writer_xid;
  IF actor_name IS NULL OR owner_count<>1 THEN RAISE EXCEPTION 'retained native actor name unavailable' USING ERRCODE='P1010';END IF;
@@ -69,10 +61,6 @@ BEGIN
    FROM jsonb_array_elements(attempt.context->'originalAssertedOrigin'->'entries') e WHERE e.value->>'key'='x-action';
  END IF;
 
- -- Retained plans cover unchanged operations that have no journal row. These
- -- plans are immutable witnesses; every owner-shaped item is conservatively
- -- included, and all exact property-reader dependencies are added from the
- -- image's own retained catalog revision.
  FOR plan_row IN SELECT p.operation_index,p.plan,p.result FROM truss.runtime_owned_operation p
   WHERE p.attempt_id=attempt.id AND p.writer_xid=attempt.writer_xid ORDER BY p.operation_index LOOP
   IF plan_row.operation_index<0 OR plan_row.operation_index>=attempt.next_index
@@ -243,9 +231,6 @@ BEGIN
     'operation',event->>'operation','observedAt',to_char(physical.at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"')));
   END LOOP;
  END LOOP;
- -- A completed unchanged operation has no event row. Its sealed plan/result
- -- is still a retained native observation, with a timestamp captured when the
- -- attempt row was created. Never manufacture an audit time at read time.
  FOR plan_row IN SELECT p.operation_index,p.plan,p.result FROM truss.runtime_owned_operation p
   WHERE p.attempt_id=attempt.id AND p.writer_xid=attempt.writer_xid ORDER BY p.operation_index LOOP
   IF NOT EXISTS(SELECT 1 FROM jsonb_array_elements(entries) e
@@ -313,7 +298,6 @@ BEGIN
   entries:=projected_entries;
   IF octet_length(entries::text)>1048576 THEN RAISE EXCEPTION 'projected audit byte bound exceeded' USING ERRCODE='54000';END IF;
  END IF;
- -- Recheck every original owner after constructing the whole-group projection.
  FOR owner IN SELECT value FROM jsonb_array_elements(owner_union) LOOP
   IF include_data AND truss.runtime_can_read(owner->>'documentId',owner->>'moduleId') IS NOT TRUE THEN RAISE EXCEPTION 'retained data readership changed' USING ERRCODE='P1403';END IF;
   IF NOT EXISTS(SELECT 1 FROM truss.runtime_import_audit_access a WHERE a.document_id=owner->>'documentId'
@@ -348,9 +332,6 @@ LANGUAGE sql IMMUTABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_mutation_audit_cursor(uuid,uuid,text,text,xid8,text,timestamptz,uuid) FROM PUBLIC;
 
--- Historical key filters are evaluated against the key codec and ordered
--- component values retained at each operation's catalog revision. No current
--- object row or live key bucket participates in selection.
 CREATE FUNCTION truss.runtime_mutation_audit_key_matches(selected_attempt uuid,key_filter jsonb) RETURNS boolean
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE attempt truss.runtime_object_attempt%ROWTYPE;operation_row record;image_map jsonb;node record;
@@ -502,12 +483,6 @@ BEGIN
  IF NOT EXISTS(SELECT 1 FROM truss.runtime_import_audit_access a
    WHERE truss.runtime_audit_role_member(actor,a.auditor_oid)) THEN
   RAISE EXCEPTION 'current mutation audit enrollment required' USING ERRCODE='P1403';END IF;
- -- F3v reader gate: after store-kind history admission, person invocation and
- -- module auditor enrollment, before any candidate transition journal is
- -- materialized through runtime_read_mutation_group_audit, so an enrolled
- -- auditor refuses a durable loading generation with 55P03 BULK_READ_BUSY
- -- instead of receiving committed mutation metadata while the history readers
- -- of the same store are fenced.
  PERFORM truss.runtime_bulk_reader_admit();
  IF filters IS NULL OR jsonb_typeof(filters) IS DISTINCT FROM 'object'
   OR filters-ARRAY['attemptId','documentId','moduleId','entityId','entityType','entityKey','nativeActorOid',
@@ -659,8 +634,6 @@ BEGIN
    AND (NOT filters ? 'attemptId' OR a.id=(filters->>'attemptId')::uuid)
    AND (NOT filters ? 'nativeActorOid' OR a.actor_oid=(filters->>'nativeActorOid')::oid)
   ORDER BY a.audit_observed_at DESC,a.id DESC LOOP
-  -- Authorize and validate the complete original owner union before applying
-  -- identity or business-key filters that inspect retained private values.
   BEGIN
    group_bytes:=truss.runtime_read_mutation_group_audit(candidate.id,maximum_events,expected_release,expected_digest,coalesce((filters->>'includeData')::boolean,false));
   EXCEPTION WHEN SQLSTATE 'P1403' THEN
@@ -678,9 +651,6 @@ BEGIN
   cursor_bytes:=truss.runtime_mutation_audit_cursor(installation.installation_id,
     installation.source_epoch,expected_release,expected_digest,frontier,filter_sha,
     candidate.audit_observed_at,candidate.id);
-  -- The collector checks the complete historical owner union. Re-run it after
-  -- cursor/projection work so revocation during page assembly cannot release
-  -- a group on the strength of an earlier membership observation.
   release_check:=truss.runtime_read_mutation_group_audit(candidate.id,maximum_events,expected_release,expected_digest,coalesce((filters->>'includeData')::boolean,false));
   IF filters ? 'entityKey' THEN
    FOR scope_owner IN SELECT value FROM jsonb_array_elements(group_value->'ownerScopes') LOOP

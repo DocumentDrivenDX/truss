@@ -1,4 +1,4 @@
-/** CONTRACT-001 migration inventory meaning; independent collector/custody required. */
+// CONTRACT-001
 import type {ExactArtifact,ProfilePin} from './truss-acceptance-input-v0.1';
 import type {TypedIdentity} from './truss-history-v0.1';
 import type {TrussKeyBinding} from './truss-key-bindings-v0.1';
@@ -9,7 +9,6 @@ export interface MigrationFullKey {
  readonly namespaceSha256:string;readonly keySha256:string;
 }
 interface MigrationSourceEntryBase {
- /** Inventory-local identity, stable only inside this original captured inventory. */
  readonly entryId:string;readonly binding:TrussKeyBinding;
  readonly localKeyNumber:string;readonly originalDefinition:ExactArtifact;
  readonly components:{readonly state:'preserved';readonly original:ExactArtifact} |
@@ -28,7 +27,6 @@ export interface KeyMigrationSourceInventory {
  readonly interfaceVersion:'truss-key-migration-source-inventory/0.1.0';
  readonly originalAttempt:KeyMigrationAttempt;readonly source:KeyMigrationBasis;
  readonly inventoryProfile:ProfilePin;
- /** Explicit address grammar; ordinal profile requires original collector/locator custody. */
  readonly entryIdentityProfile:ProfilePin;readonly entries:readonly MigrationSourceEntry[];
  readonly collection:{readonly procedure:ProfilePin;readonly observation:ExactArtifact;
   readonly rawEvidence:readonly [ExactArtifact,...ExactArtifact[]];
@@ -63,7 +61,6 @@ export interface KeyMigrationBlockedReport {
  readonly completeReportEvidence:ExactArtifact;
 }
 
-/** Exact bytes serialized in MigrationSourceEntry.components.original. */
 export interface MigrationPreservedComponents {
  readonly interfaceVersion:'truss-key-migration-components/0.1.0';
  readonly captureProfile:ProfilePin;

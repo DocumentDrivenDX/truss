@@ -1,4 +1,3 @@
-"""Private evidence-producer failure hygiene; not runtime settlement authority."""
 import json
 from pathlib import Path
 
@@ -17,8 +16,6 @@ def record_failure(path, error, sensitive, **evidence):
     payload = dict(evidence, status='failed', error=type(error).__name__,
                    message=message, diagnosticRedacted=(message != original))
     encoded = json.dumps(payload, indent=2)
-    # Failure diagnostics may include nested native evidence. Fixture secrets are
-    # generated URL-safe ASCII; also cover escaped JSON spellings in tests.
     redacted = False
     for secret in sensitive:
         if secret:
@@ -34,15 +31,11 @@ def record_failure(path, error, sensitive, **evidence):
 
 
 def raise_sanitized(error, sensitive):
-    # Suppress the original exception's traceback/context, not just its message
-    # in the receipt. Preserve its type name as bounded diagnostic provenance.
     raise RuntimeError(type(error).__name__ + ': ' + sanitized_message(error, sensitive)) from None
 
 
 
 def fail_safely(path, error, sensitive, **evidence):
-    # An unavailable diagnostic sink cannot expose the original secret-bearing
-    # exception through Python's implicit exception context.
     try:
         record_failure(path, error, sensitive, **evidence)
     finally:
@@ -50,7 +43,6 @@ def fail_safely(path, error, sensitive, **evidence):
 
 
 def cleanup_owned(connections, server):
-    """Attempt every owned close and cluster cleanup; retain errors privately."""
     errors = []
     try:
         for connection in connections:

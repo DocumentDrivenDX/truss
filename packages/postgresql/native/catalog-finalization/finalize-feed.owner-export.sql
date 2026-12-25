@@ -12,8 +12,6 @@ DECLARE op truss.row_home_operation%ROWTYPE; cfg truss.operation_configuration%R
  actual_docs bytea[]; cfg_capsule jsonb; cfg_artifact bytea; address bigint:=0; finalized boolean;
  expected_return jsonb; clear_return jsonb; original_custody bytea; original_operation bytea; original_configuration bytea; recipe_bytes bytea;
 BEGIN
- -- This composition guard must be independently selected with the new complete
- -- roster/definition before parent creation. Old rosters are not reinterpreted.
  PERFORM truss.runtime_require_catalog_finalization_composition_candidate(w,o,g);
  SELECT * INTO STRICT op FROM truss.row_home_operation t WHERE t.original_writer_xid=pg_current_xact_id_if_assigned()
   AND t.operation_ordinal::text=o FOR UPDATE NOWAIT;
@@ -35,7 +33,6 @@ BEGIN
  SELECT a.artifact_bytes INTO STRICT recipe_bytes FROM truss.installation_archive a
   WHERE a.installation_id=cfg.installation_id AND a.artifact_role='input' AND a.artifact_identity=identity
   AND a.artifact_sha256=sha256(a.artifact_bytes) AND a.artifact_identity_sha256=sha256(convert_to(a.artifact_identity,'UTF8'));
- -- The entry guard pins this exact recipe and all dependency bytes independently.
  recipe:=convert_from(recipe_bytes,'UTF8')::jsonb;
  definition:=decode(recipe->>'manifestDefinitionHex','hex');
  cfg_profile:=decode(recipe->>'configurationProfileHex','hex');
@@ -72,7 +69,6 @@ BEGIN
  expected_member.original_payload_sha256:=sha256(custody.original_payload_bytes);
  expected_member.original_owner_context_bytes:=custody.original_owner_context_bytes;
  expected_member.original_write_at:=custody.original_write_at;expected_member.original_fact_clock_bytes:=custody.original_fact_clock_bytes;
- -- Independently reconstruct every document prerequisite in original registration order.
  input:=convert_from(op.original_input_bytes,'UTF8')::jsonb;
  FOR document IN SELECT value FROM jsonb_array_elements(input->'documents') LOOP
   doc_identity:=document->'artifact'->>'identity';
@@ -112,7 +108,6 @@ BEGIN
   OR record_send(member) IS DISTINCT FROM record_send(expected_member)
   OR record_send(cfgrow) IS DISTINCT FROM record_send(cfgplan) OR actual_docs IS DISTINCT FROM expected_docs THEN
   RAISE EXCEPTION 'complete original feed registration correspondence required' USING ERRCODE='55000'; END IF;
- -- All originals and current full records passed before the first publication effect.
  expected_parent.finalized_generation:=NULL;expected_parent.manifest_bytes:=NULL;expected_parent.manifest_sha256:=NULL;
  clear_return:=jsonb_build_object('source_epoch',cfg.source_epoch,'feed_profile',expected_parent.feed_profile,
   'original_writer_xid',w,'membership_generation',(address+2)::text,'finalized_generation',NULL,'manifest_bytes_hex',NULL,'manifest_sha256_hex',NULL);

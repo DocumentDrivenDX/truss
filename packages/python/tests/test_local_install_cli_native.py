@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Basic explicit CLI installation and retained-directory status confirmation."""
 import json
 import importlib.resources
 import os
@@ -76,5 +75,4 @@ class LocalInstallCliTests(unittest.TestCase):
         self.assertEqual(second['installation']['layoutProfile'], first['installation']['layoutProfile'])
         self.assertNotIn('ownerRole', second['installation'])
         self.assertNotIn('registrarRole', second['installation'])
-        # Preserve source data on subprocess/assertion failures; clean only success.
         shutil.rmtree(parent)

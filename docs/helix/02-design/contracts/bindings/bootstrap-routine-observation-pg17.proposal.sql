@@ -1,8 +1,3 @@
--- Unexecuted raw PostgreSQL 17 routine observation proposal.
--- $1 is the independently admitted original namespace OID, not a display name.
--- No expected-name/prokind/security filter may hide unexpected routines.
--- Full raw catalog JSON retains nulls and array order; qualified exact parser,
--- transport, resource/complete-cut and referenced native-definition closure remain required.
 SELECT p.tableoid::pg_catalog.oid::pg_catalog.text AS catalog_class_oid,
        p.oid::pg_catalog.text AS object_oid,
        p.pronamespace::pg_catalog.text AS namespace_oid,

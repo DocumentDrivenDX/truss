@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Native protected enrollment component; no invocation authentication claim."""
 import psycopg
 import test_group_create_native as base
 from truss import Ok, Error, adopt_psycopg_host
@@ -65,8 +64,6 @@ class ActionSubjectInstallationNativeTests(base.PublicCreateGroupTests):
         self.assertEqual(data.execute('SELECT pg_catalog.pg_current_snapshot()::text').fetchone(), original_snapshot)
         data.execute('ROLLBACK')
         self.admin.execute("SET lock_timeout='0'")
-        # A later mapping change cannot be made current merely by taking a
-        # lock after the RR snapshot. The row-lock witness must refuse.
         data.execute('BEGIN ISOLATION LEVEL REPEATABLE READ')
         data.execute('SELECT pg_catalog.pg_current_snapshot()')
         self.admin.execute("UPDATE truss.action_subject_binding SET principal_identity=%s WHERE subject_kind='human'", (b'new-original-human',))
@@ -91,8 +88,6 @@ class ActionSubjectInstallationNativeTests(base.PublicCreateGroupTests):
         with self.assertRaises(psycopg.errors.InsufficientPrivilege):
             data.execute('SELECT truss.acquire_owned_action_role_catalog_cut()')
         owner_name=self.admin.execute('SELECT rolname FROM pg_catalog.pg_roles WHERE oid=%s',(owner,)).fetchone()[0]
-        # Test-only composing entry point: proves owner-only native calling and
-        # lock lifetime, not Subject admission or an action execution capability.
         self.admin.execute("""CREATE FUNCTION public.test_owned_action_cut() RETURNS void
             LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS
             'BEGIN PERFORM truss.acquire_owned_action_role_catalog_cut();END;'""")

@@ -1,5 +1,4 @@
 -- SPDX-License-Identifier: MIT OR Apache-2.0
--- Owner-private epoch reconciliation only, not peer/incarnation authorization.
 CREATE FUNCTION truss.require_preparation_peer_xid(
  original_pid pg_catalog.int4, claimed_xid pg_catalog.xid8)
 RETURNS pg_catalog.xid8
@@ -19,8 +18,6 @@ BEGIN
   RAISE EXCEPTION 'original native peer xid context required' USING ERRCODE='0A000';
  END IF;
  full_xid:=claimed_xid::pg_catalog.text::pg_catalog.numeric;
- -- Native xid8 range validation uses ReadNextFullTransactionId and the
- -- retained clog horizon; snapshot xmax is not the allocator upper bound.
  BEGIN
   peer_status:=pg_catalog.pg_xact_status(claimed_xid);
  EXCEPTION WHEN invalid_parameter_value THEN

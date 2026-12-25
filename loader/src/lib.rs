@@ -1,51 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! Bulk-load slices L2, L3a and L3b: the loader record path. Validates each record
-//! with UMF's prepared evaluator (slice U), derives the type's primary key tuple
-//! with UMF's native encoder and renders `truss.object`,
-//! `truss.key_bucket_guard` and `truss.object_key_bucket` rows for any catalog
-//! type, plus the slice L3a feed rows: one `truss.graph_copy_item` text row per
-//! record and one `truss.edge` row per link record, with typed link-end
-//! resolution from an in-memory node map keyed on each record's native key-tuple
-//! bytes, so decimal `1.0` and `1.00`, integer `0` and `-0` are one key.
-//!
-//! The host owns everything around this path: catalog and stored-document reads
-//! with their digest check (slice L1) and the COPY transport (T1/H1). Slice L3b
-//! adds the two load gates this crate owes (ADR-014 Part A items 4 and 5): the
-//! NUL refusal (`LOADER_NUL_REFUSED`) before any record is evaluated, and the UMF
-//! version pin against the installation marker, compared with the dependency
-//! revision embedded at build time rather than any runtime checkout
-//! (`LOADER_UMF_SKEW`), and the resource digests that prove the engine resources
-//! read from `umf_root` belong to that pinned revision (`LOADER_UMF_RESOURCE_MISMATCH`). Namespace
-//! bytes arrive through the context from `truss.runtime_graph_copy_key_namespace`;
-//! nothing here re-derives them. Rows
-//! follow the ApplyBatch/Replace write shape exactly: one object per record, one
-//! guard per distinct (namespace, key) pair of the batch and one bucket row per
-//! record carrying the `umf-key-tuple-v1:hex:` transport spelling; one copy-item
-//! row per record whose text is `{kind:{type,key,values[,source,target],version}}`
-//! in jsonb::text shape and one edge row per link in the Replace insert order.
-//! Bucket storage row ids and edge ids allocate monotonically across every batch
-//! of one load run from the context bases; a refused batch leaves neither the node
-//! map nor the id allocation advanced, and `batch_report` returns the rows plus
-//! the id high-water marks the driver must reserve against `truss.id_seq` and
-//! `truss.key_storage_row_seq` before ordinary writes continue.
-//! Node records must reach the loader before links that end at them; ends resolve
-//! against keys seen so far and a missing, duplicated or wrong-type end refuses.
-//!
-//! Context schema (host-built JSON): rev, timestamp, xid-free batch parameter,
-//! bucket_id_base, edge_id_base, a `umf_marker` of `{commit}` pinning the UMF
-//! revision the release was qualified against, and a types list of `{type_id,
-//! document_id, module, element, namespace_hex, key {key_id, key_num, prop_ids},
-//! props [{prop_id, element, name}]}` plus a rels list of `{rel_type_id,
-//! document_id, module, element, assoc {module, element}, endpoints [{source
-//! {module, element}, target {module, element}}]}` (or the legacy single-pair
-//! source/target members). Each record is `{"id": int, "module": str, "element":
-//! str, "values": [...], "source"?: [carriers], "target"?: [carriers]}` with
-//! UMF dataset-value field-state entries; a link record carries its two ends as
-//! key-carrier arrays in the endpoint types' primary key order. Carriers render
-//! as scalar cells for string, integerToken, decimalToken, boolean and binaryHex;
-//! a present JSON null is the explicit null cell. Any other family refuses
-//! `LOADER_CELL_FAMILY_UNSUPPORTED` until a later slice adds it; the S1b
-//! differential gates full coverage.
+//! Bulk-load record path: validates each record with UMF's prepared evaluator, derives the
+//! type's key tuple with UMF's native encoder and renders COPY rows for the truss object,
+//! guard, bucket, copy-item and edge tables. Rejection gates follow ADR-014 Part A.
 use serde_json::{json, Map, Value as J};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
@@ -59,13 +15,9 @@ use umf_core::{
     Context, Utf16, Value,
 };
 
-// G2r: the wazero-compatible guest ABI over this record path. Compiles under the
-// explicit `go-guest` feature (release cdylib) and under `cfg(test)` so the crate's
-// own suite exercises the ABI without a special flag; ordinary builds never see it.
 #[cfg(any(feature = "go-guest", test))]
 mod wasm;
 
-/// No extension packages are loaded, so no extension validation is owed.
 pub struct NoCaps;
 impl Capabilities for NoCaps {
     fn validate_extension(
@@ -78,7 +30,6 @@ impl Capabilities for NoCaps {
     }
 }
 
-/// A named refusal (ADR-014): the reason is a stable token, the detail explains it.
 #[derive(Debug)]
 pub struct LoaderError {
     pub reason: &'static str,
@@ -97,10 +48,6 @@ impl std::fmt::Display for LoaderError {
 }
 impl std::error::Error for LoaderError {}
 
-/// One rendered COPY text line, tagged with its destination table. The tag is the
-/// bare table name the transport's `LOAD_COLUMNS` keys expect (`object`,
-/// `key_bucket_guard`, `object_key_bucket`, `graph_copy_item`, `edge`); the driver
-/// qualifies the schema when it builds the `COPY truss.<table>` statement.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Row {
     Object(String),
@@ -124,29 +71,20 @@ impl Row {
             Row::Object(t) | Row::Guard(t) | Row::Bucket(t) | Row::Item(t) | Row::Edge(t) => t,
         }
     }
-    /// The row as one COPY-text line: the rendered cells plus the LF terminator.
-    /// The transport streams chunks verbatim and counts rows by their newlines, so
-    /// every delivered line must end with LF (slice T1/H1).
     pub fn copy_line(&self) -> String {
         format!("{}\n", self.copy_text())
     }
 }
 
-/// Frame tags of the loader's stdout framing (see `loader/README.md`).
 pub const FRAME_SEGMENT: u8 = b'S';
 pub const FRAME_REPORT: u8 = b'R';
 
-/// One frame: a COPY segment carrying `(table, chunk)` bytes, or the final JSON
-/// report. Segment chunks are COPY text with no NUL (the loader refuses NUL at
-/// every gate); the report frame always closes the stream.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Frame {
     Segment { table: String, chunk: Vec<u8> },
     Report(J),
 }
 
-/// Encode one segment frame: `S`, a 1-byte table-name length, the name, then the
-/// chunk bytes; the caller prepends the 4-byte big-endian total body length.
 pub fn encode_segment_body(table: &str, chunk: &[u8]) -> Vec<u8> {
     let mut body = Vec::with_capacity(2 + table.len() + chunk.len());
     body.push(FRAME_SEGMENT);
@@ -156,7 +94,6 @@ pub fn encode_segment_body(table: &str, chunk: &[u8]) -> Vec<u8> {
     body
 }
 
-/// Encode one report frame: `R` then the report JSON terminated by LF.
 pub fn encode_report_body(report: &J) -> Vec<u8> {
     let mut body = serde_json::to_vec(report).expect("report renders to JSON");
     body.push(b'\n');
@@ -166,9 +103,6 @@ pub fn encode_report_body(report: &J) -> Vec<u8> {
     out
 }
 
-/// Parse a framed stdout stream: repeat `[u32 BE body length][body]` until EOF.
-/// A truncated frame, a bad tag, a NUL-bearing chunk or a missing final report is
-/// a named refusal, never a panic.
 pub fn decode_frames(stream: &[u8]) -> Result<Vec<Frame>, LoaderError> {
     let bad = |d: String| refuse("LOADER_FRAME_INVALID", d);
     let mut frames = Vec::new();
@@ -237,16 +171,8 @@ pub fn decode_frames(stream: &[u8]) -> Result<Vec<Frame>, LoaderError> {
     Ok(frames)
 }
 
-/// The umf-core git revision this build compiled against, embedded from Cargo.toml
-/// by build.rs. Slice L3b (ADR-014 Part A item 4) compares the installation marker
-/// with this pin: the crate links that revision no matter which sibling checkout
-/// sits on disk, so a runtime HEAD would qualify the wrong dependency.
 pub const PINNED_UMF_REV: &str = env!("TRUSS_LOADER_UMF_PINNED_REV");
 
-/// The five engine resources `core_engine` reads from `umf_root`, in `ResourceSet::new`
-/// order. Their SHA-256 digests at the pinned revision are embedded concatenated
-/// (64 hex characters each, in this order) by build.rs, which digests cargo's own git
-/// checkout of the pinned revision.
 pub const ENGINE_RESOURCES: [&str; 5] = [
     "spec/core/schema.json",
     "spec/core/semantic-type-reference.schema.json",
@@ -255,29 +181,16 @@ pub const ENGINE_RESOURCES: [&str; 5] = [
     "spec/metamodel/generated/domain-policy.json",
 ];
 
-/// Concatenated per-resource SHA-256 digests (hex) of the pinned revision's spec
-/// resources, embedded at build time. Runtime reads of `umf_root` must match them.
 pub const PINNED_RESOURCE_DIGESTS: &str = env!("TRUSS_LOADER_UMF_RESOURCE_DIGESTS");
 
-/// One batch's rendered rows plus the sequence reservations they consume, so the
-/// host can advance `truss.id_seq` past `id_high_water` and
-/// `truss.key_storage_row_seq` past `key_storage_high_water` before ordinary
-/// writes draw from either sequence. Both marks are high-water ids over the whole
-/// load run, never per batch; 0 means nothing stored yet.
 #[derive(Debug, Clone)]
 pub struct LoadReport {
     pub rows: Vec<Row>,
-    /// Highest stored id from the `truss.id_seq` domain (object record ids and
-    /// edge ids share that sequence).
     pub id_high_water: i64,
-    /// Highest stored `truss.object_key_bucket.storage_row_id`.
     pub key_storage_high_water: i64,
 }
 
 impl LoadReport {
-    /// Group rendered rows into one COPY chunk per table in the fixed transport
-    /// order. Rows stay in record order within each table; table groups let hosts
-    /// start COPY before later batches have finished rendering.
     pub fn segments(&self) -> Vec<(&'static str, Vec<u8>)> {
         const TABLES: [&str; 5] = ["object", "edge", "key_bucket_guard", "object_key_bucket", "graph_copy_item"];
         let mut chunks: [Vec<u8>; 5] = std::array::from_fn(|_| Vec::new());
@@ -296,8 +209,6 @@ impl LoadReport {
         TABLES.into_iter().zip(chunks).filter(|(_, chunk)| !chunk.is_empty()).collect()
     }
 
-    /// The JSON report body the framing closes its stream with: per-table row counts
-    /// plus the two sequence high-water marks the driver reserves against.
     pub fn report(&self) -> J {
         let mut counts: HashMap<&'static str, i64> = HashMap::new();
         for row in &self.rows {
@@ -312,9 +223,7 @@ impl LoadReport {
     }
 }
 
-/// Parse UMF JSON text; a malformed source is a named refusal, never a panic.
 pub fn parse(text: &str) -> Result<Value, LoaderError> {
-    // UTF-16 never has more units than UTF-8 has bytes: one allocation, no regrowth.
     let mut units = Vec::with_capacity(text.len());
     units.extend(text.encode_utf16());
     read_json_value(
@@ -330,11 +239,6 @@ pub fn parse(text: &str) -> Result<Value, LoaderError> {
     })
 }
 
-/// Build the core engine from a UMF checkout root (the sibling `umf` repo). Every
-/// resource is digest-checked against the pinned revision's digest embedded at build
-/// time, so a dirty or different tree that happens to carry a matching installation
-/// marker refuses with `LOADER_UMF_RESOURCE_MISMATCH` instead of evaluating records
-/// against other resources (review P1, /tmp/truss-loader-review-2.md).
 pub fn core_engine(umf_root: &str) -> Result<Engine, LoaderError> {
     let mismatch = |p: &str, actual: &str, expected: &str| {
         refuse(
@@ -381,10 +285,6 @@ pub fn core_engine(umf_root: &str) -> Result<Engine, LoaderError> {
     })
 }
 
-/// Slice L3b (ADR-014 Part A item 5): UMF accepts U+0000 inside strings but
-/// PostgreSQL cannot store it in jsonb or COPY text, so the loader refuses any input
-/// carrying a NUL before doing any work. Recurses through arrays and objects; object
-/// keys carry NUL too.
 fn ensure_no_nul(value: &J, at: &str) -> Result<(), LoaderError> {
     match value {
         J::String(s) => {
@@ -416,12 +316,10 @@ fn ensure_no_nul(value: &J, at: &str) -> Result<(), LoaderError> {
     Ok(())
 }
 
-/// Validate the transaction id and scan a logical batch before rendering any of it.
 pub fn validate_batch_input(xid: &str, records: &[J]) -> Result<(), LoaderError> {
     if xid.is_empty() {
         return Err(refuse("LOADER_CONTEXT_INVALID", "xid must be non-empty text"));
     }
-    // UMF accepts NUL in strings, but PostgreSQL cannot store it in jsonb or COPY text.
     if xid.contains('\u{0}') {
         return Err(refuse("LOADER_NUL_REFUSED", "xid contains U+0000"));
     }
@@ -452,8 +350,6 @@ fn unhex(s: &str) -> Option<Vec<u8>> {
 fn sha(b: &[u8]) -> String {
     hex(&Sha256::digest(b))
 }
-/// The end-key cache key: the record type by name, never by catalog id, and the
-/// exact carriers.
 fn end_key(ty: &(String, String), carriers: &[J]) -> String {
     serde_json::to_string(&(ty, carriers)).expect("carriers render to JSON")
 }
@@ -481,8 +377,7 @@ fn b64(data: &[u8]) -> String {
     out
 }
 
-/// PostgreSQL jsonb::text: object keys ordered by (length, bytes), ", " and ": ".
-fn jb(v: &J) -> String {
+fn pg_jsonb_text(v: &J) -> String {
     match v {
         J::Object(m) => {
             let mut k: Vec<_> = m.iter().collect();
@@ -490,18 +385,16 @@ fn jb(v: &J) -> String {
             format!(
                 "{{{}}}",
                 k.iter()
-                    .map(|(k, v)| format!("{}: {}", serde_json::to_string(k).unwrap(), jb(v)))
+                    .map(|(k, v)| format!("{}: {}", serde_json::to_string(k).unwrap(), pg_jsonb_text(v)))
                     .collect::<Vec<_>>()
                     .join(", ")
             )
         }
-        J::Array(a) => format!("[{}]", a.iter().map(jb).collect::<Vec<_>>().join(", ")),
+        J::Array(a) => format!("[{}]", a.iter().map(pg_jsonb_text).collect::<Vec<_>>().join(", ")),
         o => serde_json::to_string(o).unwrap(),
     }
 }
 
-/// PostgreSQL COPY text escaping: the short sequences plus octal for every other
-/// control character, so no byte ever changes meaning on the way in.
 fn esc(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for ch in s.chars() {
@@ -537,29 +430,20 @@ struct TypeDef {
     by_element: HashMap<String, i64>,
     names: HashMap<i64, String>,
 }
-/// One catalog relationship (slice L3a): an association record type whose admitted
-/// `rel_endpoint` pairs each link a source and a target type. The link path picks the
-/// pair by resolving both ends against the node map; ends never resolve against ids
-/// the loader invents.
 #[derive(Clone)]
 struct RelDef {
     rel_type_id: i64,
     document_id: String,
     module: String,
     element: String,
-    /// Admitted (source, target) endpoint type pairs, in catalog order.
     pairs: Vec<((String, String), (String, String))>,
 }
-/// One resolved node end: its stored id, catalog type and the stored key cell
-/// spelling every rendered view of that end reports (CONTRACT-016).
 #[derive(Clone)]
 struct NodeEnd {
     id: i64,
     ty: (String, String),
     key_cells: Vec<J>,
 }
-/// What one rendered record still owes the link path: its id, derived key hex,
-/// canonical key cells and named non-key values for the item text.
 struct KeyedRecord {
     id: i64,
     key_hex: String,
@@ -572,47 +456,24 @@ struct DocPrep {
     keys: PreparedCoreKeyTuples,
 }
 
-/// The record path over one prepared catalog. Open once per load thread; feed
-/// records as batches and hand the rows to the COPY transport (T1/H1).
 pub struct RecordLoader {
     engine: Engine,
     registry: Registry,
     rev: i64,
     timestamp: String,
-    /// Bucket storage row ids and edge ids allocate monotonically across every
-    /// batch of one load run, starting at the context bases; a refused batch
-    /// leaves them untouched.
     next_bucket_id: i64,
     next_edge_id: i64,
-    /// Highest stored id from each sequence domain this run has reserved: object
-    /// record ids and edge ids draw from `truss.id_seq`, bucket storage row ids
-    /// from `truss.key_storage_row_seq`. The host advances both sequences past
-    /// these marks before ordinary writes continue.
     id_high_water: i64,
     key_storage_high_water: i64,
     profile: Vec<u8>,
     types: HashMap<(String, String), TypeDef>,
-    /// Association record types this loader resolves link records against.
     rels_by_assoc: HashMap<(String, String), RelDef>,
     docs: HashMap<String, DocPrep>,
-    /// Native key-tuple bytes (the UMF encoder hex) to every node seen so far,
-    /// across batches. Key equality follows ApplyBatch and CONTRACT-016: the two
-    /// spellings `1.0` and `1.00`, or `0` and `-0`, derive the same bytes and so are
-    /// one key, whatever cells the ends render. A key claimed more than once stays in
-    /// the map; an end resolving to more than one candidate refuses instead of guessing
-    /// which object it means.
     nodes: HashMap<String, Vec<NodeEnd>>,
-    /// Record types some relationship admits as an end.
     end_types: HashSet<(String, String)>,
-    /// Key-tuple hex already derived for a loaded node of an end type, by
-    /// [`end_key`], so a link end spelled like its node is not encoded again.
-    /// Another spelling misses and goes through the encoder. At most one entry per
-    /// such node; it commits and rolls back with `nodes`.
     end_keys: HashMap<String, String>,
 }
 
-/// State changed by one successful batch, retained briefly by the guest until
-/// its bounded ABI response has been delivered.
 #[cfg(any(feature = "go-guest", test))]
 pub(crate) struct BatchCheckpoint {
     next_bucket_id: i64,
@@ -623,10 +484,6 @@ pub(crate) struct BatchCheckpoint {
     end_keys: HashMap<String, String>,
 }
 
-/// The five engine resources' member names on the guest open path, in
-/// `ENGINE_RESOURCES` order. They name the same payloads the truss Python
-/// resource set and the G1a prepared guest carry, so one host binding names
-/// both guests' resources alike.
 pub const RESOURCE_MEMBERS: [&str; 5] = [
     "coreSchema",
     "referenceSchema",
@@ -635,10 +492,6 @@ pub const RESOURCE_MEMBERS: [&str; 5] = [
     "domainPolicy",
 ];
 
-/// Pull the five engine-resource texts out of a guest `resources` object: exactly
-/// the five `RESOURCE_MEMBERS`, each the exact text of the pinned revision's file
-/// at the matching `ENGINE_RESOURCES` path. Anything else is a named refusal;
-/// the digest gate then proves the texts belong to the compiled dependency.
 fn resource_texts(resources: &J) -> Result<[&str; 5], LoaderError> {
     let bad = |d: String| refuse("LOADER_RESOURCES_INVALID", d);
     let J::Object(map) = resources else {
@@ -672,11 +525,6 @@ fn resource_texts(resources: &J) -> Result<[&str; 5], LoaderError> {
     Ok(texts)
 }
 
-/// Build the core engine from caller-supplied resource texts (G2r guest open).
-/// Every text is SHA-256 checked against the pinned revision's embedded digest
-/// before it parses, exactly as `core_engine` checks the bytes it reads from
-/// disk, so the in-memory path keeps the same `LOADER_UMF_RESOURCE_MISMATCH`
-/// gate while the native file path stays untouched.
 pub fn core_engine_from_texts(texts: [&str; 5]) -> Result<Engine, LoaderError> {
     let mismatch = |member: &str, actual: &str, expected: &str| {
         refuse(
@@ -719,10 +567,6 @@ pub fn core_engine_from_texts(texts: [&str; 5]) -> Result<Engine, LoaderError> {
     })
 }
 
-/// Where `RecordLoader::open`'s engine resources come from: the native path
-/// digests files read from a UMF checkout root; the G2r guest path takes the
-/// exact resource texts the host supplies at open and digest-checks them the
-/// same way in memory (`open_with_resources`).
 enum ResourceSource<'a> {
     Root(&'a str),
     Texts([&'a str; 5]),
@@ -751,9 +595,6 @@ impl RecordLoader {
         self.end_keys = checkpoint.end_keys;
     }
 
-    /// `sources` maps each context `document_id` to its stored UMF document text
-    /// (already digest-checked by the host, slice L1). Every document is prepared
-    /// once here; records then cost one evaluation and one key encoding each.
     pub fn open(
         umf_root: &str,
         context: &J,
@@ -762,13 +603,6 @@ impl RecordLoader {
         Self::open_with(ResourceSource::Root(umf_root), context, sources)
     }
 
-    /// G2r in-memory open for guest hosts: `resources` carries the five engine
-    /// resources as the exact text of each pinned-revision file, keyed by
-    /// `RESOURCE_MEMBERS`. Each text is digest-checked against the digests
-    /// embedded at build time before the engine builds, so the gate is the same
-    /// `LOADER_UMF_RESOURCE_MISMATCH` the file path owes; everything after the
-    /// engine build — context validation, prepared documents, relationships — is
-    /// the code path `open` runs unchanged.
     pub fn open_with_resources(
         resources: &J,
         context: &J,
@@ -784,15 +618,7 @@ impl RecordLoader {
         sources: &HashMap<String, String>,
     ) -> Result<Self, LoaderError> {
         let bad = |d: String| refuse("LOADER_CONTEXT_INVALID", d);
-        // Slice L3b gate two first (ADR-014 Part A item 5): context strings reach
-        // rendered data (timestamps, type names, namespace bytes' hex), so a NUL
-        // anywhere in the context refuses before any work happens.
         ensure_no_nul(context, "context")?;
-        // Slice L3b gate one (ADR-014 Part A item 4): the installation marker
-        // records the UMF commit this release was qualified against; compare it with
-        // the revision embedded at build time, which is what this crate actually
-        // compiled. A runtime checkout HEAD would qualify the wrong dependency, so
-        // it is never consulted; a mismatch refuses with LOADER_UMF_SKEW.
         let marker = context
             .get("umf_marker")
             .ok_or_else(|| bad("umf_marker must be present".into()))?;
@@ -947,8 +773,6 @@ impl RecordLoader {
                 let text = sources
                     .get(document_id)
                     .ok_or_else(|| bad(format!("no stored document supplied for {document_id}")))?;
-                // Stored documents feed the evaluator and key encoding whose results
-                // render into COPY rows, so they get the same NUL gate as records.
                 if text.contains('\u{0}') {
                     return Err(refuse(
                         "LOADER_NUL_REFUSED",
@@ -1045,7 +869,6 @@ impl RecordLoader {
                     }
                     pairs
                 }
-                // Legacy single-pair shape: source and target members beside assoc.
                 _ => vec![(end("source")?, end("target")?)],
             };
             if !by_type.contains_key(&assoc) {
@@ -1110,24 +933,11 @@ impl RecordLoader {
         })
     }
 
-    /// Render every record of one batch: object rows in order, one guard row per
-    /// distinct (namespace, key) pair, one bucket row and one copy-item text row
-    /// per record, plus one edge row per link record whose ends resolve against
-    /// the node map. Bucket rows take consecutive storage row ids and edge rows
-    /// consecutive ids, allocated monotonically across every batch of this load
-    /// run from the context bases; `xid` tags the item rows with the writer
-    /// transaction. Records within a batch render in order, so a link may only end
-    /// at nodes earlier in the batch or in an earlier one. Every record is scanned
-    /// for U+0000 before anything is evaluated or rendered (`LOADER_NUL_REFUSED`);
-    /// the first refusal aborts the whole batch: no rows escape, no node entry is
-    /// kept and no id allocation advances, so a refused batch can simply be retried.
     pub fn batch_report(&mut self, xid: &str, records: &[J]) -> Result<LoadReport, LoaderError> {
         validate_batch_input(xid, records)?;
         let mut caps = NoCaps;
         let mut seen: HashSet<(String, String)> = HashSet::new();
         let mut out: Vec<Row> = Vec::with_capacity(records.len() * 5);
-        // Allocation and resolver state commit only when every record passes: work
-        // against local copies and a per-batch overlay over the committed node map.
         let mut overlay: HashMap<String, Vec<NodeEnd>> = HashMap::new();
         let mut end_keys: HashMap<String, String> = HashMap::new();
         let mut bucket_id = self.next_bucket_id;
@@ -1189,17 +999,10 @@ impl RecordLoader {
         })
     }
 
-    /// One batch without its reservation report; see `batch_report`.
     pub fn batch_rows(&mut self, xid: &str, records: &[J]) -> Result<Vec<Row>, LoaderError> {
         Ok(self.batch_report(xid, records)?.rows)
     }
 
-    /// Canary (ADR-014 Part A item 3; review P1): derive the native key-tuple bytes
-    /// of one type's key carriers through exactly the encoder that writes the rows'
-    /// key bytes (`encode_hex` on the type's prepared document), so a host preflight
-    /// can compare its own derivation against the value the loader would store for
-    /// that key. Renders nothing and reserves nothing; every record-path gate that
-    /// applies to the carriers applies here too.
     pub fn canary_key_hex(
         &self,
         module: &str,
@@ -1265,11 +1068,6 @@ impl RecordLoader {
         Ok(key_hex)
     }
 
-    /// One copy-item text row per record, plus the `truss.edge` row for links.
-    /// Node items carry `{type,key,values}`; link items add resolved
-    /// `{source,target}` objects. The jsonb::text shape orders keys by (length,
-    /// bytes) and separates pairs with `, ` and `: `, matching PostgreSQL's
-    /// jsonb output so COPY round-trips through jsonb unchanged.
     fn item_rows(
         &self,
         t: &TypeDef,
@@ -1290,13 +1088,9 @@ impl RecordLoader {
                 keyed.key_hex,
                 keyed.id,
                 xid,
-                esc(&jb(&content))
+                esc(&pg_jsonb_text(&content))
             ))]);
         };
-        // A link record: pick the admitted endpoint pair whose ends resolve against
-        // the node map by the end types actually present, then render the link item
-        // and the edge row in the Replace insert order. Zero matching pairs refuse;
-        // two or more refuse as ambiguous rather than guessing which pair applies.
         let end_carriers = |side: &str| -> Result<Vec<J>, LoaderError> {
             record
                 .get(side)
@@ -1364,7 +1158,7 @@ impl RecordLoader {
                 keyed.id,
                 id,
                 xid,
-                esc(&jb(&content))
+                esc(&pg_jsonb_text(&content))
             )),
             Row::Edge(format!(
                 "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
@@ -1380,13 +1174,6 @@ impl RecordLoader {
         ])
     }
 
-    /// Resolve one typed end: encode its carriers with the endpoint type's
-    /// document-qualified key definition through the UMF native encoder, so the
-    /// lookup runs on key-tuple bytes exactly as ApplyBatch derives them. Two
-    /// spellings that derive the same bytes — decimal `1.0` and `1.00`, integer `0`
-    /// and `-0` — are one key. Missing, duplicated or wrong-type ends each refuse
-    /// with their own reason; the loader never guesses which object an end means,
-    /// and reports the resolved node's stored key spelling, never the end's own.
     fn resolve_end(
         &self,
         side: &(String, String),
@@ -1523,8 +1310,6 @@ impl RecordLoader {
                 "the UMF evaluator rejected the record".to_string(),
             ));
         }
-        // Render cells for every present field and collect the key carriers in
-        // the key's property order; absent fields stay missing from props.
         let mut props = Map::new();
         let mut carriers: HashMap<i64, J> = HashMap::new();
         let mut present: Vec<(i64, J)> = Vec::new();
@@ -1621,7 +1406,7 @@ impl RecordLoader {
         let mut rows = vec![Row::Object(format!(
             "{id}\t{}\t{}\t\\N\t\\N\t\\N\t{}\t1\t{}\t{}",
             t.type_id,
-            esc(&jb(&J::Object(props))),
+            esc(&pg_jsonb_text(&J::Object(props))),
             self.rev,
             self.timestamp,
             self.timestamp
@@ -1641,7 +1426,6 @@ impl RecordLoader {
     }
 }
 
-/// Read one named member of an evaluation result object.
 fn umf_get<'a>(v: &'a Value, name: &str) -> Option<&'a Value> {
     match v {
         Value::Object(members) => members
@@ -1652,8 +1436,6 @@ fn umf_get<'a>(v: &'a Value, name: &str) -> Option<&'a Value> {
     }
 }
 
-/// One UMF value carrier rendered as the truss scalar cell shape that
-/// `truss.valid_scalar_cell` admits; JSON null is the explicit null cell.
 fn cell_of(value: Option<&J>) -> Result<J, LoaderError> {
     let invalid = |d: &str| refuse("LOADER_RECORD_INVALID", d.to_string());
     let Some(v) = value else {

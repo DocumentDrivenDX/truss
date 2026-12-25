@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Private immutable custody-body decoding; no registry/profile/authority admission."""
 import base64
 from dataclasses import dataclass
 from hashlib import sha256
@@ -75,13 +74,6 @@ def _artifact(value):
 
 
 def decode_row_operation_custody(original: bytes) -> CustodyBody:
-    """Validate closed body and local ordering; retain the exact original bytes.
-
-    A parsed identity/profile/hash grants no authority. Original native registry,
-    artifact meaning, complete contributor coverage and resource-account custody
-    must be independently admitted. Base64 spelling is retained in original JSON;
-    no extra canonical spelling rule is imposed beyond the existing schema.
-    """
     try:
         o = _closed(decode_row_operation_json(original), (
             'interfaceVersion', 'profile', 'originalLayout', 'originalHome',

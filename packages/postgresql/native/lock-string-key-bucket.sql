@@ -1,5 +1,3 @@
--- Private key-route exclusion and complete bounded conflict observation.
--- The writer derives namespace/verified tuple transport before calling this.
 CREATE FUNCTION truss.lock_string_key_bucket(original_namespace bytea,canonical_key bytea)
 RETURNS TABLE(generation bigint,member_ids bigint[],reservation_ids bigint[])
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp SET row_security=off AS $$

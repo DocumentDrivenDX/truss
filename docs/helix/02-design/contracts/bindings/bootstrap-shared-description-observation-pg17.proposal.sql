@@ -1,4 +1,3 @@
--- Unexecuted shared-object comments; admitted unique equal-length class/object oid[] <=256.
 WITH objects AS (
  SELECT f.classid, f.objid
  FROM ROWS FROM (pg_catalog.unnest($1::pg_catalog.oid[]),

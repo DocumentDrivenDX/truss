@@ -1,12 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Graph interface over accepted UMF records and association relationships (CONTRACT-016, ADR-011).
-
-A thin host over Weft's graph compile/check pairs (CONTRACT-020, ADR-010). Each
-method builds the pair's input from its typed arguments, runs the pair in the
-caller's transaction under host custody and decodes the outcome. Weft owns
-planning, statements, validation and decoding of native payloads. The host owns
-commit, rollback and the connection.
-"""
+"""Graph interface over accepted UMF records and association relationships (CONTRACT-016, ADR-011)."""
 from __future__ import annotations
 
 import base64
@@ -134,7 +127,7 @@ class GraphOperationResult:
     identity: TypedIdentity
     version: int
     outcome: Literal['created', 'changed', 'unchanged', 'deleted']
-    record_identity: TypedIdentity | None = None  # an edge's association object
+    record_identity: TypedIdentity | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -148,8 +141,6 @@ class GraphApplied:
 RefusalKind: TypeAlias = Literal['version_conflict', 'key_conflict', 'not_found', 'has_edges', 'endpoint_violation',
                                  'multiplicity', 'invalid', 'request_conflict', 'request_expired', 'catalog_changed',
                                  'authorization_denied', 'busy', 'unsupported']
-# Association pairing and endpoint refusals from the engine arrive as invalid input;
-# the graph layer checks endpoints first so they are reported as endpoint_violation.
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -190,7 +181,6 @@ class Revision:
 
     @property
     def committed_at(self) -> str:
-        """Compatibility alias for changed_at."""
         return self.changed_at
 
 
@@ -223,7 +213,6 @@ class FeedChange:
 
     @property
     def at(self) -> str:
-        """Compatibility alias for changed_at."""
         return self.changed_at
 
 
@@ -299,7 +288,7 @@ def _identity_wire(identity):
 
 
 def _text(value):
-    return str(value) if type(value) is int else value  # a non-integer stays as given: Weft refuses it
+    return str(value) if type(value) is int else value
 
 
 def _release():
@@ -307,7 +296,6 @@ def _release():
     return {'manifest_base64': base64.b64encode(_verified_release()[0]).decode('ascii')}
 
 
-# -- outcome JSON to typed results ---------------------------------------------------------------
 def _cell(cell):
     kind = cell['kind']
     if kind == 'null':
@@ -451,14 +439,12 @@ class GraphInterface:
                                                      'request_id': request_id, 'actor': actor, 'now': now}, _decoded_applied)
 
     def read_edge_by_key(self, tx: TransactionHandle, *, edge_type: EdgeType, key: tuple) -> Outcome[GraphEdge | GraphNotFound | GraphRefused]:
-        """One association edge by its key, with both endpoints by node type and key."""
         return self._run(tx, 'edge.read_by_key', lambda: {'type': _type(edge_type), 'key': _cells(key)}, _decoded_edge)
 
     def list_incident_edges(self, tx: TransactionHandle, *, node_type: NodeType, key: tuple, direction: Literal['out', 'in', 'both'] = 'both',
                             edge_type: EdgeType | None = None, limit: int = 100,
                             continuation: str | None = None,
                             maximum_bytes: int = 8388608) -> Outcome[EdgePageResult | GraphNotFound | GraphRefused]:
-        """Association edges at one node, ordered by relationship id, document, module then edge key in byte order; a self-loop appears once."""
         return self._run(tx, 'edges.neighborhood', lambda: {
             'node': {'type': _type(node_type), 'key': _cells(key)}, 'direction': direction,
             'relationship': None if edge_type is None else _type(edge_type), 'limit': _text(limit),
@@ -467,11 +453,7 @@ class GraphInterface:
     def entity_revisions(self, tx: TransactionHandle, *, node_type: NodeType | None = None, edge_type: EdgeType | None = None,
                          key: tuple | None = None, identity: TypedIdentity | None = None, record_identity: TypedIdentity | None = None,
                          limit: int = 100, continuation: int | None = None) -> Outcome[RevisionPage | GraphNotFound | GraphRefused | HistoryNotAvailable]:
-        """Revisions newest first with decoded values, actor and database role (CONTRACT-016 history.revisions).
-
-        Pass ``node_type`` for a node or ``edge_type`` for an association edge, and its key or the identity
-        returned when it was written (an edge's identity is its edge row; ``record_identity`` is optional).
-        """
+        """Revisions newest first with decoded values, actor and database role (CONTRACT-016 history.revisions)."""
         if (node_type is None) == (edge_type is None):
             return Ok(GraphRefused(kind='invalid', detail='node_type or edge_type required'))
         return self._run(tx, 'history.revisions', lambda: {
@@ -481,11 +463,7 @@ class GraphInterface:
 
     def read_feed_after(self, tx: TransactionHandle, *, after: str | None = None, limit: int = 100,
                         document_ids: tuple[str, ...] | None = None, maximum_bytes: int = 8388608) -> Outcome[FeedPage | GraphRefused]:
-        """Whole committed transactions after a position, in writer transaction order.
-
-        An association edge appears once per operation as an edge change (its key, endpoints by node key and its
-        object's values), never as its record object and edge row.
-        """
+        """Whole committed transactions after a position, in writer transaction order."""
         return self._run(tx, 'feed.read_after', lambda: {
             'after': after, 'limit': _text(limit), 'document_ids': None if document_ids is None else list(document_ids),
             'maximum_bytes': _text(maximum_bytes)}, _decoded_feed)

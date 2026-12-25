@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Migration-tool verification of persisted managed grants on the current target."""
 from uuid import uuid4
 import unittest
 
@@ -104,9 +103,6 @@ class ManagedGrantsMigrationNativeTests(unittest.TestCase):
                                                   'managed_grants','SELECT')
                     ''', (allowed,)).fetchone()[0])
 
-                    # PostgreSQL can record an inherited grant-option path as
-                    # the selected role. This duplicate ordinary grant remains
-                    # profile-exact and therefore must verify successfully.
                     admin.execute(psycopg.sql.SQL(
                         'GRANT EXECUTE ON FUNCTION truss.catalog_status() TO {} WITH GRANT OPTION'
                     ).format(psycopg.sql.Identifier(allowed)))

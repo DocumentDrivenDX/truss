@@ -1,5 +1,4 @@
 -- SPDX-License-Identifier: MIT OR Apache-2.0
--- Caller-owned complete transaction feed; no downstream durability attestation.
 CREATE SEQUENCE truss.runtime_feed_reservation_seq;
 CREATE TABLE truss.runtime_feed_reservation (
  reservation_id bigint PRIMARY KEY DEFAULT nextval('truss.runtime_feed_reservation_seq'),
@@ -128,8 +127,6 @@ BEGIN
   SELECT person UNION SELECT m.roleid FROM pg_auth_members m JOIN memberships p ON m.member=p.role_oid)
   SELECT 1 FROM memberships WHERE role_oid=consumer.reader_oid) THEN
   RAISE EXCEPTION 'authorized feed consumer required' USING ERRCODE='P1403';END IF;
- -- This is a complete database feed, not a role-filtered change stream.
- -- Every module in every disclosed historical document must be readable.
  FOR owner IN SELECT DISTINCT d.doc_id,m.value->>'id' AS module_id FROM truss.schema_doc d
   CROSS JOIN LATERAL jsonb_array_elements(d.document::jsonb->'modules') m LOOP
   IF NOT truss.runtime_can_read(owner.doc_id,owner.module_id) THEN
@@ -139,7 +136,6 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.runtime_feed_authorize(text,text,text) FROM PUBLIC;
 
--- Parallel-layout transaction configuration capture; historical intervals are never backfilled.
 CREATE TABLE truss.runtime_feed_transaction_configuration (
  writer_xid xid8 PRIMARY KEY, configuration jsonb NOT NULL CHECK(jsonb_typeof(configuration)='object'));
 CREATE TRIGGER runtime_feed_transaction_configuration_immutable BEFORE UPDATE OR DELETE OR TRUNCATE ON truss.runtime_feed_transaction_configuration
@@ -149,9 +145,6 @@ CREATE FUNCTION truss.runtime_capture_feed_configuration() RETURNS trigger
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET row_security=off AS $$
 DECLARE writer xid8;installation truss.catalog_runtime_installation%ROWTYPE;configuration jsonb;retained jsonb;
 BEGIN
- -- Installed carriers expose their writer directly. Do not serialize the full
- -- journal event merely to extract its xid; extension carriers retain the
- -- original named-field path.
  IF TG_ARGV[0]='xid' THEN writer:=NEW.xid;
  ELSIF TG_ARGV[0]='writer_xid' THEN writer:=NEW.writer_xid;
  ELSE writer:=(to_jsonb(NEW)->>TG_ARGV[0])::xid8;
@@ -183,7 +176,6 @@ ALTER TABLE truss.journal ENABLE ALWAYS TRIGGER runtime_capture_feed_configurati
 ALTER TABLE truss.catalog_registration_request ENABLE ALWAYS TRIGGER runtime_capture_feed_configuration;
 ALTER TABLE truss.runtime_import_source ENABLE ALWAYS TRIGGER runtime_capture_feed_configuration;
 ALTER TABLE truss.runtime_feed_reservation ENABLE ALWAYS TRIGGER runtime_capture_feed_configuration;
--- End parallel-layout transaction configuration capture.
 
 CREATE FUNCTION truss.runtime_feed_cursor(selected_consumer text,next_xid text) RETURNS bytea
 LANGUAGE sql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
@@ -242,8 +234,6 @@ BEGIN
   FROM truss.schema_rev r JOIN truss.catalog_registration_request q ON q.revision=r.rev WHERE q.writer_xid=writer;
  SELECT max(rev) INTO maximum_revision FROM (
   SELECT rev FROM truss.journal WHERE xid=writer UNION SELECT revision FROM truss.catalog_registration_request WHERE writer_xid=writer) dependencies;
- -- Earlier xids may observe a catalog revision produced by a later xid.
- -- Attach the real retained prerequisites; this does not advance their writer.
  SELECT coalesce(jsonb_agg(truss.runtime_feed_revision(r.rev) ORDER BY r.rev),'[]') INTO prerequisites
   FROM truss.schema_rev r WHERE r.rev<=maximum_revision;
  count_facts:=count_facts+jsonb_array_length(prerequisites);
@@ -271,11 +261,8 @@ LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp SE
 DECLARE prior bytea;frontier numeric;result bytea;captured_revision int;
 BEGIN
  PERFORM truss.runtime_feed_authorize(selected_consumer,expected_release,expected_digest);
- -- F3v reader gate: after consumer admission, before any retained journal row
- -- is read. A durable loading generation refuses every feed reader with 55P03.
  PERFORM truss.runtime_bulk_reader_admit();
  captured_revision:=(SELECT rev FROM truss.schema_head WHERE id=1);
- -- No xid assignment or row locks in read-only polling.
  frontier:=pg_snapshot_xmin(pg_current_snapshot())::text::numeric;
  SELECT checkpoint_bytes INTO STRICT prior FROM truss.runtime_feed_consumer WHERE consumer_id=selected_consumer;
  result:=truss.runtime_feed_page(selected_consumer,prior,frontier,maximum_facts,maximum_bytes);
@@ -294,10 +281,6 @@ DECLARE consumer truss.runtime_feed_consumer%ROWTYPE;result jsonb;frontier numer
 BEGIN
  PERFORM truss.runtime_feed_authorize(selected_consumer,expected_release,expected_digest);
  PERFORM truss.runtime_feed_custody_assert_mutable(selected_consumer);
- -- F3v reader gate: after consumer admission and the custody assertion, before
- -- the delivered interval is reproduced through runtime_feed_page and the
- -- checkpoint moves. Consistent with read_feed and reread_feed, a durable
- -- loading generation refuses the acknowledgement with 55P03 BULK_READ_BUSY.
  PERFORM truss.runtime_bulk_reader_admit();
  SELECT * INTO STRICT consumer FROM truss.runtime_feed_consumer WHERE consumer_id=selected_consumer FOR UPDATE NOWAIT;
  IF consumer.checkpoint_bytes=target AND consumer.last_prior=expected_prior AND consumer.last_target=target AND consumer.last_payload_sha256=payload_sha256 THEN
@@ -321,15 +304,12 @@ END;
 $$;
 REVOKE ALL ON FUNCTION truss.acknowledge_feed(text,bytea,bytea,text,text,text) FROM PUBLIC;
 
--- Reproduce a retained delivery after acknowledgement without moving its checkpoint.
 CREATE FUNCTION truss.reread_feed(selected_consumer text,expected_prior bytea,target bytea,payload_sha256 text,
  maximum_facts int,maximum_bytes int,expected_release text,expected_digest text) RETURNS bytea
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET row_security=off AS $$
 DECLARE target_json jsonb;frontier numeric;result bytea;envelope jsonb;captured_revision int;
 BEGIN
  PERFORM truss.runtime_feed_authorize(selected_consumer,expected_release,expected_digest);
- -- F3v reader gate: after consumer admission, before the retained interval is
- -- reproduced. A durable loading generation refuses with 55P03 BULK_READ_BUSY.
  PERFORM truss.runtime_bulk_reader_admit();
  captured_revision:=(SELECT rev FROM truss.schema_head WHERE id=1);
  IF target IS NULL OR octet_length(target) NOT BETWEEN 1 AND 16384 OR payload_sha256 IS NULL OR payload_sha256 !~ '^[0-9a-f]{64}$'
@@ -358,7 +338,6 @@ CREATE FUNCTION truss.feed_reached(selected_consumer text,original_position byte
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET row_security=off AS $$
 DECLARE proof jsonb;checkpoint bytea;registration uuid;position jsonb;locator jsonb;next_xid numeric;writer_xid numeric;included boolean;
 BEGIN
- -- READ ONLY alone does not prove that an earlier local ACK has committed.
  IF current_setting('transaction_read_only')<>'on' OR pg_current_xact_id_if_assigned() IS NOT NULL THEN RAISE EXCEPTION 'unassigned read-only feed comparison required' USING ERRCODE='0A000';END IF;
  PERFORM truss.runtime_feed_authorize(selected_consumer,expected_release,expected_digest);
  proof:=convert_from(truss.reached(original_position,maximum_evidence_bytes,expected_release,expected_digest),'UTF8')::jsonb;
@@ -371,7 +350,6 @@ BEGIN
  IF next_xid>18446744073709551615 OR checkpoint IS DISTINCT FROM truss.runtime_feed_cursor(selected_consumer,next_xid::text)
   OR position->>'registrationId' IS DISTINCT FROM registration::text THEN RAISE EXCEPTION 'current registered checkpoint required' USING ERRCODE='55000';END IF;
  included:=next_xid>writer_xid;
- -- Changed registration/checkpoint, missing evidence, or revoked authority refuses.
  proof:=convert_from(truss.reached(original_position,maximum_evidence_bytes,expected_release,expected_digest),'UTF8')::jsonb;
  IF proof->>'outcome'<>'available' THEN RETURN convert_to(proof::text,'UTF8');END IF;
  PERFORM truss.runtime_feed_authorize(selected_consumer,expected_release,expected_digest);

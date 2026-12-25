@@ -1,15 +1,15 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""CONTRACT-016 bounded copy writes on a private native PostgreSQL cluster."""
+"""CONTRACT-016"""
 import json
 
 import psycopg
 import pytest
 
 import test_graph_copy_store_native as store
-from test_graph_closure_native import copy_weft  # pytest fixture
-from test_graph_copy_store_native import database, postgres  # pytest fixtures
+from test_graph_closure_native import copy_weft
+from test_graph_copy_store_native import database, postgres
 from test_graph_replace_check_native import LINK, graph, link, node, ref, scope, string, wire
-from test_graph_replace_native import composite_model, replace, roles  # pytest fixtures
+from test_graph_replace_native import composite_model, replace, roles
 
 
 def batch(*, puts=(), links=(), deletes=(), unlink=()):
@@ -205,7 +205,6 @@ def test_batch_rights_and_store_mode(database):
     """),
 ])
 def test_bad_dml_rolls_back_and_writer_savepoint_is_reusable(database, roles, table, event, when, body):
-    # Both a physical phase and the Changes index must roll back on each fault.
     a, b, c = ('alpha', 'a'), ('alpha', 'b'), ('beta', 'c')
     with store.login(database, roles[1]) as writer:
         assert apply(writer, batch(puts=[node(*a), node(*b)], links=[
@@ -359,8 +358,6 @@ def test_degree_probe_stops_at_the_planned_threshold(database):
         assert apply(writer, batch(puts=[node(*a), node(*b)], links=[
             link(str(k), ref(*a), ref(*b)) for k in range(4)])) == counts(created=6)
     node_id, rel_id = database.execute('SELECT source_id,rel_type_id FROM truss.edge LIMIT 1').fetchone()
-    # Isolate the outgoing side of a planned insertion to examine the exact
-    # budget boundary. It takes one side and four candidates to prove overflow.
     from psycopg.types.json import Jsonb
 
     plan = [Jsonb({'operation': 2, 'idx': 0, 'kind': 'link', 'type_id': rel_id, 'source_id': node_id})]
@@ -427,9 +424,6 @@ def test_batch_compares_full_key_bytes_on_hash_match(database, roles):
     other = ref('alpha', 'different-key')
     with store.login(database, roles[1]) as writer:
         assert apply(writer, batch(puts=[before])) == counts(created=1)
-        # Emulate a digest collision without replacing the hash function used
-        # to derive the request key. Change the stored digest expression on
-        # this test database so the index routes the other key to this row.
         digest, = database.execute("""SELECT encode(sha256(truss.derive_catalog_key_tuple(
           c.type_id,k.key_num,%s::jsonb)),'hex') FROM truss.graph_copy_item c
           JOIN truss.key_def k USING(type_id)""", (json.dumps(other['key']),)).fetchone()

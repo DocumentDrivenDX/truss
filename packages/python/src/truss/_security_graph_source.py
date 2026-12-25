@@ -1,10 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Original reified graph source archive; never a compiler/native admission token.
-
-The trusted host supplies original owner compiler bytes. Comparisons preserve
-physical/logical source identities and accepted census without interpreting SQL.
-Native installer/epoch machinery separately verifies actual source and custody.
-"""
 from dataclasses import dataclass,field,replace
 from hashlib import sha256
 from ._security_guarded_source import capture_guarded_source_comparison
@@ -15,7 +9,7 @@ class PreparedGraphSecuritySource:
  original_request:bytes
  original_response:bytes
  accepted_catalog_assessment:bytes
- native_dependencies:bytes # original compiler request, including graph binding
+ native_dependencies:bytes
  native_guard:tuple[bytes,bytes,int]|None=None
  guarded_response:bytes|None=None
  security_ready:bool=field(default=False,init=False)
@@ -75,7 +69,6 @@ def graph_source_archives(value,release):
 
 
 def acquire_graph_source_catalog_cut(cursor):
- """Fixed metadata cut for trusted graph archive/factory construction."""
  from psycopg import sql
  from ._security_catalog_assessment import SOURCE_TABLES,verify_held_accepted_catalog_source_cut
  for name in SOURCE_TABLES:
@@ -84,7 +77,6 @@ def acquire_graph_source_catalog_cut(cursor):
 
 
 def verify_graph_fact_recipe_completeness(cursor,relations):
- """Under already qualified cuts, reject omitted native fact columns."""
  for relation in relations:
   cursor.execute("SELECT count(*)::pg_catalog.text FROM pg_catalog.pg_attribute WHERE attrelid OPERATOR(pg_catalog.=) %s::pg_catalog.oid AND attnum OPERATOR(pg_catalog.>) 0 AND NOT attisdropped",(relation.oid,),prepare=False,binary=False)
   if cursor.description is None or len(cursor.description)!=1 or cursor.description[0].type_code!=25 or cursor.fetchmany(2)!=[(str(len(relation.columns)),)]:

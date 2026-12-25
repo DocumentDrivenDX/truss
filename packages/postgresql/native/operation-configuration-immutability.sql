@@ -1,4 +1,3 @@
--- Private immutable capsule component. Complete protected cleanup is unavailable.
 CREATE FUNCTION truss.runtime_immutable_operation_configuration() RETURNS trigger
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 BEGIN

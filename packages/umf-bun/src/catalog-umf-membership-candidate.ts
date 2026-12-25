@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-/** Per-document declared subset correspondence only; no support interpretation authority. */
 import {createHash} from 'node:crypto';
 import {requireOriginalCatalogPreparation,type createCatalogInputPreparation} from './catalog-input';
 import type {ExactArtifact,ProfilePin} from '../../../docs/helix/02-design/contracts/bindings/truss-acceptance-input-v0.1';
@@ -25,7 +24,6 @@ function artifact(value:unknown):ExactArtifact{
  if(bytes.length>1048576||bytes.toString('base64')!==row.bytesBase64||digest(bytes)!==row.sha256)throw Error('Original subset artifact byte correspondence required');
  return Object.freeze(row) as unknown as ExactArtifact;
 }
-/** Order is first original document occurrence; grouping compares the entire triple, not version alone. */
 export function composeCatalogUmfMembershipCandidate(prepared:Prepared,selections:readonly CatalogUmfSubsetSelection[]){
  requireOriginalCatalogPreparation(prepared);
  if(!Array.isArray(selections)||selections.length!==prepared.documents.length||selections.length>4096)throw Error('Complete original document subset membership required');

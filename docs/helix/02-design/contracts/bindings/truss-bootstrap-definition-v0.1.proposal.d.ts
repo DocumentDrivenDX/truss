@@ -1,4 +1,4 @@
-/** CONTRACT-008 internal resolved-definition proposal; no runtime/native qualification. */
+// CONTRACT-008
 import type {ExactArtifact, ProfilePin, CanonicalTree} from './truss-acceptance-input-v0.1';
 import type {BootstrapCatalogAddress} from './truss-bootstrap-collection-result-v0.1';
 export type DefinitionAssociation =
@@ -9,7 +9,6 @@ export type DefinitionAssociation =
   readonly originalContext:ExactArtifact};
 interface FieldOrigin {
  readonly observationIdentity:string;
- /** Exact path under the admitted raw observation grammar, not a SQL identifier. */
  readonly originalPath:string;
  readonly originalValue:ExactArtifact;
 }
@@ -23,7 +22,6 @@ export interface DefinitionDependency {
  readonly originalObservationIdentity:string;
  readonly originalPath:string;
  readonly originalDependency:ExactArtifact;
- /** Identity reference avoids recursive definition-digest construction. */
  readonly resolution:{readonly kind:'definition';readonly definitionIdentity:string} |
   {readonly kind:'terminal';readonly terminalProfile:ProfilePin;readonly evidence:ExactArtifact};
 }
@@ -46,7 +44,6 @@ export type BootstrapDefinitionAssembly =
    {readonly kind:'operational_evidence';readonly exclusionProfile:ProfilePin;readonly governingReason:string}))[];
   readonly dependencies:readonly DefinitionDependency[];
   readonly interpretedDefinition:ExactArtifact;
-  /** Original complete membership/classification/closure/consistency proof. */
   readonly admissionEvidence:ExactArtifact}) |
  (DefinitionCustody & {readonly outcome:'incomplete';
   readonly reason:'unsupported'|'unresolved'|'conflicting'|'resource'|'cut'|'authority';
@@ -54,4 +51,3 @@ export type BootstrapDefinitionAssembly =
   readonly unresolvedEvidence:ExactArtifact;
   readonly interpretedDefinition?:never;
   readonly admissionEvidence?:never});
-/** Types do not prove total field coverage, reference closure or original custody. */

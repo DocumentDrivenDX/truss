@@ -1,11 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""The graph qualification run (CONTRACT-016 "Qualifying a server") on a database shaped like Lakebase.
-
-The fixture reproduces the managed-service shape recorded in CONTRACT-008 (observed on Lakebase,
-2026-12-10): the installer is not a superuser, and superuser-owned ``ddl_command_end`` event
-triggers grant platform roles access to every object the installer creates. A second case runs
-the same harness against a real server when ``TRUSS_QUALIFY_ADMIN_URI`` is set.
-"""
+"""CONTRACT-016 CONTRACT-008"""
 import json
 import os
 from pathlib import Path
@@ -60,7 +54,6 @@ class GraphQualificationNativeTests(unittest.TestCase):
         return connection
 
     def lakebase_shaped_database(self):
-        """A fresh database whose installer is a CREATEROLE non-superuser under platform grant triggers."""
         superuser = self.connect()
         for statement in ('CREATE ROLE platform_installer LOGIN CREATEROLE', 'CREATE ROLE qualify_person LOGIN',
                           'CREATE ROLE platform_gateway NOLOGIN', 'CREATE ROLE platform_superuser NOLOGIN',

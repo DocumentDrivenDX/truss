@@ -1,4 +1,3 @@
-/** Unadopted private data shapes; never native authority or settlement tokens. */
 import type {ExactArtifact,ProfilePin} from './truss-acceptance-input-v0.1';
 export interface OperationSnapshotProposal {
  readonly kind:'operation';

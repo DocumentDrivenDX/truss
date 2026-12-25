@@ -1,6 +1,4 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// CONTRACT-015 integration tests. Requires TRUSS_TEST_DATABASE_URL
-// (see scripts/with-host-test-cluster.py).
 import { expect, test } from "bun:test";
 import pg from "pg";
 import { inspectInstallation, runOperation } from "../src/index.ts";

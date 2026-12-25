@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""HF-02 independently expected person admission, damage and disclosure controls."""
 import json
 import psycopg
 from truss import Error, Ok

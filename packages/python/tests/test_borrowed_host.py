@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Borrowed native host controls and original hook restoration."""
 import unittest
 from unittest.mock import patch
 from threading import Thread,Event
@@ -131,7 +130,6 @@ class BorrowedHostTests(NativeBoundaryFixture,unittest.TestCase):
         self.assertIs(self.raw.send_BIND,foreign)
         self.assertTrue(error.attachment.boundary._quarantined)
         with self.assertRaises(NativeBoundaryRefusal):adopt_pg8000_host(self.raw)
-        # Trusted test cleanup restores the known original ownership, no SQL.
         self.raw.send_BIND=error.attachment.boundary._bind_entry
         self.assertTrue(error.attachment.restore())
 

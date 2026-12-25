@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""CONTRACT-016 "String property size": the limit on one string property in a graph write."""
+"""CONTRACT-016"""
 from truss import Error, Ok
 from truss.contracts import TextValue
 from truss.graph import (EdgeType, ExpectAbsent, ExpectVersion, FeedPage, GraphApplied, GraphEdge, GraphObject, GraphRefused,
@@ -13,7 +13,6 @@ LIMIT = 1_048_576
 
 
 def add_graph_with_edge_text(source):
-    """add_graph plus an optional string field ``note`` on the association record E."""
     graph_tests.add_graph(source)
     module = source['modules'][0]
     record = next(e for e in module['elements'] if e['id'] == 'E')

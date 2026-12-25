@@ -1,4 +1,3 @@
--- Private owner/Field identity classifier; no value/definition/lifecycle admission.
 CREATE FUNCTION truss.runtime_match_property_identity(revision int,owner_id int,field_module text,field_element text)
 RETURNS TABLE(match_state text,storage_id text,creation_revision text,retirement_revision text)
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$

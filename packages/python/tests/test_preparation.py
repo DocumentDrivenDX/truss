@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Public preparation with original owner assets; no native acceptance claims."""
 import base64
 import hashlib
 import json
@@ -7,7 +6,6 @@ from pathlib import Path
 import unittest
 import sys
 import subprocess
-from truss.preparation import _capture
 from truss.catalog_preparation import _configuration
 from unittest.mock import patch
 from truss import CatalogDocument, PreparationRejected, prepare_acceptance
@@ -32,21 +30,18 @@ class PreparationTests(unittest.TestCase):
             original=document(identity);source=json.loads(original.content)
             for element in source['modules'][0]['elements']:del element['name']
             originals.append(CatalogDocument(identity,'r1',json.dumps(source).encode()))
-        # Both public entrypoints must refuse before issuing an acceptance input.
         for method in (prepare,prepare_catalog):
             with self.subTest(method=method.__name__):
-                producer_results=[]
-                def capture(*args,**kwargs):
-                    result=_capture(*args,**kwargs)
-                    producer_results.append(json.loads(result.stdout))
+                from truss._umf_validation import validate_document
+                validations=[]
+                def validate(source):
+                    result=validate_document(source)
+                    validations.append(result)
                     return result
-                with patch('truss.preparation._capture',side_effect=capture) as producer:
+                with patch('truss._umf_validation.validate_document',side_effect=validate):
                     with self.assertRaises(PreparationRejected) as caught:method(tuple(originals))
-                # The unchanged UMF owner accepts the optional names; it is
-                # Truss's subsequent executable-catalog check that refuses.
-                self.assertEqual(producer.call_count,1)
-                self.assertEqual(producer_results[0]['status'],'prepared')
-                self.assertTrue(all(d['validation']['valid'] for d in producer_results[0]['documents']))
+                self.assertEqual(len(validations),2)
+                self.assertTrue(all(v['valid'] for v in validations))
                 self.assertEqual(caught.exception.reason,'invalid_document')
                 entries=[json.loads(raw) for raw in caught.exception.diagnostics]
                 self.assertEqual([(d['documentId'],d['documentRevision'],d['moduleId'],d['elementId'],d['kind'],d['path']) for d in entries],
@@ -87,27 +82,6 @@ class PreparationTests(unittest.TestCase):
         schema=json.loads((ROOT/'docs/helix/02-design/contracts/acceptance-input-v0.2.schema.json').read_bytes())
         Draft202012Validator(schema).validate(result.input())
 
-    def test_unavailable_registration_report_is_rejected_during_preparation(self):
-        original = _capture
-        for mutation in ('missing_document','extra_summary_field'):
-            def unavailable(command, **kwargs):
-                completed = original(command, **kwargs)
-                if command[-1].endswith('preparation.mjs'):
-                    reply = json.loads(completed.stdout)
-                    if mutation=='missing_document':
-                        reply['reportEvidence']['documents']=[]
-                    else:
-                        reply['reportEvidence']['extraField']='unavailable'
-                    return subprocess.CompletedProcess(command, completed.returncode,
-                        json.dumps(reply).encode(), completed.stderr)
-                return completed
-            with self.subTest(mutation=mutation), patch('truss.preparation._capture', unavailable):
-                with self.assertRaises(PreparationRejected) as raised:
-                    prepare((document('ordinary'),))
-                self.assertEqual(raised.exception.reason, 'producer_unavailable')
-                self.assertIsNone(raised.exception.limit_bytes)
-                self.assertIsNone(raised.exception.produced_bytes)
-
     def test_all_entrypoints_share_the_same_summary(self):
         from truss import prepare_catalog
         from truss.preparation import prepare_core10_acceptance
@@ -130,21 +104,6 @@ class PreparationTests(unittest.TestCase):
                     self.assertEqual(summary['interfaceVersion'],'truss-registration-preparation/2.0')
                     self.assertEqual(summary['documents'][0]['contentSha256'],hashlib.sha256(original.content).hexdigest())
                     self.assertLess(len(legacy.report_evidence_bytes),4096)
-
-    def test_substituted_summary_refuses_preparation(self):
-        original=_capture
-        for mutation in ('missing','digest','validation','duplicate'):
-            def altered(command,**kwargs):
-                completed=original(command,**kwargs);reply=json.loads(completed.stdout)
-                summary=reply['reportEvidence']
-                if mutation=='missing':summary['documents']=[]
-                elif mutation=='digest':summary['documents'][0]['contentSha256']='0'*64
-                elif mutation=='validation':summary['documents'][0]['validation']['valid']=False
-                else:summary['documents'].append(summary['documents'][0])
-                return subprocess.CompletedProcess(command,completed.returncode,json.dumps(reply).encode(),completed.stderr)
-            with self.subTest(mutation=mutation),patch('truss.preparation._capture',altered):
-                with self.assertRaises(PreparationRejected) as refused:prepare((document('dropped'),))
-                self.assertEqual(refused.exception.reason,'producer_unavailable')
 
     def test_summary_executes_from_copied_package_outside_checkout(self):
         import os,shutil,tempfile
@@ -236,55 +195,53 @@ print(json.loads(prepared.report_evidence_bytes)['interfaceVersion'])
         result=prepare_acceptance((document('first'),),json.dumps(CONFIG).encode(),bun_executable='/missing/truss-bun')
         self.assertEqual(result.documents[0].document.content,document('first').content)
 
-    def test_corrupted_bridge_outputs_refuse(self):
-        original=_capture
-        def fault(mutator):
-            def capture(command,**options):
-                result=original(command,**options)
-                if command[-1]!='--version':
-                    value=json.loads(result.stdout);mutator(value)
-                    result.stdout=json.dumps(value).encode()
-                return result
-            return capture
-        def policy(value):
-            wire=value['input']
-            wire['policy']['unknownEndpoint']='skip'
-        def numeric(value):
-            wire=value['input']
-            wire['policy']['loss']=1
-        def archive(value):value['documents'][0]['revision']='foreign'
-        def observation(value):value['documents'][0]['documentId']='foreign'
-        def pin(value):value['provenance']['umfProfile']['identity']='foreign'
-        for mutate in (policy,numeric,archive,observation,pin):
-            with self.subTest(mutate=mutate.__name__),patch('truss.preparation._capture',fault(mutate)):
-                with self.assertRaises(PreparationRejected) as raised:prepare((document('first'),))
-                self.assertEqual(raised.exception.reason,'producer_unavailable')
-        def list_reply(command,**options):
-            if command[-1]=='--version':return original(command,**options)
-            return subprocess.CompletedProcess(command,0,b'[]',b'')
-        with patch('truss.preparation._capture',list_reply):
-            with self.assertRaises(PreparationRejected):prepare((document('first'),))
-        def null_diagnostics(command,**options):
-            if command[-1]=='--version':return original(command,**options)
-            return subprocess.CompletedProcess(command,0,b'{"status":"refused","reason":"invalid_document","diagnostics":null}',b'')
-        with patch('truss.preparation._capture',null_diagnostics):
-            with self.assertRaises(PreparationRejected):prepare((document('first'),))
-
-    def test_transport_combined_output_cap(self):
-        command=[sys.executable,'-c',"import sys;sys.stdout.write('x'*600);sys.stdout.flush();sys.stderr.write('y'*600);sys.stderr.flush()"]
-        with self.assertRaises(PreparationRejected):_capture(command,limit=1024,timeout=5)
-
-    def test_transport_deadline_reaps_child(self):
-        with self.assertRaises(subprocess.TimeoutExpired):
-            _capture([sys.executable,'-c','import time;time.sleep(10)'],limit=1024,timeout=.1)
-
     def test_altered_asset_refuses(self):
         original=Path.read_bytes
         def read(path):
             value=original(path)
-            return value+b'altered' if str(path).endswith('/_umf_core10/producer.js') else value
+            return value+b' ' if str(path).endswith('/_umf_core10/acceptance-input-v0.1.schema.json') else value
         with patch.object(Path,'read_bytes',read):
             with self.assertRaises(PreparationRejected) as raised:prepare((document('first'),))
         self.assertEqual(raised.exception.reason,'producer_unavailable')
+
+    def test_umf_core_is_the_validator(self):
+        from truss._umf_validation import validator_profile
+        prepared=prepare((document('first'),))
+        profile=validator_profile()
+        self.assertEqual(profile['version'],'umf-core==0.10.24')
+        self.assertEqual(prepared.provenance.runtime_version,'umf-core==0.10.24')
+        self.assertEqual(prepared.provenance.owner_bundle_sha256,profile['sha256'])
+        self.assertEqual([d['umfProfile'] for d in prepared.input()['documents']],[prepared.input()['validatorProfile']])
+
+    def test_forged_validator_profile_refuses_before_the_wire_is_built(self):
+        from truss._installation_spec import installation_spec
+        pinned=installation_spec()['settings']['validatorProfile']
+        self.assertEqual(CONFIG['validatorProfile'],pinned)
+        forged=[{**pinned,'version':'0'*40},{**pinned,'sha256':'f'*64},{**pinned,'extra':'x'},
+                {'identity':pinned['identity']},{**pinned,'identity':'umf-ddd-document-validation'},
+                {**pinned,'version':'umf-core==0.10.24'},None,'umf-core-document-validation']
+        for profile in forged:
+            with self.subTest(profile=profile),patch('truss.preparation._check_acceptance_input') as wire:
+                with self.assertRaises(PreparationRejected) as raised:
+                    prepare((document('first'),),{**CONFIG,'validatorProfile':profile})
+                self.assertEqual(raised.exception.reason,'invalid_input')
+                wire.assert_not_called()
+        prepared=prepare((document('first'),))
+        self.assertEqual(prepared.input()['documents'][0]['umfProfile'],pinned)
+
+    def test_missing_or_other_umf_core_refuses_as_runtime_unavailable(self):
+        from importlib.metadata import PackageNotFoundError
+        for observed in (PackageNotFoundError('umf-core'),'0.10.23'):
+            def version(name,observed=observed):
+                if name!='umf-core':raise AssertionError(name)
+                if isinstance(observed,Exception):raise observed
+                return observed
+            from truss._umf_validation import validator_profile
+            validator_profile.cache_clear()
+            try:
+                with self.subTest(observed=observed),patch('importlib.metadata.version',version):
+                    with self.assertRaises(PreparationRejected) as raised:prepare((document('first'),))
+                    self.assertEqual(raised.exception.reason,'runtime_unavailable')
+            finally:validator_profile.cache_clear()
 
 if __name__=='__main__':unittest.main()

@@ -1,11 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""One original shared store registration; no authentication or native permit.
-
-Trusted quiescent direct installer, PG18.6 and complete original metadata basis.
-Pending issuance is not committed context. Fresh observation preserves original
-receipts even when incarnation/source mismatch fences use. Absence never proves
-rollback. The guard epoch is excluded from replay namespace identity.
-"""
 from dataclasses import dataclass
 from importlib.resources import files
 import json
@@ -72,10 +65,8 @@ def _receipt(raw):
 
 
 def _capture_action_store_context(context):
-    """Bounded exact immutable comparison copy; never issuance or authority."""
     if type(context) is not ActionStoreObservation:
         raise ValueError('Original immutable store comparison required')
-    # Read each caller-owned slot once, then validate and retain only this copy.
     context=ActionStoreObservation(context.registration_key,context.receipt_bytes,context.store_identity,
         context.tenant_identity,context.epoch_identity,context.installation_id,context.binding_correspondence,context.authority)
     if type(context.authority) is not bool or context.authority is not False:
@@ -160,7 +151,6 @@ def _verify(cursor,owner,executors=None):
 
 
 def register_action_store_in_transaction(host,transaction,*,tenant,registration_key,executor_roles=()):
-    """Atomic initial adjunct install/issuance; returns pending, never usable context."""
     try:
         if type(host) is not PsycopgHost or type(registration_key) is not bytes or not 1<=len(registration_key)<=256 or type(executor_roles) is not tuple or len(executor_roles)>4 or len(set(executor_roles))!=len(executor_roles) or any(type(r) is not str or not r or '\0' in r or len(r.encode())>63 for r in executor_roles):raise ValueError()
         tenant_bytes=encode_action_tenant_identity(tenant);storage,issuer=_sources();manifest,digest,sources=_release()
@@ -208,14 +198,11 @@ def register_action_store_in_transaction(host,transaction,*,tenant,registration_
 
 
 def observe_action_store_in_transaction(host,transaction,*,registration_key):
-    """Fresh original receipt observation; current comparison is not authority."""
     if type(host) is not PsycopgHost or type(registration_key) is not bytes or not 1<=len(registration_key)<=256:return Error(ExecutionFailure('execution_obligation','Original registration key required'))
     def observe(cursor,observed):
         _pin_cursor(cursor)
         cursor.execute("SELECT pg_catalog.current_setting('search_path')",prepare=False);path=cursor.fetchone()[0]
         cursor.execute("SELECT pg_catalog.set_config('search_path','pg_catalog,pg_temp',true)",prepare=False);cursor.fetchone()
-        # Ordinary executors cannot lock the private table directly. The native
-        # observation's row/source closure must be admitted by its trusted caller.
         cursor.execute("SELECT nspowner FROM pg_catalog.pg_namespace WHERE nspname='truss'",prepare=False)
         rows=cursor.fetchmany(2)
         if len(rows)!=1:raise ValueError('Original store installation required')
@@ -239,15 +226,6 @@ def observe_action_store_in_transaction(host,transaction,*,registration_key):
 
 
 def verify_action_store_enrollment_context_with_cursor(cursor,store_context,installation_id):
-    """Initial trusted quiescent administrative comparison, not a source cut.
-
-    Holding the operational epoch SHARE cut would correctly prohibit later
-    routine DDL. This immutable issued-row check therefore does not establish
-    current-source closure or authorization. Native runtime release comparison
-    uses the current overlay, never immutable genesis release labels. Under
-    native immutable issuance/RC visibility, a distinct visible issuer is
-    committed; long-lived receipts do not depend on retained CLOG history.
-    """
     store_context=_capture_action_store_context(store_context)
     state=_text_rows(cursor,"SELECT pg_catalog.current_setting('server_version_num'),pg_catalog.current_setting('transaction_isolation'),pg_catalog.current_setting('transaction_read_only'),pg_catalog.current_setting('role')",limit=1)
     if len(state)!=1 or not server_version_admitted(state[0][0]) or state[0][1:]!=('read committed','off','none'):
@@ -275,7 +253,6 @@ def verify_action_store_enrollment_context_with_cursor(cursor,store_context,inst
 
 
 def verify_action_store_context_with_cursor(cursor,context):
-    """Exact native issued-row comparison under source custody, never authorization."""
     context=_capture_action_store_context(context)
     if not context.binding_matches:raise ValueError('Original current issued store comparison required')
     cursor.execute('SELECT truss.observe_action_store_original(%s)',(context.registration_key,),prepare=False)

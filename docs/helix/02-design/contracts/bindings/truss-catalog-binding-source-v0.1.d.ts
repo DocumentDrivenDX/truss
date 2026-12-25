@@ -1,4 +1,5 @@
-/** CONTRACT-001/003 candidate original binding source; valid shape is not custody. */
+// CONTRACT-001
+// CONTRACT-003
 import type {ExactArtifact, ProfilePin} from './truss-acceptance-input-v0.1';
 import type {CatalogDefinitionEntry, CatalogDefinitionReference} from './truss-catalog-view-v0.1';
 export interface CatalogBindingSource {

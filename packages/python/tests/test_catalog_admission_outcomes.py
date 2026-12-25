@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Typed facade outcomes for contained authorization refusals."""
 import threading
 import unittest
 from unittest.mock import patch
@@ -129,8 +128,6 @@ class NativeCatalogAdmissionTests(group_tests.PublicCreateGroupTests):
         object_identity = created.response.semantic.results[0].identity
         host.detach(); connection.commit()
 
-        # Start a fresh transaction on the same ordinary connection before the
-        # administrator removes the role. The later call observes current rights.
         connection.execute('BEGIN')
         host = adopt_psycopg_host(connection, statement_timeout_ms=10000, operation_timeout_ms=30000)
         self.addCleanup(host.detach)
@@ -168,7 +165,6 @@ class NativeCatalogAdmissionTests(group_tests.PublicCreateGroupTests):
         self.assertEqual(connection.execute('SELECT 42').fetchone(), (42,))
         host.detach(); connection.rollback()
 
-        # Re-adopt the ordinary consumer connection in read-only mode after revocation.
         connection, host, assembly, tx = self.consumer()
         host.detach()
         connection.execute('SET TRANSACTION READ ONLY')

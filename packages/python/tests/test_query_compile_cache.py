@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Pure Weft result reuse never changes inputs or lends mutable artifacts."""
 import json
 import unittest
 from unittest.mock import Mock,patch

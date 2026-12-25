@@ -1,7 +1,4 @@
 -- SPDX-License-Identifier: MIT OR Apache-2.0
--- Native export sources v0.1: separately selected by the export compiler profile.
--- Ordinary binding scan/result limits do not cap these complete sources.
--- Each row remains byte-bounded; metadata admission and all value/root checks remain.
 
 CREATE FUNCTION truss.query_export_objects(binding jsonb,selected_type int) RETURNS TABLE(id bigint,props jsonb)
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp SET row_security=off AS $$
@@ -27,9 +24,6 @@ BEGIN
   END LOOP;
   id:=object_row.id;props:=object_row.props;RETURN NEXT;
  END LOOP;
- -- Every root owner is in the selected original documents. Rechecking every
- -- selected module covers those owners without retaining a root-sized map.
- -- PostgreSQL buffers the complete validated source; work_mem/spill applies.
  PERFORM truss.query_scope(binding);
 END;
 $$;
@@ -56,8 +50,6 @@ BEGIN
   PERFORM truss.query_object_root(binding,target_object);
   id:=edge_row.id;source_id:=edge_row.source_id;target_id:=edge_row.target_id;RETURN NEXT;
  END LOOP;
- -- Complete selected-document admission covers every validated root owner.
- -- The complete edge bag is buffered under normal PostgreSQL work_mem/spill.
  PERFORM truss.query_scope(binding);
 END;
 $$;
@@ -80,8 +72,6 @@ BEGIN
  FOR row IN SELECT q.* FROM truss.query_export_objects(binding,selected_type) q LOOP
   id:=row.id;props:=row.props;RETURN NEXT;
  END LOOP;
- -- The preceding SRF validates the complete export source in this snapshot.
- -- Validated typed tuple equality matches emitted C-text/bool/numeric ROW.
  IF EXISTS(SELECT 1 FROM (SELECT (SELECT jsonb_agg(CASE property.scalar_type WHEN 'boolean' THEN o.props->property.prop_id::text->'value' WHEN 'integer' THEN to_jsonb((o.props->property.prop_id::text->>'text')::numeric) WHEN 'decimal' THEN to_jsonb((o.props->property.prop_id::text->>'text')::numeric) ELSE to_jsonb(o.props->property.prop_id::text->>'text') END ORDER BY p.n)
   FROM unnest(key_definition.prop_ids) WITH ORDINALITY p(prop_id,n) JOIN truss.prop_def property ON property.prop_id=p.prop_id AND property.type_id=selected_type) AS key_values
   FROM truss.object o WHERE o.type_id=selected_type) source GROUP BY source.key_values HAVING count(*)>1) THEN

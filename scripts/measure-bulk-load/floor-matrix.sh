@@ -1,6 +1,4 @@
 #!/bin/bash
-# Run the floor scenarios three times each against a private PostgreSQL socket.
-# usage: floor-matrix.sh SOCKET_DIR DATA_DIR LABEL [PARALLEL_MAINT_WORKERS]
 set -u
 SOCK=$1; DATA=$2; LABEL=$3; PMW=${4:-2}
 HERE=$(cd "$(dirname "$0")" && pwd)

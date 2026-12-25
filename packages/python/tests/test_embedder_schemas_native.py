@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Frozen unnamed originals refuse; explicit named revisions register exactly."""
 import gzip,hashlib,json
 from pathlib import Path
 from unittest.mock import patch
@@ -41,7 +40,6 @@ def registration_case(document):
         replay=assembly.accept_in_transaction(tx,prepared,request_key=request)
         self.assertIsInstance(replay,Ok,repr(replay));self.assertTrue(replay.value.replayed)
         self.assertEqual(replay.value.report_bytes,accepted.value.report_bytes)
-        # Native schema_doc is the custody authority; compare its exact original text.
         archived=self.admin.execute('SELECT document FROM truss.schema_doc WHERE doc_id=%s',(source['id'],)).fetchone()[0]
         self.assertEqual(archived.encode(),raw)
         host.detach();connection.commit()

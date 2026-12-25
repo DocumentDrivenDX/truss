@@ -1,9 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Original compiler packet custody. This module never executes lowered SQL.
-
-The configured compiler is trusted engine code. Recording its claimed source
-pin or output does not authenticate that code or admit a native program.
-"""
 from dataclasses import dataclass
 from hashlib import sha256
 import json
@@ -58,11 +53,6 @@ class PendingPreparationProgram:
 
 def compile_preparation_program(compiler_factory, *, compiler_source_pin,
                                 configuration, request, binding_artifact, evidence):
-    """Invoke the configured original compiler and renderer; retain their bytes.
-
-    No precomputed lowering or caller-selected effective bound is accepted.
-    Native source, permission and installed effect custody remain external.
-    """
     if type(compiler_source_pin) is not str or not re.fullmatch('[0-9a-f]{40}', compiler_source_pin):
         raise ValueError('Explicit original compiler source pin required')
     config = _json(configuration); original_request = _json(request)
@@ -123,11 +113,6 @@ def compile_preparation_program(compiler_factory, *, compiler_source_pin,
 
 def register_preparation_program_in_transaction(host, transaction, *, store_context,
                                                 registration_key, program):
-    """Trusted quiescent administrative byte enrollment, never native admission.
-
-    Caller owns COMMIT. Original artifacts are private immutable data, including
-    SQL text; no helper executes them or grants an ordinary caller access.
-    """
     try:
         context = _capture_action_store_context(store_context)
         if (type(host) is not PsycopgHost or type(program) is not OriginalPreparationProgram

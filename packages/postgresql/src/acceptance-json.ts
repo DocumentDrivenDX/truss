@@ -1,37 +1,28 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 import {copyOriginalByteCustody,OriginalByteCustodyError} from './original-byte-custody';
-/** Internal wire decoder component. Not complete input/profile/native admission. */
 export type AcceptanceJson = null|boolean|string|AcceptanceJson[]|{[key:string]:AcceptanceJson};
 export type WireRefusal='grammar'|'unicode'|'duplicate_member'|'numeric_node'|'resource';
 export class AcceptanceJsonError extends Error {constructor(readonly reason:WireRefusal){super(reason)}}
 const MAX_DEPTH=128,MAX_NODES=100000,MAX_MEMBERS=4096;
 type Frame={kind:'object';value:{[key:string]:AcceptanceJson};state:'first'|'key'|'colon'|'value'|'comma';key:string;keys:Set<string>;occurrence?:number}|{kind:'array';value:AcceptanceJson[];state:'first'|'value'|'comma';occurrence?:number};
-/** Caller must retain original immutable bytes; this component copies its input.
- * Finite logical limits below do not qualify host heap or the shared operation account. */
 export function decodeAcceptanceJson(original:Uint8Array):AcceptanceJson {
  return scanJson(original,false);
 }
-/** Catalog preparation envelopes carry original source artifacts as base64.
- * Their explicit 16 MiB budget does not enlarge other wire decoders. */
 export function decodeCatalogPreparationJson(original:Uint8Array):AcceptanceJson {
  return scanJson(original,false,undefined,16777216);
 }
-/** Structural source preflight only. Numeric lexemes are scanned, never converted
- * to JavaScript numbers. No semantic tree or precision qualification is returned. */
 export function preflightSourceJson(original:Uint8Array):void {
  scanJson(original,true);
 }
 type SourceOccurrence={pointer:string;kind:'object'|'array'|'string'|'number'|'boolean'|'null';start:number;end:number};
 type SourceIndex=Readonly<{originalByteLength:number;occurrences:readonly Readonly<SourceOccurrence>[];scope:'original_json_value_occurrences_only'}>;
 const originalIndexes=new WeakMap<object,Uint8Array>();
-/** Complete JSON value positions, not assertion interpretation. Numeric lexemes stay original bytes. */
 export function indexSourceJsonOccurrences(original:Uint8Array):SourceIndex{
  const capture:{occurrences:SourceOccurrence[];bytes?:Uint8Array}={occurrences:[]};
  scanJson(original,true,capture);
  const index=Object.freeze({originalByteLength:capture.bytes!.length,occurrences:Object.freeze(capture.occurrences.map(row=>Object.freeze({...row}))),scope:'original_json_value_occurrences_only' as const});
  originalIndexes.set(index,capture.bytes!);return index;
 }
-/** A fresh copy of the originally captured value bytes; no parse or number conversion. */
 export function originalSourceOccurrenceBytes(index:SourceIndex,position:number):Uint8Array{
  const bytes=originalIndexes.get(index);
  if(!bytes)throw Error('Original source occurrence index custody required');
@@ -64,8 +55,6 @@ function scanJson(original:Uint8Array,sourceNumbers:boolean,capture?:{occurrence
  const close=()=>{take();const frame=stack.pop()!;if(capture&&frame.occurrence!==undefined)capture.occurrences[frame.occurrence]!.end=index};
  const value=()=>{whitespace();const start=index,parent=stack.at(-1);let pointer='';
   if(capture&&parent){const prefix=capture.occurrences[parent.occurrence!]!.pointer;pointer=prefix+'/'+(parent.kind==='array'?String(parent.value.length):parent.key.replace(/~/g,'~0').replace(/\//g,'~1'));
-   // UTF-16 pointers repeat every ancestor. Bound their actual retained size,
-   // independently of the much smaller original source and occurrence count.
    pointerUnits+=pointer.length;if(pointerUnits>1000000)refuse('resource');}
   const record=(kind:SourceOccurrence['kind'])=>{if(!capture)return undefined;const position=capture.occurrences.length;capture.occurrences.push({pointer,kind,start,end:index});return position};
   if(++nodes>maximumNodes||stack.length>MAX_DEPTH)refuse('resource');const c=bytes[index];
@@ -78,7 +67,6 @@ function scanJson(original:Uint8Array,sourceNumbers:boolean,capture?:{occurrence
    if(bytes[index]===48)take();else {if(!digit()||bytes[index]===48)refuse('grammar');while(digit())take()}
    if(bytes[index]===46){take();if(!digit())refuse('grammar');while(digit())take()}
    if(bytes[index]===101||bytes[index]===69){take();if(bytes[index]===43||bytes[index]===45)take();if(!digit())refuse('grammar');while(digit())take()}
-   // Inert placeholder belongs only to the discarded structural scan tree.
    record('number');attach(null);return;
   }refuse('grammar');
  };

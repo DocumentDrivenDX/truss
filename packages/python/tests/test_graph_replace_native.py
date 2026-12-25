@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Native node replacement and ordinary graph read parity (CONTRACT-016)."""
 import json
 from contextlib import contextmanager
 
@@ -15,7 +14,7 @@ from truss.graph import (
 )
 
 import test_graph_copy_store_native as copy_store
-from test_graph_copy_store_native import database, postgres  # pytest fixtures
+from test_graph_copy_store_native import database, postgres
 from test_graph_replace_check_native import LINK, NODE, denied, graph, link, node, ref, scope, string, wire
 
 
@@ -244,7 +243,6 @@ def test_link_between_scopes(database, roles):
 
 
 def test_links_read_as_after_graph_apply(database, roles):
-    """@covers CONTRACT-016-AC20"""
     model = copy_store.copy_model()
     documents = (CatalogDocument('docs', 'r1', json.dumps(model).encode()),)
     node_type, edge_type = NodeType(*NODE), EdgeType(*LINK)
@@ -391,7 +389,6 @@ def test_link_moves_scope(database, roles):
 
 @pytest.mark.parametrize('constraints', ['DEFERRED', 'IMMEDIATE'])
 def test_comparison_fails(database, roles, constraints):
-    """@covers CONTRACT-016-AC20"""
     database.execute("""
         CREATE FUNCTION public.break_copy_write() RETURNS trigger LANGUAGE plpgsql
         SET search_path=pg_catalog,pg_temp AS $$

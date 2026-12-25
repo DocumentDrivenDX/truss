@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Private original fixed constructor custody; never proves idle or authority."""
 from dataclasses import dataclass
 from threading import Lock
 from importlib.metadata import version
@@ -137,7 +136,6 @@ class StartupProducer:
             record=_Creation(self,connection,deadline,object())
             self._records=(*self._records,record)
             record.witness=StartupWitness(self,record,connection)
-        # Exact private instance hook; the module/class dispatch is untouched.
         connection.close=record.close_owned
         try:
             deadline.check()

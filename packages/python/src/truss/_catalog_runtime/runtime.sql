@@ -1,5 +1,4 @@
 -- SPDX-License-Identifier: MIT OR Apache-2.0
--- Catalog-only runtime. Business mutation/feed APIs are not granted by this release.
 CREATE TABLE truss.catalog_runtime_installation (
  singleton boolean PRIMARY KEY DEFAULT true CHECK(singleton),installation_id uuid NOT NULL UNIQUE,
  release_id text NOT NULL,release_sha256 text NOT NULL,layout_profile jsonb NOT NULL,preparation_configuration jsonb NOT NULL,
@@ -23,8 +22,6 @@ CREATE INDEX catalog_registration_request_writer ON truss.catalog_registration_r
 CREATE INDEX catalog_registration_request_input ON truss.catalog_registration_request(pg_catalog.sha256(input_bytes));
 CREATE INDEX schema_doc_current ON truss.schema_doc(doc_id,rev DESC);
 
--- A new request for exactly the current accepted input observes the original
--- registration; it does not create another revision, report or source archive.
 CREATE TABLE truss.catalog_unchanged_request (
  installation_id uuid NOT NULL REFERENCES truss.catalog_runtime_installation(installation_id),
  actor_oid oid NOT NULL,actor_name text NOT NULL,request_key text NOT NULL,
@@ -46,8 +43,6 @@ BEGIN
   RAISE EXCEPTION 'selected fresh runtime required; existing installation tuple is unsupported' USING ERRCODE='0A000'; END IF;
  SELECT oid,rolcanlogin,rolsuper,rolcreaterole,rolcreatedb,rolreplication,rolbypassrls INTO STRICT actor
  FROM pg_roles WHERE rolname=session_user;
- -- Read membership rows under the current snapshot instead of a role cache
- -- populated while executing a nested SECURITY DEFINER wrapper.
  WITH RECURSIVE memberships(role_oid) AS (
   SELECT actor.oid UNION
   SELECT m.roleid FROM pg_auth_members m JOIN memberships p ON m.member=p.role_oid
@@ -92,14 +87,10 @@ LANGUAGE sql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp
 AS 'SELECT truss.runtime_person(true)';
 REVOKE ALL ON FUNCTION truss.runtime_person(boolean) FROM PUBLIC;
 
--- Read current native metadata directly; reconstruct an explicitly historical revision only.
 CREATE FUNCTION truss.catalog_all_expected_records(selected_revision int DEFAULT NULL) RETURNS jsonb
 LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp SET bytea_output=hex AS $$
 DECLARE expected jsonb:='{}';target_revision int;
 BEGIN
- -- The no-argument call is the acceptance planner's working basis. Keep the
- -- live definitions and only their source archives, rather than copying the
- -- append-only archive and change log into every successive plan.
  IF selected_revision IS NULL THEN
   WITH head AS MATERIALIZED (SELECT rev FROM truss.schema_head WHERE id=1),
   source_coordinates AS MATERIALIZED (
@@ -235,8 +226,6 @@ BEGIN
    'effects',jsonb_build_object(
     'reboundObjects',(SELECT count(*) FROM truss.runtime_catalog_rebind_transition WHERE registration_id=request.registration_id),
     'keyBackfills',(SELECT count(*) FROM truss.runtime_catalog_key_backfill WHERE registration_id=request.registration_id)));
-  -- Compact receipts keep effect payloads in their native history homes, but
-  -- must still identify the original encoding used by those effects.
   IF EXISTS(SELECT 1 FROM truss.runtime_catalog_rebind_transition t WHERE t.registration_id=request.registration_id) THEN
    SELECT min(truss.catalog_rebind_profile(t.journal)),count(DISTINCT truss.catalog_rebind_profile(t.journal))
     INTO rebind_profile,profile_count FROM truss.runtime_catalog_rebind_transition t WHERE t.registration_id=request.registration_id;
@@ -335,14 +324,9 @@ BEGIN
   OR jsonb_typeof(declarations) IS DISTINCT FROM 'array' OR jsonb_array_length(declarations)<>jsonb_array_length(documents)
   OR jsonb_typeof(input->'documents') IS DISTINCT FROM 'array' OR jsonb_array_length(input->'documents')<>jsonb_array_length(documents) THEN
   RAISE EXCEPTION 'selected original catalog inputs required' USING ERRCODE='22023'; END IF;
- -- Current trusted preparation validates and compiles the source once.
- -- Do not replay its field/key/member correspondence inside PostgreSQL.
 END;
 $$;
 
--- The selected DDD extension evolution is an append-only optional or empty-Record required Field
--- whose exact core Field and Record member are added together. Unknown payload
--- content stays in source custody; no other DDD change is inferred compatible.
 CREATE FUNCTION truss.catalog_ddd_optional_evolution_supported(documents_bytes bytea) RETURNS boolean
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE candidate jsonb;candidate_source jsonb;original jsonb;old_module jsonb;new_module jsonb;old_record jsonb;new_record jsonb;
@@ -475,9 +459,6 @@ BEGIN
  IF expected_revision IS NOT NULL AND expected_revision NOT BETWEEN -1 AND 2147483647
   OR expected_documents IS NULL OR octet_length(expected_documents) NOT BETWEEN 2 AND 1048576 THEN
   RAISE EXCEPTION 'bounded catalog source expectations required' USING ERRCODE='22023';END IF;
- -- The private host's immutable semantic-parameter lane excludes SQL NULL.
- -- Normalize its -1 sentinel immediately so custody and replay remain byte-for-byte
- -- identical to historical no-CAS requests.
  IF expected_revision=-1 THEN expected_revision:=NULL;END IF;
  expected_docs:=convert_from(expected_documents,'UTF8')::jsonb;
  IF jsonb_typeof(expected_docs) IS DISTINCT FROM 'array' OR jsonb_array_length(expected_docs)>512 THEN
@@ -503,7 +484,6 @@ BEGIN
   PERFORM truss.catalog_temporal_declarations_valid(convert_from(documents_bytes,'UTF8')::jsonb,convert_from(declarations_bytes,'UTF8')::jsonb,
    jsonb_build_object('interfaceVersion','truss-registration-preparation/2.1','documents',(convert_from(source_bytes,'UTF8')::jsonb)->'documentValidations'));
  END IF;
- -- Bound concurrency without an automatic retry loop.
  SELECT rev INTO STRICT prior_revision FROM truss.schema_head WHERE id=1 FOR UPDATE NOWAIT;
  prior_expected:=truss.catalog_all_expected_records();
  SELECT count(*) INTO request_count FROM (
@@ -543,8 +523,6 @@ BEGIN
   PERFORM truss.catalog_rebind_report_reader(existing.registration_id);
   RETURN;
  END IF;
- -- Source and optional global CAS checks happen only after exact authorized
- -- replay resolution, under the same schema-head serialization lock.
  IF expected_revision IS NOT NULL AND prior_revision IS DISTINCT FROM expected_revision THEN
   RAISE EXCEPTION 'expected catalog revision changed' USING ERRCODE='P1011';END IF;
  IF jsonb_array_length(expected_docs)>0 THEN
@@ -554,8 +532,6 @@ BEGIN
     RAISE EXCEPTION 'expected document source revision changed' USING ERRCODE='P1011';END IF;
   END LOOP;
  END IF;
- -- Ordinary registration keeps one validation summary per original document.
- -- Semantic source/declaration checks and atomic publication remain native.
  IF (convert_from(source_bytes,'UTF8')::jsonb)->>'sourceFormat' IN ('truss-registration-summary/2.0','truss-registration-summary/2.1') THEN
   DECLARE
    summary jsonb:=convert_from(source_bytes,'UTF8')::jsonb;
@@ -653,8 +629,6 @@ BEGIN
   RAISE EXCEPTION 'catalog identity range exhausted' USING ERRCODE='54000';END IF;
  origin:=convert_to((convert_from(origin_bytes,'UTF8')::jsonb||jsonb_build_object('actor',session_user::text,'db_role',session_user::text))::text,'UTF8');
  expected:=truss.catalog_revision_plan(prior_expected,truss.catalog_expected_records(declarations_bytes,documents_bytes,origin,transaction_timestamp(),installation.genesis_at,new_revision,0,0,0));
- -- Input and public-view wire budgets apply to their actual carriers. Source
- -- archives and immutable history are not another request or a rendered view.
  IF jsonb_array_length(expected->'type_def')+jsonb_array_length(expected->'prop_def')+jsonb_array_length(expected->'key_def')+jsonb_array_length(expected->'rel_def')>65536
   THEN RAISE EXCEPTION 'complete catalog resource limit' USING ERRCODE='54000';END IF;
  violations:=truss.catalog_rebind_violations(expected,new_revision,declarations_bytes);
@@ -679,7 +653,6 @@ BEGIN
   SELECT string_agg(format('%I',a.attname),',' ORDER BY a.attnum),string_agg(format('%I=EXCLUDED.%I',a.attname,a.attname),',' ORDER BY a.attnum) INTO columns,assignments FROM pg_attribute a
    WHERE a.attrelid=to_regclass('truss.'||table_name) AND a.attnum>0 AND NOT a.attisdropped AND a.attgenerated='';
   IF table_name='schema_change' THEN
-   -- The planner supplies only this new revision's changes.
    INSERT INTO truss.schema_change SELECT p.* FROM truss.catalog_planned_changes(rows) p;
   ELSIF table_name IN ('type_def','prop_def','rel_def') THEN
    identity_column:=CASE table_name WHEN 'type_def' THEN 'type_id' WHEN 'prop_def' THEN 'prop_id' ELSE 'rel_type_id' END;
@@ -718,8 +691,6 @@ BEGIN
  PERFORM truss.catalog_actor();
  UPDATE truss.schema_head SET rev=new_revision WHERE id=1 AND rev=prior_revision;
  IF NOT FOUND THEN RAISE EXCEPTION 'complete head transition required' USING ERRCODE='55000'; END IF;
- -- Property and key rebinds do not change the graph. Only changed bounded
- -- relationships need a census; a removed max-one bound also needs marker cleanup.
  IF EXISTS(SELECT 1 FROM truss.rel_def r LEFT JOIN truss.schema_change c
    ON c.rev=new_revision AND c.kind='rel' AND c.def_id=r.rel_type_id
    WHERE (r.since_rev=new_revision OR c.def_id IS NOT NULL)
@@ -732,7 +703,6 @@ BEGIN
 END;
 $$;
 
--- Preserve the original no-CAS native entrypoint and all existing call sites.
 CREATE FUNCTION truss.catalog_accept_with_keys(input_bytes bytea,documents_bytes bytea,declarations_bytes bytea,
  source_bytes bytea,origin_bytes bytea,request_key text,key_receipts bytea,preview_mode boolean)
 RETURNS TABLE(revision text,registration_id text,report_bytes bytea,replayed boolean,unchanged boolean,actor_name text,violations_bytes bytea)

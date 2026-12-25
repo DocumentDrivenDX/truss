@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Executable original report source inputs; installed issuance remains separate."""
 from .preparation import _require_original_preparation
 from ._catalog_support import evaluate_catalog_support
 
@@ -65,7 +64,6 @@ def compose_original_catalog_report_semantics(prepared,support):
 
 
 def compose_catalog_report_semantics(prepared,support,revision):
-    """Join the actual native revision to the original revision-free sources."""
     result=compose_original_catalog_report_semantics(prepared,support)
     if result['state']!='source_fields_ready':return result
     if (type(revision) is not str or not revision.isascii() or not revision.isdecimal()

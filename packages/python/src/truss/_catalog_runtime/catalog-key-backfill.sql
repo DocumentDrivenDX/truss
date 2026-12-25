@@ -1,6 +1,4 @@
 -- SPDX-License-Identifier: MIT OR Apache-2.0
--- Registration-owned alternate-key effects; object images remain unchanged.
--- This source is not installed until the native62 public acceptance path lands.
 CREATE TABLE truss.runtime_catalog_key_backfill (
  transition_id bigint PRIMARY KEY DEFAULT nextval('truss.runtime_object_transition_seq'),
  registration_id uuid NOT NULL REFERENCES truss.catalog_registration_request(registration_id) DEFERRABLE INITIALLY DEFERRED,
@@ -23,7 +21,6 @@ CREATE CONSTRAINT TRIGGER runtime_catalog_key_backfill_commit AFTER INSERT ON tr
 ALTER TABLE truss.runtime_catalog_key_backfill ENABLE ALWAYS TRIGGER runtime_catalog_key_backfill_commit;
 ALTER TABLE truss.runtime_catalog_key_backfill ENABLE ALWAYS TRIGGER runtime_catalog_key_backfill_immutable;
 
--- Planned basis and original UMF key receipts follow.
 CREATE FUNCTION truss.catalog_key_backfill_candidates(planned_basis jsonb,selected_revision int) RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp SET TimeZone='UTC' SET bytea_output=hex AS $$
 DECLARE definition truss.key_def%ROWTYPE;owner truss.type_def%ROWTYPE;property truss.prop_def%ROWTYPE;

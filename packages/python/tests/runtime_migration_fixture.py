@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Separate-process public fixture producer; import selected wheel, never emulate it."""
 import json
 import sys
 from pathlib import Path
@@ -40,7 +39,6 @@ def seed(uri,model_path,output):
         admin.execute('BEGIN');host,engine,tx=assembly(admin)
         required(engine.configure_module_access_in_transaction(tx,(ModuleAccessGrant('adoc','m','migration_reader','migration_writer'),)),host)
         required(engine.register_feed_consumer_in_transaction(tx,consumer_id='migration-feed',reader_role='migration_feed'),host)
-        # Public administrative audit facade, actual retained grant row.
         admin.execute("SELECT truss.grant_import_audit_access('adoc','m','migration_audit')")
         host.detach();admin.commit()
         admin.execute('GRANT migration_writer,migration_feed,migration_audit TO migration_person WITH SET FALSE')
@@ -72,13 +70,11 @@ def seed(uri,model_path,output):
             linked=required(engine.apply_in_transaction(tx,group_context.input(operations,MapValue(entries=())),RequestNone(),documents=(document,)),host)
             edge_identity=linked.response.semantic.results[0].identity
             host.detach();person.commit()
-            # A real committed ACK protects a non-genesis continuation across upgrade.
             person.execute('BEGIN');host,engine,tx=assembly(person)
             page=required(engine.read_feed_in_transaction(tx,consumer_id='migration-feed'),host)
             acknowledged=required(engine.acknowledge_feed_in_transaction(tx,page),host)
             if acknowledged.outcome!='advanced':raise AssertionError(acknowledged)
             host.detach();person.commit()
-        # Independent fixture expectations are retained alongside original IDs/source.
         Path(output).write_text(json.dumps({'installation':installed.installation_id,'owner':installed.owner_role,
             'registrar':installed.registrar_role,'objectId':identity.id,'definitionPin':ref.definition_pin,
             'document':source.decode(),'registeredRevision':registered.revision,'label':'one','value':'exact-value',

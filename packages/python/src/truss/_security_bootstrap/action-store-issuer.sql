@@ -1,5 +1,4 @@
 -- SPDX-License-Identifier: MIT OR Apache-2.0
--- Private shared namespace issuance. Comparison outputs are never authority.
 CREATE FUNCTION truss.action_store_original_receipt(r truss.action_store_registration)
 RETURNS bytea LANGUAGE sql STABLE SECURITY INVOKER
 SET search_path=pg_catalog,pg_temp SET TimeZone='UTC' SET DateStyle='ISO, YMD' AS $$
@@ -47,8 +46,6 @@ BEGIN
  IF installed.release_id IS DISTINCT FROM expected_release
   OR decode(installed.release_sha256,'hex') IS DISTINCT FROM expected_release_sha256 THEN
   RAISE EXCEPTION 'original native runtime required' USING ERRCODE='55000';END IF;
- -- The marker row is already held by the original administrative producer.
- -- One singleton logical scope prevents a new request from resetting namespace.
  SELECT * INTO r FROM truss.action_store_registration WHERE singleton FOR UPDATE NOWAIT;
  IF FOUND THEN
   IF r.registration_key IS DISTINCT FROM original_key OR r.tenant_identity IS DISTINCT FROM original_tenant
@@ -104,11 +101,8 @@ BEGIN
  SELECT * INTO r FROM ONLY truss.action_store_registration WHERE singleton AND registration_key=original_key FOR SHARE NOWAIT;
  IF NOT FOUND THEN RETURN NULL;END IF;
  SELECT oid,rolsuper INTO STRICT executor,recovery FROM pg_catalog.pg_roles WHERE rolname=session_user;
- -- Current native connecting role, not inherited function privilege or forwarded
- -- effective owner. Direct excluded superuser recovery is a separate path.
  IF NOT recovery AND NOT executor=ANY(r.executor_oids) THEN
   RAISE EXCEPTION 'original exact connecting store executor required' USING ERRCODE='55000';END IF;
- -- Reject leaked default or later grants before exposing any retained tenant/receipt.
  IF EXISTS(SELECT 1 FROM pg_catalog.pg_proc p CROSS JOIN LATERAL
    pg_catalog.aclexplode(coalesce(p.proacl,pg_catalog.acldefault('f',p.proowner))) a
    WHERE p.oid IN ('truss.observe_action_store_original(bytea)'::regprocedure,'truss.acquire_action_store_source_cut()'::regprocedure)
@@ -132,7 +126,6 @@ BEGIN
      AND e.target_incarnation=r.source_incarnation AND e.profile_bytes=r.source_profile_bytes AND e.evidence_bytes=r.source_evidence_bytes)
  INTO STRICT matched FROM pg_catalog.pg_database d CROSS JOIN pg_catalog.pg_namespace n
   WHERE d.datname=current_database() AND n.nspname='truss';
- -- Fencing does not discard initial receipt, reset replay or imply rollback.
  RETURN convert_to(jsonb_build_object('interfaceVersion','truss.action-store-observation/0.1',
   'receiptHex',encode(r.initial_receipt_bytes,'hex'),'bindingCorrespondence',CASE WHEN matched THEN 'matches' ELSE 'fenced' END,
   'authority',false)::text,'UTF8');

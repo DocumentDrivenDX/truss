@@ -9,7 +9,7 @@ passes the rows to Weft's check. Hosts hold no SQL, planning or decoding;
 | Host | Directory | Driver | Weft binding | CLI |
 |---|---|---|---|---|
 | Rust | `hosts/rust` | `tokio-postgres` | `weft-runtime` crate | `truss` |
-| Go | `hosts/go` | `pgx` v5 | embedded WebAssembly via wazero (experimental) | `truss-go` |
+| Go | `hosts/go` | `pgx` v5 | embedded WebAssembly via wazero (experimental, held) | `truss-go` |
 | TypeScript | `hosts/typescript` | `pg` | `weft-wasm` (`wasm-bindgen --target nodejs`) | `truss-ts` |
 | Python | `packages/python` | psycopg 3 (pg8000 legacy path) | `weft-sql` wheel | `truss-py` |
 
@@ -30,17 +30,14 @@ The Rust and TypeScript hosts build against a Weft checkout linked at `.weft` in
 ln -s /path/to/weft .weft
 ```
 
-Use Weft v0.4.62 for the checked host operations. CI checks out the revision named
-by `WEFT_REF` in `.github/workflows/hosts.yml`.
-
-Note the split: host tests run against Weft 0.4.62, while the packaged Python wheel
-compiles and ships its queries pinned to `umf-weft==0.4.63`
-(`packages/python/pyproject.toml`). Each side is tested at its own pin.
+Use the Weft release named in `pins.json` for the checked host operations. CI checks out that
+release, and `scripts/check-pins.py` fails when the Python package, the Go modules, the loader
+manifests or the workflows disagree with `pins.json`.
 
 - Go downloads the published `github.com/DocumentDrivenDX/weft/bindings/go`
   version pinned in `go.mod` from the normal Go proxy.
 - The experimental Go `local` package downloads the published
-  `github.com/DocumentDrivenDX/pgserver/go` v0.1.1 from the normal Go proxy.
+  `github.com/DocumentDrivenDX/pgserver/go` from the normal Go proxy.
   That module supplies its fork license and notice, the PostgreSQL license,
   and the bundled components' third-party notices.
 - TypeScript: `sh hosts/typescript/scripts/build-weft.sh` (wasm-bindgen-cli
@@ -50,6 +47,11 @@ compiles and ships its queries pinned to `umf-weft==0.4.63`
 
 ## Go runtime and catalog bundle (experimental)
 
+The Go host is held and experimental until UMF has a Go interface (ADR-015 D11, D16). It is
+derived from `umf-truss` 0.3.0 on main (the `hosts/go/v0.2.0` tag is derived from 0.2.0), builds with `CGO_ENABLED=0`, keeps its own copy of the Python
+routines and will not follow Python past stage 3 L5. No Go tag was cut for 0.3.0; the latest is
+`hosts/go/v0.2.0`. See [hosts/go/README.md](go/README.md).
+
 From the repository root, use a Python 3.11+ environment with this checkout's
 `packages/python` installed. Stage the runtime before building Go from source.
 The second command verifies the manifest hashes and compares the staged files
@@ -58,6 +60,18 @@ without rewriting them. Only a release commit carries `hosts/go/release/`.
 ```bash
 python3 scripts/build-go-runtime.py
 python3 scripts/build-go-runtime.py --check
+```
+
+On a fresh checkout, one command does the staging, then runs `go vet`, `go build` and the
+short tests on a private Unix-socket cluster. CI runs it with `--no-test`, which needs only Go and any Python 3. The tests need a Python 3.11 to 3.14 with
+`pip install -e 'packages/python[local,native]'`, and refuses with that message when `truss`
+or `pgserver` cannot be imported. Plain `go vet ./...` fails with `pattern all:release: no
+matching files found` until the runtime is staged, because `release/` is untracked
+(ADR-013 D3). Add `--with-local` to include `hosts/go/local`, which downloads a PostgreSQL
+archive.
+
+```bash
+python scripts/check-go-host.py [--python PATH] [--with-local] [--no-test]
 ```
 
 The application developer uses the matching `umf-truss` Python preparer once

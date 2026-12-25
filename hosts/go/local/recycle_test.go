@@ -73,10 +73,6 @@ func TestReadReleasesGrownBackend(t *testing.T) {
 		t.Fatalf("small writes changed backend %d to %d", written, again)
 	}
 
-	// Distinct 12 KB values are separate allocator blocks. They are live
-	// together in the hash table, then freed when the query ends. On darwin
-	// that zone stays resident. One large allocation would be returned to
-	// the kernel and hide the bug.
 	must(t, s.Read(ctx, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, "SET LOCAL work_mem = '256MB'"); err != nil {
 			return err

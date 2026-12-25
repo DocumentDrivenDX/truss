@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Pure capture framing/refusal controls, not native binding qualification."""
 from decimal import Decimal
 from threading import RLock
 import unittest
@@ -31,8 +30,6 @@ class TemporalQueryCaptureTests(unittest.TestCase):
         self.assertEqual(ordinary['amount'],{'family':'decimal','value':'12345678901234567890.123400'})
         self.assertEqual(ordinary['id']['value'],'12345678901234567890')
         self.assertEqual(ordinary['text']['family'],'string')
-        # Capture does not add a competing calendar parser or repair a token
-        # which the owner compiler must refuse (including seven zero digits).
         self.assertEqual(temporal,tokens)
         self.assertIsNot(temporal['local'],tokens['local'])
 

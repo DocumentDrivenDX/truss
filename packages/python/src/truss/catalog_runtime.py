@@ -1,11 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Public catalog runtime over caller-owned psycopg transactions.
-
-The selected runtime provides accepted scalar catalogs, graph groups and reads,
-imports, retained history, receipts and feeds on fresh current installations.
-Ordinary-person catalog calls require READ COMMITTED, so authorization reads
-observe committed membership changes. Higher isolation returns a refusal.
-"""
+"""Public catalog runtime over caller-owned psycopg transactions."""
 from __future__ import annotations
 from ._installation_spec import installation_spec
 from ._catalog_source_reference import SOURCE_REFERENCE_FORMAT,compact_catalog_sources
@@ -122,7 +116,6 @@ def _grant_functions(signatures, role):
 
 
 def _close_partial_group_grants(cursor, signatures):
-    """Installer-only closure of the obsolete partial SQL write surface."""
     from psycopg import sql
     for signature in signatures:
         cursor.execute("""SELECT a.grantee,r.rolname FROM pg_catalog.pg_proc p
@@ -137,7 +130,6 @@ def _close_partial_group_grants(cursor, signatures):
 
 
 def _feed_source_cursor_pid(cursor):
-    """Return a backend PID only from this call's guarded observation."""
     import re
     observation=getattr(cursor,'admission',None)
     if (type(observation) is not tuple or len(observation)!=3
@@ -167,8 +159,6 @@ _release_lock = RLock()
 
 
 def _release():
-    # Package replacement requires a process restart. Native installation,
-    # person, grants and schema are still observed by every operation.
     with _release_lock:
         original, digest, sources = _verified_release()
     return json.loads(original), digest, sources
@@ -259,8 +249,6 @@ def _edge_result(value):
 
 
 def _catalog_failure(result, local_code=None):
-    # Annotate contained catalog failures only; transaction authority and retry
-    # outcomes remain unchanged. Codes never depend on diagnostic prose.
     if not isinstance(result,Error):return result
     failure=result.error
     if failure.code=='execution_obligation' and failure.sql_state=='P1011':return Ok(CatalogCASConflict())
@@ -276,11 +264,7 @@ def _catalog_failure(result, local_code=None):
 
 
 def _admission_refused(result):
-    """Translate only a contained native authorization refusal.
-
-    Host/transaction failures and unrelated native errors retain their original
-    Error so callers can still distinguish retry, transport and execution state.
-    """
+    """Translate only a contained native authorization refusal."""
     return isinstance(result, Error) and result.error.code == 'execution_obligation' and result.error.sql_state == 'P1403'
 
 
@@ -288,7 +272,6 @@ _SelectedFamily=TypeVar('_SelectedFamily',Literal['catalog'],Literal['direct_rea
 
 
 class CatalogReferenceAssembly:
-    """Actual installation/catalog provider. Settlement stays with the caller."""
     def __init__(self,configuration: CatalogRuntimeConfiguration,host: PsycopgHost) -> None:
         if type(configuration) is not CatalogRuntimeConfiguration or type(host) is not PsycopgHost:
             raise ValueError('Catalog configuration and adopted psycopg host required')
@@ -308,7 +291,6 @@ class CatalogReferenceAssembly:
             return CapabilityAvailable(capability=NativeCatalogCapability(selection=self.catalog_selection,_assembly=self))
 
     def _native_selection(self,family: _SelectedFamily) -> CapabilitySelection[_SelectedFamily]:
-        """Inert exact packaged selection; per-call native admission is separate."""
         from .contracts import ProfilePin
         group=self.group_selection
         entries=json.loads(files('truss').joinpath('_catalog_runtime','capability-profiles.json').read_bytes())['profiles']
@@ -395,11 +377,7 @@ class CatalogReferenceAssembly:
     def query_with_catalog_in_transaction(self,transaction: TransactionHandle,*,sql: str,document_ids: tuple[str,...],parameters: Mapping[str,str|int|bool|Decimal|TextValue] | None=None,
                              catalog_validator: str | None=None,maximum_rows: int=1000,maximum_scan_rows: int=10000,maximum_bytes: int=1048576,
                              read_profile: Literal['entity-page','related-entity-page','count-summary','complete-entity'] | None=None,entity_projection: QueryEntityProjection | None=None) -> Outcome[QueryCatalogRead | QueryRefused | QueryUnavailable]:
-        """One adopted transaction/operation for current catalog, sources and query.
-
-        Both rows and catalog are withheld if either authority/basis changes.
-        Source bytes come from the same freshly validated digest-bound bundle.
-        """
+        """One adopted transaction/operation for current catalog, sources and query."""
         from ._query_runtime import run_query
         manifest,digest,_=_release()
         return run_query(self._host,transaction,sql=sql,document_ids=document_ids,parameters={} if parameters is None else parameters,
@@ -412,7 +390,6 @@ class CatalogReferenceAssembly:
                                             parameters: Mapping[str, str | int | bool | Decimal] | None = None,
                                             maximum_rows: int = 1000, maximum_scan_rows: int = 10000,
                                             maximum_bytes: int = 1048576) -> Outcome[QueryCatalogSources | QueryRefused | QueryUnavailable]:
-        """Capture original native-admitted build inputs; never an execution permit."""
         from ._query_runtime import run_query
         manifest, digest, _ = _release()
         return run_query(self._host, transaction, sql=sql, document_ids=document_ids,
@@ -428,7 +405,6 @@ class CatalogReferenceAssembly:
                                             temporal_parameters: Mapping[str, Mapping[str, str]] | None = None,
                                             maximum_rows: int = 1000, maximum_scan_rows: int = 10000,
                                             maximum_bytes: int = 1048576) -> Outcome[QueryCatalogSources | QueryRefused | QueryUnavailable]:
-        """Capture explicit native ABI1.3 inputs for the frozen temporal route."""
         from ._temporal_query_runtime import capture_sources
         manifest,digest,_=_release()
         return capture_sources(self._host,transaction,sql=sql,document_ids=document_ids,
@@ -440,8 +416,7 @@ class CatalogReferenceAssembly:
     @_active_operation
     def query_current_in_transaction(self,transaction: TransactionHandle,*,executor: CurrentQueryExecutor,sql: str,
                                      document_ids: tuple[str,...],parameters: Mapping[str,str|int] | None=None,
-                                     maximum_rows: int=1000,maximum_scan_rows: int=10000,maximum_bytes: int=1048576) -> Outcome[QueryRows | QueryRefused]:
-        """Current-policy query with a host-configured dedicated private executor."""
+                                     maximum_rows: int=1000,maximum_scan_rows: int=10000,maximum_bytes: int=1048576) -> Outcome[QueryRows | QueryRefused | QueryUnavailable]:
         from .current_query import CurrentQueryExecutor
         from ._current_query_runtime import run_current_query
         if type(executor) is not CurrentQueryExecutor:
@@ -455,8 +430,7 @@ class CatalogReferenceAssembly:
     @_active_operation
     def query_current_disclosure_in_transaction(self,transaction: TransactionHandle,*,executor: CurrentDisclosureExecutor,sql: str,
                                      document_ids: tuple[str,...],maximum_rows: int=1000,
-                                     maximum_scan_rows: int=10000,maximum_bytes: int=1048576) -> Outcome[CurrentDisclosureRows | QueryRefused]:
-        """Explicit tagged V2 result path with a dedicated private executor."""
+                                     maximum_scan_rows: int=10000,maximum_bytes: int=1048576) -> Outcome[CurrentDisclosureRows | QueryRefused | QueryUnavailable]:
         from .current_disclosure import CurrentDisclosureExecutor
         from ._current_query_runtime import run_current_disclosure
         if type(executor) is not CurrentDisclosureExecutor:
@@ -499,7 +473,6 @@ class CatalogReferenceAssembly:
     def _available(self):
         if self._disposed:raise ValueError('Assembly disposed')
     def temporal_values(self):
-        """Bind the explicit temporal facade without observing a connection."""
         with self._lock:
             self._available()
             from .temporal import TemporalValues
@@ -516,14 +489,7 @@ class CatalogReferenceAssembly:
             return prepare_catalog(documents,source_version=source_version,bun_executable=bun_executable)
     @_active_operation
     def install_in_transaction(self,transaction: TransactionHandle,*,key_reuse: str='forbid',owner_role: str | None=None,registrar_role: str | None=None,tolerated_grantees: tuple[str,...]=(),operation_timeout_ms: int | None=None) -> Outcome[PendingCatalogInstallation | InstallRefused]:
-        """Install on the original transaction, optionally with a longer bounded DDL operation.
-
-        The installation fixes key reuse to `forbid` or `allow` (copy store).
-        The default uses the adopted host's configured operation timeout. An
-        explicit value can extend only this install operation to 180 seconds;
-        the host's statement timeout and every later operation retain their
-        existing limits.
-        """
+        """Install on the original transaction, optionally with a longer bounded DDL operation."""
         self._available()
         if key_reuse not in ('forbid', 'allow'):
             return Error(ExecutionFailure('execution_obligation', 'key_reuse must be forbid or allow'))
@@ -645,8 +611,6 @@ class CatalogReferenceAssembly:
                             or receipt_columns['target_layout_profile'][0]!=jsonb_oid
                             or receipt_columns['writer_xid'][0]!=xid8_oid):
                         return refuse('incompatible',object_class='column',object_name='truss.runtime_migration_receipt')
-                    # Resolve the active release from genesis overlaid with the
-                    # latest migration receipt, matching runtime_current_installation().
                     cursor.execute("""SELECT target_release,target_sha256,target_layout_profile,writer_xid
                         FROM ONLY truss.runtime_migration_receipt ORDER BY writer_xid DESC NULLS FIRST LIMIT 1""",prepare=False)
                     latest_receipt=cursor.fetchone()
@@ -667,10 +631,6 @@ class CatalogReferenceAssembly:
                 source_policy(manifest)
             except ValueError:
                 return refuse('incompatible')
-            # The installer owns its initialization zone: pin the qualified
-            # witness zone for this transaction, so the server default never
-            # binds the journal-horizon derivation or the retained witness.
-            # The caller's zone is saved here and restored before returning.
             cursor.execute("SELECT pg_catalog.current_setting('TimeZone')",prepare=False)
             original_zone=cursor.fetchone()[0]
             cursor.execute("SELECT pg_catalog.set_config('TimeZone','UTC',true)",prepare=False)
@@ -722,7 +682,6 @@ class CatalogReferenceAssembly:
         return result
     @_active_operation
     def upgrade_in_transaction(self,transaction: TransactionHandle) -> Outcome[PendingRuntimeUpgrade]:
-        """Refuse installation upgrades without executing SQL or changing data."""
         return Error(ExecutionFailure('execution_obligation',
             'Use RuntimeMigrations on a separate idle administrative connection; caller-owned transaction upgrades are unsupported',
             catalog_code='unsupported_profile'))
@@ -744,9 +703,6 @@ class CatalogReferenceAssembly:
                 release_id=row[1],release_sha256=row[2],layout_profile=ProfilePin(**json.loads(row[3])))
         result=self._host._run_operation(transaction,observe,function_call=True)
         if isinstance(result,Error) and result.error.sql_state in ('3F000','42883'):
-            # PostgreSQL must resolve the TABLE descriptor before its guard can
-            # execute. Only an absent installation uses the ordinary fallback;
-            # a present schema with a missing routine keeps the original error.
             def absent(cursor,observed):
                 _pin_cursor(cursor)
                 cursor.execute("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname='truss')",prepare=False)
@@ -890,10 +846,7 @@ class CatalogReferenceAssembly:
 
     @_active_operation
     def configure_module_access_in_transaction(self,transaction: TransactionHandle,grants: tuple[ModuleAccessGrant,...]) -> Outcome[PendingModuleAccessConfiguration | ModuleAccessBatchRefused]:
-        """Configure existing module-policy rows as the trusted administrator.
-
-        This does not grant raw-table privileges or install business capabilities.
-        """
+        """Configure existing module-policy rows as the trusted administrator."""
         if type(grants) is not tuple or not 1<=len(grants)<=512 or any(type(grant) is not ModuleAccessGrant for grant in grants):
             return Error(ExecutionFailure('execution_obligation','Bounded typed module grants required'))
         manifest,digest,_=_release()
@@ -1025,11 +978,7 @@ class CatalogReferenceAssembly:
 
     @_active_operation
     def traverse_in_transaction(self,transaction: TransactionHandle,*,start: TypedIdentity,hops: tuple[TraversalHop,...],maximum_objects: int=100,maximum_path_states: int=10000,maximum_bytes: int=1048576) -> Outcome[TraversalComplete | TraversalLimited | ObjectNotFound | ObjectReadInvalid | ObjectReadRefused | ObjectReadUnavailable]:
-        """Return unique terminals after 1–3 hops, or refuse the whole observation.
-
-        Limits bound logical attempted path states and output, not physical
-        PostgreSQL scans or allocation. Each call observes live membership.
-        """
+        """Return unique terminals after 1–3 hops, or refuse the whole observation."""
         from .catalog_view import CatalogDefinitionReference
         if type(start) is not TypedIdentity or type(hops) is not tuple or not 1<=len(hops)<=3:
             return Ok(ObjectReadInvalid(code='selection'))
@@ -1062,11 +1011,7 @@ class CatalogReferenceAssembly:
     @_active_operation
     def get_object_in_transaction(self,transaction: TransactionHandle,*,document_id: str,module_id: str,
                                   record_id: str,object_id: int,maximum_bytes: int=1048576) -> Outcome[ObjectFound | ObjectNotFound | ObjectReadInvalid | ObjectReadRefused | ObjectReadUnavailable]:
-        """Read complete supported logical values using current module membership.
-
-        This scalar-string profile uses authored addresses and native identities;
-        it does not claim the historical DirectRecord definition-pin profile.
-        """
+        """Read complete supported logical values using current module membership."""
         try:
             valid=all(type(v) is str and 1<=len(v.encode('utf8'))<=4096 and '\0' not in v
                       for v in (document_id,module_id,record_id))
@@ -1091,7 +1036,6 @@ class CatalogReferenceAssembly:
         return result
 
     def import_in_transaction(self,transaction: TransactionHandle,input: ImportInput | OwnedImportInput,*,documents: tuple[CatalogDocument,...],bun_executable: str='bun') -> ImportExecutionResult[Literal['host_adopted']]:
-        """Import with indexed per-record outcomes; accepted effects remain caller-owned pending."""
         from ._import_runtime import run_import
         from .imports import ImportExecutionFailed
         with self._lock:
@@ -1179,7 +1123,6 @@ class CatalogReferenceAssembly:
     def edge_import_record_in_transaction(self,transaction: TransactionHandle,*,document_id: str,module_id: str,relationship_id: str,
                                          source_endpoint: TypedIdentity,target_endpoint: TypedIdentity,values: tuple[AuthoredValue,...],
                                          order_key: OrderKey,source: MapValue | None=None) -> Outcome[EdgeImportRecord]:
-        """Build an edge import with an accepted pin; execution validates endpoints."""
         from .contracts import ProfilePin
         from .imports import EdgeImportIdentity,ImportCatalogPin
         manifest,digest,_=_release()
@@ -1205,7 +1148,6 @@ class CatalogReferenceAssembly:
     @_active_operation
     def object_import_record_in_transaction(self,transaction: TransactionHandle,*,document_id: str,module_id: str,record_id: str,
                                             values: tuple[AuthoredValue,...],source: MapValue | None=None) -> Outcome[ObjectImportRecord]:
-        """Construct import identity from actual accepted primary-key definitions."""
         from .contracts import ObjectKeySelection,ObjectKeyComponent,ReadTypeReference,QualifiedOwner,ProfilePin,TextValue
         from .imports import ObjectImportRecord,ImportCatalogPin
         from .import_runtime import ImportRuntimeContext,OwnedImportRuntimeContext
@@ -1231,7 +1173,6 @@ class CatalogReferenceAssembly:
     @_active_operation
     def reached_in_transaction(self,transaction: TransactionHandle,token: str,*,maximum_token_bytes: int=16384,
                                maximum_evidence_bytes: int=1048576,consumer_id: str | None=None) -> Outcome[ReceiptIncluded | ReceiptVisibilityUnavailable]:
-        """Resolve committed Truss effects in this authority read-only transaction; never wait."""
         from ._receipt_position import decode_receipt_position
         from .contracts import ProfilePin
         if type(maximum_token_bytes) is not int or not 1<=maximum_token_bytes<=16384 or type(maximum_evidence_bytes) is not int or not 1<=maximum_evidence_bytes<=16777216:
@@ -1262,14 +1203,12 @@ class CatalogReferenceAssembly:
     @_active_operation
     def get_edge_in_transaction(self,transaction: TransactionHandle,*,document_id: str,module_id: str,
                                 relationship_id: str,edge_id: int,maximum_bytes: int=1048576) -> Outcome[EdgeFound | EdgeNotFound | ObjectReadInvalid | ObjectReadRefused | ObjectReadUnavailable]:
-        """Read one authorized directed scalar edge, preserving exact scalar values."""
         return self._read_edges(transaction,document_id,module_id,relationship_id,edge_id=edge_id,maximum_bytes=maximum_bytes)
 
     @_active_operation
     def page_edges_in_transaction(self,transaction: TransactionHandle,*,document_id: str,module_id: str,relationship_id: str,
                                   anchor: TypedIdentity, direction: Literal['outgoing','incoming']='outgoing',limit: int=100,
                                   maximum_bytes: int=1048576,continuation: EdgePageCursor | None=None) -> Outcome[EdgePage | EdgeNotFound | ObjectReadInvalid | ObjectReadRefused | ObjectReadUnavailable]:
-        """Read a live relationship page ordered by order key, then native ID."""
         return self._read_edges(transaction,document_id,module_id,relationship_id,anchor=anchor,direction=direction,limit=limit,maximum_bytes=maximum_bytes,continuation=continuation)
 
     def _read_edges(self,transaction,document_id,module_id,relationship_id,*,edge_id=None,anchor=None,direction='outgoing',limit=100,maximum_bytes=1048576,continuation=None):
@@ -1433,7 +1372,6 @@ class CatalogReferenceAssembly:
 
     @_active_operation
     def catalog_revision_in_transaction(self,transaction: TransactionHandle,*,document_id: str | None=None) -> Outcome[CatalogRevisionProbe | CatalogRefused]:
-        """Read the current catalog revision without locking it. Optional document revision is the cache key for one accepted document."""
         from ._group_runtime import catalog_revision
         manifest,digest,_=_release()
         result=catalog_revision(self._host,transaction,manifest,digest,_pin_cursor,document_id)
@@ -1442,7 +1380,6 @@ class CatalogReferenceAssembly:
     @_active_operation
     def prepare_group_in_transaction(self,transaction: TransactionHandle,*,records: tuple[tuple[str,str,str],...],
                                      relationships: tuple[tuple[str,str,str],...]=()) -> Outcome[PreparedGroup | CatalogRefused]:
-        """One call for revision, group scope and the named type and relationship references."""
         from ._group_runtime import prepare_group
         manifest,digest,_=_release()
         result=prepare_group(self._host,transaction,manifest,digest,_pin_cursor,records,relationships)
@@ -1451,7 +1388,6 @@ class CatalogReferenceAssembly:
     @_active_operation
     def apply_in_transaction(self,transaction: TransactionHandle,input: GroupSemanticInput,request: GroupRequestSelection,*,
                              documents: tuple[CatalogDocument,...]=(),bun_executable: str='bun') -> Outcome[GroupApplicationResult]:
-        """Apply one atomic group; host owns outer commit/rollback and durability."""
         from ._group_runtime import apply_group
         manifest,digest,_=_release()
         return apply_group(self._host,transaction,input,request,documents or self._group_documents,
@@ -1459,14 +1395,12 @@ class CatalogReferenceAssembly:
 
     @_active_operation
     def complete_in_transaction(self,transaction: TransactionHandle):
-        """Observe Truss deferred completion; caller still owns outer settlement."""
         from ._preview_runtime import validate_completion
         manifest,digest,_=_release()
         return validate_completion(self._host,transaction,manifest,digest,_pin_cursor)
 
     @_active_operation
     def dry_run_in_transaction(self,transaction: TransactionHandle,input: GroupSemanticInput,*,documents: tuple[CatalogDocument,...]=()):
-        """Apply request-free, check native completion, then confirm local rollback."""
         from ._preview_runtime import validate_completion
         manifest,digest,_=_release()
         return validate_completion(self._host,transaction,manifest,digest,_pin_cursor,input=input,
@@ -1474,7 +1408,6 @@ class CatalogReferenceAssembly:
 
     @_active_operation
     def get_type_reference_in_transaction(self,transaction: TransactionHandle,*,document_id: str,module_id: str,record_id: str) -> Outcome[CatalogDefinitionReference | None | CatalogRefused]:
-        """Resolve a genuine accepted type pin using current module read/write authority."""
         from .catalog_view import CatalogDefinitionReference
         from .contracts import QualifiedOwner
         manifest,digest,_=_release()
@@ -1508,7 +1441,6 @@ class CatalogReferenceAssembly:
 
     @property
     def group_selection(self) -> CapabilitySelection[Literal['group']]:
-        """Exact supported provider selection; does not assert database readiness."""
         from .contracts import CapabilitySelection, ProfilePin
         manifest,_,_=_release()
         entries=json.loads(files('truss').joinpath('_catalog_runtime','group-profiles.json').read_bytes())['profiles']
@@ -1535,7 +1467,6 @@ class CatalogReferenceAssembly:
 
     @_active_operation
     def lookup_import_source_in_transaction(self,transaction: TransactionHandle,*,entity: HistoryEntity,maximum_bytes: int=1048576) -> Outcome[ImportSourceFound | ImportSourceAbsent | ImportSourceUnavailable]:
-        """Read committed native import provenance, including after deletion."""
         try:
             valid=type(entity) is HistoryEntity and entity.kind in ('object','edge') and type(entity.id) is int and 1<=entity.id<=9223372036854775807
             valid=valid and all(type(v) is str and 1<=len(v.encode('utf8'))<=4096 and '\0' not in v for v in (entity.document_id,entity.module_id,entity.definition_id))
@@ -1561,13 +1492,11 @@ class CatalogReferenceAssembly:
     @_active_operation
     def page_history_in_transaction(self,transaction: TransactionHandle,*,entity: HistoryEntity,cursor: HistoryCursor | None=None,
                                     maximum_events: int=4096,maximum_bytes: int=8388608) -> Outcome[HistoryPage | HistoryUnavailable]:
-        """Read one complete committed entity mutation group in journal order."""
         return self._read_history(transaction,entity,cursor,None,maximum_events,maximum_bytes)
 
     @_active_operation
     def reconstruct_in_transaction(self,transaction: TransactionHandle,*,entity: HistoryEntity,version: int,
                                    maximum_events: int=4096,maximum_bytes: int=8388608) -> Outcome[HistoricalRecord | HistoricalDeleted | HistoryUnavailable]:
-        """Return a retained full version image, or the real deletion marker."""
         if type(version) is not int or not 1<=version<=9223372036854775807:return Ok(HistoryUnavailable(reason='context'))
         return self._read_history(transaction,entity,None,version,maximum_events,maximum_bytes)
 
@@ -1604,10 +1533,7 @@ class CatalogReferenceAssembly:
 
     @_active_operation
     def register_feed_consumer_in_transaction(self, transaction: TransactionHandle, *, consumer_id: str, reader_role: str) -> Outcome[FeedConsumer]:
-        """Installation administrator enrolls a full-source consumer from genesis.
-
-        Registration and role grants remain subject to the caller's commit.
-        """
+        """Installation administrator enrolls a full-source consumer from genesis."""
         from .feed import FeedConsumer, FeedCursor
         from ._installation_privileges import _name
         from psycopg import sql
@@ -1657,11 +1583,7 @@ class CatalogReferenceAssembly:
 
     @_active_operation
     def read_feed_in_transaction(self,transaction: TransactionHandle,*,consumer_id: str,maximum_facts: int=4096,maximum_bytes: int=8388608) -> Outcome[FeedPage | FeedUnavailable]:
-        """Read the next whole committed transaction or a safe empty interval.
-
-        Polling does not acknowledge or assign a transaction ID. Read-only
-        READ COMMITTED caller transactions are supported.
-        """
+        """Read the next whole committed transaction or a safe empty interval."""
         from .feed import FeedPage,FeedCursor,FeedUnavailable
         if type(consumer_id) is not str or not consumer_id or '\0' in consumer_id or len(consumer_id.encode('utf8'))>4096 or type(maximum_facts) is not int or not 1<=maximum_facts<=65536 or type(maximum_bytes) is not int or not 1<=maximum_bytes<=16777216:
             return Ok(FeedUnavailable(reason='resource'))
@@ -1678,12 +1600,7 @@ class CatalogReferenceAssembly:
 
     @_active_operation
     def reread_feed_in_transaction(self,transaction: TransactionHandle,page: FeedPage,*,maximum_facts: int=4096,maximum_bytes: int=8388608) -> Outcome[FeedPage | FeedUnavailable]:
-        """Reproduce an original retained delivery, including after committed ACK.
-
-        Requires current source authority and the original consumer registration.
-        Does not change the checkpoint. Supports read-only READ COMMITTED.
-        The returned watermark describes this reproduction's interval frontier.
-        """
+        """Reproduce an original retained delivery, including after committed ACK."""
         from .feed import FeedPage,FeedCursor,FeedUnavailable
         if type(page) is not FeedPage or type(page.content) is not bytes or type(page.sha256) is not str or sha256(page.content).hexdigest()!=page.sha256:
             return Ok(FeedUnavailable(reason='integrity'))
@@ -1709,12 +1626,10 @@ class CatalogReferenceAssembly:
 
     @_active_operation
     def acknowledge_feed_with_receipt_in_transaction(self,transaction: TransactionHandle,page: FeedPage,*,destination_id: str,request_sha256: str,publication_id: str,receipt_bytes: bytes) -> Outcome[FeedReceiptAcknowledged | FeedUnavailable]:
-        """Retain opaque destination evidence with ACK; caller owns outer commit."""
         return self._feed_ack_receipt_operation(transaction,page,destination_id,request_sha256,publication_id,receipt_bytes,reconcile=False)
 
     @_active_operation
     def reconcile_feed_ack_in_transaction(self,transaction: TransactionHandle,page: FeedPage,*,destination_id: str,request_sha256: str,publication_id: str,receipt_bytes: bytes) -> Outcome[FeedAckReconciled | FeedUnavailable]:
-        """Fresh read-only source receipt observation, with no ACK write."""
         return self._feed_ack_receipt_operation(transaction,page,destination_id,request_sha256,publication_id,receipt_bytes,reconcile=True)
 
     def _feed_ack_receipt_operation(self,transaction,page,destination_id,request_sha256,publication_id,receipt_bytes,*,reconcile):
@@ -1783,7 +1698,6 @@ class CatalogReferenceAssembly:
     @_active_operation
     def open_feed_source_custody_in_transaction(self,transaction: TransactionHandle,
             selection: FeedSourceSelection) -> Outcome[FeedSourceCustodyHandle | FeedUnavailable]:
-        """Open a session-bound source fence; caller still settles the transaction."""
         from .feed import FeedUnavailable
         if not self._feed_source_selection_valid(selection):return Ok(FeedUnavailable(reason='context'))
         page=selection.page;manifest,digest,_=_release()
@@ -1809,7 +1723,6 @@ class CatalogReferenceAssembly:
     @_active_operation
     def renew_feed_source_custody_in_transaction(self,transaction: TransactionHandle,handle: FeedSourceCustodyHandle,
             *,phase: Literal['before_ack','ack_unresolved']) -> Outcome[FeedSourceObservation | FeedUnavailable]:
-        """Recheck and persist the custody phase; requires a writable transaction."""
         from .feed import FeedCursor,FeedUnavailable
         if not self._feed_source_handle_valid(handle) or phase not in ('before_ack','ack_unresolved'):
             return Ok(FeedUnavailable(reason='context'))
@@ -1884,7 +1797,6 @@ class CatalogReferenceAssembly:
     @_active_operation
     def reconcile_feed_ack_under_source_custody_in_transaction(self,transaction: TransactionHandle,
             handle: FeedSourceCustodyHandle,selection: FeedSourceSelection,*,receipt_bytes: bytes) -> Outcome[FeedAckReconciled | FeedUnavailable]:
-        """Observe an uncertain ACK in a fresh read-only, unassigned transaction."""
         return self._feed_source_bound_receipt(transaction,handle,selection,receipt_bytes,reconcile=True)
 
     @_active_operation
@@ -1909,11 +1821,7 @@ class CatalogReferenceAssembly:
 
     @_active_operation
     def acknowledge_feed_in_transaction(self,transaction: TransactionHandle,page: FeedPage) -> Outcome[FeedAcknowledged | FeedUnavailable]:
-        """Assert durable downstream application; CAS the exact source interval.
-
-        The caller must commit this transaction for a durable source checkpoint.
-        This does not verify downstream durability or release retention.
-        """
+        """Assert durable downstream application; CAS the exact source interval."""
         from .feed import FeedPage,FeedCursor,FeedAcknowledged,FeedUnavailable
         if type(page) is not FeedPage or sha256(page.content).hexdigest()!=page.sha256:
             return Ok(FeedUnavailable(reason='integrity'))
@@ -1989,7 +1897,6 @@ class CatalogReferenceAssembly:
     def lookup_key_in_transaction(self,transaction: TransactionHandle,*,document_id: str,module_id: str,record_id: str,key_id: str,
                                   values: tuple[str | TextValue | BooleanValue,...],original_document: bytes | None=None,maximum_bytes: int=1048576,
                                   bun_executable: str='bun') -> Outcome[ObjectFound | ObjectNotFound | ObjectReadInvalid | ObjectReadRefused | ObjectReadUnavailable]:
-        """Resolve an authored business key into complete values, native identity and version."""
         try:selection_valid=all(type(v) is str and 1<=len(v.encode('utf8'))<=4096 and '\0' not in v for v in (document_id,module_id,record_id,key_id))
         except UnicodeError:selection_valid=False
         if not selection_valid:return Ok(ObjectReadInvalid(code='selection'))

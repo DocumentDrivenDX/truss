@@ -1,5 +1,3 @@
--- Selected catalog-only component: refuse business writes before any operation.
--- Ordinary-role protection/DDL history and metadata transition closure are separate.
 CREATE FUNCTION truss.runtime_catalog_only_business_refusal_candidate() RETURNS trigger
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$
 BEGIN

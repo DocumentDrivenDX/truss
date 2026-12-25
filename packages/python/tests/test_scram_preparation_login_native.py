@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Actual SCRAM exchange under explicit disposable HBA; no human admission."""
 from pathlib import Path
 import secrets
 import time
@@ -26,8 +25,6 @@ class ScramPreparationLoginNativeTests(base.PublicCatalogRuntimeTests):
         provider = ScramPreparationLogin(params['host'], int(params.get('port', '5432')),
             params.get('dbname', params.get('user', 'postgres')), 'consumer', password)
         self.assertNotIn(password, repr(provider))
-        # Current default trust HBA must not pass the provider's libpq
-        # require_auth contract even though a password was supplied.
         with self.assertRaises(ValueError):
             provider.open_connection()
         hba = Path(self.admin.execute('SHOW hba_file').fetchone()[0])
@@ -49,8 +46,6 @@ class ScramPreparationLoginNativeTests(base.PublicCatalogRuntimeTests):
             with self.assertRaises(ValueError):
                 ScramPreparationLogin(provider.socket_directory, provider.port,
                     provider.database, provider.native_login, '').open_connection()
-            # Exercise actual absent credentials as well as provider preflight;
-            # exclude ambient password/passfile fallback from this witness.
             with patch.dict(os.environ, {}, clear=True), tempfile.NamedTemporaryFile() as empty_passfile:
                 with self.assertRaises(psycopg.OperationalError):
                     psycopg.connect(host=provider.socket_directory,port=provider.port,

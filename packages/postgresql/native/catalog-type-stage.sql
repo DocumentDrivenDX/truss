@@ -1,5 +1,3 @@
--- Internal persistence of a complete already-matched genuinely-new type batch.
--- Archive-derived candidate lineage; no public acceptance or complete report/head/finalizer.
 CREATE FUNCTION truss.runtime_stage_new_types(revision int, candidates jsonb)
 RETURNS TABLE(document_id text,module_id text,element_id text,type_id text)
 LANGUAGE plpgsql VOLATILE SECURITY INVOKER

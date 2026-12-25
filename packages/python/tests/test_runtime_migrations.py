@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Fast original recipe/registry admission controls; native proof is separate."""
 import copy
 import json
 from pathlib import Path
@@ -25,7 +24,7 @@ class MigrationRecipeTests(unittest.TestCase):
         self.assertEqual(len(digest),64)
 
     def test_skipped_release_uses_only_latest_tool_and_cycles_refuse(self):
-        """@covers US-045-AC8: metadata planning only, not native chain qualification."""
+        """@covers US-045-AC8"""
         manifest={'target':'latest','edges':[
             {'source':'old','target':'previous','direction':'forward','artifact':'first'},
             {'source':'previous','target':'latest','direction':'forward','artifact':'second'}]}
@@ -53,13 +52,12 @@ class MigrationRecipeTests(unittest.TestCase):
             RuntimeMigrations(lambda: self.fail('No connection'),Registry())
 
     def test_dynamic_initialization_policy_admits_only_the_closed_target_profile(self):
-        """@covers US-045-AC6 @covers US-045-AC7"""
+        """@covers US-045-AC6"""
         from truss._migration_verify import matches_inventory
         manifest,artifacts,_=load_recipe();profile=json.loads(artifacts[manifest['target']+'.json'])
         self.assertEqual(len(profile['initializationPolicies']),1)
         self.assertEqual(profile['initializationAlternatives'],[])
         self.assertEqual(profile['definitionAlternatives'],[])
-        # An installation without the new custody policy is never admitted by inventory alone.
         legacy=copy.deepcopy(profile);del legacy['initializationPolicies']
         self.assertFalse(matches_inventory(profile['inventory'],legacy))
 

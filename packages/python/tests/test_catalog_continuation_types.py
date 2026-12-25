@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Typed catalog continuation tokens and source expectations reject bad carriers."""
 import unittest
 
 from truss.catalog_results import (CatalogDocumentExpectation, CatalogCASConflict,

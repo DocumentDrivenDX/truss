@@ -1,4 +1,4 @@
-/** CONTRACT-007 draft bound facade; obtaining a handle performs no native I/O. */
+// CONTRACT-007
 import type {Outcome, TransactionHandle} from './truss-execution-v0.1';
 import type {CapabilitySelection} from './truss-capability-readiness-v0.1';
 import type {DirectLookupRequest, DirectLookupResult, DirectPageRequest, DirectPageResult} from './truss-direct-read-v0.1';

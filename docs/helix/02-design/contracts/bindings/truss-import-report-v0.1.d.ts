@@ -1,4 +1,5 @@
-/** CONTRACT-004/007 candidate; index coverage and counts need semantic validation. */
+// CONTRACT-004
+// CONTRACT-007
 import type {ProfilePin} from './truss-acceptance-input-v0.1';
 import type {TypedIdentity} from './truss-history-v0.1';
 import type {SelectedMutationConfiguration} from './truss-mutation-configuration-v0.1';
@@ -11,7 +12,6 @@ export type ImportRecordOutcome = IndexedOutcome & ({
 } | {
   readonly outcome: 'rejected'; readonly code: string; readonly path?: string;
 } | {
-  /** Submitted to the writer, but no confirmed application/rejection result was observed. */
   readonly outcome: 'attempt_unknown'; readonly recoveryReference: string;
   readonly identity?: TypedIdentity;
 });
@@ -25,7 +25,6 @@ export type ImportBatchDisposition = Batch & ({
 } | {
   readonly disposition: 'commit_unknown'; readonly recoveryReference: string;
 } | {
-  /** Cleanup/transaction termination remains unresolved; commit may not have been sent. */
   readonly disposition: 'transaction_unresolved'; readonly recoveryReference: string;
 });
 export interface ImportReport {
@@ -34,12 +33,10 @@ export interface ImportReport {
   readonly inputCount: string;
   readonly executedCatalogRevision: string;
   readonly importProfile: ProfilePin;
-  /** Selected once for the attempt; actual per-batch admission needs trusted evidence. */
   readonly selectedConfiguration: SelectedMutationConfiguration;
   readonly inputSha256: string;
   readonly execution: 'engine_owned' | 'host_adopted' | 'outer_engine_scope';
   readonly status: 'processed' | 'interrupted';
-  /** Original input order. Observed creation does not establish committed durability. */
   readonly outcomes: readonly ImportRecordOutcome[];
   readonly batches: readonly ImportBatchDisposition[];
   readonly unprocessedIndices: readonly string[];

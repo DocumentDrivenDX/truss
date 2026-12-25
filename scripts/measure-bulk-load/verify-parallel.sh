@@ -1,5 +1,4 @@
 #!/bin/bash
-# usage: verify-parallel.sh SOCKET_DIR N
 SOCK=$1; N=$2; HERE=$(cd "$(dirname "$0")" && pwd)
 P="${TRUSS_PG_BIN:-$(dirname "$(command -v psql)")}/psql -h $SOCK -U ${TRUSS_PG_USER:-truss_local_admin} -d ${TRUSS_PG_DB:-truss_local} -X -Atq -v ON_ERROR_STOP=1"
 read MIN MAX < <($P -F' ' -c "SELECT min(id), max(id) FROM truss.object")

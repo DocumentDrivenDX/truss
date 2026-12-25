@@ -1,4 +1,3 @@
-/** Same-store physical mapping; no native custody is established by this declaration. */
 import type {ExactArtifact,ProfilePin} from './truss-acceptance-input-v0.1';
 import type {KeyMigrationAttempt} from './truss-key-profile-migration-v0.1';
 export interface HeldMigrationLocator {readonly state:'held';readonly storageRowId:string;readonly rowEvidence:ExactArtifact}
