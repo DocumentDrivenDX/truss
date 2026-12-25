@@ -269,7 +269,7 @@ Truss compile/check pairs leave Weft in L0.
 |---|---|
 | UMF capacity bounds the whole migration | L0 first, because it moves existing code. Then L1 and L2, so that Python and Rust are verified early. The coupling of L3 and L5 is stated above |
 | The Truss Python host and UMF's host-side table engine drift into two host runners | ADR-015 D14 makes them one host runner per language. Its home repository is settled in stage 0 |
-| Fixed functions with statements between them cost more round trips than PL/pgSQL loops | Set-based statements per function; measure each family before switching against ADR-014's 0.08 ms-per-document bar (ADR-015 D18) |
+| Fixed functions with statements between them cost more round trips than PL/pgSQL loops | Set-based statements per function; measure each family before switching against ADR-014's 0.08 ms-per-document bar, read per document in grouped writes (ADR-015 D18) |
 | An error in the shared logic reaches every host | Fixtures written from the contracts by someone other than the logic's author; UMF's fixtures through every interface; the audit |
 | The Python host mixes old and new paths on one database | One family switches per release, with a migration where the stored form changes (D8) |
 | cgo distribution for Go | ADR-015 D11's table |
