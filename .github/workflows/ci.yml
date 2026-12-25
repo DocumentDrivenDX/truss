@@ -384,6 +384,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             packages/python/examples
+            packages/python/tests
             fixtures/truss-db/dump
             README.md
       - uses: actions/setup-python@v5
@@ -401,9 +402,12 @@ jobs:
           "$RUNNER_TEMP/q/bin/python" -c 'import importlib.metadata as m,re,sys;names={re.sub(r"[-_.]+","-",d.metadata["Name"]).lower() for d in m.distributions()};bad=names&{"mini-racer","py-mini-racer","quickjs","py-quickjs","dukpy","js2py","pythonmonkey","pyv8","stpyv8","pyexecjs","javascript","pyduktape","pyduktape2","nodejs-bin","nodejs-wheel","nodejs-wheel-binaries","node-bin","deno","bun","wasmtime","wasmer","wasmer-compiler-cranelift","wasmer-compiler-llvm","wasmer-compiler-singlepass","pywasm","pywasm3","wasm3","extism","wasmedge","wasmedge-sdk","pyodide","pyodide-py"};sys.exit("JavaScript or Wasm engine in the installed closure: "+", ".join(sorted(bad)) if bad else 0)'
           cp -r packages/python/examples "$RUNNER_TEMP/examples"
           cd "$RUNNER_TEMP"
-          "$RUNNER_TEMP/q/bin/python" examples/quickstart.py "$RUNNER_TEMP/truss-demo" | tee out.json
+          "$RUNNER_TEMP/q/bin/python" "$GITHUB_WORKSPACE/packages/python/tests/server_root.py" sh -c '
+            "$RUNNER_TEMP/q/bin/python" examples/quickstart.py "$TRUSS_TEST_SERVER_ROOT/demo"' > out.json
+          cat out.json
           "$RUNNER_TEMP/q/bin/python" -c 'import json;d=json.load(open("out.json"));assert d=={"catalog":"accepted","mutation":"committed","lookup":"found","query":"relationship","feed_transactions":d["feed_transactions"],"ack":"committed"} and d["feed_transactions"]>=1,d'
       - name: Canonical dump of two independent quickstart installs (CONTRACT-017)
         run: |
-          "$RUNNER_TEMP/q/bin/python" fixtures/truss-db/dump/prove.py "$RUNNER_TEMP/examples/quickstart.py" \
-            "$RUNNER_TEMP/dump-a" "$RUNNER_TEMP/dump-b" "$RUNNER_TEMP/dump-c"
+          "$RUNNER_TEMP/q/bin/python" packages/python/tests/server_root.py sh -c '
+            "$RUNNER_TEMP/q/bin/python" fixtures/truss-db/dump/prove.py "$RUNNER_TEMP/examples/quickstart.py" \
+              "$TRUSS_TEST_SERVER_ROOT/dump-a" "$TRUSS_TEST_SERVER_ROOT/dump-b" "$TRUSS_TEST_SERVER_ROOT/dump-c"'

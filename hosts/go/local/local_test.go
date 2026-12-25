@@ -25,6 +25,18 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+func TestMain(m *testing.M) {
+	if os.Getenv("TRUSS_TEST_SERVER_ROOT") == "" {
+		python, err := exec.LookPath("python3")
+		if err == nil {
+			err = syscall.Exec(python, append([]string{python, "../../../packages/python/tests/server_root.py"}, os.Args...), os.Environ())
+		}
+		fmt.Fprintln(os.Stderr, "run the tests under server_root.py:", err)
+		os.Exit(1)
+	}
+	os.Exit(m.Run())
+}
+
 func must(t *testing.T, err error) {
 	t.Helper()
 	if err != nil {
@@ -71,25 +83,9 @@ func openTestStore(ctx context.Context, o Options) (*Store, error) {
 
 func testRoot(t *testing.T, prefix string) string {
 	t.Helper()
-	run := os.Getenv("TRUSS_TEST_SERVER_ROOT")
-	parent := run
-	if run == "" {
-		parent = "../../../.cache"
-		must(t, os.MkdirAll(parent, 0700))
-	}
-	parent, err := filepath.Abs(parent)
+	root, err := os.MkdirTemp(os.Getenv("TRUSS_TEST_SERVER_ROOT"), prefix)
 	must(t, err)
-	parent, err = filepath.EvalSymlinks(parent)
-	must(t, err)
-	root, err := os.MkdirTemp(parent, prefix)
-	must(t, err)
-	t.Cleanup(func() {
-		if t.Failed() && run == "" {
-			t.Logf("test logs in %s", root)
-		} else {
-			must(t, os.RemoveAll(root))
-		}
-	})
+	t.Cleanup(func() { must(t, os.RemoveAll(root)) })
 	return root
 }
 

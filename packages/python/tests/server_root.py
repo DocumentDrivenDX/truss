@@ -1,5 +1,8 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""One folder per test run for PostgreSQL data; servers in it stop when the run ends or gets SIGTERM."""
+"""One folder per test run for PostgreSQL data; servers in it stop when the run ends or gets SIGTERM.
+
+Usage: server_root.py CMD... runs CMD with such a folder, named in TRUSS_TEST_SERVER_ROOT.
+"""
 import atexit
 import os
 from pathlib import Path
@@ -7,8 +10,10 @@ import re
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import time
+import traceback
 
 _VARIABLE = 'TRUSS_TEST_SERVER_ROOT'
 
@@ -17,14 +22,36 @@ def server_root():
     """The run's folder. The first process to ask owns it; its children inherit it."""
     if _VARIABLE not in os.environ:
         os.environ[_VARIABLE] = tempfile.mkdtemp(prefix='truss-tests-', dir=Path('/tmp').resolve())
-        atexit.register(_remove, Path(os.environ[_VARIABLE]))
+        atexit.register(_close, Path(os.environ[_VARIABLE]))
         signal.signal(signal.SIGTERM, _interrupt)
     return Path(os.environ[_VARIABLE])
+
+
+def run(command, **variables):
+    """The exit status of a command in its own process group, which is killed if this process is interrupted."""
+    server_root()
+    with subprocess.Popen(command, env=dict(os.environ, **variables), process_group=0) as child:
+        try:
+            return child.wait()
+        finally:
+            if child.returncode is None:
+                os.killpg(child.pid, signal.SIGKILL)
 
 
 def _interrupt(signum, frame):
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
     raise KeyboardInterrupt
+
+
+def _close(root):
+    """Python ignores an exception in an exit handler, so a failed cleanup sets the exit status itself."""
+    try:
+        _remove(root)
+    except BaseException:
+        traceback.print_exc()
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os._exit(1)
 
 
 def _remove(root):
@@ -50,3 +77,7 @@ def _servers(root):
     processes = (line.split(None, 1) for line in listing.stdout.splitlines())
     return [(int(pid), command) for pid, command in processes
             if re.search(rf'\b(postgres|pg_ctl|initdb)\b.*{re.escape(str(root))}/', command)]
+
+
+if __name__ == '__main__':
+    sys.exit(run(sys.argv[1:]))
