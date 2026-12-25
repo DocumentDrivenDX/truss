@@ -2,6 +2,7 @@
 from hashlib import sha256
 import json
 import struct
+from types import SimpleNamespace
 
 import psycopg
 import pytest
@@ -179,6 +180,21 @@ def test_a_mid_stream_refusal_rolls_the_whole_load_back(database, loader_binary)
                for t in ('object', 'edge', 'key_bucket_guard', 'object_key_bucket', 'graph_copy_item'))
     assert database.execute('SELECT writing FROM truss.graph_copy_state').fetchone() == (False,)
     assert surface_shape(database) == before
+
+
+class ReportedSegments(list):
+    report = SimpleNamespace(rows=100)
+
+
+@pytest.mark.parametrize('reason, segments_of', (
+    ('BULK_RECEIPT_MISMATCH', lambda database, xid: ReportedSegments(segments_for(database, xid))),
+))
+def test_segments_that_disagree_with_the_load_are_refused(database, loader_binary, reason, segments_of):
+    install_copy_store(database)
+    with pytest.raises(BulkLoadRefused) as caught:
+        load_single_transaction(database, lambda xid: segments_of(database, xid))
+    assert caught.value.reason == reason
+    process_native.assert_empty_graph(database)
 
 
 def test_an_open_transaction_refuses_before_the_load_starts(database, loader_binary):

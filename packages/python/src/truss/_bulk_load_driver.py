@@ -166,6 +166,16 @@ def verify_multiplicity(connection) -> None:
             'the loaded rows leave an endpoint outside its relationship\'s catalog multiplicity')
 
 
+def verify_receipts(report, receipts: dict[str, CopyReceipt]) -> None:
+    if report is None:
+        return
+    total_rows = sum(receipt.rows for receipt in receipts.values())
+    if total_rows != report.rows:
+        raise BulkLoadRefused(
+            'BULK_RECEIPT_MISMATCH',
+            f'the loader report summarizes {report.rows} rows; the transport delivered {total_rows}')
+
+
 def load_single_transaction(connection, segments_of: Callable[[str], Iterable[tuple[str, Iterable]]],
                             loader: LoaderBinding | None = None) -> LoadReport:
     require_idle_connection(connection)
@@ -180,6 +190,7 @@ def load_single_transaction(connection, segments_of: Callable[[str], Iterable[tu
         segments = segments_of(xid)
         receipts = stream_load(connection, segments)
         report = getattr(segments, 'report', None)
+        verify_receipts(report, receipts)
         if report is not None:
             reserve_loader_sequences(connection, report)
         build_write_surface(connection, plan)

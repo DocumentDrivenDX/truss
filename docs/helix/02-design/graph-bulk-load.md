@@ -90,7 +90,8 @@ host connection:
    the loader renders later batches (pipelined). The CLI validates and renders explicit
    batches in order, scanning each batch for NUL before evaluating its records. For
    Python's logical batch, the CLI scans all records before rendering any chunk
-   (`LOADER_NUL_REFUSED`) and emits each guard key once across those chunks.
+   (`LOADER_NUL_REFUSED`) and emits each guard key once across those chunks. A loader report that
+   disagrees with the delivered rows is refused (`BULK_RECEIPT_MISMATCH`).
 3. **Build.** `SET CONSTRAINTS ALL IMMEDIATE` (fires the deferred commit checks; `CREATE INDEX` refuses
    while trigger events are pending), rebuild indexes and foreign keys, ANALYZE.
 4. **End.** Call `copy_end` and commit. The transaction lock releases at commit or rollback.

@@ -7,7 +7,7 @@ from psycopg import pq
 
 from truss._bulk_load_catalog import BulkLoadRefused, LoaderBinding
 from truss._bulk_load_driver import (preflight_installed_store, require_idle_connection,
-                                     verify_multiplicity)
+                                     verify_multiplicity, verify_receipts)
 from truss._bulk_load_process import reserve_loader_sequences
 from truss._bulk_load_transport import CopyReceipt, stream_segment
 
@@ -225,11 +225,7 @@ def load_parallel(connection, worker_connections: Iterable,
             if state.error is not None:
                 raise state.error
             closing = getattr(segments, 'report', None)
-            total_rows = sum(receipt.rows for receipt in state.receipts.values())
-            if closing is not None and total_rows != closing.rows:
-                raise BulkLoadRefused(
-                    'BULK_RECEIPT_MISMATCH',
-                    f'the loader report summarizes {closing.rows} rows; the transport delivered {total_rows}')
+            verify_receipts(closing, state.receipts)
             if closing is not None:
                 reserve_loader_sequences(connection, closing)
             verify_multiplicity(connection)
