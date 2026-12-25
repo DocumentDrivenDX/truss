@@ -114,5 +114,5 @@ $$;
 REVOKE ALL ON FUNCTION truss.catalog_temporal_declarations_valid(jsonb,jsonb,jsonb) FROM PUBLIC;
 
 CREATE FUNCTION truss.catalog_temporal_support_profile() RETURNS jsonb
-LANGUAGE sql IMMUTABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$ SELECT '{"identity":"truss-fresh-catalog-temporal-support","version":"0.2","sha256":"d73dee86befef723470855eab7baacf25ce90ee0b578b140377f23780352f779"}'::jsonb; $$;
+LANGUAGE sql IMMUTABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS $$ SELECT '{"identity":"truss-fresh-catalog-temporal-support","version":"0.2","sha256":"e20ade63748a104a8650389a9413d424410f70c13c77f515914fbfbed3a6da18"}'::jsonb; $$;
 REVOKE ALL ON FUNCTION truss.catalog_temporal_support_profile() FROM PUBLIC;

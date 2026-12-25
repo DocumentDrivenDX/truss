@@ -20,7 +20,7 @@ from truss.recovery_registry import HostRecoveryRegistry
 
 PRIOR_TARGET = '61ef89a2372aa44f690b9db1bab20ced3548adff81a9d6786400f19317bbd353'
 PRIOR_RELEASE = 'truss-catalog-runtime/0.76-candidate'
-QUALIFIED_TARGET = '3cdc87bb7bce5560970fd605eb7f839e0460a0b0c1bd0c463359b6ec5490515b'
+QUALIFIED_TARGET = '9f0492dbdbedd557d02d6c1342fccd5614d2f7084c641863c6e7e9bfd2136447'
 QUALIFIED_LAYOUT_SHA256 = '0534ee7135f4175050b46da09eabfd49910110cbedba759113e3e5255705c128'
 STAND_IN_BODY = b'{"standIn":"pre-F1 endpoint evidence replaced by F1m qualification test"}'
 STAND_IN_SHA256 = '3eb40e866f7a37195a4cca227b6184102356c31a2de527d7397e3c442820c55d'

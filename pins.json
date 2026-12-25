@@ -5,12 +5,12 @@
   },
   "umf_core": {
     "version": "0.10.24",
-    "note": "umf-core in packages/python/pyproject.toml"
+    "note": "umf-core in packages/python/pyproject.toml and the temporal inspector enrolled in packages/python/src/truss/_temporal_owner/manifest.json"
   },
   "umf_prepared_wasm": {
     "ref": "8d71759f3148075f436ba7f70ac97e2c019ea4f1",
     "tag": "umf-v0.10.24",
-    "note": "UMF revision CI builds umf-prepared-wasm from; the tag must name the umf_core version"
+    "note": "UMF revision CI builds umf-prepared-wasm from and the source of the temporal inspector resources; the tag must name the umf_core version"
   },
   "umf_engine": {
     "rev": "554679eb508367c4449ff989718ee335322b27f4",

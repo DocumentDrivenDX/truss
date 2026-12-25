@@ -52,7 +52,7 @@ def _inspector():
         manifest_digest=sha256(manifest_raw).hexdigest()
         if native['files'].get('../_temporal_owner/manifest.json')!=manifest_digest:
             raise ValueError('Exact enrolled inspection owner required')
-        if (set(manifest)!={'distribution','version','sourceSha256','sourceCommit','installedFiles','maximumWork'}
+        if (set(manifest)!={'distribution','version','sourceSha256','sourceCommit','installedFiles','nativeFiles','maximumWork'}
                 or manifest['distribution']!='umf-core' or manifest['sourceSha256']!=source_digest
                 or type(manifest['sourceCommit']) is not str or len(manifest['sourceCommit'])!=40
                 or any(c not in '0123456789abcdef' for c in manifest['sourceCommit'])
@@ -65,13 +65,18 @@ def _inspector():
         if getattr(umf,'__version__',None)!=manifest['version']:
             raise ValueError('Actual inspection runtime and distribution version must agree')
         owner=files('umf')
-        expected=manifest['installedFiles']
+        native=manifest['nativeFiles']
+        if (type(manifest['installedFiles']) is not dict or type(native) is not dict
+                or any(type(v) is not list or not v or any(type(d) is not str for d in v) for v in native.values())
+                or set(native)&set(manifest['installedFiles'])):
+            raise ValueError('Complete actual inspection binding files required')
+        expected={**manifest['installedFiles'],**{name:None for name in native}}
         if type(expected) is not dict or not {'__init__.py','rust_codegen.py','_rust.py'}<=set(expected):
             raise ValueError('Complete actual inspection binding files required')
         for name,digest in expected.items():
             if type(name) is not str or Path(name).is_absolute() or '..' in Path(name).parts:
                 raise ValueError('Closed installed inspector module path required')
-            if sha256(owner.joinpath(name).read_bytes()).hexdigest()!=digest:
+            if sha256(owner.joinpath(name).read_bytes()).hexdigest() not in (native[name] if digest is None else (digest,)):
                 raise ValueError('Actual installed inspection module source changed')
         owner_root=Path(umf.__file__).resolve().parent
         loaded_native=Path(_rust._rust_core.__file__).resolve()
