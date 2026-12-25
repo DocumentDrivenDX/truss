@@ -9,6 +9,8 @@ UMF documents. The shipped product is the Python package `umf-truss` (`packages/
 - `pip install "dist/*.whl[local,native,query]" pytest pytest-xdist`, then
   `cd packages/python/tests && pytest -n 4 -m "not slow"`
 - `python packages/python/examples/quickstart.py /tmp/truss-demo` must keep working.
+- After any change to installed SQL, run `python scripts/inventory-routines.py` (without `--check`, with the checkout
+  installed editable) and commit `docs/helix/02-design/inventory/routines.json`; CI runs it with `--check`.
 - CI (`.github/workflows/ci.yml`) runs the same on Linux. Run native checks only on your own
   platform. Never start PostgreSQL on TCP; `LocalPostgres` uses a private Unix socket.
 

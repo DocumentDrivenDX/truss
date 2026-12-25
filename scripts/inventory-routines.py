@@ -7,6 +7,17 @@ writes docs/helix/02-design/inventory/routines.json (ADR-015 D4 counting rule).
 
     python scripts/inventory-routines.py            # rewrite the data file
     python scripts/inventory-routines.py --check    # fail if the file has drifted
+
+Run it without --check after any change to installed SQL, with the checkout installed
+editable (`pip install -e packages/python[local,native,query]`); it refuses an install whose
+SQL differs from this checkout. Role names carry a per-installation random suffix
+(`truss_<role>_<16 hex>`); it is replaced by `<installation>` so that two installs agree.
+
+Routines come from two sets, reported apart: the release baseline (`_catalog_runtime`)
+and the bootstrap definers (`_security_bootstrap`). The bootstrap set is installed by
+separate installers that need enrolled modules, subjects and bindings; the installers
+this script can drive are run, and the rest are read from their SQL source and flagged
+`installed: false`.
 """
 import argparse
 import difflib
@@ -14,14 +25,16 @@ import json
 import re
 import sys
 import tempfile
+import truss
 from pathlib import Path
 
 import psycopg
-from truss import CatalogRuntimeConfiguration, LocalPostgres, Ok, adopt_psycopg_host, create_reference_assembly
+from truss import CatalogDocument, ModuleAccessGrant, CatalogRuntimeConfiguration, LocalPostgres, Ok, adopt_psycopg_host, create_reference_assembly
 
 ROOT = Path(__file__).resolve().parent.parent
 OUTPUT = ROOT / 'docs/helix/02-design/inventory/routines.json'
 SOURCE_ROOT = ROOT / 'packages/python/src/truss'
+EXAMPLE = ROOT / 'packages/python/examples/notes.umf.json'
 SOURCE_DIRECTORIES = ('_catalog_runtime', '_security_bootstrap')
 CREATE = re.compile(r'create\s+(?:or\s+replace\s+)?(?:function|procedure)\s+(?:(\w+)\.)?"?(\w+)"?\s*\(', re.I)
 ROLE = re.compile(r'\b(truss_[a-z]+)_[0-9a-f]{16}\b')
@@ -52,6 +65,32 @@ ORDER BY 1, 2
 """
 
 
+BOOTSTRAP_HEADER = re.compile(
+    r'create\s+(?:or\s+replace\s+)?function\s+(?:(\w+)\.)?(\w+)\s*\((.*?)\)\s*returns\b(.*?)\bas\s+\$', re.I | re.S)
+SET_CLAUSE = re.compile(r'\bset\s+([a-z_]+)\s*(?:=|to)\s*([^\n]*?)(?=\s+(?:as|set|security)\b|\s*$)', re.I)
+
+
+def bootstrap_sources():
+    found = []
+    for path in sorted((SOURCE_ROOT / '_security_bootstrap').glob('*.sql')):
+        for schema, name, arguments, tail in BOOTSTRAP_HEADER.findall(path.read_text(encoding='utf-8')):
+            found.append({
+                'schema': schema or 'truss', 'name': name, 'arguments': ' '.join(arguments.split()),
+                'prosecdef': 'security definer' in tail.lower(),
+                'source_file': path.relative_to(ROOT).as_posix()})
+    return found
+
+
+def check_checkout():
+    installed = Path(truss.__file__).resolve().parent
+    for directory in SOURCE_DIRECTORIES:
+        names = {path.name for path in (SOURCE_ROOT / directory).glob('*.sql')}
+        if names != {path.name for path in (installed / directory).glob('*.sql')} or any(
+                (SOURCE_ROOT / directory / name).read_bytes() != (installed / directory / name).read_bytes()
+                for name in names):
+            raise SystemExit(f'installed truss ({installed}) has SQL that differs from this checkout; reinstall it')
+
+
 def source_files():
     found = {}
     for directory in SOURCE_DIRECTORIES:
@@ -59,6 +98,81 @@ def source_files():
             for schema, name in CREATE.findall(path.read_text(encoding='utf-8')):
                 found.setdefault((schema or '', name), set()).add(path.relative_to(ROOT).as_posix())
     return found
+
+
+SKIPPED = {}
+
+
+def bootstrap_installers():
+    from truss import (_preparation_catalog_cut as cut, _preparation_source_epoch as marker,
+                       _security_catalog_read_cut_installation as read_cut,
+                       _security_catalog_subject_installation as subject,
+                       _security_graph_epoch_read as graph, _security_preparation_authority as authority,
+                       _security_source_epoch_installation as epoch,
+                       _security_home_installation as homes_module)
+    role = {'executor_role': 'inventory_person'}
+    holder = {}
+
+    def source_marker(host, transaction):
+        holder['marker'] = marker.bootstrap_preparation_source_marker_in_transaction(host, transaction)
+        return holder['marker']
+
+    def source_epoch(host, transaction):
+        return epoch.bootstrap_source_epoch_infrastructure_in_transaction(
+            host, transaction, installation_identity=holder['marker'].value.installation_id.encode())
+
+    def homes(host, transaction):
+        return homes_module.bootstrap_security_homes_in_transaction(
+            host, transaction, installation_identity=holder['marker'].value.installation_id.encode(),
+            authored_profile=b'inventory-profile', max_retained=32)
+
+    def bound(function):
+        def run(host, transaction):
+            return function(host, transaction, **role)
+        run.__name__ = function.__name__
+        return run
+
+    return (source_marker, source_epoch, bound(cut.bootstrap_preparation_catalog_cut_in_transaction),
+            homes, bound(read_cut.bootstrap_catalog_read_table_cut_issuer_in_transaction),
+            bound(subject.bootstrap_role_catalog_cut_issuer_in_transaction),
+            bound(graph.bootstrap_graph_epoch_read_cut_in_transaction),
+            bound(authority.bootstrap_preparation_authority_lock_in_transaction),
+            bound(authority.bootstrap_preparation_data_authority_lock_in_transaction),
+            subject.bootstrap_owned_action_role_cut_in_transaction)
+
+
+def accept_document(params, admin, installed):
+    admin.execute('CREATE ROLE inventory_person LOGIN')
+    admin.execute(psycopg.sql.SQL('GRANT {} TO inventory_person WITH SET FALSE').format(
+        psycopg.sql.Identifier(installed.registrar_role)))
+    documents = (CatalogDocument('notes', 'r1', EXAMPLE.read_bytes()),)
+    with psycopg.connect(**dict(params, user='inventory_person'), autocommit=True,
+                         options='-c statement_timeout=60000') as person:
+        person.execute('BEGIN')
+        host = adopt_psycopg_host(person, statement_timeout_ms=60000, operation_timeout_ms=60000)
+        transaction = host.adopt_transaction(access_mode='read_write').value
+        assembly = create_reference_assembly(CatalogRuntimeConfiguration(), host).value
+        prepared = assembly.prepare_catalog(documents)
+        result = assembly.accept_in_transaction(transaction, prepared, request_key='inventory-register',
+                                                origin_bytes=b'{"x-action":"register"}')
+        if not isinstance(result, Ok):
+            raise RuntimeError(f'accept failed: {result!r}')
+        host.detach()
+        person.commit()
+    admin.execute('CREATE ROLE inventory_writer NOLOGIN')
+    admin.execute('BEGIN')
+    host = adopt_psycopg_host(admin, statement_timeout_ms=60000, operation_timeout_ms=60000)
+    transaction = host.adopt_transaction(access_mode='read_write').value
+    assembly = create_reference_assembly(CatalogRuntimeConfiguration(), host).value
+    result = assembly.configure_module_access_in_transaction(transaction, (
+        ModuleAccessGrant('notes', 'notes', 'inventory_reader', 'inventory_writer'),))
+    if not isinstance(result, Ok):
+        raise RuntimeError(f'module access failed: {result!r}')
+    host.detach()
+    admin.commit()
+    admin.execute('GRANT inventory_reader, inventory_writer TO inventory_person WITH SET FALSE')
+    admin.execute(psycopg.sql.SQL('REVOKE {} FROM inventory_person').format(
+        psycopg.sql.Identifier(installed.registrar_role)))
 
 
 def install(directory):
@@ -74,8 +188,23 @@ def install(directory):
             installed = assembly.value.install_in_transaction(transaction.value)
             if not isinstance(installed, Ok):
                 raise RuntimeError(f'install failed: {installed!r}')
+            installed_roles = installed
             host.detach()
             connection.commit()
+            connection.execute('CREATE ROLE inventory_reader NOLOGIN')
+            accept_document(params, connection, installed_roles.value)
+            for installer in bootstrap_installers():
+                connection.execute('BEGIN')
+                host = adopt_psycopg_host(connection, statement_timeout_ms=60000, operation_timeout_ms=60000)
+                transaction = host.adopt_transaction(access_mode='read_write')
+                result = installer(host, transaction.value)
+                host.detach()
+                if isinstance(result, Ok):
+                    connection.commit()
+                    SKIPPED.pop(installer.__name__, None)
+                else:
+                    connection.rollback()
+                    SKIPPED[installer.__name__] = repr(host._custody.last_attempt.error)
             return (connection.execute(ROUTINES).fetchall(), connection.execute(TRIGGERS).fetchall(),
                     connection.execute(TABLES).fetchall())
 
@@ -94,12 +223,16 @@ def closure(start, bodies):
 def build(routines, triggers, tables):
     files = source_files()
     bodies = {row[1]: row[9] or '' for row in routines if row[0] == 'truss'}
+    bootstrap = bootstrap_sources()
+    bootstrap_names = {(b['schema'], b['name']) for b in bootstrap}
     out_routines = []
     for schema, name, args, kind, definer, config, acl, owner, language, _ in routines:
         sources = sorted(files.get((schema, name), files.get(('', name), ())))
         out_routines.append({
             'schema': schema, 'name': name, 'arguments': args, 'kind': kind, 'language': language,
             'prosecdef': definer, 'proconfig': sorted(config or []), 'proacl': acl, 'proowner': owner,
+            'search_path_set': any(c.startswith('search_path=') for c in (config or [])),
+            'origin': 'bootstrap' if (schema, name) in bootstrap_names else 'release',
             'source_files': sources})
     out_triggers = []
     for schema, table, name, enabled, definition, fschema, function, fargs in triggers:
@@ -111,10 +244,27 @@ def build(routines, triggers, tables):
                    'force_row_security': force, 'acl': acl, 'partition': part}
                   for s, n, k, o, rls, force, acl, part in tables]
     definers = sum(1 for r in out_routines if r['prosecdef'])
+    installed_names = {(r['schema'], r['name']) for r in out_routines}
+    for entry in bootstrap:
+        entry['installed'] = (entry['schema'], entry['name']) in installed_names
+    release_definers = sum(1 for r in out_routines if r['prosecdef'] and r['origin'] == 'release')
+    bootstrap_definers = sum(1 for b in bootstrap if b['prosecdef'])
+    plain = [t for t in out_tables if t['kind'] == 'r' and not t['partition']]
     return {
         'counts': {'routines': len(out_routines), 'security_definer': definers,
+                   'security_definer_release': release_definers,
+                   'security_definer_bootstrap_source': bootstrap_definers,
+                   'security_definer_total': release_definers + bootstrap_definers,
+                   'bootstrap_definers_installed': sum(1 for b in bootstrap if b['prosecdef'] and b['installed']),
                    'triggers': len(out_triggers), 'tables': len(out_tables),
                    'routines_without_source_file': sum(1 for r in out_routines if not r['source_files'])},
+        'reconciliation': {
+            'distinct_trigger_names': len({t['name'] for t in out_triggers}),
+            'trigger_instances': len(out_triggers),
+            'plain_tables': len(plain),
+            'partitioned_tables': sum(1 for t in out_tables if t['kind'] == 'p'),
+            'partitions': sum(1 for t in out_tables if t['partition'])},
+        'bootstrap_sources': bootstrap,
         'routines': out_routines, 'triggers': out_triggers, 'tables': out_tables}
 
 
@@ -122,12 +272,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('--check', action='store_true', help='fail when the committed file differs')
     arguments = parser.parse_args()
+    check_checkout()
     with tempfile.TemporaryDirectory(prefix='truss-inventory-') as directory:
         data = build(*install(Path(directory)))
     data = json.loads(ROLE.sub(r'\1_<installation>', json.dumps(data)))
     for row in data['routines'] + data['tables']:
         key = 'proacl' if 'proacl' in row else 'acl'
         row[key] = sorted(row[key]) if row[key] is not None else None
+    data['bootstrap_installers_not_run'] = sorted(SKIPPED)
     text = json.dumps(data, indent=2, sort_keys=True) + '\n'
     if not arguments.check:
         OUTPUT.parent.mkdir(parents=True, exist_ok=True)
