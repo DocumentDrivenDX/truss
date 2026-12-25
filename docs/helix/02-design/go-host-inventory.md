@@ -166,8 +166,8 @@ ADR-015 does not name this package. It starts and supervises a private PostgreSQ
 socket and proves the server's identity. It decides nothing about Truss storage, so it is **I/O**
 and stays, with two caveats: it carries a few data statements that the thinness check lists by
 name, and it holds its store identity (the installed release) in Go. The Python host has a smaller
-equivalent over `pgserver`. The owner should decide whether this 4.5k-line process-management layer
-belongs in "minimal native I/O" or in a separate, optional module (question 1 in the summary).
+equivalent over `pgserver`. The owner should decide whether this 2.7k-line process-management layer
+belongs in "minimal native I/O" or in a separate, optional module.
 
 | File (lines) | Function or type | What it does | Class | Layer, stage | Deleted by |
 |---|---|---|---|---|---|
@@ -190,7 +190,7 @@ belongs in "minimal native I/O" or in a separate, optional module (question 1 in
 
 | Path (lines) | What it does | After G12 |
 |---|---|---|
-| `truss_test.go`, `install_test.go`, `apply_batch_test.go`, `copy_test.go`, `catalog_test.go`, `value_test.go` (about 1.1k) | Behaviour tests of the public surface against a live database | **Kept and re-pointed.** They become CONTRACT-015 fixture runs (stage 2), except the tests of deleted logic (`catalog_test.go`, the byte-budget cases of `apply_batch_test.go`) which move into UMF's fixtures |
+| `truss_test.go`, `install_test.go`, `apply_batch_test.go`, `copy_test.go`, `catalog_test.go`, `value_test.go` (about 1.3k) | Behaviour tests of the public surface against a live database | **Kept and re-pointed.** They become CONTRACT-015 fixture runs (stage 2), except the tests of deleted logic (`catalog_test.go`, the byte-budget cases of `apply_batch_test.go`) which move into UMF's fixtures |
 | `weft_test.go`, `umf_test.go` | Tests of the wazero hosts | **Deleted** with the files |
 | `bulk_load_test.go`, `bulk_measure_test.go` (1.1k) | Bulk loader tests and measurement | **Deleted** with the bulk path, or kept if re-offered |
 | `local/*_test.go` (2.5k) | Local server lifecycle tests | **Kept** |
@@ -203,7 +203,7 @@ checks, cancellation), the sequencing of each operation's fixed functions, error
 classifier's five names, the public graph types and constructors, the `cmd/truss-go` CLI, the `local`
 package, `check-go-host.py` and the thinness check. Rough size: the I/O half of `truss.go` (about 250
 lines), `graph.go` types (about 200), the public API of `apply_batch.go` and `replace.go` (about 120),
-`cmd` (108) and `local` (about 4.4k, kept as is). Everything else in the first table, about 3.5k lines
+`cmd` (108) and `local` (about 2.7k, kept as is). Everything else in the first table, about 2.6k lines
 before tests plus the wazero dependency, is deleted.
 
 ## Order
