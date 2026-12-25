@@ -72,13 +72,14 @@ class DatabaseFixture:
         self.role = 'fixture_owner_' + uuid.uuid4().hex
         self.connection_uri = self.server_uri.replace('@/postgres?', f'@/{self.name}?')
         self.socket_directory = Path(parse_qs(urlparse(self.server_uri).query)['host'][0])
+        if _inventory(self.admin) != self.baseline:
+            self.admin.close()
+            raise RuntimeError('The shared server still has databases or roles of another test')
         try:
-            if _inventory(self.admin) != self.baseline:
-                raise RuntimeError('The shared server still has databases or roles of another test')
             self.admin.execute(f'CREATE ROLE {self.role} NOLOGIN')
             self.admin.execute(f'CREATE DATABASE {self.name} OWNER {self.role}')
         except BaseException:
-            self.admin.close()
+            self.close()
             raise
 
     def close(self):

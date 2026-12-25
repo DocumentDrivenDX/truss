@@ -69,31 +69,42 @@ func openTestStore(ctx context.Context, o Options) (*Store, error) {
 	return Open(ctx, o)
 }
 
+func testRoot(t *testing.T, prefix string) string {
+	t.Helper()
+	run := os.Getenv("TRUSS_TEST_SERVER_ROOT")
+	parent := run
+	if run == "" {
+		parent = "../../../.cache"
+		must(t, os.MkdirAll(parent, 0700))
+	}
+	parent, err := filepath.Abs(parent)
+	must(t, err)
+	parent, err = filepath.EvalSymlinks(parent)
+	must(t, err)
+	root, err := os.MkdirTemp(parent, prefix)
+	must(t, err)
+	t.Cleanup(func() {
+		if t.Failed() && run == "" {
+			t.Logf("test logs in %s", root)
+		} else {
+			must(t, os.RemoveAll(root))
+		}
+	})
+	return root
+}
+
 func TestLocal(t *testing.T) {
 	if os.Geteuid() == 0 {
 		_, err := Open(t.Context(), Options{Dir: "unused"})
 		wantRefusal(t, "root", err)
 		t.Skip("starting PostgreSQL requires an unprivileged user")
 	}
-	cacheRoot, err := filepath.Abs("../../../.cache")
-	must(t, err)
-	must(t, os.MkdirAll(cacheRoot, 0700))
-	cacheRoot, err = filepath.EvalSymlinks(cacheRoot)
-	must(t, err)
-	root, err := os.MkdirTemp(cacheRoot, "local-test-")
-	must(t, err)
-	t.Cleanup(func() {
-		if !t.Failed() {
-			must(t, os.RemoveAll(root))
-		} else {
-			t.Logf("test logs in %s", root)
-		}
-	})
+	root := testRoot(t, "local-test-")
 	ctx := t.Context()
-	o := Options{Cache: filepath.Join(root, "cache")}
 	bundle := prepareBundle(t, ctx, root)
-	o.Catalog, err = loadTestCatalog(bundle)
+	catalog, err := loadTestCatalog(bundle)
 	must(t, err)
+	o := Options{Cache: filepath.Join(root, "cache"), Catalog: catalog}
 	boot, err := prerequisites(root)
 	must(t, err)
 	for key, value := range map[string]string{

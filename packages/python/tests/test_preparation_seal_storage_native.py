@@ -9,6 +9,7 @@ from pathlib import Path
 import shutil
 import tempfile
 import unittest
+from server_root import server_root
 from truss.catalog_runtime import _release
 
 _ROOT = Path(__file__).resolve().parents[3]
@@ -19,7 +20,7 @@ class PreparationSealStorageNativeTests(unittest.TestCase):
         spec=importlib.util.spec_from_file_location('products_seal_storage_workflow',_ROOT/'scripts/export-products-native-binding.py')
         module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
         model=_ROOT/'packages/browser/fixtures/local-products-model.json'
-        with tempfile.TemporaryDirectory(prefix='truss-preparation-seal-') as directory:
+        with tempfile.TemporaryDirectory(prefix='truss-preparation-seal-',dir=server_root()) as directory:
             output=Path(directory)/'products'
             with contextlib.redirect_stdout(io.StringIO()):
                 module.run(model,output,shutil.which('bun') or 'bun',bootstrap_source_epoch=True,install_seal_storage=True)

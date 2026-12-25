@@ -14,6 +14,7 @@ TRUSS_PG_BIN to a directory holding `initdb` and `pg_ctl` (for example
 /usr/lib/postgresql/16/bin on a Linux CI runner).
 """
 import os
+import signal
 import subprocess
 import sys
 import tempfile
@@ -47,7 +48,12 @@ def main() -> int:
     else:
         import pgserver
         url = pgserver.get_server(os.path.join(root, 'pgdata'), cleanup_mode=None).get_uri('postgres')
-    return subprocess.run(command, env=dict(os.environ, TRUSS_TEST_DATABASE_URL=url)).returncode
+    with subprocess.Popen(command, env=dict(os.environ, TRUSS_TEST_DATABASE_URL=url), process_group=0) as child:
+        try:
+            return child.wait()
+        finally:
+            if child.returncode is None:
+                os.killpg(child.pid, signal.SIGKILL)
 
 
 if __name__ == '__main__':

@@ -3,8 +3,10 @@
 import atexit
 import os
 from pathlib import Path
+import re
 import shutil
 import signal
+import subprocess
 import tempfile
 import time
 
@@ -14,7 +16,7 @@ _VARIABLE = 'TRUSS_TEST_SERVER_ROOT'
 def server_root():
     """The run's folder. The first process to ask owns it; its children inherit it."""
     if _VARIABLE not in os.environ:
-        os.environ[_VARIABLE] = tempfile.mkdtemp(prefix='truss-tests-', dir='/tmp')
+        os.environ[_VARIABLE] = tempfile.mkdtemp(prefix='truss-tests-', dir=Path('/tmp').resolve())
         atexit.register(_remove, Path(os.environ[_VARIABLE]))
         signal.signal(signal.SIGTERM, _interrupt)
     return Path(os.environ[_VARIABLE])
@@ -28,22 +30,23 @@ def _interrupt(signum, frame):
 def _remove(root):
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
     signal.signal(signal.SIGINT, signal.SIG_IGN)
-    stopping = []
-    for folder, folders, files in os.walk(root):
-        if 'PG_VERSION' in files:
-            folders.clear()
-        if 'postmaster.pid' in files:
-            marker = Path(folder) / 'postmaster.pid'
-            pid = marker.read_text().partition('\n')[0]
-            if pid.isdigit():
-                try:
-                    os.kill(int(pid), signal.SIGQUIT)
-                except ProcessLookupError:
-                    continue
-                stopping.append(marker)
     deadline = time.monotonic() + 30
-    while any(marker.exists() for marker in stopping):
+    while servers := _servers(root):
         if time.monotonic() > deadline:
             raise RuntimeError(f'PostgreSQL did not stop; kept {root}')
-        time.sleep(0.05)
+        for pid, command in servers:
+            if f'postgres -D {root}/' in command:
+                try:
+                    os.kill(pid, signal.SIGQUIT)
+                except ProcessLookupError:
+                    pass
+        time.sleep(0.1)
     shutil.rmtree(root)
+
+
+def _servers(root):
+    """Processes that run a server in the folder or are about to: postgres, pg_ctl and initdb."""
+    listing = subprocess.run(['ps', '-axww', '-o', 'pid=', '-o', 'command='], capture_output=True, text=True, check=True)
+    processes = (line.split(None, 1) for line in listing.stdout.splitlines())
+    return [(int(pid), command) for pid, command in processes
+            if re.search(rf'\b(postgres|pg_ctl|initdb)\b.*{re.escape(str(root))}/', command)]

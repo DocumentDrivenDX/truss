@@ -8,6 +8,8 @@ import shutil
 import tempfile
 import unittest
 
+from server_root import server_root
+
 _ROOT = Path(__file__).resolve().parents[3]
 
 
@@ -20,7 +22,7 @@ class ActionStoreNativeTests(unittest.TestCase):
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         model = _ROOT / 'packages/browser/fixtures/local-products-model.json'
-        with tempfile.TemporaryDirectory(prefix='truss-action-store-') as directory:
+        with tempfile.TemporaryDirectory(prefix='truss-action-store-', dir=server_root()) as directory:
             output = Path(directory) / 'products'
             with contextlib.redirect_stdout(io.StringIO()):
                 module.run(model, output, shutil.which('bun') or 'bun',
