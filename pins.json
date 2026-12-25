@@ -17,6 +17,12 @@
     "tag": "umf-v0.10.22",
     "note": "umf-core git rev in loader/Cargo.toml and scripts/bulk-diff-evaluator/Cargo.toml; the UMF that Weft's record-audit bridge qualifies against"
   },
+  "umf_harness": {
+    "ref": "e4b97e69cab8a8d2415a1b2cf85864a08bec07e7",
+    "note": "UMF revision CI checks out for scripts/db-harness and builds umf-core from, because no released umf-core carries the fixture comparison yet; check-pins.py fails once umf_core.version reaches exit_release, the first release built from a main that carries fixtures/compare, and the job then uses the released wheel",
+    "exit_release": "0.10.25",
+    "rust_toolchain": "1.90.0"
+  },
   "pgserver_go": {
     "version": "v0.1.1",
     "note": "github.com/DocumentDrivenDX/pgserver/go in every Go module"

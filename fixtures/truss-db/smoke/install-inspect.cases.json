@@ -1,0 +1,36 @@
+{
+  "profile": "umf.fixtures/1",
+  "corpus": "truss-db-smoke",
+  "version": "1",
+  "cases": [
+    {
+      "kind": "database",
+      "id": "inspect-before-install",
+      "targets": ["postgresql"],
+      "statements": [
+        {"action": {"name": "truss", "operation": "installation.inspect", "input": {}}}
+      ],
+      "expect": {"rows": [{"namespace_present": false, "has_relations": false, "readiness": "unverified"}]}
+    },
+    {
+      "kind": "database",
+      "id": "install-then-inspect",
+      "targets": ["postgresql"],
+      "statements": [
+        {"action": {"name": "truss", "operation": "installation.install", "input": {}}},
+        {"action": {"name": "truss", "operation": "installation.inspect", "input": {}}}
+      ],
+      "expect": {"rows": [{"namespace_present": true, "has_relations": true, "readiness": "unverified"}]}
+    },
+    {
+      "kind": "database",
+      "id": "install-then-status",
+      "targets": ["postgresql"],
+      "statements": [
+        {"action": {"name": "truss", "operation": "installation.install", "input": {}}},
+        {"action": {"name": "truss", "operation": "installation.status", "input": {}}}
+      ],
+      "expect": {"rows": [{"installed": true}]}
+    }
+  ]
+}
