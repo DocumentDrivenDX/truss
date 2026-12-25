@@ -73,7 +73,7 @@ release and drops `mini-racer`.
 
 - [x] The owner answers ADR-015's questions (2026-12-23; ADR-015 decisions D1 to D20).
 - [x] ADR-015 accepted (2026-12-25, PR 167), after UMF PR 405 marked UMF ADR-010 and SD-039 accepted.
-- [x] The D12 edits (AGENTS.md, ADR-010 superseded, ADR-001, ADR-003, ADR-013 blocks, architecture, PRD, hosts README in PR 167; CONTRACT-015 in PR 168; ADR-011 D8, CONTRACT-016 and FEAT-009 in the prerequisite-8 pull request).
+- [x] The D12 edits (AGENTS.md, ADR-010 superseded, ADR-001, ADR-003, ADR-013 blocks, architecture, PRD, hosts README in PR 167; CONTRACT-015 in PR 168; ADR-011 D8, CONTRACT-016 and FEAT-009 in PR 176, the prerequisite-8 edits).
 - **Counting rule.** The counts come from catalog queries on an installed
   database, not text patterns (text patterns give 57, 62 or 63 triggers).
 - **Function-by-function inventory** of the 530 installed routines (release baseline) and 228
