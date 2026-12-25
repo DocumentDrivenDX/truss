@@ -373,6 +373,9 @@ jobs:
           TRUSS_ALLOW_SKIP_DIFFERENTIAL: '1'
         run: |
           "$RUNNER_TEMP/v/bin/python" -m pytest -q -n 4 -m "not slow" -p no:cacheprovider --durations=25 .
+      - name: Routine inventory matches the installed catalog
+        run: |
+          "$RUNNER_TEMP/v/bin/python" scripts/inventory-routines.py --check
 
   quickstart:
     needs: build-lint
