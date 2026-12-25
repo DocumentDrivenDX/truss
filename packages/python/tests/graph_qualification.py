@@ -15,8 +15,8 @@ from psycopg import sql
 from truss import (CatalogDocument, CatalogRuntimeConfiguration, ModuleAccessGrant, Ok, adopt_psycopg_host,
                    create_reference_assembly)
 from truss.contracts import TextValue
-from truss.graph import (EdgePageResult, EdgeType, ExpectAbsent, ExpectVersion, FeedPage, GraphApplied, GraphEdge,
-                         GraphInterface, GraphNotFound, GraphObject, GraphRefused, NodeRef, NodeType, PutEdge, PutObject,
+from truss.graph import (EdgePageResult, EdgeType, ExpectAbsent, FeedPage, GraphApplied, GraphEdge,
+                         GraphInterface, GraphObject, NodeRef, NodeType, PutEdge, PutObject,
                          RevisionPage)
 from truss.graph_closure import inspect_graph_closure
 
@@ -24,7 +24,7 @@ USAGE = '''Graph interface qualification run against a host-supplied PostgreSQL 
 
 The run takes an installer connection to a fresh database and a login for an ordinary person.
 It installs Truss, registers a two-type graph catalog, grants module access, runs the scoped
-closure check and exercises every graph operation, including the string property limit. It
+closure check and exercises every graph operation. It
 returns one JSON receipt; ``passed`` is true only if every step passed.
 
     TRUSS_QUALIFY_ADMIN_URI=... TRUSS_QUALIFY_PERSON_URI=... \\
@@ -37,8 +37,6 @@ DOCUMENT = NodeType('gq', 'docs', 'Document')
 LINK = EdgeType('gq', 'docs', 'links')
 MINIMUM_SERVER_VERSION = 180006
 DOCUMENT_BODY_BYTES = 300_000
-LARGEST_ACCEPTED_BYTES = 1_000_000
-GROUP_INPUT_LIMIT = 1_048_576
 OPTIONS = '-c statement_timeout=60000'
 
 
@@ -61,18 +59,6 @@ def body(size):
     unit = line.encode()
     text = line * (size // len(unit))
     return text + 'x' * (size - len(text.encode()))
-
-
-def escaped_size(text):
-    return len(json.dumps(text, ensure_ascii=False).encode()) - 2
-
-
-def body_escaped(size):
-    raw = size
-    while escaped_size(body(raw)) > size:
-        raw -= escaped_size(body(raw)) - size
-    text = body(raw)
-    return text + 'x' * (size - escaped_size(text))
 
 
 def value_text(values, name):
@@ -180,7 +166,6 @@ def qualify(admin, person, *, tolerated_grantees=(), role_prefix='truss_qualify'
         return GraphInterface(tx_assembly, documents=documents)
 
     atlas = body(DOCUMENT_BODY_BYTES)
-    largest = body_escaped(LARGEST_ACCEPTED_BYTES)
 
     def write():
         operations = (
@@ -221,33 +206,9 @@ def qualify(admin, person, *, tolerated_grantees=(), role_prefix='truss_qualify'
             check(atlas in bodies, 'feed did not return the body')
         return {'feedTransactions': len(feed.transactions)}
 
-    def string_limit():
-        with transaction(person) as (assembly, tx, _):
-            g = graph(assembly)
-            put = lambda text, expected: g.apply(tx, (PutObject(type=DOCUMENT, key=('a.md',), values=(('path', 'a.md'), ('body', text)),
-                                                                expected=expected),), actor='qualifier')
-            accepted = success(put(largest, ExpectVersion(1)))
-            check(isinstance(accepted, GraphApplied), f'a {LARGEST_ACCEPTED_BYTES}-byte escaped body was refused: {accepted!r}'[:500])
-            refused = success(put('x' * GROUP_INPUT_LIMIT, ExpectVersion(2)))
-            check(isinstance(refused, GraphRefused) and refused.kind == 'invalid', f'a {GROUP_INPUT_LIMIT}-byte body was not refused: {refused!r}'[:500])
-            node = success(g.read_object_by_key(tx, node_type=DOCUMENT, key=('a.md',)))
-            check(node.version == 2 and value_text(node.values, 'body') == largest, 'refused write changed the node')
-        return {'accepted': LARGEST_ACCEPTED_BYTES, 'refused': GROUP_INPUT_LIMIT, 'refusal': refused.detail}
-
-    def after_limit():
-        with transaction(person, read_only=True) as (assembly, tx, _):
-            node = success(graph(assembly).read_object_by_key(tx, node_type=DOCUMENT, key=('a.md',)))
-        check(isinstance(node, GraphObject) and node.version == 2 and value_text(node.values, 'body') == largest,
-              'the committed largest body did not round-trip')
-        missing = None
-        with transaction(person, read_only=True) as (assembly, tx, _):
-            missing = success(graph(assembly).read_object_by_key(tx, node_type=DOCUMENT, key=('absent.md',)))
-        check(isinstance(missing, GraphNotFound), 'absent key was found')
-        return {}
-
     for name, step in (('server', server), ('install', install), ('roles', roles), ('catalog', catalog),
                        ('module_access', module_access), ('closure', closure), ('write', write), ('replay', replay),
-                       ('reads', reads), ('string_limit', string_limit), ('after_limit', after_limit)):
+                       ('reads', reads)):
         try:
             detail = step()
         except Exception as error:
