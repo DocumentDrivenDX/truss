@@ -77,18 +77,16 @@
     "spec/extensions/domain-pack/schema.json": "e34054015eae699987d7fd0640bdbc17906b129fa46b2c5770753ebf0723931e"
   },
   "nativeFiles": {
-    "darwin-arm64": {
-      "_bin/umf": "56c3dfcf98504173917cc8aa2c6028062f94437d89ed7ce122f7539143d245d8",
-      "_rust_core.abi3.so": "2188abd1b6c3e3bc1aa6f4d1d68b38731377da709b41f4a9cf501ca05daffadd"
-    },
-    "linux-aarch64": {
-      "_bin/umf": "0a2a073a2f9aadc560f87a6d88cd8c6f447c70d66ed3db4d7e29d43935cddb7e",
-      "_rust_core.abi3.so": "ecc40652b5a98322ea3938b878c907a846cb3b90d2bf24f8d0d219640c42aa70"
-    },
-    "linux-x86_64": {
-      "_bin/umf": "a953dfb408392360d84f8ae54cc9823017a5b48e578d88ed2c60b836c5a8ba1f",
-      "_rust_core.abi3.so": "3992008743a751a3e1e2d42bfbb5d2c78eb19e29470bf1a14cdef0f5b24e86ff"
-    }
+    "_bin/umf": [
+      "56c3dfcf98504173917cc8aa2c6028062f94437d89ed7ce122f7539143d245d8",
+      "0a2a073a2f9aadc560f87a6d88cd8c6f447c70d66ed3db4d7e29d43935cddb7e",
+      "a953dfb408392360d84f8ae54cc9823017a5b48e578d88ed2c60b836c5a8ba1f"
+    ],
+    "_rust_core.abi3.so": [
+      "2188abd1b6c3e3bc1aa6f4d1d68b38731377da709b41f4a9cf501ca05daffadd",
+      "ecc40652b5a98322ea3938b878c907a846cb3b90d2bf24f8d0d219640c42aa70",
+      "3992008743a751a3e1e2d42bfbb5d2c78eb19e29470bf1a14cdef0f5b24e86ff"
+    ]
   },
   "maximumWork": 100000000000
 }

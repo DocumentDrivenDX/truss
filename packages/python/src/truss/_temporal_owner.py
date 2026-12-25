@@ -4,7 +4,6 @@ from importlib import metadata
 from importlib.resources import files
 import json
 from pathlib import Path
-import platform
 import sys
 
 from .preparation import PreparationRejected
@@ -67,18 +66,17 @@ def _inspector():
             raise ValueError('Actual inspection runtime and distribution version must agree')
         owner=files('umf')
         native=manifest['nativeFiles']
-        selected=f'{sys.platform}-{platform.machine().lower()}'
-        if type(native) is not dict or type(native.get(selected)) is not dict:
-            raise ValueError('Enrolled platform inspection binary required')
-        if type(manifest['installedFiles']) is not dict:
+        if (type(manifest['installedFiles']) is not dict or type(native) is not dict
+                or any(type(v) is not list or not v or any(type(d) is not str for d in v) for v in native.values())
+                or set(native)&set(manifest['installedFiles'])):
             raise ValueError('Complete actual inspection binding files required')
-        expected={**manifest['installedFiles'],**native[selected]}
+        expected={**manifest['installedFiles'],**{name:None for name in native}}
         if type(expected) is not dict or not {'__init__.py','rust_codegen.py','_rust.py'}<=set(expected):
             raise ValueError('Complete actual inspection binding files required')
         for name,digest in expected.items():
             if type(name) is not str or Path(name).is_absolute() or '..' in Path(name).parts:
                 raise ValueError('Closed installed inspector module path required')
-            if sha256(owner.joinpath(name).read_bytes()).hexdigest()!=digest:
+            if sha256(owner.joinpath(name).read_bytes()).hexdigest() not in (native[name] if digest is None else (digest,)):
                 raise ValueError('Actual installed inspection module source changed')
         owner_root=Path(umf.__file__).resolve().parent
         loaded_native=Path(_rust._rust_core.__file__).resolve()
