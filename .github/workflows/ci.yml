@@ -384,6 +384,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             packages/python/examples
+            fixtures/truss-db/dump
             README.md
       - uses: actions/setup-python@v5
         with:
@@ -402,3 +403,7 @@ jobs:
           cd "$RUNNER_TEMP"
           "$RUNNER_TEMP/q/bin/python" examples/quickstart.py "$RUNNER_TEMP/truss-demo" | tee out.json
           "$RUNNER_TEMP/q/bin/python" -c 'import json;d=json.load(open("out.json"));assert d=={"catalog":"accepted","mutation":"committed","lookup":"found","query":"relationship","feed_transactions":d["feed_transactions"],"ack":"committed"} and d["feed_transactions"]>=1,d'
+      - name: Canonical dump of two independent quickstart installs (CONTRACT-017)
+        run: |
+          "$RUNNER_TEMP/q/bin/python" fixtures/truss-db/dump/prove.py "$RUNNER_TEMP/examples/quickstart.py" \
+            "$RUNNER_TEMP/dump-a" "$RUNNER_TEMP/dump-b"
