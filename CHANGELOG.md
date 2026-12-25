@@ -21,7 +21,15 @@ as `truss-toolkit`, which is retired.
   lists the wheel's binary hashes per platform. The catalog runtime now accepts the temporal support
   profile in use, and compares a prepared temporal create or update against the admitted values, not
   the key and value listings the engine also returns. The catalog runtime release id is unchanged;
-  its file hashes and the migration baseline moved.
+  its file hashes and the migration baseline moved, as with every earlier change to the catalog
+  runtime SQL, and there is no migration edge: a store installed by 0.3.0 is refused by this runtime
+  (`runtime_person`: "selected fresh runtime required") and must be reinstalled and its data loaded
+  again, as the note at the top of this file says for every release before 1.0. Two tests,
+  `test_temporal_target_release_native`, are skipped until `umf-access` 0.10.11 is published and
+  no CI job runs them. One test, the cumulative schema byte overflow refusal, stays a strict
+  expected failure: its admin connection does not set `truss.runtime_digest`, so `runtime_person`
+  refuses it before the byte check. `scripts/check-pins.py` now checks the temporal support
+  profile hash, and a test checks the enrolled inspector digests against the installed wheel.
 
 ## 0.3.0
 
