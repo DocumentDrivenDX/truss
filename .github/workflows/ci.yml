@@ -427,7 +427,18 @@ jobs:
           ref: ${{ env.UMF_HARNESS_REF }}
           path: umf
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@stable
+      - name: Resolve the Rust toolchain the harness revision sets
+        run: echo "RUST_TOOLCHAIN=$(python scripts/check-pins.py get umf_harness.rust_toolchain)" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            umf/target
+          key: db-fixtures-cargo-${{ env.UMF_HARNESS_REF }}
       - uses: actions/download-artifact@v4
         with:
           name: dist

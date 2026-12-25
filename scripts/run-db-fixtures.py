@@ -4,8 +4,9 @@
 
     run-db-fixtures.py <umf-checkout> <corpus-dir> [log.json]
 
-Fails when the harness fails, when any case was skipped, or when fewer cases ran than
-the corpus declares.
+Fails when the harness fails, when any case was skipped, when fewer cases ran than the
+corpus declares, or when a case ends on an installation.install action, which always
+reports success and so proves nothing.
 """
 import json
 import subprocess
@@ -22,8 +23,16 @@ def declared(corpus):
     return sum(len(json.loads(p.read_text())['cases']) for p in corpus.rglob('*.cases.json'))
 
 
+def install_last(corpus):
+    return [f'{p.name}#{c["id"]}' for p in corpus.rglob('*.cases.json') for c in json.loads(p.read_text())['cases']
+            if c['statements'][-1].get('action', {}).get('operation') == 'installation.install']
+
+
 def main():
     umf, corpus = Path(sys.argv[1]).resolve(), (ROOT / sys.argv[2]).resolve()
+    if install_last(corpus):
+        print(f'cases end on installation.install: {install_last(corpus)}', file=sys.stderr)
+        return 1
     with tempfile.TemporaryDirectory() as scratch:
         log = Path(sys.argv[3] if len(sys.argv) > 3 else Path(scratch) / 'log.json').resolve()
         with LocalPostgres(Path(scratch) / 'pg') as runtime:
