@@ -1,10 +1,13 @@
 # Truss hosts
 
-Thin per-platform hosts over Weft (ADR-010, CONTRACT-015). A host passes a
-request to Weft's compile, runs the returned statements on its platform's
-native PostgreSQL driver inside an operation savepoint with text results, and
-passes the rows to Weft's check. Hosts hold no SQL, planning or decoding;
-`scripts/check-host-thinness.py` enforces that.
+Minimal native I/O hosts over shared Rust logic from UMF (ADR-015, CONTRACT-015).
+A host passes a request to the shared core, runs the returned statements on its
+platform's native PostgreSQL driver inside an operation savepoint with text
+results, and passes the rows back to the core. Hosts hold no logic: no SQL,
+planning, validation or decoding. `scripts/check-host-thinness.py` enforces
+that. The table below describes the current bindings, which ADR-015 stages
+replace with one interface per language (Python native wheel, TypeScript
+WebAssembly, Go cgo over a C ABI).
 
 | Host | Directory | Driver | Weft binding | CLI |
 |---|---|---|---|---|

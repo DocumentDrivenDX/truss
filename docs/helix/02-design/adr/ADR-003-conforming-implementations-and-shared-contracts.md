@@ -63,7 +63,11 @@ engine import, `ctypes`/`cffi` load or dynamic lookup of process APIs in the
 code; and no process start outside three listed sites (`pg_ctl`, the bulk
 loader, compiler replay), resolved through import aliases.
 
-## Amended by ADR-010 — 2026-12-03
+## Amended by ADR-010 — 2026-12-03, then by ADR-015 — 2026-12-24
+
+[ADR-015](ADR-015-shared-rust-logic-native-io-hosts.md) now governs where shared
+computation lives: pure Rust in UMF, not Weft. The paragraph below is the
+ADR-010 text, kept as history.
 
 [ADR-010](ADR-010-thin-hosts-over-weft.md) keeps this ADR's conformance
 model and extends it to four hosts: Rust CLI, Python, TypeScript and Go. Hosts
@@ -74,6 +78,8 @@ UMF's Rust core reached via Weft, which removes the embedded V8 dependency as
 operations migrate.
 
 ## Accepted owner amendment — Bun-free deployment, 2026-10-17
+
+Amended by ADR-015 (2026-12-24): the Bun-free outcome is kept, and reached through UMF's Rust core in its Python wheel.
 
 Superseded on 2026-12-23 by the no-JavaScript-engine amendment above.
 
@@ -204,6 +210,8 @@ Experimental imports alone still do not qualify complete runtime support.
 ## References
 
 ## Owner-directed database key derivation — 2026-10-15
+
+Amended by ADR-015 D15 (2026-12-24): key derivation is shared Rust logic in UMF; this section is kept as history.
 
 The owner selects database-owned derivation after Astra review. PostgreSQL
 MUST derive `umf-key-tuple-v1` bytes from accepted key definitions and the
