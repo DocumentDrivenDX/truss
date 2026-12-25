@@ -1,7 +1,32 @@
 WITH RECURSIVE
+object_ident AS (
+  SELECT o.id, coalesce(
+    'o/' || o.type_id || '/' || k.key_num || '/' || encode(k.key_bytes, 'hex'),
+    'o/' || o.type_id || '#' || row_number() OVER (PARTITION BY o.type_id, k.key_bytes IS NULL ORDER BY o.id)) AS ident
+  FROM truss.object AS o
+  LEFT JOIN LATERAL (
+    SELECT b.key_num, b.key_bytes
+    FROM truss.object_key_bucket AS b
+    JOIN truss.key_def AS d ON d.type_id = b.type_id AND d.key_num = b.key_num
+    WHERE b.object_id = o.id AND b.type_id = o.type_id AND d.is_primary AND d.retired_rev IS NULL
+    ORDER BY b.key_num LIMIT 1) AS k ON true
+),
+edge_ident AS (
+  SELECT e.id, 'e/' || e.rel_type_id || '/' || s.ident || '/' || t.ident || '#'
+               || row_number() OVER (PARTITION BY e.rel_type_id, e.source_id, e.target_id ORDER BY e.id) AS ident
+  FROM truss.edge AS e
+  JOIN object_ident AS s ON s.id = e.source_id
+  JOIN object_ident AS t ON t.id = e.target_id
+),
+live_ident AS (
+  SELECT id, ident FROM object_ident UNION ALL SELECT id, ident FROM edge_ident
+),
 graph_id AS (
-  SELECT id, (row_number() OVER (ORDER BY id))::text AS ord
-  FROM (SELECT id FROM truss.object UNION ALL SELECT id FROM truss.edge) AS ids
+  SELECT id, ident FROM live_ident
+  UNION ALL
+  SELECT entity_id, 'gone/' || entity_kind || '#' || dense_rank() OVER (PARTITION BY entity_kind ORDER BY entity_id)
+  FROM (SELECT DISTINCT entity_kind, entity_id FROM truss.journal
+        WHERE entity_id NOT IN (SELECT id FROM live_ident)) AS gone
 ),
 event_path(n, path) AS (
   VALUES (1, '{identity}'::text[]),
@@ -24,7 +49,7 @@ event_fold(seq, component, n, doc) AS (
   SELECT f.seq, f.component, p.n,
          CASE WHEN jsonb_typeof(f.doc #> p.path) = 'object' AND (f.doc #> p.path) ? 'id'
               THEN jsonb_set(f.doc, p.path || '{id}'::text[],
-                             to_jsonb((SELECT g.ord FROM graph_id AS g
+                             to_jsonb((SELECT g.ident FROM graph_id AS g
                                        WHERE g.id = ((f.doc #> p.path) ->> 'id')::bigint)))
               ELSE f.doc END
   FROM event_fold AS f JOIN event_path AS p ON p.n = f.n + 1
@@ -32,7 +57,13 @@ event_fold(seq, component, n, doc) AS (
 event_value AS (
   SELECT e.seq, e.component,
          (e.value - '{bytesBase64,bytesSha256}'::text[])
-           || jsonb_build_object('decoded',
+           || jsonb_build_object(
+                'bytesSha256', encode(sha256(convert_to(regexp_replace(regexp_replace(
+                  convert_from(decode(e.value ->> 'bytesBase64', 'base64'), 'UTF8'),
+                  '"(seq|xid|sourceEpoch|createdAt|updatedAt|orderedEventDigest)": "[^"]*"', '"\1": ""', 'g'),
+                  '"id": "[0-9]+"', '"id": ""', 'g'), 'UTF8')), 'hex'),
+                'bytesMasked', '["seq","xid","sourceEpoch","createdAt","updatedAt","orderedEventDigest","id"]'::jsonb,
+                'decoded',
                 f.doc - '{seq,xid,sourceEpoch}'::text[]
                   #- '{mutationGroup,orderedEventDigest}'
                   #- '{before,createdAt}' #- '{before,updatedAt}'
@@ -126,49 +157,44 @@ SELECT jsonb_build_object(
       'writer_role', m.writer_role) ORDER BY m.document_id, m.module), '[]')
     FROM truss.module_access AS m),
   'object', (
-    SELECT coalesce(jsonb_agg(jsonb_build_object(
-      'id', g.ord, 'type_id', o.type_id::text, 'props', o.props, 'retained', o.retained,
-      'root_id', rg.ord, 'root_type', o.root_type::text, 'rev', o.rev::text, 'ver', o.ver::text)
-      ORDER BY o.id), '[]')
+    SELECT coalesce(jsonb_object_agg(g.ident, jsonb_build_object(
+      'type_id', o.type_id::text, 'props', o.props, 'retained', o.retained,
+      'root_id', rg.ident, 'root_type', o.root_type::text, 'rev', o.rev::text, 'ver', o.ver::text)), '{}')
     FROM truss.object AS o
     JOIN graph_id AS g ON g.id = o.id
     LEFT JOIN graph_id AS rg ON rg.id = o.root_id),
   'edge', (
-    SELECT coalesce(jsonb_agg(jsonb_build_object(
-      'id', g.ord, 'rel_type_id', e.rel_type_id::text, 'source_id', sg.ord, 'source_type', e.source_type::text,
-      'target_id', tg.ord, 'target_type', e.target_type::text, 'props', e.props, 'order_key', e.order_key,
-      'rev', e.rev::text, 'ver', e.ver::text, 'retained', e.retained) ORDER BY e.id), '[]')
+    SELECT coalesce(jsonb_object_agg(g.ident, jsonb_build_object(
+      'rel_type_id', e.rel_type_id::text, 'source_id', sg.ident, 'source_type', e.source_type::text,
+      'target_id', tg.ident, 'target_type', e.target_type::text, 'props', e.props, 'order_key', e.order_key,
+      'rev', e.rev::text, 'ver', e.ver::text, 'retained', e.retained)), '{}')
     FROM truss.edge AS e
     JOIN graph_id AS g ON g.id = e.id
     LEFT JOIN graph_id AS sg ON sg.id = e.source_id
     LEFT JOIN graph_id AS tg ON tg.id = e.target_id),
   'object_key', (
-    SELECT coalesce(jsonb_agg(jsonb_build_object(
-      'type_id', b.type_id::text, 'key_num', b.key_num::text, 'object_id', g.ord,
-      'key', encode(b.key_bytes, 'hex')) ORDER BY b.type_id, b.key_num, b.key_bytes), '[]')
+    SELECT coalesce(jsonb_object_agg(
+      b.type_id || '/' || b.key_num || '/' || encode(b.key_bytes, 'hex'), g.ident), '{}')
     FROM truss.object_key_bucket AS b
     LEFT JOIN graph_id AS g ON g.id = b.object_id),
   'object_key_reservation', (
-    SELECT coalesce(jsonb_agg(jsonb_build_object(
-      'type_id', ns ->> 'typeId', 'key_num', ns ->> 'keyNumber', 'key', key)
-      ORDER BY (ns ->> 'typeId')::bigint, (ns ->> 'keyNumber')::bigint, key), '[]')
+    SELECT coalesce(jsonb_object_agg((ns ->> 'typeId') || '/' || (ns ->> 'keyNumber') || '/' || key, true), '{}')
     FROM (SELECT convert_from(namespace_bytes, 'UTF8')::jsonb AS ns, encode(key_bytes, 'hex') AS key
           FROM truss.object_key_reservation_bucket) AS r),
   'key_tombstone', (
-    SELECT coalesce(jsonb_agg(jsonb_build_object(
-      'entity_kind', t.entity_kind, 'type_id', t.type_id::text, 'key_num', t.key_num::text, 'k', t.k,
-      'entity_id', g.ord, 'ver', t.ver::text) ORDER BY t.entity_kind, t.type_id, t.key_num, t.k), '[]')
+    SELECT coalesce(jsonb_object_agg(
+      t.entity_kind || '/' || t.type_id || '/' || t.key_num || '/' || t.k,
+      jsonb_build_object('entity_id', g.ident, 'ver', t.ver::text)), '{}')
     FROM truss.key_tombstone AS t
     LEFT JOIN graph_id AS g ON g.id = t.entity_id),
   'record_source', (
-    SELECT coalesce(jsonb_agg(jsonb_build_object(
-      'entity_kind', s.entity_kind, 'entity_id', g.ord, 'load_id', s.load_id, 'source', s.source)
-      ORDER BY s.entity_kind, s.entity_id), '[]')
+    SELECT coalesce(jsonb_object_agg(g.ident, jsonb_build_object(
+      'entity_kind', s.entity_kind, 'load_id', s.load_id, 'source', s.source)), '{}')
     FROM truss.record_source AS s
     LEFT JOIN graph_id AS g ON g.id = s.entity_id),
   'journal', (
     SELECT coalesce(jsonb_agg(jsonb_build_object(
-      'seq', j.ord, 'entity_kind', j.entity_kind, 'entity_id', g.ord, 'entity_type', j.entity_type::text,
+      'seq', j.ord, 'entity_kind', j.entity_kind, 'entity_id', g.ident, 'entity_type', j.entity_type::text,
       'ver', j.ver::text, 'op', j.op, 'prop_id', j.prop_id::text, 'rev', j.rev::text,
       'old_value', coalesce(ov.value, j.old_value), 'new_value', coalesce(nv.value, j.new_value),
       'origin', coalesce(og.value, j.origin)) ORDER BY j.seq), '[]')

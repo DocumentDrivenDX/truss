@@ -41,17 +41,23 @@ Truss storage crate, with the same output. There is one definition at any time.
 
 - The dump is a single `SELECT` that returns one row with one `jsonb` column, `dump`. It reads only the
   `truss` schema and writes nothing.
-- It runs as the installation owner, or as any role that can read every dumped table. A fixture case puts it
-  last and compares it with the `result` oracle of UMF's database harness (one column of one row, compared as
-  a JSON value).
-- The top-level object has `profile` set to `truss-canonical-dump/0.1` and one member per dumped section. Each
-  section is an array of row objects, `[]` when the table is empty.
+- It runs as the installation owner, or as a role in `pg_read_all_data`; both give the same dump. A module
+  reader role is refused with SQLSTATE `42501` (`permission denied for table object`). `prove.py` checks all
+  three on every run.
+- A fixture case puts it last and compares it with the `result` oracle of UMF's database harness (one column of
+  one row, compared as a JSON value).
+- The top-level object has `profile` set to `truss-canonical-dump/0.1` and one member per dumped section. A
+  catalog section and `journal` are arrays of row objects, `[]` when the table is empty. The graph sections
+  (`object`, `edge`, `object_key`, `object_key_reservation`, `key_tombstone`, `record_source`) are JSON objects
+  keyed by a stable identity, `{}` when empty, so that one added or removed row changes one member and does not
+  shift the others.
 
 ## Dumped sections
 
-Each row is ordered by the key below. "Graph ordinal" is defined under normalisation.
+Array sections are ordered by the key below; object sections are keyed as shown. "Graph identity" is defined
+under normalisation.
 
-| Section | Table | Order | Columns left out |
+| Section | Table | Order or key | Columns left out |
 |---|---|---|---|
 | `setting` | `setting` | `key` | none |
 | `schema_head` | `schema_head` | `id` | none |
@@ -65,12 +71,12 @@ Each row is ordered by the key below. "Graph ordinal" is defined under normalisa
 | `relationship_lineage` | `relationship_lineage` | `rel_type_id` | none |
 | `key_def` | `key_def` | `type_id, key_id` | none |
 | `module_access` | `module_access` | `document_id, module` | none |
-| `object` | `object` | `id` | `created_at`, `updated_at` |
-| `edge` | `edge` | `id` | `created_at`, `updated_at` |
-| `object_key` | `object_key_bucket` | `type_id, key_num, key_bytes` | `storage_row_id`, `namespace_bytes`, `namespace_sha256`, `key_sha256`, `original_context_bytes` |
-| `object_key_reservation` | `object_key_reservation_bucket` | type id, key number, key bytes | everything except the namespace's `typeId` and `keyNumber` and the key bytes |
-| `key_tombstone` | `key_tombstone` | `entity_kind, type_id, key_num, k` | `at` |
-| `record_source` | `record_source` | `entity_kind, entity_id` | `imported_at` |
+| `object` | `object` | graph identity | `id`, `created_at`, `updated_at` |
+| `edge` | `edge` | graph identity | `id`, `created_at`, `updated_at` |
+| `object_key` | `object_key_bucket` | `type_id/key_num/hex(key_bytes)`, value the object's graph identity | `storage_row_id`, `namespace_bytes`, `namespace_sha256`, `key_sha256`, `original_context_bytes` |
+| `object_key_reservation` | `object_key_reservation_bucket` | namespace `typeId/keyNumber/hex(key_bytes)`, value `true` | everything else |
+| `key_tombstone` | `key_tombstone` | `entity_kind/type_id/key_num/k` | `at` |
+| `record_source` | `record_source` | graph identity | `imported_at` |
 | `journal` | `journal` (all partitions) | `seq` | `at`, `xid` |
 
 The object row is canonical (ADR-002); the key, reservation and tombstone sections are dumped because key
@@ -106,36 +112,77 @@ ADR-001 forbids holding stored integers in a JSON number, so the dump never emit
 
 ## Normalisation
 
-- **Graph ids.** Objects and edges share one id sequence. The dump replaces every object or edge id with its
-  graph ordinal: its 1-based rank, as a decimal string, among all object and edge ids in ascending order. This
-  applies to `object.id`, `object.root_id`, `edge.id`, `edge.source_id`, `edge.target_id`,
-  `object_key.object_id`, `key_tombstone.entity_id`, `record_source.entity_id` and `journal.entity_id`. The
-  allocation order is kept; the absolute values and the gaps are not.
-- **Catalog ids are not normalised.** `type_id`, `prop_id`, `rel_type_id` and `key_num` are assigned
-  deterministically by catalog acceptance and are visible through the interfaces, so two paths that assign them
-  differently produce different dumps.
+- **Graph identity.** Objects and edges share one id sequence, and two writers may allocate ids in different
+  orders. The dump replaces every object or edge id with a graph identity built from business identity:
+  - an object of a type with a live primary key is `o/<type_id>/<key_num>/<hex of its key bytes>`;
+  - an object of a type without one is `o/<type_id>#<n>`, where `n` is its 1-based rank by id within that type;
+  - an edge is `e/<rel_type_id>/<source identity>/<target identity>#<n>`, where `n` is its 1-based rank by id
+    among edges of that association with the same endpoints;
+  - an id that is in the journal but no longer live is `gone/<entity_kind>#<n>`, its rank by id among such ids.
+
+  This applies to `object.id`, `object.root_id`, `edge.id`, `edge.source_id`, `edge.target_id`,
+  `object_key`, `key_tombstone.entity_id`, `record_source.entity_id`, `journal.entity_id` and the ids inside
+  journal envelopes. A key change renames the object and every edge on it, including in earlier journal rows,
+  because the identity is evaluated when the dump runs. Ranks (`#<n>`) still shift when a keyless object, a
+  parallel edge or a deleted entity with a lower id is added or removed; only keyed objects and edges between
+  them are free of that.
+- **Catalog ids are not normalised.** `type_id`, `prop_id`, `rel_type_id` and `key_num` are visible through the
+  interfaces, so two paths that assign them differently must produce different dumps. They are deterministic
+  because acceptance derives them from the stored rows and the document, not from a sequence: a new type id is
+  the current `max(type_id)` plus its rank in `(documentId, moduleId, elementId)` order, and properties and
+  relationships follow the same rule (`truss.catalog_expected_records` in `_catalog_runtime/plan.sql`, with the
+  offsets read in `_catalog_runtime/runtime.sql`). A rolled-back accept therefore leaves no trace; `prove.py` checks this.
 - **Journal order.** `journal.seq` is replaced by its 1-based rank in ascending `seq`.
 - **Journal envelopes.** An `old_value`, `new_value` or `origin` that is an exact-bytes envelope (an object
-  with `bytesBase64`) loses `bytesBase64` and `bytesSha256` and gains `decoded`, the envelope bytes parsed as
-  JSON, with these changes:
+  with `bytesBase64`) loses `bytesBase64`. Its exact bytes stay represented by `bytesSha256`, which becomes
+  the SHA-256 of the exact bytes with the value of each member named in `bytesMasked` (`seq`, `xid`,
+  `sourceEpoch`, `createdAt`, `updatedAt`, `orderedEventDigest`, and every `"id"` holding digits) replaced in
+  place by the empty string. Everything else (key order, whitespace, number text, duplicate keys) is hashed as
+  stored, so two writers that store different bytes dump differently (ADR-005, ADR-006, ADR-007). An envelope
+  with none of those members, such as `origin`, keeps its stored hash. The stored hash itself cannot be kept for
+  events: it covers the source epoch, a random UUID per install. The envelope also gains `decoded`, the bytes
+  parsed as JSON, with these changes:
   - the members `seq`, `xid` and `sourceEpoch` and `mutationGroup.orderedEventDigest` are removed;
   - `createdAt` and `updatedAt` are removed from `before` and `after`;
   - the `id` of `identity`, of `before` and `after`'s `identity`, `source` and `target`, and of their
-    `ownership.root` is replaced by its graph ordinal.
+    `ownership.root` is replaced by its graph identity.
   Any other journal value is carried as stored.
 - **Key namespaces.** `object_key_bucket.namespace_bytes` carries the installation id and source epoch, so only
   the key bytes, type id and key number are dumped.
 
 ## Proof
 
-`fixtures/truss-db/dump/prove.py <quickstart.py> <dir-a> <dir-b>` runs the quickstart into two new
-directories, dumps both stores and requires no difference. It then changes one stored property value in the
-second store inside a transaction it rolls back, and requires exactly one difference, at
-`/object/1/props/1/text`. The `quickstart` job in CI runs it on Linux.
+`fixtures/truss-db/dump/prove.py <quickstart.py> <dir-a> <dir-b> <dir-c>` builds three new stores in
+parallel and requires:
+
+- **Two independent installs agree.** The quickstart runs into `dir-a` and `dir-b`. Both dumps equal the
+  committed expected dump, `fixtures/truss-db/dump/quickstart.expected.json`. Regenerate that file with
+  `--write-expected`; do not edit it by hand.
+- **A rolled-back accept leaves no trace.** `dir-c` is installed, accepts the quickstart catalog in a
+  transaction that is rolled back, then accepts it again. Its catalog sections equal those of `dir-a`.
+- **One value changed through the public API shows up in the dump.** In `dir-b`, the person role applies an
+  `UpdateObject` group that sets the title of the note `second` to `changed`. Only the sections `object`,
+  `edge`, `object_key`, `object_key_reservation`, `key_tombstone` and `journal` may differ, and `journal`
+  must. Exactly one object identity is replaced by one whose title is `changed` at version `2`. The journal
+  gains entries for that object (observed: `update` and `metadata`), whose decoded `after` carries the new
+  title. Because the title is the key, the object and its edge are renamed and a key reservation is added.
+- **Roles.** The changed store is dumped again as a `pg_read_all_data` member (identical) and as the module
+  reader role `demo_reader` (refused with `42501`).
+
+The `quickstart` job in CI runs it on Linux.
+
+The comparison in `prove.py` (`leaves` and `differences`) is interim. ADR-015 D6 puts the one comparison
+function in UMF (`fixtures/compare`, run by UMF's database harness), and
+[CONTRACT-015](CONTRACT-015-host-interface.md)'s parity scope compares dumps through it. When the
+database-fixture plumbing (R8) lands, the expected dump becomes the `result` of fixture cases and `prove.py`'s
+own comparison is removed.
 
 ## Not covered yet
 
-- Fixture cases that observe the dump as their last statement need the database-fixture plumbing (R8).
-  Until it merges the dump is exercised only by `prove.py`.
-- The proof uses the quickstart catalog. Imports, owned records, retired definitions, tombstones and history
-  updates and deletes are not in it, so their normalisation is specified but not yet exercised.
+- Fixture cases that observe the dump as their last statement need R8. Until it merges the dump is exercised
+  only by `prove.py`.
+- **Unproven normalisation.** The quickstart catalog has no imports, retained data, owned records, keyless
+  types, parallel edges, edge properties, tombstones, retired definitions or deletes. The rules above for
+  `record_source`, `retained`, `root_id`, `#<n>` ranks, edge `props`, `key_tombstone`, retired catalog rows,
+  `before` images and `gone/` identities are specified but unproven until a richer scenario runs.
+- The roles are checked against the quickstart's grants only. Other installation policies are unproven.

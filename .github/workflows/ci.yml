@@ -406,4 +406,4 @@ jobs:
       - name: Canonical dump of two independent quickstart installs (CONTRACT-017)
         run: |
           "$RUNNER_TEMP/q/bin/python" fixtures/truss-db/dump/prove.py "$RUNNER_TEMP/examples/quickstart.py" \
-            "$RUNNER_TEMP/dump-a" "$RUNNER_TEMP/dump-b"
+            "$RUNNER_TEMP/dump-a" "$RUNNER_TEMP/dump-b" "$RUNNER_TEMP/dump-c"
