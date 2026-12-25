@@ -3,7 +3,7 @@ ddx:
   id: ADR-015
   type: adr
   activity: design
-  status: proposed
+  status: accepted
   authoring:
     home: repo
   links:
@@ -33,8 +33,8 @@ ddx:
 
 | Field | Value |
 |-------|-------|
-| Status | **Proposed; every question decided by the owner on 2026-12-23**. The rule in D1 is the owner's answer. D3, D13 and D14 record the owner's rulings (D13 after the threat model in PR 154), and D15 to D20 record the owner's answers to the remaining questions. D2 follows UMF ADR-010 (UMF PR 354, owner-decided, not yet merged). Accepted once UMF ADR-010 is merged with the Truss storage crate recorded (D12), together with the acceptance edits of D12 |
-| Date | 2026-12-23 |
+| Status | **Accepted on 2026-12-24.** Every question was decided by the owner on 2026-12-23. The rule in D1 is the owner's answer. D3, D13 and D14 record the owner's rulings (D13 after the threat model in PR 154), and D15 to D20 record the owner's answers to the remaining questions. D2 follows UMF ADR-010 (UMF PR 354, merged at `3e618b59`), which records the Truss storage crate in its decision 5 (D3). The Go interface is designed in UMF SD-039 (UMF PR 403, merged). The acceptance edits of D12 other than this record and the plan's stage 0 checklist are not yet made |
+| Date | 2026-12-23; accepted 2026-12-24 |
 | Decider | Project owner |
 | Drafted by | Claude Code agent |
 | Supersedes | [ADR-010](ADR-010-thin-hosts-over-weft.md) in full and the remaining decisions of [ADR-001](ADR-001-language-and-portable-core.md), once accepted |
@@ -108,7 +108,7 @@ implementations and their old Q1, are withdrawn.
 ### D2. Logic and I/O: the boundary
 
 UMF is a data interchange and access library: pure data in, data out. UMF
-ADR-010 (draft, UMF PR 354) decides that UMF has no executor, driver loop or
+ADR-010 (UMF PR 354, merged) decides that UMF has no executor, driver loop or
 state machine. Ordering belongs to the host, and the host makes each decision
 by calling a UMF function. This ADR follows that rule:
 
@@ -398,8 +398,9 @@ Edits made when this ADR is accepted:
 - `architecture.md`, PRD FR-57 and the language constraint, `hosts/README.md`,
   and CONTRACT-015 (the host table, the thinness check and the parity scope).
 
-ADR-015 is not accepted until UMF ADR-010, which records the Truss storage crate
-(D3), is merged (UMF PR 354).
+UMF ADR-010, which records the Truss storage crate (D3), is merged (UMF PR 354,
+at `3e618b59`), so this ADR is accepted. UMF SD-039 (UMF PR 403) is the Go
+interface design that D11 follows.
 Stage 3 does not start until its prerequisites in the plan are met (D13). It
 also relies on two proposed ADRs. It needs ADR-014's audit (Part B gate G1)
 accepted before value validation leaves the database, and ADR-013's Go module

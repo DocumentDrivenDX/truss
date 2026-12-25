@@ -25,7 +25,7 @@ those rulings (ADR-015 D15 to D20).
 | Stage | Delivers | Size | Depends on |
 |---|---|---|---|
 | 1 | **First Node-free delivery**: a `umf-truss` release containing PR 136 | S (under 1 week) | Nothing. Waits neither for stage 0 nor for PR 153 |
-| 0 | The function-by-function inventory with per-family sizes, then ADR-015 accepted with its acceptance edits (D12) | M (2 weeks) | UMF ADR-010 merged with the Truss crate recorded (UMF PR 354; ADR-015 D3). The owner's questions are decided |
+| 0 | The function-by-function inventory with per-family sizes, then ADR-015 accepted with its acceptance edits (D12) | M (2 weeks) | UMF ADR-010 merged with the Truss crate recorded (UMF PR 354, merged; ADR-015 D3). The owner's questions are decided |
 | 2 | Contract fixtures, run through the Python host's public interface | L (4 to 6 weeks), sliced | Stage 0 |
 | 3 | The shared logic in Rust, one operation family at a time, behind the Python host, starting with L0 (relocating Weft's Truss code) and with the privilege boundary (LP) no later than L2 | XL (16 to 26 weeks; least certain number, re-estimated per family in stage 0) | Stage 2 slice for each family; the stage 3 prerequisites (ADR-015 D13); UMF |
 | 4 | TypeScript, Go and Rust hosts as minimal I/O over UMF's interfaces | M each (2 to 4 weeks) | The first family in stage 3, in each interface |
@@ -71,7 +71,9 @@ release and drops `mini-racer`.
 
 ## Stage 0: acceptance and inventory
 
-- The owner answers ADR-015's questions. The D12 edits land in the same change.
+- [x] The owner answers ADR-015's questions (2026-12-23).
+- [x] ADR-015 accepted (2026-12-24), after UMF ADR-010 merged (UMF PR 354).
+- [ ] The remaining D12 edits (AGENTS.md, ADR-010 superseded, ADR-001, ADR-003, ADR-011, ADR-013 blocks, CONTRACT-015, CONTRACT-016, FEAT-009, architecture, PRD, hosts README).
 - **Counting rule.** The counts come from catalog queries on an installed
   database, not text patterns (text patterns give 57, 62 or 63 triggers).
 - **Function-by-function inventory** of the 530 installed routines (release baseline) and 228
@@ -88,8 +90,9 @@ release and drops `mini-racer`.
 **Gate:**
 - The inventory is committed as data with its counting rule, and gives a size
   for each family.
-- UMF ADR-010 records the Truss storage crate (ADR-015 D3).
-- The home repository of the per-language host runners is settled with UMF
+- [x] UMF ADR-010 records the Truss storage crate (ADR-015 D3; its decision 5, UMF PR 354).
+- [ ] The inventory is committed as data (above).
+- [ ] The home repository of the per-language host runners is settled with UMF
   ADR-010's open question 2 (ADR-015 D3, D14). L0 already changes what the
   Python host calls.
 
@@ -246,7 +249,7 @@ routines.
 
 | Request | Needed by |
 |---|---|
-| Record the Truss storage crate in UMF ADR-010 (ADR-015 D3's one-line addition) | Stage 0 |
+| Record the Truss storage crate in UMF ADR-010 (ADR-015 D3's one-line addition); done in UMF PR 354 | Stage 0 |
 | The one dispatch, the native-failure classifier, and the fixture format, fixture runner and comparison, in every interface (UMF ADR-010 decision 4) | L0 |
 | An operation that reports the core's contract versions | L1 |
 | Key tuples in every interface | L3 |
