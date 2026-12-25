@@ -21,7 +21,7 @@ ddx:
 
 # ADR-001: TypeScript first, with a portable core and measurable triggers for a Rust core
 
-## Superseded by ADR-015 — 2026-12-24
+## Superseded by ADR-015 — 2026-12-25
 
 [ADR-015](ADR-015-shared-rust-logic-native-io-hosts.md) supersedes the
 remaining decisions of this ADR. All logic is pure Rust owned by UMF, reached

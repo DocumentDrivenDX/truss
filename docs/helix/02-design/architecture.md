@@ -21,7 +21,7 @@ ddx:
       kind: informed_by
 ---
 
-## Shared Rust logic and native I/O hosts — ADR-015, 2026-12-24
+## Shared Rust logic and native I/O hosts — ADR-015, 2026-12-25
 
 [ADR-015](adr/ADR-015-shared-rust-logic-native-io-hosts.md) sets the target
 that will replace the ADR-010 section below as the stages land; today's layering

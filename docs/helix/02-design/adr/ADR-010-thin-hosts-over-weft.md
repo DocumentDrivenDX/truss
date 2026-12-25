@@ -23,7 +23,7 @@ ddx:
 
 # ADR-010: Truss is a design realized by thin per-platform hosts over Weft
 
-## Superseded by ADR-015 — 2026-12-24
+## Superseded by ADR-015 — 2026-12-25
 
 [ADR-015](ADR-015-shared-rust-logic-native-io-hosts.md) replaces this ADR in
 full. Under it, all logic is shared pure Rust from UMF, Weft keeps only generic
@@ -32,7 +32,7 @@ history.
 
 | Field | Value |
 |-------|-------|
-| Status | **Superseded by ADR-015** (accepted 2026-12-03; superseded 2026-12-24) |
+| Status | **Superseded by ADR-015** (accepted 2026-12-03; superseded 2026-12-25) |
 | Date | 2026-12-03 |
 | Decider | Project owner |
 | Drafted by | Claude Code agent |

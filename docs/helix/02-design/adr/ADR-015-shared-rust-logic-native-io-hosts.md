@@ -3,7 +3,7 @@ ddx:
   id: ADR-015
   type: adr
   activity: design
-  status: proposed
+  status: accepted
   authoring:
     home: repo
   links:
@@ -33,8 +33,8 @@ ddx:
 
 | Field | Value |
 |-------|-------|
-| Status | **Proposed; every question decided by the owner on 2026-12-23.** The rule in D1 is the owner's answer. D3, D13 and D14 record the owner's rulings (D13 after the threat model in PR 154), and D15 to D20 record the owner's answers to the remaining questions. D2 follows UMF ADR-010 (UMF PR 354, merged at `3e618b59`, 2026-12-25), whose decision 5 records the Truss storage crate (D3). UMF SD-039 (UMF PR 403, merged) designs the Go interface. Both are `status: draft` on UMF main until UMF PR 405 lands. Accepted together with the acceptance edits of D12, which are in separate pull requests, and after UMF PR 405 |
-| Date | 2026-12-23 |
+| Status | **Accepted on 2026-12-25.** Every question was decided by the owner on 2026-12-23. The rule in D1 is the owner's answer. D3, D13 and D14 record the owner's rulings (D13 after the threat model in PR 154), and D15 to D20 record the owner's answers to the remaining questions. D2 follows UMF ADR-010 (UMF PR 354, merged at `3e618b59`, 2026-12-25), whose decision 5 records the Truss storage crate (D3). UMF SD-039 (UMF PR 403, merged) designs the Go interface. UMF PR 405 marked UMF ADR-010 and SD-039 accepted. The D12 edits are made in this change and in Truss PR 168 (CONTRACT-015) and the small pull request that carries the prerequisite-8 document edits (ADR-011 D8, CONTRACT-016, FEAT-009), which merge before it. |
+| Date | 2026-12-23; accepted 2026-12-25 |
 | Decider | Project owner |
 | Drafted by | Claude Code agent |
 | Supersedes | [ADR-010](ADR-010-thin-hosts-over-weft.md) in full and the remaining decisions of [ADR-001](ADR-001-language-and-portable-core.md), once accepted |
@@ -399,8 +399,8 @@ Edits made when this ADR is accepted:
   and CONTRACT-015 (the host table, the thinness check and the parity scope).
 
 UMF ADR-010, which records the Truss storage crate (D3), is merged (UMF PR 354,
-at `3e618b59`). This ADR stays proposed until UMF PR 405 marks UMF ADR-010 and
-SD-039 accepted and the D12 edits land. UMF SD-039 (UMF PR 403) is the Go
+at `3e618b59`). UMF PR 405 marked UMF ADR-010 and SD-039 accepted, and the
+D12 edits have landed, so this ADR is accepted. UMF SD-039 (UMF PR 403) is the Go
 interface design that D11 follows.
 Stage 3 does not start until its prerequisites in the plan are met (D13). It
 also relies on two proposed ADRs. It needs ADR-014's audit (Part B gate G1)
