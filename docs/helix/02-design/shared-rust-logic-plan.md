@@ -254,6 +254,8 @@ routines.
 | Native `umf.security` evaluator | L6 |
 | C ABI static libraries per platform, with Weft linked inside, for Go | Stage 4 Go |
 | macOS x86_64 and Windows wheels for `umf-core` | Python platform coverage |
+| A classifier row, or a per-operation SQLSTATE override, mapping Truss's `P1403` to `DENIED` with the code `authorization_denied`, kept apart from `42501` (CONTRACT-015, "Native failures") | L5 |
+| Dispatch names for Truss's fixed functions as `truss/<family>/<function>`, and UMF's name for the contract-version operation (CONTRACT-015, "Binding to the shared logic") | L0 |
 
 Weft gets no new Truss-specific requests. Its `truss_graph` module and the
 Truss compile/check pairs leave Weft in L0.

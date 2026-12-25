@@ -67,9 +67,9 @@ Python, TypeScript and Go modules (ADR-015 D5, D14). It fixes:
 | Host | Package | Driver | Interface to the shared logic | Text-result mechanism | Status |
 |---|---|---|---|---|---|
 | Python | `umf-truss` (`packages/python`) | psycopg 3 | The `umf-core` wheel's dispatch. Weft's `umf_weft` module until family L0 reaches it | `binary=False`, text loaders for every type OID | Ships. Moves one family per release (ADR-015 D17) |
-| TypeScript | `@documentdrivendx/truss` (`hosts/typescript`) | `pg` on Node 22 or later; `Bun.sql` on Bun | UMF's WebAssembly package. No native Node addon | Statement-level `::text` casts emitted by the shared logic; raw text type parsers for `pg` | Rebuilt on demand (ADR-015 D5, D19) |
+| TypeScript | `@documentdrivendx/truss` (`hosts/typescript`) | `pg` on Node 22 or later; `Bun.sql` on Bun | End state: UMF's WebAssembly package, no native Node addon. Today: Weft's WebAssembly build (`hosts/typescript/src/weft.ts`) | Statement-level `::text` casts emitted by the shared logic; raw text type parsers for `pg` | Rebuilt on demand (ADR-015 D5, D19) |
 | Go | `truss` Go module (`hosts/go`) | `pgx` v5 | UMF's Go package (`bindings/core/go`): cgo over a C ABI, JSON in and out (ADR-015 D11) | `QueryResultFormats{pgx.TextFormatCode}`, raw `[]byte` values | Held and experimental (ADR-015 D16): Weft under wazero and its routine copy until the one change of D11 |
-| Rust | `truss` crate and CLI (`hosts/rust`) | `tokio-postgres` | The Truss storage crate by git tag, pinned in `pins.json` | `simple_query` for unparameterized statements; otherwise `query_raw` with text-format results | Rebuilt over the crate |
+| Rust | `truss` crate and CLI (`hosts/rust`) | `tokio-postgres` | End state: the Truss storage crate by git tag, pinned in `pins.json` (no such pin exists yet). Today: Weft's `weft-runtime` crate from the pinned checkout | `simple_query` for unparameterized statements; otherwise `query_raw` with text-format results | Rebuilt over the crate |
 
 A process links one `umf-core`. No host ships a second build of the shared logic, its own Weft
 build for Truss operations once its family has moved, or a Truss-specific native library.
@@ -157,8 +157,9 @@ or, for a failed statement:
 - The host never applies driver decoding to numbers, JSON or timestamps.
 - Statements after the first error are not executed. The host rolls back to the
   savepoint of the round and reports the error to the check.
-- A `native` error carries the classifier input (below, "Native failures"): `sqlstate`, and
-  `constraint` when the driver reports a constraint name. The host adds nothing else.
+- A `native` error must carry the classifier input (below, "Native failures"): `sqlstate`, and
+  `constraint` when the driver reports a constraint name. The host adds nothing else. No host
+  sends `constraint` yet.
 - **Commands, for the installing steps only** (Weft CONTRACT-020 §15). A command has `columns` 0 and
   no `params`, and may hold several SQL statements, for example a release file. The host sends its
   text unchanged, reads the result of every statement in it, and reports `{"rows": []}`. A row from
@@ -181,11 +182,13 @@ Hosts map these to platform idioms: Python and TypeScript return
 One calling convention (ADR-015 D2): UMF's single dispatch, a named operation with JSON in and
 JSON out, in every interface. There are no callbacks, no handles and no I/O.
 
-- **Names.** Each fixed function is one dispatch operation named `truss/<family>/<function>`.
-  For the operations of the table below, the family segment is the Truss operation name and the
-  function is the fixed function's name: `truss/graph.replace/compile`,
-  `truss/graph.replace/check`, `truss/graph.changes/checkRow`. `truss/contractVersions` is the
-  one operation without a family segment (ADR-015 D9).
+- **Names (proposed to UMF).** UMF owns the dispatch and chooses its names. Truss asks for each
+  fixed function to be one dispatch operation named `truss/<family>/<function>`, three segments
+  where UMF's existing names have two (the plan's "Upstream requests to UMF"). Under that rule
+  the family segment is the Truss operation name and the function is the fixed function's name:
+  `truss/graph.replace/compile`, `truss/graph.replace/check`, `truss/graph.changes/checkRow`.
+  The contract-version operation of ADR-015 D9 is UMF's to name; this contract calls it
+  `truss/contractVersions` until UMF does.
 - **Until a family moves**, a host calls the same functions through Weft: `compile_truss_X_json`
   and `check_truss_X_json`, with `X` the operation name with dots as underscores, and
   `check_truss_graph_changes_row_json` for the row function. Weft exposes them in `weft-python`,
@@ -300,7 +303,7 @@ the same values even where a driver cannot disable its own decoding.
 
 The host classifies no native failure itself (ADR-015 D2; UMF ADR-010 decision 4).
 
-- **Classifier input.** For a failed statement the host reports the SQLSTATE (five characters)
+- **Classifier input (obligation).** For a failed statement the host must report the SQLSTATE (five characters)
   and the constraint name, exactly as the driver gives them: psycopg's `diag.constraint_name`,
   `pg`'s `constraint`, pgx's `PgError.ConstraintName`, tokio-postgres's `DbError::constraint()`.
   A missing constraint name is omitted, not sent as an empty string. The host sends no message
@@ -314,11 +317,17 @@ The host classifies no native failure itself (ADR-015 D2; UMF ADR-010 decision 4
   (CONTRACT-007). It never reads a SQLSTATE to decide anything.
 - **Today's pairs** map the SQLSTATE at the site that consumed it (Weft CONTRACT-020 §2.7): `P1403`
   is `refused` / `authorization_denied`, `55P03` is `refused` / `busy` where §5 or §14 says so, and
-  every other SQLSTATE is `error` / `native`. They ignore `constraint`. A host sends it already, so
-  that the recast functions need no host change.
-- **Open for the classifier and family L5.** UMF's table puts `42501` under `DENIED`; Truss's installed routines
-  raise `P1403` for an authorization refusal. The Truss operations' refusal table must keep
-  `P1403` as `authorization_denied`, and the recast family states how it reaches the classifier.
+  every other SQLSTATE is `error` / `native`. Weft's checks ignore extra members of an error
+  entry, so a host can send `constraint` now. No host does yet. Each host adds it with a test that
+  shows the name for a unique violation, before its first recast family switches.
+- **Upstream request: `P1403`.** Truss's installed routines raise `P1403` for an authorization
+  refusal. In UMF's classifier table the SQLSTATE fixes the name, and the refusal table supplies a
+  code and message only for `CONFLICT` and `PRECONDITION_FAILED`, so `P1403` would come out as
+  `NATIVE_FAILURE`. Truss asks UMF for a classifier row, or a per-operation SQLSTATE override,
+  that maps `P1403` to `DENIED` with the code `authorization_denied` (the plan's "Upstream
+  requests to UMF"). `42501` stays apart from it: PostgreSQL's own `insufficient_privilege` means
+  a misconfigured grant, and is `error` / `native` today. Until UMF answers, the recast families
+  keep today's mapping.
 
 ### Text carriers
 
@@ -334,8 +343,11 @@ direction (ADR-001, ADR-006, CONTRACT-010). The JSON face of every interface is 
   The only JSON numbers on the wire are the program members `round`, `max_rounds` and `columns`,
   which are bounded small constants and never stored values.
 - **Known deviation.** `graph.apply_batch` refusal diagnostics carry each entry's `index` as a JSON
-  number today (CONTRACT-016). Family L5 makes it a string, with a pure fixture, in the same change
-  that moves the size and validation refusals into the core.
+  number today (CONTRACT-016), and the Python and Go hosts parse it as a number. Changing its type
+  changes what callers see, so it is not a minor-version change: the string form comes only with
+  the next major version of `truss-host`, which a host asks for in its request. Programs at `0.x`
+  keep the number. The value comes from the installed routine's output, so family L5 either
+  changes the routine or has the core re-encode it, with a pure fixture for each form.
 - **Hosts** keep these as text, or as an exact platform type (Python `int` and `Decimal`, Go
   `string`, `bigint` or a decimal type in TypeScript, Rust integer and decimal types). Never a JS
   `number`, a Go `float64` or a `Date` (AGENTS.md, ADR-001).
@@ -345,15 +357,18 @@ A pure fixture for each operation that returns a count or a stored number shows 
 
 ### Structural limits
 
-The shared logic bounds the work of every call with its own structural limits. These bounds
-replace any host-side memory cap: a host on a native interface sets no memory limit on the logic,
-and the Go host drops `CatalogOptions.WeftMemory` and its instance pool with wazero (ADR-015 D11).
+The shared logic bounds the input and output of every call with its own structural limits. A host
+on a native interface sets no memory limit on the logic, and the Go host drops
+`CatalogOptions.WeftMemory` and its instance pool with wazero (ADR-015 D11). These limits do not
+bound memory by themselves: a 16 MiB `Replace` can need 422 MiB under wazero (Go module, below).
+Peak memory per call is measured through UMF's Go package (the plan's one Go change) and recorded
+here. No memory bound is promised until then.
 
 | Limit | Value today |
 |---|---|
 | Request bytes | Per operation (`max_request_bytes`): 1 MiB for the reads, `records.read`, `graph.changes` and `graph.reset_positions`; 8 MiB for `graph.apply`, `graph.closure.inspect`, installing and granting; 24 MiB for `catalog.accept`; 37,115,224 bytes for `graph.replace`; and the `graph.apply_batch` budget of CONTRACT-016 |
 | Program bytes | 64 MiB |
-| Results bytes | 48 MiB per `check` |
+| Results bytes | 48 MiB per `check`; 96 KiB for `graph.apply_batch` (`MAX_RESULTS_BYTES` in its module; CONTRACT-016) |
 | Statements per round | 256 |
 | JSON depth | 128 for requests and results, 130 for programs |
 | Rounds | `max_rounds`, per operation (table above) |
@@ -955,7 +970,12 @@ versions (ADR-015 D9), the PostgreSQL version and the platform (ADR-015 D6).
 
 #### Parity scope
 
-Parity covers every operation of the program-contract table, not only `installation.inspect`
+**Target, not yet checked.** No `fixtures/truss-db/` exists and no harness run is in CI. Until both
+are, CONTRACT-015-AC3 (`scripts/check-host-parity.py`, `installation.inspect` only) is the parity
+claim. The plan's stage 2 database-fixture plumbing, and the `--actions` provider that drives
+every host CLI, make this scope checked; no pull request for either exists yet.
+
+Parity is to cover every operation of the program-contract table, not only `installation.inspect`
 (ADR-015 D6, V2).
 
 - **Database cases** live in `fixtures/truss-db/`, in UMF's fixture format. Each holds a setup,
@@ -975,11 +995,16 @@ Parity covers every operation of the program-contract table, not only `installat
 
 #### Thinness scope
 
-The thinness check (`scripts/check-host-thinness.py`, CONTRACT-015-AC7) covers every host source
+**Target, not yet checked.** `scripts/check-host-thinness.py` checks SQL text and the graph
+surface's rules today; it checks none of the validation, classification or call-order clauses
+below. CONTRACT-015-AC7 as written is the current claim. The pull request that extends the script
+to these clauses moves them into AC7; none exists yet.
+
+The thinness check is to cover every host source
 (ADR-015 V3): `hosts/rust/src`, `hosts/go` except tests, `hosts/typescript/src` and `bin`, and
 each Python module that runs an operation (`host_operations.py`, `host_cli.py`, `installation.py`,
 `graph.py`, `graph_closure.py`, and every module a family's switch moves onto the shared logic).
-It fails on any of:
+It is to fail on any of:
 
 - SQL text, other than the platform-process proofs of package `local` that it lists exactly;
 - planning, validation, decoding or encoding of stored values, or paging and merging of rows;
@@ -1013,8 +1038,8 @@ Tests cite these IDs with `@covers`.
 - **CONTRACT-015-AC6**: every host CLI exits 0 with the envelope, 1 when the
   database is unreachable, 3 when nothing is configured, and never prints the
   password.
-- **CONTRACT-015-AC7**: host sources hold no SQL text, planning, validation, decoding or SQLSTATE
-  classification, within the thinness scope above (`scripts/check-host-thinness.py`).
+- **CONTRACT-015-AC7**: host sources hold no SQL text or result decoding
+  (`scripts/check-host-thinness.py`). The thinness scope above is the target it grows into.
 
 The commands are in `hosts/README.md`; CI is `.github/workflows/hosts.yml`.
 
