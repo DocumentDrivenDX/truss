@@ -105,6 +105,26 @@ in one transaction can share it. A wholly unchanged group has an empty
 revision and produces no feed changes. Replay preserves the original
 revision. Obtain resume positions from `feed.read_after`.
 
+### Module roles and enrolment
+
+A caller is enrolled in a module when `session_user` is a member of the module's
+reader or writer role in `module_access`, directly or through any chain of
+memberships, regardless of each membership's `inherit_option` and `set_option`.
+Membership, not the ability to act as the role, decides enrolment. Writer
+enrolment admits reads too. A host that connects through one pooled login gets a
+per-login boundary; per-end-user authorization is the host's (ADR-008).
+
+After family LP (ADR-015 D13; plan, family LP) the same enrolment rule is
+evaluated by the class I predicates that the row-level security policies call.
+Table privileges are still checked by PostgreSQL against `current_user`: they
+come from membership of the installation's data reader and data writer roles,
+which module roles join. So a member whose membership does not inherit needs
+`SET ROLE` to the module role for host-issued statements. That does not widen
+enrolment, which is still computed from `session_user`. Superusers and
+`BYPASSRLS` roles, including the superuser connection a local `LocalPostgres`
+store hands its installer, get no boundary from the policies. A failed enrolment
+check is `authorization_denied`.
+
 ### Reads
 
 Current-state reads run in the caller's transaction, including a read-only transaction, and see its uncommitted writes.

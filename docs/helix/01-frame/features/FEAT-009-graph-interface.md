@@ -109,6 +109,12 @@ registering a consumer.
 GRAPH-10 (FR-64). The host supplies the connection; installation and catalog
 acceptance run at provisioning, never when the application opens a graph; the
 application writes as a module writer role and reads as a module reader role.
+A caller is enrolled in a module by membership of its reader or writer role,
+through any chain and regardless of inherit or set options; a writer is also a
+reader (CONTRACT-016, [Module roles and enrolment](../../02-design/contracts/CONTRACT-016-graph-interface.md#module-roles-and-enrolment)).
+After family LP the database enforces module isolation and read disclosure
+through row-level security policies, while integrity within a module belongs to
+the shared logic and the audit.
 
 ### Non-Functional Requirements
 

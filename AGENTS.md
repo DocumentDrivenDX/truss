@@ -32,8 +32,9 @@ PostgreSQL 18.7 is the tested server (ADR-012 admits any PostgreSQL 18.x at or a
   carriers, complete historical envelopes, trusted embedding host.
 - ADR-011: the graph interface (CONTRACT-016) runs on the UMF engine. Edges with ids are UMF
   association relationships; writes are key-addressed group operations; feed positions are opaque
-  strings; the schema stays `truss` for 0.0.57. Its write path is exposed only after a closure check
-  scoped to its installed routines passes in CI.
+  strings; the schema stays `truss` for 0.0.57. Its write path is exposed only after the routine
+  closure check passes in CI: today scoped to its installed routines; after family LP, to every
+  surviving definer (classes T, R, F, B, I) and the LP policies and grants (ADR-015 D13).
 
 ## Boundaries
 - Truss consumes UMF and never defines UMF semantics; carry missing concepts in a truss-owned UMF
