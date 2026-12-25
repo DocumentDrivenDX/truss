@@ -95,7 +95,8 @@ host connection:
 3. **Build.** `SET CONSTRAINTS ALL IMMEDIATE` (fires the deferred commit checks; `CREATE INDEX` refuses
    while trigger events are pending), rebuild indexes and foreign keys, ANALYZE. Refuse an item that
    carries another transaction's xid (`BULK_ITEM_XID_MISMATCH`).
-4. **End.** Call `copy_end` and commit. The transaction lock releases at commit or rollback.
+4. **End.** Reserve `truss.id_seq` and `truss.key_storage_row_seq` from the stored maxima, call
+   `copy_end` and commit. The transaction lock releases at commit or rollback.
 
 **Why it is safe and small.** The guard triggers stay enabled: they accept writes only from the writer's
 own transaction, which is the only one that writes. DDL is transactional, so a failure or crash at any

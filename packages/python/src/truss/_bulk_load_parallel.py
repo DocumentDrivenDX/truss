@@ -224,11 +224,9 @@ def load_parallel(connection, worker_connections: Iterable,
                 thread.join()
             if state.error is not None:
                 raise state.error
-            closing = getattr(segments, 'report', None)
-            verify_receipts(closing, state.receipts)
-            if closing is not None:
-                reserve_loader_sequences(connection, closing)
+            verify_receipts(getattr(segments, 'report', None), state.receipts)
             verify_multiplicity(connection)
+            reserve_loader_sequences(connection)
             connection.execute('SELECT truss.runtime_graph_bulk_end(%s)', (generation,), prepare=False)
         published = True
     except BaseException as load_error:  # noqa: BLE001 -- abort, then propagate the first cause

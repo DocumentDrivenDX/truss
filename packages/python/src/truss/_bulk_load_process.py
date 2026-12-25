@@ -7,8 +7,6 @@ import struct
 from subprocess import PIPE, Popen, TimeoutExpired
 from threading import Thread
 
-from psycopg import sql
-
 from truss._bulk_load_catalog import BulkLoadRefused, LoaderBinding, loader_context
 
 PAYLOAD_BINARY = Path(__file__).resolve().parent / '_bulk_loader' / 'target' / 'release' / 'truss-bulk-loader'
@@ -220,12 +218,10 @@ def probe_loader_pin(binding: LoaderBinding, sources: dict) -> LoaderReport:
     return run.report
 
 
-def reserve_loader_sequences(connection, report: LoaderReport) -> None:
-    for sequence, mark in (('truss.id_seq', report.id_high_water),
-                           ('truss.key_storage_row_seq', report.key_storage_high_water)):
-        if mark <= 0:
-            continue
-        name = sql.Identifier(*sequence.split('.'))
+def reserve_loader_sequences(connection) -> None:
+    for sequence, stored_maximum in (
+            ('truss.id_seq', 'GREATEST((SELECT max(id) FROM truss.object), (SELECT max(id) FROM truss.edge))'),
+            ('truss.key_storage_row_seq', '(SELECT max(storage_row_id) FROM truss.object_key_bucket)')):
         connection.execute(
-            sql.SQL('SELECT setval(%s::regclass, GREATEST(COALESCE((SELECT last_value FROM {name}), 0), %s))')
-            .format(name=name), (sequence, mark), prepare=False)
+            f"SELECT setval('{sequence}', GREATEST((SELECT last_value FROM {sequence}), mark)) "
+            f'FROM (SELECT {stored_maximum} AS mark) stored WHERE mark IS NOT NULL', prepare=False)

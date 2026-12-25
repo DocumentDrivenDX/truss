@@ -133,6 +133,8 @@ def test_single_transaction_load_commits_the_graph_with_its_surface_restored(dat
     assert database.execute('SELECT count(*) FROM truss.graph_copy_item WHERE xid=%s::xid8', (report.xid,)).fetchone() == (1,)
     assert database.execute('SELECT writing FROM truss.graph_copy_state').fetchone() == (False,)
     assert surface_shape(database) == before
+    assert database.execute("SELECT nextval('truss.id_seq') > 910001, "
+                            "nextval('truss.key_storage_row_seq') > 920001").fetchone() == (True, True)
 
 
 def test_a_non_empty_graph_refuses_before_any_streaming(database, loader_binary):

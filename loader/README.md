@@ -96,8 +96,9 @@ The first body byte is the frame tag:
 
 `rows` counts rendered rows over the whole run; `tables` maps each bare table name to its
 row count and its COPY byte count (LF-terminated lines, escaping applied); the two
-high-water marks are what the driver reserves against `truss.id_seq` and
-`truss.key_storage_row_seq` before ordinary writes continue (0 means nothing stored yet).
+high-water marks report the greatest rendered values for `truss.id_seq` and
+`truss.key_storage_row_seq` (0 means nothing stored yet). The Python driver reserves both
+sequences from the stored rows; the Go host reserves them from these marks.
 The report also names the dependency this binary compiled: `umf_rev` is the umf-core git
 revision embedded at build time from `Cargo.toml`, and `resource_digests` holds the five
 per-resource SHA-256 digests of that revision's engine resources, concatenated. A host
