@@ -1,0 +1,583 @@
+{
+ "edge": {
+  "e/1/o/1/1/756d662d6b65792d7475706c652d76313a6865783a3535346434363462333130313034303536363639373237333734/o/1/1/756d662d6b65792d7475706c652d76313a6865783a35353464343634623331303130343036373336353633366636653634#1": {
+   "order_key": null,
+   "props": {},
+   "rel_type_id": "1",
+   "retained": null,
+   "rev": "1",
+   "source_id": "o/1/1/756d662d6b65792d7475706c652d76313a6865783a3535346434363462333130313034303536363639373237333734",
+   "source_type": "1",
+   "target_id": "o/1/1/756d662d6b65792d7475706c652d76313a6865783a35353464343634623331303130343036373336353633366636653634",
+   "target_type": "1",
+   "ver": "1"
+  }
+ },
+ "journal": [
+  {
+   "entity_id": "o/1/1/756d662d6b65792d7475706c652d76313a6865783a3535346434363462333130313034303536363639373237333734",
+   "entity_kind": "o",
+   "entity_type": "1",
+   "new_value": {
+    "bytesMasked": [
+     "seq",
+     "xid",
+     "sourceEpoch",
+     "createdAt",
+     "updatedAt",
+     "orderedEventDigest",
+     "id"
+    ],
+    "bytesSha256": "ca94488a12b525e81aa7f7be634a688d9c700dc0601dc5a054d5fa353e46c2ef",
+    "canonicalizationProfile": {
+     "identity": "truss-pg18-jsonb-text",
+     "sha256": "e5eec0aa3dfd5195250bb2e781626c6229f645d71a5c21095ee3d10008aadc97",
+     "version": "0.1"
+    },
+    "component": "event",
+    "decoded": {
+     "after": {
+      "catalogRevision": "1",
+      "identity": {
+       "definitionPin": "075e3a076328a3dac06ce32df5b451baafbdf4980211efa73ac50e000718a36a",
+       "id": "o/1/1/756d662d6b65792d7475706c652d76313a6865783a3535346434363462333130313034303536363639373237333734",
+       "owner": {
+        "documentId": "notes",
+        "moduleId": "notes"
+       },
+       "typeId": "1"
+      },
+      "interfaceVersion": "truss-history-record/0.1.0",
+      "kind": "object",
+      "ownership": {
+       "state": "rootless"
+      },
+      "properties": [
+       {
+        "definitionPin": "4997ef26820f3a3c8ec0529077b7378f8b7314d1f92c925ee10bd49e5c26650a",
+        "propertyId": "1",
+        "value": {
+         "kind": "string",
+         "text": "first"
+        }
+       }
+      ],
+      "recordVersion": "1",
+      "retained": []
+     },
+     "eventCatalogRevision": "1",
+     "eventVersion": "1",
+     "historyProfile": "truss-native-owned-create/0.1",
+     "identity": {
+      "definitionPin": "075e3a076328a3dac06ce32df5b451baafbdf4980211efa73ac50e000718a36a",
+      "id": "o/1/1/756d662d6b65792d7475706c652d76313a6865783a3535346434363462333130313034303536363639373237333734",
+      "owner": {
+       "documentId": "notes",
+       "moduleId": "notes"
+      },
+      "typeId": "1"
+     },
+     "interfaceVersion": "truss-history-event/0.2.0-proposal",
+     "mutationGroup": {
+      "eventCount": "1",
+      "profile": "truss-history-group/0.1.0"
+     },
+     "operation": "create",
+     "origin": {
+      "asserted": {
+       "entries": [],
+       "kind": "map"
+      },
+      "databaseRole": "demo_person"
+     }
+    },
+    "eventInterfaceVersion": "truss-history-event/0.2.0-proposal",
+    "interfaceVersion": "truss-journal-exact-bytes/0.2.0-proposal"
+   },
+   "old_value": null,
+   "op": "create",
+   "origin": {
+    "bytesMasked": [
+     "seq",
+     "xid",
+     "sourceEpoch",
+     "createdAt",
+     "updatedAt",
+     "orderedEventDigest",
+     "id"
+    ],
+    "bytesSha256": "114bc8653d5885b525be9410c1ea621dd0b6f9f186a36dcf8759a5df2fc59b81",
+    "canonicalizationProfile": {
+     "identity": "truss-pg18-jsonb-text",
+     "sha256": "e5eec0aa3dfd5195250bb2e781626c6229f645d71a5c21095ee3d10008aadc97",
+     "version": "0.1"
+    },
+    "component": "origin",
+    "decoded": {
+     "asserted": {
+      "entries": [],
+      "kind": "map"
+     },
+     "databaseRole": "demo_person"
+    },
+    "eventInterfaceVersion": "truss-history-event/0.2.0-proposal",
+    "interfaceVersion": "truss-journal-exact-bytes/0.2.0-proposal"
+   },
+   "prop_id": null,
+   "rev": "1",
+   "seq": "1",
+   "ver": "1"
+  },
+  {
+   "entity_id": "o/1/1/756d662d6b65792d7475706c652d76313a6865783a35353464343634623331303130343036373336353633366636653634",
+   "entity_kind": "o",
+   "entity_type": "1",
+   "new_value": {
+    "bytesMasked": [
+     "seq",
+     "xid",
+     "sourceEpoch",
+     "createdAt",
+     "updatedAt",
+     "orderedEventDigest",
+     "id"
+    ],
+    "bytesSha256": "0dad5a4a6f36e7bd94d556382d43492427677c44d98cd562f1838e5bff8e2c34",
+    "canonicalizationProfile": {
+     "identity": "truss-pg18-jsonb-text",
+     "sha256": "e5eec0aa3dfd5195250bb2e781626c6229f645d71a5c21095ee3d10008aadc97",
+     "version": "0.1"
+    },
+    "component": "event",
+    "decoded": {
+     "after": {
+      "catalogRevision": "1",
+      "identity": {
+       "definitionPin": "075e3a076328a3dac06ce32df5b451baafbdf4980211efa73ac50e000718a36a",
+       "id": "o/1/1/756d662d6b65792d7475706c652d76313a6865783a35353464343634623331303130343036373336353633366636653634",
+       "owner": {
+        "documentId": "notes",
+        "moduleId": "notes"
+       },
+       "typeId": "1"
+      },
+      "interfaceVersion": "truss-history-record/0.1.0",
+      "kind": "object",
+      "ownership": {
+       "state": "rootless"
+      },
+      "properties": [
+       {
+        "definitionPin": "4997ef26820f3a3c8ec0529077b7378f8b7314d1f92c925ee10bd49e5c26650a",
+        "propertyId": "1",
+        "value": {
+         "kind": "string",
+         "text": "second"
+        }
+       }
+      ],
+      "recordVersion": "1",
+      "retained": []
+     },
+     "eventCatalogRevision": "1",
+     "eventVersion": "1",
+     "historyProfile": "truss-native-owned-create/0.1",
+     "identity": {
+      "definitionPin": "075e3a076328a3dac06ce32df5b451baafbdf4980211efa73ac50e000718a36a",
+      "id": "o/1/1/756d662d6b65792d7475706c652d76313a6865783a35353464343634623331303130343036373336353633366636653634",
+      "owner": {
+       "documentId": "notes",
+       "moduleId": "notes"
+      },
+      "typeId": "1"
+     },
+     "interfaceVersion": "truss-history-event/0.2.0-proposal",
+     "mutationGroup": {
+      "eventCount": "1",
+      "profile": "truss-history-group/0.1.0"
+     },
+     "operation": "create",
+     "origin": {
+      "asserted": {
+       "entries": [],
+       "kind": "map"
+      },
+      "databaseRole": "demo_person"
+     }
+    },
+    "eventInterfaceVersion": "truss-history-event/0.2.0-proposal",
+    "interfaceVersion": "truss-journal-exact-bytes/0.2.0-proposal"
+   },
+   "old_value": null,
+   "op": "create",
+   "origin": {
+    "bytesMasked": [
+     "seq",
+     "xid",
+     "sourceEpoch",
+     "createdAt",
+     "updatedAt",
+     "orderedEventDigest",
+     "id"
+    ],
+    "bytesSha256": "114bc8653d5885b525be9410c1ea621dd0b6f9f186a36dcf8759a5df2fc59b81",
+    "canonicalizationProfile": {
+     "identity": "truss-pg18-jsonb-text",
+     "sha256": "e5eec0aa3dfd5195250bb2e781626c6229f645d71a5c21095ee3d10008aadc97",
+     "version": "0.1"
+    },
+    "component": "origin",
+    "decoded": {
+     "asserted": {
+      "entries": [],
+      "kind": "map"
+     },
+     "databaseRole": "demo_person"
+    },
+    "eventInterfaceVersion": "truss-history-event/0.2.0-proposal",
+    "interfaceVersion": "truss-journal-exact-bytes/0.2.0-proposal"
+   },
+   "prop_id": null,
+   "rev": "1",
+   "seq": "2",
+   "ver": "1"
+  },
+  {
+   "entity_id": "e/1/o/1/1/756d662d6b65792d7475706c652d76313a6865783a3535346434363462333130313034303536363639373237333734/o/1/1/756d662d6b65792d7475706c652d76313a6865783a35353464343634623331303130343036373336353633366636653634#1",
+   "entity_kind": "e",
+   "entity_type": "1",
+   "new_value": {
+    "bytesMasked": [
+     "seq",
+     "xid",
+     "sourceEpoch",
+     "createdAt",
+     "updatedAt",
+     "orderedEventDigest",
+     "id"
+    ],
+    "bytesSha256": "93075eead9aa04f620ba7eabfead579d2136f368148ff34b56c39170b2f3ed25",
+    "canonicalizationProfile": {
+     "identity": "truss-pg18-jsonb-text",
+     "sha256": "e5eec0aa3dfd5195250bb2e781626c6229f645d71a5c21095ee3d10008aadc97",
+     "version": "0.1"
+    },
+    "component": "event",
+    "decoded": {
+     "after": {
+      "catalogRevision": "1",
+      "identity": {
+       "definitionPin": "a46128e9c885646822c46c4478a6901cd81559db48e9068a9ddd89f6ab7f988c",
+       "id": "e/1/o/1/1/756d662d6b65792d7475706c652d76313a6865783a3535346434363462333130313034303536363639373237333734/o/1/1/756d662d6b65792d7475706c652d76313a6865783a35353464343634623331303130343036373336353633366636653634#1",
+       "owner": {
+        "documentId": "notes",
+        "moduleId": "notes"
+       },
+       "typeId": "1"
+      },
+      "interfaceVersion": "truss-history-record/0.1.0",
+      "kind": "edge",
+      "orderKey": {
+       "state": "null"
+      },
+      "properties": [],
+      "recordVersion": "1",
+      "retained": [],
+      "source": {
+       "definitionPin": "075e3a076328a3dac06ce32df5b451baafbdf4980211efa73ac50e000718a36a",
+       "id": "o/1/1/756d662d6b65792d7475706c652d76313a6865783a3535346434363462333130313034303536363639373237333734",
+       "owner": {
+        "documentId": "notes",
+        "moduleId": "notes"
+       },
+       "typeId": "1"
+      },
+      "target": {
+       "definitionPin": "075e3a076328a3dac06ce32df5b451baafbdf4980211efa73ac50e000718a36a",
+       "id": "o/1/1/756d662d6b65792d7475706c652d76313a6865783a35353464343634623331303130343036373336353633366636653634",
+       "owner": {
+        "documentId": "notes",
+        "moduleId": "notes"
+       },
+       "typeId": "1"
+      }
+     },
+     "eventCatalogRevision": "1",
+     "eventVersion": "1",
+     "historyProfile": "truss-native-owned-edge-mutation/0.1",
+     "identity": {
+      "definitionPin": "a46128e9c885646822c46c4478a6901cd81559db48e9068a9ddd89f6ab7f988c",
+      "id": "e/1/o/1/1/756d662d6b65792d7475706c652d76313a6865783a3535346434363462333130313034303536363639373237333734/o/1/1/756d662d6b65792d7475706c652d76313a6865783a35353464343634623331303130343036373336353633366636653634#1",
+      "owner": {
+       "documentId": "notes",
+       "moduleId": "notes"
+      },
+      "typeId": "1"
+     },
+     "interfaceVersion": "truss-history-event/0.2.0-proposal",
+     "mutationGroup": {
+      "eventCount": "1",
+      "profile": "truss-history-group/0.1.0"
+     },
+     "operation": "create",
+     "origin": {
+      "asserted": {
+       "entries": [],
+       "kind": "map"
+      },
+      "databaseRole": "demo_person"
+     }
+    },
+    "eventInterfaceVersion": "truss-history-event/0.2.0-proposal",
+    "interfaceVersion": "truss-journal-exact-bytes/0.2.0-proposal"
+   },
+   "old_value": null,
+   "op": "create",
+   "origin": {
+    "bytesMasked": [
+     "seq",
+     "xid",
+     "sourceEpoch",
+     "createdAt",
+     "updatedAt",
+     "orderedEventDigest",
+     "id"
+    ],
+    "bytesSha256": "114bc8653d5885b525be9410c1ea621dd0b6f9f186a36dcf8759a5df2fc59b81",
+    "canonicalizationProfile": {
+     "identity": "truss-pg18-jsonb-text",
+     "sha256": "e5eec0aa3dfd5195250bb2e781626c6229f645d71a5c21095ee3d10008aadc97",
+     "version": "0.1"
+    },
+    "component": "origin",
+    "decoded": {
+     "asserted": {
+      "entries": [],
+      "kind": "map"
+     },
+     "databaseRole": "demo_person"
+    },
+    "eventInterfaceVersion": "truss-history-event/0.2.0-proposal",
+    "interfaceVersion": "truss-journal-exact-bytes/0.2.0-proposal"
+   },
+   "prop_id": null,
+   "rev": "1",
+   "seq": "3",
+   "ver": "1"
+  }
+ ],
+ "key_def": [
+  {
+   "binding_source_bytes": null,
+   "binding_source_pointer": null,
+   "binding_source_rev": null,
+   "definition_doc_ord": "0",
+   "definition_document_id": "notes",
+   "definition_rev": "1",
+   "definition_source_kind": "accepted_document",
+   "is_primary": true,
+   "key_id": "title-key",
+   "key_num": "1",
+   "prop_ids": [
+    "1"
+   ],
+   "retired_rev": null,
+   "since_rev": "1",
+   "type_id": "1"
+  }
+ ],
+ "key_tombstone": {},
+ "module_access": [
+  {
+   "document_id": "notes",
+   "module": "notes",
+   "reader_role": "demo_reader",
+   "writer_role": "demo_writer"
+  }
+ ],
+ "object": {
+  "o/1/1/756d662d6b65792d7475706c652d76313a6865783a3535346434363462333130313034303536363639373237333734": {
+   "props": {
+    "1": {
+     "kind": "string",
+     "text": "first"
+    }
+   },
+   "retained": null,
+   "rev": "1",
+   "root_id": null,
+   "root_type": null,
+   "type_id": "1",
+   "ver": "1"
+  },
+  "o/1/1/756d662d6b65792d7475706c652d76313a6865783a35353464343634623331303130343036373336353633366636653634": {
+   "props": {
+    "1": {
+     "kind": "string",
+     "text": "second"
+    }
+   },
+   "retained": null,
+   "rev": "1",
+   "root_id": null,
+   "root_type": null,
+   "type_id": "1",
+   "ver": "1"
+  }
+ },
+ "object_key": {
+  "1/1/756d662d6b65792d7475706c652d76313a6865783a3535346434363462333130313034303536363639373237333734": "o/1/1/756d662d6b65792d7475706c652d76313a6865783a3535346434363462333130313034303536363639373237333734",
+  "1/1/756d662d6b65792d7475706c652d76313a6865783a35353464343634623331303130343036373336353633366636653634": "o/1/1/756d662d6b65792d7475706c652d76313a6865783a35353464343634623331303130343036373336353633366636653634"
+ },
+ "object_key_reservation": {
+  "1/1/756d662d6b65792d7475706c652d76313a6865783a3535346434363462333130313034303536363639373237333734": true,
+  "1/1/756d662d6b65792d7475706c652d76313a6865783a35353464343634623331303130343036373336353633366636653634": true
+ },
+ "profile": "truss-canonical-dump/0.1",
+ "prop_def": [
+  {
+   "binding_source_bytes": null,
+   "binding_source_pointer": null,
+   "binding_source_rev": null,
+   "cardinality": "one",
+   "declaration_module": "notes",
+   "definition_doc_ord": "0",
+   "definition_document_id": "notes",
+   "definition_rev": "1",
+   "definition_source_kind": "accepted_document",
+   "doc_ord": "0",
+   "element": "title",
+   "facets": null,
+   "home": "json",
+   "item": null,
+   "name": "title",
+   "native_temporal": null,
+   "nullability": "required",
+   "prop_id": "1",
+   "retired_rev": null,
+   "scalar_type": "string",
+   "since_rev": "1",
+   "type_id": "1"
+  }
+ ],
+ "record_source": {},
+ "rel_def": [
+  {
+   "assoc_type_id": null,
+   "binding_source_bytes": null,
+   "binding_source_pointer": null,
+   "binding_source_rev": null,
+   "composition": false,
+   "definition_doc_ord": "0",
+   "definition_document_id": "notes",
+   "definition_rev": "1",
+   "definition_source_kind": "accepted_document",
+   "directed": true,
+   "doc_ord": "0",
+   "document_id": "notes",
+   "inverse": null,
+   "lifecycle": "independent",
+   "module": "notes",
+   "name": "references",
+   "rel_id": "references",
+   "rel_type_id": "1",
+   "retired_rev": null,
+   "since_rev": "1",
+   "source_max": null,
+   "source_min": "0",
+   "target_key": "title-key",
+   "target_max": null,
+   "target_min": "0"
+  }
+ ],
+ "rel_endpoint": [
+  {
+   "rel_type_id": "1",
+   "source_type": "1",
+   "target_type": "1"
+  }
+ ],
+ "relationship_lineage": [
+  {
+   "identity_profile": "truss-relationship-lineage-bytes/0.1.0",
+   "identity_sha256": "0cf003fe0c50528f75f8c23e254a881625af7c19ec6aed3c4a0eb46021fe72d4",
+   "lineage_category": "authored",
+   "original_identity_bytes": "74727573732d63616e6f6e6963616c2f302e312e300a74727573732d72656c6174696f6e736869702d6c696e656167652d62797465732f302e312e300a7b2263617465676f7279223a22617574686f726564222c2272656c6174696f6e73686970223a7b22646f63756d656e74223a226e6f746573222c22656c656d656e74223a227265666572656e636573222c226d6f64756c65223a226e6f746573227d7d",
+   "rel_type_id": "1"
+  }
+ ],
+ "schema_change": [],
+ "schema_doc": [
+  {
+   "content_sha256": "b6077d32ad11f7c5ce8021e7070c0e285b115f126c4294a13261fe5eb260e86d",
+   "doc_id": "notes",
+   "doc_revision": "r1",
+   "document": "{\n  \"umf\": \"0.10.0\",\n  \"id\": \"notes\",\n  \"vocabularies\": {},\n  \"extensions\": {},\n  \"modules\": [\n    {\n      \"id\": \"notes\",\n      \"namespace\": \"notes\",\n      \"extensions\": {},\n      \"elements\": [\n        {\n          \"id\": \"Note\",\n          \"name\": \"Note\",\n          \"kind\": \"record\",\n          \"members\": [\n            {\n              \"module\": \"notes\",\n              \"element\": \"title\"\n            }\n          ],\n          \"keys\": [\n            {\n              \"id\": \"title-key\",\n              \"name\": \"title\",\n              \"primary\": true,\n              \"fields\": [\n                {\n                  \"module\": \"notes\",\n                  \"element\": \"title\"\n                }\n              ]\n            }\n          ],\n          \"extensions\": {}\n        },\n        {\n          \"id\": \"title\",\n          \"name\": \"title\",\n          \"kind\": \"field\",\n          \"scalarType\": \"string\",\n          \"nullability\": \"required\",\n          \"cardinality\": \"one\",\n          \"extensions\": {}\n        }\n      ],\n      \"relationships\": [\n        {\n          \"id\": \"references\",\n          \"name\": \"references\",\n          \"inverse\": \"referenced_by\",\n          \"source\": [\n            {\n              \"module\": \"notes\",\n              \"element\": \"Note\"\n            }\n          ],\n          \"target\": [\n            {\n              \"module\": \"notes\",\n              \"element\": \"Note\",\n              \"key\": \"title-key\"\n            }\n          ],\n          \"sourceMultiplicity\": {\n            \"min\": 0,\n            \"max\": \"*\"\n          },\n          \"targetMultiplicity\": {\n            \"min\": 0,\n            \"max\": \"*\"\n          },\n          \"targetLifecycle\": \"independent\",\n          \"directed\": true\n        }\n      ]\n    }\n  ]\n}\n",
+   "ord": "0",
+   "rev": "1",
+   "umf_version": "0.10.0",
+   "validation": {
+    "sourceValidation": {
+     "complete": true,
+     "diagnostics": [],
+     "valid": true
+    },
+    "storageFormat": "truss-catalog-source/2",
+    "transition": null
+   }
+  }
+ ],
+ "schema_head": [
+  {
+   "id": "1",
+   "rev": "1"
+  }
+ ],
+ "schema_rev": [
+  {
+   "origin": {},
+   "rev": "0"
+  },
+  {
+   "origin": {
+    "actor": "demo_person",
+    "db_role": "demo_person",
+    "x-action": "register"
+   },
+   "rev": "1"
+  }
+ ],
+ "setting": [
+  {
+   "key": "journal_mode",
+   "value": "engine"
+  },
+  {
+   "key": "key_reuse",
+   "value": "forbid"
+  }
+ ],
+ "type_def": [
+  {
+   "binding_source_bytes": null,
+   "binding_source_pointer": null,
+   "binding_source_rev": null,
+   "definition_doc_ord": "0",
+   "definition_document_id": "notes",
+   "definition_rev": "1",
+   "definition_source_kind": "accepted_document",
+   "doc_ord": "0",
+   "document_id": "notes",
+   "element": "Note",
+   "kind": "record",
+   "lineage_bytes": "74727573732d63616e6f6e6963616c2f302e312e300a74727573732d747970652d6c696e656167652f302e312e300a5b226e6f746573222c226e6f746573222c224e6f7465225d",
+   "lineage_profile": "truss-type-lineage/0.1.0",
+   "lineage_sha256": "9ea4b0edb471a8a9062a984370d7551a01225c4b10e7affb7cc929507a7abb1f",
+   "module": "notes",
+   "provisional": false,
+   "retired_rev": null,
+   "since_rev": "1",
+   "type_id": "1"
+  }
+ ]
+}
