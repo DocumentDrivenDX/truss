@@ -52,6 +52,9 @@ def main():
     for manifest in ['loader/Cargo.toml', 'scripts/bulk-diff-evaluator/Cargo.toml']:
         expect(f'{manifest} umf-core rev',
                find(manifest, r'^umf-core\s*=.*rev\s*=\s*"([0-9a-f]{40})"', re.M), PINS['umf_engine']['rev'])
+    owner = json.loads((ROOT / 'packages/python/src/truss/_temporal_owner/manifest.json').read_text())
+    expect('temporal inspector manifest umf-core version', [owner['version']], PINS['umf_core']['version'])
+    expect('temporal inspector manifest source commit', [owner['sourceCommit']], PINS['umf_prepared_wasm']['ref'])
     prepared = PINS['umf_prepared_wasm']
     if prepared['tag'] != f"umf-v{PINS['umf_core']['version']}":
         errors.append(f"umf_prepared_wasm.tag {prepared['tag']} does not name umf_core {PINS['umf_core']['version']}")

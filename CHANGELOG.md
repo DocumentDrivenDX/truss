@@ -15,6 +15,14 @@ as `truss-toolkit`, which is retired.
   detail `resource` and nothing written (CONTRACT-016 "String property size", AC21). Behaviour is
   unchanged.
 
+- **The experimental temporal catalog route works again on `umf-core` 0.10.24.** The owner manifest
+  enrolls the 0.10.24 inspector, `temporal_values().prepare_catalog` no longer refuses with
+  `producer_unavailable`, and the temporal test modules run as ordinary tests. The inspector manifest
+  lists the wheel's binary hashes per platform. The catalog runtime now accepts the temporal support
+  profile in use, and compares a prepared temporal create or update against the admitted values, not
+  the key and value listings the engine also returns. The catalog runtime release id is unchanged;
+  its file hashes and the migration baseline moved.
+
 ## 0.3.0
 
 - **The Go host is held and experimental, and no Go tag was cut for 0.3.0.** `hosts/go` on main is

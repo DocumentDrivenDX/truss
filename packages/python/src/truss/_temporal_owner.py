@@ -4,6 +4,7 @@ from importlib import metadata
 from importlib.resources import files
 import json
 from pathlib import Path
+import platform
 import sys
 
 from .preparation import PreparationRejected
@@ -52,7 +53,7 @@ def _inspector():
         manifest_digest=sha256(manifest_raw).hexdigest()
         if native['files'].get('../_temporal_owner/manifest.json')!=manifest_digest:
             raise ValueError('Exact enrolled inspection owner required')
-        if (set(manifest)!={'distribution','version','sourceSha256','sourceCommit','installedFiles','maximumWork'}
+        if (set(manifest)!={'distribution','version','sourceSha256','sourceCommit','installedFiles','nativeFiles','maximumWork'}
                 or manifest['distribution']!='umf-core' or manifest['sourceSha256']!=source_digest
                 or type(manifest['sourceCommit']) is not str or len(manifest['sourceCommit'])!=40
                 or any(c not in '0123456789abcdef' for c in manifest['sourceCommit'])
@@ -65,7 +66,13 @@ def _inspector():
         if getattr(umf,'__version__',None)!=manifest['version']:
             raise ValueError('Actual inspection runtime and distribution version must agree')
         owner=files('umf')
-        expected=manifest['installedFiles']
+        native=manifest['nativeFiles']
+        selected=f'{sys.platform}-{platform.machine().lower()}'
+        if type(native) is not dict or type(native.get(selected)) is not dict:
+            raise ValueError('Enrolled platform inspection binary required')
+        if type(manifest['installedFiles']) is not dict:
+            raise ValueError('Complete actual inspection binding files required')
+        expected={**manifest['installedFiles'],**native[selected]}
         if type(expected) is not dict or not {'__init__.py','rust_codegen.py','_rust.py'}<=set(expected):
             raise ValueError('Complete actual inspection binding files required')
         for name,digest in expected.items():

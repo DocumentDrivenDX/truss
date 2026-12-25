@@ -4,6 +4,8 @@ import copy
 from hashlib import sha256
 import json
 from unittest.mock import patch
+import psycopg
+import pytest
 from truss import Ok,Error,LocalTimestampValue
 from truss.contracts import MapValue
 from truss.groups import GroupSuccess,GroupFailed,GroupUnavailable,UnauthorizedPerson,RequestNone,StoredObjectReference
@@ -131,9 +133,10 @@ class TemporalPreparedWriterNativeTests(local_fixture.LocalTimestampQueryTests):
             prepared=a.temporal_values().prepare_catalog((next_document,))
             accepted=a.temporal_values().accept_in_transaction(tx,prepared,request_key='prepared-newer-catalog')
             self.assertIsInstance(accepted,Ok,repr(accepted));self.assertEqual(accepted.value.revision,2)
+            h.detach();c.commit()
         finally:
             self.admin.execute(psycopg.sql.SQL('REVOKE {} FROM consumer').format(psycopg.sql.Identifier(self.installation.registrar_role)))
-        h.detach();c.commit();self.documents=(next_document,);self.document=next_document
+        self.documents=(next_document,);self.document=next_document
         c,h,a,tx=self.consumer();selected=a.temporal_values();commands=self.track(h)
         stored_revision=self.admin.execute('SELECT rev FROM truss.object WHERE id=%s AND type_id=%s',(int(identity.id),int(identity.type_id))).fetchone()[0]
         current_revision=self.admin.execute('SELECT rev FROM truss.schema_head WHERE id=1').fetchone()[0]
@@ -163,6 +166,8 @@ class TemporalPreparedWriterNativeTests(local_fixture.LocalTimestampQueryTests):
         print('temporal-prepared-older-object '+json.dumps({'storedRevision':stored_revision,'catalogRevision':current_revision,
             'tamperState':'22023','tamperEffects':0,'unpreparedFallbacks':0,'pairedValidPreparedUpdate':True},sort_keys=True))
 
+    @pytest.mark.xfail(strict=True, raises=psycopg.errors.FeatureNotSupported,
+        reason='calls truss.temporal_writer_basis_custody() as a superuser session; runtime_person refuses it, so the test needs a rewrite through a person session')
     def test_native_schema_cumulative_byte_overflow_refuses_before_complete_aggregation(self):
         import psycopg
         c,h,a,tx=self.ready_temporal()

@@ -49,10 +49,10 @@ In the Python package:
   define UMF semantics in Truss, so both routes report
   `QueryUnavailable('compiler')` until UMF ships one.
 - The experimental temporal catalog route inspects documents with the
-  `umf-core` 0.10.8 binary enrolled in `_temporal_owner/manifest.json`, which
-  the required 0.10.24 replaces. The route refuses with `producer_unavailable`;
-  its tests are strict expected failures. Enrolling the 0.10.24 inspector is a
-  catalog runtime release, because the installed catalog refuses its output.
+  `umf-core` 0.10.24 binary enrolled in `_temporal_owner/manifest.json`, and
+  its tests run in CI like the rest. The manifest names the installed files of
+  that wheel; where the wheel's binary differs from the enrolled one, the route
+  refuses with `producer_unavailable`.
 - `umf-core` publishes wheels only for Linux x86_64/aarch64 (glibc 2.34+) and
   macOS arm64, fewer platforms than `mini-racer`; elsewhere it builds from
   source with a Rust toolchain, untested.

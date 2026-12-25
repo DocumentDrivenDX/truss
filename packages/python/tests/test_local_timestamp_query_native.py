@@ -281,6 +281,10 @@ class LocalTimestampQueryTests(fixture.TemporalNativeFixture):
         history = selected.page_history_in_transaction(tx, entity=entity)
         self.assertIsInstance(history, Ok, repr(history)); self.assertIsInstance(history.value, HistoryPage)
         payloads = [event.content for event in history.value.events]
+        while history.value.continuation is not None:
+            history = selected.page_history_in_transaction(tx, entity=entity, cursor=history.value.continuation)
+            self.assertIsInstance(history, Ok, repr(history)); self.assertIsInstance(history.value, HistoryPage)
+            payloads.extend(event.content for event in history.value.events)
         self.assertTrue(any(original.text.encode() in raw for raw in payloads))
         self.assertTrue(any(changed.text.encode() in raw for raw in payloads))
         reconstructed = selected.reconstruct_in_transaction(tx, entity=entity, version=1)
