@@ -3,8 +3,9 @@
 **Status** Design for family LP (ADR-015 D13; plan, "Stage 3 prerequisites"). LP.2 builds it in the
 UMF crate's SQL after L1.a; LP.3 runs the Python host under it. Documents and a measurement script
 only. No installed SQL changes here. The mechanism is proposed for acceptance. Its cost is not yet
-accepted: section 8 measured it on a real store, found that one-document writes miss ADR-015 D18's
-bar, and proposes a change that LP.2 must measure first.
+accepted: section 8 measured it on a real store, found that one-document writes exceed ADR-015
+D18's 0.08 ms budget, and proposes a change that LP.2 must measure first. Whether that budget
+applies to one-document writes is the owner's decision (section 8, "The bar").
 
 Roles are named by function: *owner*, *registrar*, *installer*, *administrator*, *module reader*,
 *module writer*, *person* (a login role), *host*. Privilege classes T, R, F, B, H, P, M and I are
@@ -329,6 +330,15 @@ whole batch. Before each family switches, it is measured against today's path, a
 set-based statement (reversal condition 2)." ADR-014 G4 states the same budget for the whole
 small-change cost per document.
 
+The bar can be read two ways, and the owner is deciding which applies:
+
+- **Per document in grouped writes.** The budget is the cost per document of a set-based batch.
+  The figures that test it are the 10- and 100-document groups.
+- **A ceiling on single writes too.** The budget also bounds a write of one document. The figures
+  that test it are the one-document writes as well as the groups.
+
+This document does not settle the reading. It reports the figures for both.
+
 LP adds no logic of its own. It adds the policies' share to every host statement that L2 and L5
 issue. This section therefore reports two things:
 
@@ -358,14 +368,23 @@ The whole-write comparison waits for L5 (section 12).
   which confirms prerequisite 2.
 - **Host statements.** It times them from a client (`psycopg`) over the Unix socket, unprepared
   and prepared, with row-level security on and then off for the same tables and grants. The
-  order alternates each round, over 10 rounds, after a warm-up. The real triggers fire. Writes
+  order alternates each round, over 10 rounds (`--rounds 10`, recorded as `rounds` in the JSON),
+  after a warm-up. The real triggers fire. Writes
   copy the row images today's path wrote (attempt, journal, transition, key), give them new ids,
   and roll back.
-- **Resolution.** The spread is the standard deviation of the per-round overhead. A figure whose
-  spread is at or above its overhead is reported as unresolved.
+- **Resolution.** Each round gives one paired difference, on minus off. The spread is the
+  standard deviation of those differences. A figure whose spread is at or above its overhead is
+  reported as unresolved.
+- **Estimator.** The script now reports the overhead as the median of the paired differences, so
+  the estimate and the spread come from the same samples, and it saves the per-round samples in
+  the JSON. The figures in this section come from the earlier revision, which reported the
+  difference of the on and off medians. That revision did not save the per-round samples, so these
+  figures cannot be recomputed with the new estimator. The resolved/unresolved verdicts use the
+  same spread under both estimators, but the overheads they compare against may move. The next run
+  replaces them.
 
 The machine was shared with other workers' PostgreSQL servers and test suites, at load averages of
-60 to 97 during the runs (recorded in the JSON). That raises the spreads, which is why many
+48 to 97 during the runs (recorded in the JSON). That raises the spreads, which is why many
 figures are unresolved.
 
 ### Results: the policies' share
@@ -443,10 +462,13 @@ evidence.
 
 ### What the numbers mean
 
-- **One-document writes miss the bar.** Every resolved one-document figure is +0.9 to +1.8 ms per
-  document, 11 to 23 times the 0.08 ms budget. The unresolved ones have medians in the same range.
+- **One-document writes exceed the budget.** Every resolved one-document figure is +0.9 to +1.8 ms
+  per document, 11 to 23 times the 0.08 ms budget. That is a miss if the budget is also a ceiling
+  on single writes. It is not a test of the bar if the budget applies only per document in grouped
+  writes. The unresolved ones have medians in the same range.
   Issuing the write as one statement with data-modifying CTEs does not change this.
-- **Set-based groups show no measurable overhead, but that is not shown to meet the bar.** The
+- **Set-based groups show no measurable overhead, but they are not shown to meet the budget.**
+  Under either reading these figures count. The
   100-document group is unresolved within ±0.12 ms, and the 10-document group is unresolved with
   medians of +0.03 to +0.14 ms. The spread is wider than the budget, so this run cannot say either
   meets it.
@@ -467,15 +489,17 @@ evidence.
   `INSERT ... RETURNING` also applies the `SELECT` policy. The client-side overhead is larger
   than the server-side sum of these parts. Under this machine's load that gap is not explained.
 - **Today's path** costs 20 to 24 ms per one-document write from the Python client, and 1.0 to
-  1.1 ms per document in a 100-document group. Against that, the policies add a few percent. D18's
-  bar is the 0.08 ms budget, though, and the policies alone exceed it for one-document writes.
+  1.1 ms per document in a 100-document group. Against that, the policies add a few percent. The
+  budget is 0.08 ms, though, and the policies alone exceed it for one-document writes.
 - **The first statement on a new connection is unresolved**: spreads of 20 to 226 ms against
   medians of +2.3 to +3.1 ms.
 - **The loop predicate is rejected.** It costs about the same at 25% enrolment and grows with the
   whole store rather than with the session's enrolment.
 
-**Verdict on cost: the design as measured does not meet D18 for one-document writes, and the run
-cannot show that it meets D18 for groups.** LP is not ready to be accepted on cost.
+**Verdict on cost: the run cannot show that the design meets D18 under either reading.** For
+groups the figures are unresolved. For one-document writes the policies exceed the budget, which
+fails D18 if the budget is a ceiling on single writes too; the owner is deciding that reading. LP
+is not ready to be accepted on cost.
 
 ### Proposed change, to be measured before acceptance
 
@@ -496,8 +520,8 @@ Writes check each row with a per-type predicate, and only reads use the per-stat
 Estimated from the server-side parts, a one-document create would add about 20 µs and an update
 about 80 µs at 75 enrolled modules. That is an estimate, not a measurement. LP.2 adds this form to
 the script (`--predicate per-row`) and repeats the client runs at 100 and 300 modules, on a quiet
-machine. LP is accepted on cost only if those runs resolve one-document and group writes under the
-budget.
+machine. LP is accepted on cost only if those runs resolve group writes under the budget,
+and one-document writes too if the owner reads D18 as a ceiling on single writes.
 
 Rules for the shared logic that follow from these runs, whichever predicate is chosen:
 
@@ -582,7 +606,7 @@ None of these changes the mechanism.
 ## 12. Not proved here
 
 - **The proposed per-row write predicate** (section 8) has only server-side figures. It has no
-  client-side run at 100 and 300 modules, so it is not shown to meet the bar.
+  client-side run at 100 and 300 modules, so it is not shown to meet the budget.
 - **The whole write under LP.** D18 compares a family's new path with today's path. LP has no new
   write path to time yet, because a key-addressed write also needs the rows that section 3 keeps
   owner-only. Section 8 reports today's path and the policies' share separately. L5's switch
@@ -591,6 +615,10 @@ None of these changes the mechanism.
   (`runtime_object_commit_check`, `runtime_create_commit_check`) never run in the timed window.
   They run as the owner, so policies do not apply to them, but their cost under host-written rows
   is not measured.
+- **The estimator.** Section 8's figures are differences of medians from a revision that did not
+  save per-round samples. They are not recomputed as medians of paired differences.
+- **Which reading of D18 applies** (per document in grouped writes, or a ceiling on single writes
+  too). The owner is deciding.
 - **Noise.** The runs shared the machine with other workers at load averages of 48 to 97. Many
   figures are unresolved for that reason, including the 10- and 100-document groups and the first
   statement on a new connection. The gap between client-side overhead and the server-side parts is

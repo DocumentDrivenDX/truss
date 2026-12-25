@@ -557,11 +557,15 @@ def measure(store, admin, statements, templates, targets, hubs, rounds):
 
 
 def compare(pair):
-    on, off = statistics.median(pair['on']), statistics.median(pair['off'])
-    spread = statistics.pstdev([a - b for a, b in zip(pair['on'], pair['off'])])
-    overhead = on - off
-    return {'rls_on_ms': round(on, 4), 'rls_off_ms': round(off, 4), 'overhead_ms': round(overhead, 4),
-            'spread_ms': round(spread, 4), 'resolved': spread < abs(overhead)}
+    differences = [a - b for a, b in zip(pair['on'], pair['off'])]
+    overhead = statistics.median(differences)
+    spread = statistics.pstdev(differences)
+    return {'rls_on_ms': round(statistics.median(pair['on']), 4),
+            'rls_off_ms': round(statistics.median(pair['off']), 4),
+            'overhead_ms': round(overhead, 4), 'spread_ms': round(spread, 4),
+            'resolved': spread < abs(overhead),
+            'samples_on_ms': [round(v, 4) for v in pair['on']],
+            'samples_off_ms': [round(v, 4) for v in pair['off']]}
 
 
 def first_statement(store, admin, statements, templates, targets, connections):
@@ -638,7 +642,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('--modules', type=int, default=100)
     parser.add_argument('--objects-per-module', type=int, default=200)
-    parser.add_argument('--rounds', type=int, default=6)
+    parser.add_argument('--rounds', type=int, default=10)
     parser.add_argument('--connections', type=int, default=20)
     parser.add_argument('--predicate', choices=('membership', 'loop'), default='membership',
                         help='membership walks the session\'s roles; loop tests every module (rejected)')
