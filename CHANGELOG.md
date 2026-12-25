@@ -7,6 +7,14 @@ source. Detailed per-release notes before 0.0.56 are in git history
 (`docs/helix/05-deploy/releases/`, tag `v0.0.55` and earlier). Releases up to 0.0.50 were also published
 as `truss-toolkit`, which is retired.
 
+## Unreleased
+
+- **The string property limit of the graph interface is stated and tested.** One group's
+  operations are at most 1,048,576 bytes as JSON, so one string property of up to 1,000,000 bytes
+  is accepted beside up to 40,000 bytes of other content; a larger group is refused `invalid` with
+  detail `resource` and nothing written (CONTRACT-016 "String property size", AC21). Behaviour is
+  unchanged.
+
 ## 0.3.0
 
 - **The Go host is held and experimental, and no Go tag was cut for 0.3.0.** `hosts/go` on main is
