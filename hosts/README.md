@@ -62,6 +62,18 @@ python3 scripts/build-go-runtime.py
 python3 scripts/build-go-runtime.py --check
 ```
 
+On a fresh checkout, one command does the staging, then runs `go vet`, `go build` and the
+short tests on a private Unix-socket cluster. CI runs it with `--no-test`, which needs only Go and any Python 3. The tests need a Python 3.11 to 3.14 with
+`pip install -e 'packages/python[local,native]'`, and refuses with that message when `truss`
+or `pgserver` cannot be imported. Plain `go vet ./...` fails with `pattern all:release: no
+matching files found` until the runtime is staged, because `release/` is untracked
+(ADR-013 D3). Add `--with-local` to include `hosts/go/local`, which downloads a PostgreSQL
+archive.
+
+```bash
+python scripts/check-go-host.py [--python PATH] [--with-local] [--no-test]
+```
+
 The application developer uses the matching `umf-truss` Python preparer once
 per release or catalog change. Repeat `--document REVISION FILE` in source order.
 The document supplies its own ID. The default acceptance settings come from
