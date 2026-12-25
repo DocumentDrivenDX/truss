@@ -198,19 +198,18 @@ routine in the closure. Routine bodies are compared with the packaged release
 baseline (`_migrations/<target>.json`), which the release manifest digests pin
 (CONTRACT-016 implementation notes).
 
-#### Re-scope (ADR-015 D13, 2026-12-24)
+#### Re-scope (ADR-015 D13)
 
 D8 stays in force. The check is renamed the **routine closure check**, to
 distinguish it from the package closure check (the quickstart job's check that
 the wheel's dependency closure has no JavaScript or WebAssembly engine).
 
-When family LP ships (plan, family LP, whose design document is
-`lp-privilege-boundary.md`), its scope becomes every surviving `SECURITY
-DEFINER` routine of privilege classes T, R, F, B and I, not only the graph
-interface's closure, plus the row-level security policies and the table grants
-of the narrowed P and M boundary. For each routine it still compares the body
-digest against the release baseline, the owner, the definer flag, the pinned
-`search_path` and `row_security` setting, and the `EXECUTE` ACL.
+When family LP ships (plan, family LP), its scope becomes every surviving
+`SECURITY DEFINER` routine of privilege classes T, R, F, B and I, not only the
+graph interface's closure, plus the row-level security policies and the table
+grants of the narrowed P and M boundary. For each routine it still compares the
+body digest against the release baseline, the owner, the definer flag, the
+pinned `search_path` and `row_security` setting, and the `EXECUTE` ACL.
 
 - "No direct table, sequence or schema `CREATE` privilege for the module roles"
   becomes: module roles still hold no table or sequence privilege of their own.
