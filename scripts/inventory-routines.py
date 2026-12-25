@@ -5,8 +5,10 @@
 Installs into a private LocalPostgres store (Unix socket), reads the catalog and
 writes docs/helix/02-design/inventory/routines.json (ADR-015 D4 counting rule).
 
-    python scripts/inventory-routines.py            # rewrite the data file
-    python scripts/inventory-routines.py --check    # fail if the file has drifted
+    python scripts/inventory-routines.py
+    python scripts/inventory-routines.py --check
+
+The first form rewrites the data file; --check fails if it has drifted.
 
 Run it without --check after any change to installed SQL, with the checkout installed
 editable (`pip install -e packages/python[local,native,query]`); it refuses an install whose
