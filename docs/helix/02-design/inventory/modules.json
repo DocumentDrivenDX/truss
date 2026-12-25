@@ -2,20 +2,22 @@
  "schema": "truss-module-inventory/1",
  "source": "truss main 12dcc09e9",
  "counting_rule": {
-  "modules": "every *.py file under packages/python/src/truss, including __init__.py; lines are physical lines (wc -l)",
-  "io_imports": "top-level or function-level import of psycopg, pg8000, subprocess, socket, multiprocessing, threading, selectors, asyncio, os, pathlib, time, tempfile, shutil, signal, fcntl, select, ssl, urllib or http",
+  "modules": "every *.py file under packages/python/src/truss, including __init__.py; lines are newline counts (wc -l)",
+  "io_imports": "import (top level or inside a function) of psycopg, pg8000, subprocess, socket, multiprocessing, selectors, asyncio, tempfile, shutil, signal, fcntl, select, ssl, urllib or http. os, time, threading and pathlib are recorded as weak_imports and are not evidence of I/O",
   "statement_calls": "count of .execute(, .executemany(, .fetchone(, .fetchall( and .copy( calls in the module",
-  "logic_or_io": "io: module is in the driver/session/process class (d4_class io-host). api: public facade or carrier. data: pins and manifests. mixed: logic class with an I/O import or statement call, so the host keeps the execution and the logic moves. logic: logic class with neither",
+  "logic_or_io": "io: module is in the io-host class. api: public facade or carrier. data: pins and manifests. mixed: a moving module with an io_import or a statement call, so the host keeps the execution and the logic moves. logic: a moving module with neither. Modules read by hand carry the call as read; the rest follow the rule",
   "d4_class": "the seven Python-package rows of ADR-015 D4, assigned by module name and, where the name was not decisive, the module docstring; the ADR table is approximate and this list is its refinement",
-  "plan_family": "ADR-015 plan family that replaces the module (L1 to L6), or keep for modules the host retains"
+  "plan_family": "ADR-015 plan family that replaces the module (L1 to L6), or keep for modules the host retains",
+  "evidence": "io-host modules only: io when the module has an io_import or a statement call, name-only when the class rests on the module name and docstring. The io-host line total is an upper bound; the name-only split is in the summary",
+  "residue": "an io-host module that stays but holds logic that moves, with the family it moves to; its lines are not split"
  },
- "status": "reviewed: an independent reviewer checked every io-host module and the zero-statement logic modules and the corrections are applied. Not proven: line counts are per file, not split between the part that moves and the part that stays in mixed modules; three row-capture modules were inferred from grep.",
+ "status": "Calls were corrected by hand where a module was read. Not proven: lines are per file, not split between the part that moves and the part that stays in mixed or residue modules; statement calls are a text match.",
  "summary": [
   {
    "d4_class": "api-facade",
    "plan_family": "keep",
-   "modules": 17,
-   "lines": 1294,
+   "modules": 21,
+   "lines": 1468,
    "io": 0,
    "mixed": 0,
    "logic": 0
@@ -33,19 +35,20 @@
    "d4_class": "install-migrate-catalog",
    "plan_family": "L4",
    "modules": 30,
-   "lines": 5478,
+   "lines": 5568,
    "io": 0,
-   "mixed": 18,
-   "logic": 11
+   "mixed": 14,
+   "logic": 16
   },
   {
    "d4_class": "io-host",
    "plan_family": "keep",
-   "modules": 45,
-   "lines": 9912,
-   "io": 45,
-   "mixed": 0,
-   "logic": 0
+   "modules": 42,
+   "lines": 9611,
+   "io": 40,
+   "mixed": 2,
+   "logic": 0,
+   "name_only": 20
   },
   {
    "d4_class": "query-read",
@@ -53,17 +56,17 @@
    "modules": 16,
    "lines": 2288,
    "io": 0,
-   "mixed": 8,
-   "logic": 8
+   "mixed": 6,
+   "logic": 10
   },
   {
    "d4_class": "security-access",
    "plan_family": "L6",
-   "modules": 52,
-   "lines": 7091,
+   "modules": 49,
+   "lines": 6976,
    "io": 0,
-   "mixed": 36,
-   "logic": 13
+   "mixed": 35,
+   "logic": 14
   },
   {
    "d4_class": "umf-semantics",
@@ -77,11 +80,11 @@
   {
    "d4_class": "write-planning",
    "plan_family": "L5",
-   "modules": 30,
-   "lines": 5421,
+   "modules": 32,
+   "lines": 5570,
    "io": 0,
    "mixed": 14,
-   "logic": 16
+   "logic": 18
   }
  ],
  "modules": [
@@ -93,7 +96,8 @@
    "plan_family": "keep",
    "logic_or_io": "api",
    "io_imports": [],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_acceptance_json.py",
@@ -103,7 +107,8 @@
    "plan_family": "L3",
    "logic_or_io": "logic",
    "io_imports": [],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_action_authority_observation.py",
@@ -114,7 +119,7 @@
    "logic_or_io": "mixed",
    "io_imports": [],
    "statement_calls": 0,
-   "reviewed": true
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_action_identity_codec.py",
@@ -125,7 +130,7 @@
    "logic_or_io": "logic",
    "io_imports": [],
    "statement_calls": 0,
-   "reviewed": true
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_action_role_installation.py",
@@ -137,7 +142,8 @@
    "io_imports": [
     "psycopg"
    ],
-   "statement_calls": 8
+   "statement_calls": 8,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_action_store.py",
@@ -150,7 +156,7 @@
     "psycopg"
    ],
    "statement_calls": 35,
-   "reviewed": true
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_action_subject_installation.py",
@@ -162,7 +168,8 @@
    "io_imports": [
     "psycopg"
    ],
-   "statement_calls": 15
+   "statement_calls": 15,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_adoption_cancellation.py",
@@ -171,10 +178,12 @@
    "disposition": "stays",
    "plan_family": "keep",
    "logic_or_io": "io",
-   "io_imports": [
+   "io_imports": [],
+   "statement_calls": 0,
+   "weak_imports": [
     "threading"
    ],
-   "statement_calls": 0
+   "evidence": "name-only"
   },
   {
    "path": "packages/python/src/truss/_batched_import_runtime.py",
@@ -184,7 +193,8 @@
    "plan_family": "L5",
    "logic_or_io": "mixed",
    "io_imports": [],
-   "statement_calls": 8
+   "statement_calls": 8,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_borrowed_host.py",
@@ -197,7 +207,9 @@
     "pg8000",
     "socket"
    ],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": [],
+   "evidence": "io"
   },
   {
    "path": "packages/python/src/truss/_bounded_receive.py",
@@ -206,10 +218,12 @@
    "disposition": "stays",
    "plan_family": "keep",
    "logic_or_io": "io",
-   "io_imports": [
+   "io_imports": [],
+   "statement_calls": 0,
+   "weak_imports": [
     "threading"
    ],
-   "statement_calls": 0
+   "evidence": "name-only"
   },
   {
    "path": "packages/python/src/truss/_bulk_job_control.py",
@@ -220,7 +234,8 @@
    "logic_or_io": "logic",
    "io_imports": [],
    "statement_calls": 0,
-   "doc": "Pure bulk job-control core (UMF CONTRACT-904 / Truss CONTRACT-013); no I/O, no native cust"
+   "doc": "Pure bulk job-control core (UMF CONTRACT-904 / Truss CONTRACT-013); no I/O, no native cust",
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_bulk_load_audit.py",
@@ -230,35 +245,39 @@
    "plan_family": "L6",
    "logic_or_io": "mixed",
    "io_imports": [
-    "os",
-    "pathlib",
     "psycopg"
    ],
-   "statement_calls": 14
+   "statement_calls": 14,
+   "weak_imports": [
+    "os",
+    "pathlib"
+   ]
   },
   {
    "path": "packages/python/src/truss/_bulk_load_audit_storage.py",
-   "lines": 190,
+   "lines": 189,
    "d4_class": "security-access",
    "disposition": "moves",
    "plan_family": "L6",
    "logic_or_io": "mixed",
    "io_imports": [],
-   "statement_calls": 6
+   "statement_calls": 6,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_bulk_load_catalog.py",
-   "lines": 222,
+   "lines": 221,
    "d4_class": "write-planning",
    "disposition": "moves",
    "plan_family": "L5",
    "logic_or_io": "mixed",
    "io_imports": [],
-   "statement_calls": 6
+   "statement_calls": 6,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_bulk_load_driver.py",
-   "lines": 188,
+   "lines": 187,
    "d4_class": "write-planning",
    "disposition": "moves",
    "plan_family": "L5",
@@ -267,7 +286,7 @@
     "psycopg"
    ],
    "statement_calls": 22,
-   "reviewed": true
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_bulk_load_parallel.py",
@@ -277,10 +296,13 @@
    "plan_family": "keep",
    "logic_or_io": "io",
    "io_imports": [
-    "psycopg",
+    "psycopg"
+   ],
+   "statement_calls": 9,
+   "weak_imports": [
     "threading"
    ],
-   "statement_calls": 9
+   "evidence": "io"
   },
   {
    "path": "packages/python/src/truss/_bulk_load_process.py",
@@ -290,13 +312,16 @@
    "plan_family": "keep",
    "logic_or_io": "io",
    "io_imports": [
+    "psycopg",
+    "subprocess"
+   ],
+   "statement_calls": 1,
+   "weak_imports": [
     "os",
     "pathlib",
-    "psycopg",
-    "subprocess",
     "threading"
    ],
-   "statement_calls": 1
+   "evidence": "io"
   },
   {
    "path": "packages/python/src/truss/_bulk_load_transport.py",
@@ -308,7 +333,9 @@
    "io_imports": [
     "psycopg"
    ],
-   "statement_calls": 1
+   "statement_calls": 1,
+   "weak_imports": [],
+   "evidence": "io"
   },
   {
    "path": "packages/python/src/truss/_bulk_read_gate.py",
@@ -320,7 +347,8 @@
    "io_imports": [
     "psycopg"
    ],
-   "statement_calls": 12
+   "statement_calls": 12,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_bulk_set_values.py",
@@ -330,7 +358,8 @@
    "plan_family": "L3",
    "logic_or_io": "logic",
    "io_imports": [],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_canonical_wire_tree.py",
@@ -340,7 +369,8 @@
    "plan_family": "L3",
    "logic_or_io": "logic",
    "io_imports": [],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_catalog_definition_source.py",
@@ -350,7 +380,8 @@
    "plan_family": "L4",
    "logic_or_io": "logic",
    "io_imports": [],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_catalog_installation.py",
@@ -361,7 +392,7 @@
    "logic_or_io": "mixed",
    "io_imports": [],
    "statement_calls": 0,
-   "reviewed": true
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_catalog_report_semantics.py",
@@ -371,7 +402,8 @@
    "plan_family": "L4",
    "logic_or_io": "logic",
    "io_imports": [],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_catalog_source_reference.py",
@@ -381,7 +413,8 @@
    "plan_family": "L4",
    "logic_or_io": "logic",
    "io_imports": [],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_catalog_support.py",
@@ -391,7 +424,8 @@
    "plan_family": "L1",
    "logic_or_io": "logic",
    "io_imports": [],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_catalog_view_build.py",
@@ -401,7 +435,8 @@
    "plan_family": "L4",
    "logic_or_io": "logic",
    "io_imports": [],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_construction_recovery.py",
@@ -410,10 +445,12 @@
    "disposition": "stays",
    "plan_family": "keep",
    "logic_or_io": "io",
-   "io_imports": [
+   "io_imports": [],
+   "statement_calls": 0,
+   "weak_imports": [
     "threading"
    ],
-   "statement_calls": 0
+   "evidence": "name-only"
   },
   {
    "path": "packages/python/src/truss/_core10_catalog_release.py",
@@ -424,7 +461,8 @@
    "logic_or_io": "data",
    "io_imports": [],
    "statement_calls": 0,
-   "doc": "Current UMF 0.10 catalog validator manifest pin."
+   "doc": "Current UMF 0.10 catalog validator manifest pin.",
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_current_disclosure_originals.py",
@@ -434,7 +472,8 @@
    "plan_family": "L6",
    "logic_or_io": "logic",
    "io_imports": [],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_current_query_originals.py",
@@ -444,7 +483,8 @@
    "plan_family": "L6",
    "logic_or_io": "logic",
    "io_imports": [],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_current_query_pipe.py",
@@ -455,7 +495,8 @@
    "logic_or_io": "logic",
    "io_imports": [],
    "statement_calls": 0,
-   "doc": "Strict JSON envelope decoding for retained current-query source frames."
+   "doc": "Strict JSON envelope decoding for retained current-query source frames.",
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_current_query_protection.py",
@@ -467,19 +508,20 @@
    "io_imports": [
     "psycopg"
    ],
-   "statement_calls": 41
+   "statement_calls": 41,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_current_query_runtime.py",
    "lines": 17,
-   "d4_class": "security-access",
-   "disposition": "moves",
-   "plan_family": "L6",
+   "d4_class": "api-facade",
+   "disposition": "stays",
+   "plan_family": "keep",
    "logic_or_io": "api",
    "io_imports": [],
    "statement_calls": 0,
    "doc": "Current-policy query and disclosure routes: unavailable until UMF ships a native security",
-   "reviewed": true
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_current_query_sources.py",
@@ -489,7 +531,8 @@
    "plan_family": "L6",
    "logic_or_io": "mixed",
    "io_imports": [],
-   "statement_calls": 21
+   "statement_calls": 21,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_current_query_subjects.py",
@@ -501,7 +544,8 @@
    "io_imports": [
     "psycopg"
    ],
-   "statement_calls": 14
+   "statement_calls": 14,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_directory_resources.py",
@@ -510,11 +554,13 @@
    "disposition": "stays",
    "plan_family": "keep",
    "logic_or_io": "io",
-   "io_imports": [
+   "io_imports": [],
+   "statement_calls": 0,
+   "weak_imports": [
     "os",
     "threading"
    ],
-   "statement_calls": 0
+   "evidence": "name-only"
   },
   {
    "path": "packages/python/src/truss/_engine_action_session.py",
@@ -524,10 +570,13 @@
    "plan_family": "keep",
    "logic_or_io": "io",
    "io_imports": [
-    "psycopg",
+    "psycopg"
+   ],
+   "statement_calls": 2,
+   "weak_imports": [
     "time"
    ],
-   "statement_calls": 2
+   "evidence": "io"
   },
   {
    "path": "packages/python/src/truss/_engine_preparation.py",
@@ -537,11 +586,13 @@
    "plan_family": "keep",
    "logic_or_io": "io",
    "io_imports": [
-    "psycopg",
-    "threading"
+    "psycopg"
    ],
    "statement_calls": 0,
-   "reviewed": true
+   "weak_imports": [
+    "threading"
+   ],
+   "evidence": "io"
   },
   {
    "path": "packages/python/src/truss/_graph_copy_boundary.py",
@@ -551,7 +602,8 @@
    "plan_family": "L5",
    "logic_or_io": "mixed",
    "io_imports": [],
-   "statement_calls": 6
+   "statement_calls": 6,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_group_runtime.py",
@@ -561,7 +613,8 @@
    "plan_family": "L5",
    "logic_or_io": "mixed",
    "io_imports": [],
-   "statement_calls": 11
+   "statement_calls": 11,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_host_call_recovery.py",
@@ -570,10 +623,12 @@
    "disposition": "stays",
    "plan_family": "keep",
    "logic_or_io": "io",
-   "io_imports": [
+   "io_imports": [],
+   "statement_calls": 0,
+   "weak_imports": [
     "threading"
    ],
-   "statement_calls": 0
+   "evidence": "name-only"
   },
   {
    "path": "packages/python/src/truss/_host_contracts.py",
@@ -583,7 +638,8 @@
    "plan_family": "keep",
    "logic_or_io": "api",
    "io_imports": [],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_host_control_custody.py",
@@ -593,10 +649,13 @@
    "plan_family": "keep",
    "logic_or_io": "io",
    "io_imports": [
-    "pg8000",
+    "pg8000"
+   ],
+   "statement_calls": 0,
+   "weak_imports": [
     "threading"
    ],
-   "statement_calls": 0
+   "evidence": "io"
   },
   {
    "path": "packages/python/src/truss/_host_execution.py",
@@ -605,10 +664,12 @@
    "disposition": "stays",
    "plan_family": "keep",
    "logic_or_io": "io",
-   "io_imports": [
+   "io_imports": [],
+   "statement_calls": 0,
+   "weak_imports": [
     "threading"
    ],
-   "statement_calls": 0
+   "evidence": "name-only"
   },
   {
    "path": "packages/python/src/truss/_host_session.py",
@@ -617,10 +678,12 @@
    "disposition": "stays",
    "plan_family": "keep",
    "logic_or_io": "io",
-   "io_imports": [
+   "io_imports": [],
+   "statement_calls": 0,
+   "weak_imports": [
     "threading"
    ],
-   "statement_calls": 0
+   "evidence": "name-only"
   },
   {
    "path": "packages/python/src/truss/_import_runtime.py",
@@ -630,7 +693,8 @@
    "plan_family": "L5",
    "logic_or_io": "mixed",
    "io_imports": [],
-   "statement_calls": 15
+   "statement_calls": 15,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_initialization_custody.py",
@@ -641,7 +705,8 @@
    "logic_or_io": "mixed",
    "io_imports": [],
    "statement_calls": 17,
-   "doc": "Private journal initializer custody. PostgreSQL alone derives calendar bounds."
+   "doc": "Private journal initializer custody. PostgreSQL alone derives calendar bounds.",
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_installation_archive.py",
@@ -651,7 +716,8 @@
    "plan_family": "L1",
    "logic_or_io": "logic",
    "io_imports": [],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_installation_definition_release.py",
@@ -661,7 +727,8 @@
    "plan_family": "keep",
    "logic_or_io": "data",
    "io_imports": [],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_installation_metadata.py",
@@ -672,7 +739,7 @@
    "logic_or_io": "mixed",
    "io_imports": [],
    "statement_calls": 0,
-   "reviewed": true
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_installation_privileges.py",
@@ -684,7 +751,8 @@
    "io_imports": [
     "psycopg"
    ],
-   "statement_calls": 53
+   "statement_calls": 53,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_installation_resources.py",
@@ -694,7 +762,8 @@
    "plan_family": "L1",
    "logic_or_io": "logic",
    "io_imports": [],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_installation_spec.py",
@@ -704,7 +773,8 @@
    "plan_family": "keep",
    "logic_or_io": "api",
    "io_imports": [],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_installation_sql_batch.py",
@@ -716,7 +786,8 @@
    "io_imports": [
     "psycopg"
    ],
-   "statement_calls": 1
+   "statement_calls": 1,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_installation_statement_release.py",
@@ -726,7 +797,8 @@
    "plan_family": "keep",
    "logic_or_io": "data",
    "io_imports": [],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_installed_admission_inventory.py",
@@ -737,7 +809,7 @@
    "logic_or_io": "mixed",
    "io_imports": [],
    "statement_calls": 0,
-   "reviewed": true
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_lifecycle_runtime.py",
@@ -747,7 +819,8 @@
    "plan_family": "L1",
    "logic_or_io": "mixed",
    "io_imports": [],
-   "statement_calls": 6
+   "statement_calls": 6,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_load_audit_runtime.py",
@@ -757,7 +830,8 @@
    "plan_family": "L6",
    "logic_or_io": "mixed",
    "io_imports": [],
-   "statement_calls": 10
+   "statement_calls": 10,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_migration_execute.py",
@@ -767,10 +841,12 @@
    "plan_family": "L1",
    "logic_or_io": "mixed",
    "io_imports": [
-    "psycopg",
-    "time"
+    "psycopg"
    ],
-   "statement_calls": 26
+   "statement_calls": 26,
+   "weak_imports": [
+    "time"
+   ]
   },
   {
    "path": "packages/python/src/truss/_migration_recipe.py",
@@ -780,7 +856,8 @@
    "plan_family": "L1",
    "logic_or_io": "logic",
    "io_imports": [],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_migration_verify.py",
@@ -792,7 +869,8 @@
    "io_imports": [
     "psycopg"
    ],
-   "statement_calls": 39
+   "statement_calls": 39,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_native_admission_capture.py",
@@ -802,17 +880,20 @@
    "plan_family": "keep",
    "logic_or_io": "io",
    "io_imports": [],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": [],
+   "evidence": "name-only"
   },
   {
    "path": "packages/python/src/truss/_native_admission_request.py",
    "lines": 103,
-   "d4_class": "io-host",
-   "disposition": "stays",
-   "plan_family": "keep",
-   "logic_or_io": "io",
+   "d4_class": "write-planning",
+   "disposition": "moves",
+   "plan_family": "L5",
+   "logic_or_io": "mixed",
    "io_imports": [],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_native_adoption.py",
@@ -822,7 +903,9 @@
    "plan_family": "keep",
    "logic_or_io": "io",
    "io_imports": [],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": [],
+   "evidence": "name-only"
   },
   {
    "path": "packages/python/src/truss/_native_arbitration.py",
@@ -831,10 +914,12 @@
    "disposition": "stays",
    "plan_family": "keep",
    "logic_or_io": "io",
-   "io_imports": [
+   "io_imports": [],
+   "statement_calls": 0,
+   "weak_imports": [
     "threading"
    ],
-   "statement_calls": 0
+   "evidence": "name-only"
   },
   {
    "path": "packages/python/src/truss/_native_attachment.py",
@@ -844,7 +929,9 @@
    "plan_family": "keep",
    "logic_or_io": "io",
    "io_imports": [],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": [],
+   "evidence": "name-only"
   },
   {
    "path": "packages/python/src/truss/_native_bootstrap.py",
@@ -854,7 +941,9 @@
    "plan_family": "keep",
    "logic_or_io": "io",
    "io_imports": [],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": [],
+   "evidence": "name-only"
   },
   {
    "path": "packages/python/src/truss/_native_cancellation.py",
@@ -864,11 +953,14 @@
    "plan_family": "keep",
    "logic_or_io": "io",
    "io_imports": [
-    "socket",
+    "socket"
+   ],
+   "statement_calls": 0,
+   "weak_imports": [
     "threading",
     "time"
    ],
-   "statement_calls": 0
+   "evidence": "io"
   },
   {
    "path": "packages/python/src/truss/_native_deadline.py",
@@ -877,10 +969,12 @@
    "disposition": "stays",
    "plan_family": "keep",
    "logic_or_io": "io",
-   "io_imports": [
+   "io_imports": [],
+   "statement_calls": 0,
+   "weak_imports": [
     "time"
    ],
-   "statement_calls": 0
+   "evidence": "name-only"
   },
   {
    "path": "packages/python/src/truss/_native_driver_profile.py",
@@ -892,7 +986,9 @@
    "io_imports": [
     "pg8000"
    ],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": [],
+   "evidence": "io"
   },
   {
    "path": "packages/python/src/truss/_native_epoch_acquisitions.py",
@@ -902,7 +998,9 @@
    "plan_family": "keep",
    "logic_or_io": "io",
    "io_imports": [],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": [],
+   "evidence": "name-only"
   },
   {
    "path": "packages/python/src/truss/_native_fresh_epoch_capture.py",
@@ -913,7 +1011,7 @@
    "logic_or_io": "mixed",
    "io_imports": [],
    "statement_calls": 0,
-   "reviewed": true
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_native_graph_correspondence.py",
@@ -924,7 +1022,7 @@
    "logic_or_io": "mixed",
    "io_imports": [],
    "statement_calls": 0,
-   "reviewed": true
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_native_ingress_deadline.py",
@@ -936,7 +1034,9 @@
    "io_imports": [
     "socket"
    ],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": [],
+   "evidence": "io"
   },
   {
    "path": "packages/python/src/truss/_native_model_correspondence.py",
@@ -947,7 +1047,7 @@
    "logic_or_io": "mixed",
    "io_imports": [],
    "statement_calls": 0,
-   "reviewed": true
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_native_operation.py",
@@ -957,10 +1057,13 @@
    "plan_family": "keep",
    "logic_or_io": "io",
    "io_imports": [
-    "pg8000",
+    "pg8000"
+   ],
+   "statement_calls": 0,
+   "weak_imports": [
     "threading"
    ],
-   "statement_calls": 0
+   "evidence": "io"
   },
   {
    "path": "packages/python/src/truss/_native_operation_ordinals.py",
@@ -970,7 +1073,9 @@
    "plan_family": "keep",
    "logic_or_io": "io",
    "io_imports": [],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": [],
+   "evidence": "name-only"
   },
   {
    "path": "packages/python/src/truss/_native_outbound.py",
@@ -980,7 +1085,9 @@
    "plan_family": "keep",
    "logic_or_io": "io",
    "io_imports": [],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": [],
+   "evidence": "name-only"
   },
   {
    "path": "packages/python/src/truss/_native_pg8000.py",
@@ -990,10 +1097,13 @@
    "plan_family": "keep",
    "logic_or_io": "io",
    "io_imports": [
-    "pg8000",
+    "pg8000"
+   ],
+   "statement_calls": 0,
+   "weak_imports": [
     "threading"
    ],
-   "statement_calls": 0
+   "evidence": "io"
   },
   {
    "path": "packages/python/src/truss/_native_result_custody.py",
@@ -1005,7 +1115,9 @@
    "io_imports": [
     "pg8000"
    ],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": [],
+   "evidence": "io"
   },
   {
    "path": "packages/python/src/truss/_native_source_census.py",
@@ -1016,7 +1128,7 @@
    "logic_or_io": "mixed",
    "io_imports": [],
    "statement_calls": 0,
-   "reviewed": true
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_native_source_descriptor.py",
@@ -1027,7 +1139,7 @@
    "logic_or_io": "logic",
    "io_imports": [],
    "statement_calls": 0,
-   "reviewed": true
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_native_source_observation.py",
@@ -1038,17 +1150,18 @@
    "logic_or_io": "mixed",
    "io_imports": [],
    "statement_calls": 3,
-   "reviewed": true
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_native_string_request.py",
    "lines": 48,
-   "d4_class": "io-host",
-   "disposition": "stays",
-   "plan_family": "keep",
-   "logic_or_io": "io",
+   "d4_class": "write-planning",
+   "disposition": "moves",
+   "plan_family": "L5",
+   "logic_or_io": "logic",
    "io_imports": [],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_native_transactions.py",
@@ -1058,7 +1171,9 @@
    "plan_family": "keep",
    "logic_or_io": "io",
    "io_imports": [],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": [],
+   "evidence": "name-only"
   },
   {
    "path": "packages/python/src/truss/_operation_admission.py",
@@ -1067,10 +1182,12 @@
    "disposition": "stays",
    "plan_family": "keep",
    "logic_or_io": "io",
-   "io_imports": [
+   "io_imports": [],
+   "statement_calls": 0,
+   "weak_imports": [
     "threading"
    ],
-   "statement_calls": 0
+   "evidence": "name-only"
   },
   {
    "path": "packages/python/src/truss/_operation_arbitration.py",
@@ -1079,10 +1196,12 @@
    "disposition": "stays",
    "plan_family": "keep",
    "logic_or_io": "io",
-   "io_imports": [
+   "io_imports": [],
+   "statement_calls": 0,
+   "weak_imports": [
     "threading"
    ],
-   "statement_calls": 0
+   "evidence": "name-only"
   },
   {
    "path": "packages/python/src/truss/_operation_ordinal.py",
@@ -1091,10 +1210,12 @@
    "disposition": "stays",
    "plan_family": "keep",
    "logic_or_io": "io",
-   "io_imports": [
+   "io_imports": [],
+   "statement_calls": 0,
+   "weak_imports": [
     "threading"
    ],
-   "statement_calls": 0
+   "evidence": "name-only"
   },
   {
    "path": "packages/python/src/truss/_operation_registry.py",
@@ -1105,7 +1226,7 @@
    "logic_or_io": "logic",
    "io_imports": [],
    "statement_calls": 0,
-   "reviewed": true
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_owned_import_runtime.py",
@@ -1115,7 +1236,8 @@
    "plan_family": "L5",
    "logic_or_io": "mixed",
    "io_imports": [],
-   "statement_calls": 14
+   "statement_calls": 14,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_owner_evidence_json.py",
@@ -1125,7 +1247,8 @@
    "plan_family": "L3",
    "logic_or_io": "logic",
    "io_imports": [],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_preparation_bridge_inventory.py",
@@ -1135,7 +1258,8 @@
    "plan_family": "keep",
    "logic_or_io": "data",
    "io_imports": [],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_preparation_catalog_cut.py",
@@ -1147,7 +1271,8 @@
    "io_imports": [
     "psycopg"
    ],
-   "statement_calls": 9
+   "statement_calls": 9,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_preparation_compiler_replay.py",
@@ -1157,11 +1282,13 @@
    "plan_family": "L4",
    "logic_or_io": "mixed",
    "io_imports": [
-    "os",
-    "pathlib",
     "subprocess"
    ],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": [
+    "os",
+    "pathlib"
+   ]
   },
   {
    "path": "packages/python/src/truss/_preparation_data_claim.py",
@@ -1172,7 +1299,7 @@
    "logic_or_io": "mixed",
    "io_imports": [],
    "statement_calls": 0,
-   "reviewed": true
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_preparation_program.py",
@@ -1184,7 +1311,8 @@
    "io_imports": [
     "psycopg"
    ],
-   "statement_calls": 14
+   "statement_calls": 14,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_preparation_seal_installation.py",
@@ -1196,7 +1324,8 @@
    "io_imports": [
     "psycopg"
    ],
-   "statement_calls": 17
+   "statement_calls": 17,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_preparation_selection.py",
@@ -1208,7 +1337,8 @@
    "io_imports": [
     "psycopg"
    ],
-   "statement_calls": 10
+   "statement_calls": 10,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_preparation_source_epoch.py",
@@ -1218,7 +1348,8 @@
    "plan_family": "L4",
    "logic_or_io": "mixed",
    "io_imports": [],
-   "statement_calls": 27
+   "statement_calls": 27,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_preview_runtime.py",
@@ -1228,7 +1359,8 @@
    "plan_family": "L5",
    "logic_or_io": "mixed",
    "io_imports": [],
-   "statement_calls": 4
+   "statement_calls": 4,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_psycopg_census_cut.py",
@@ -1239,7 +1371,7 @@
    "logic_or_io": "mixed",
    "io_imports": [],
    "statement_calls": 0,
-   "reviewed": true
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_psycopg_dependency_fact_cut.py",
@@ -1252,7 +1384,7 @@
     "psycopg"
    ],
    "statement_calls": 3,
-   "reviewed": true
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_psycopg_epoch_cut.py",
@@ -1265,7 +1397,7 @@
     "psycopg"
    ],
    "statement_calls": 9,
-   "reviewed": true
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_psycopg_fact_cut.py",
@@ -1278,7 +1410,7 @@
     "psycopg"
    ],
    "statement_calls": 5,
-   "reviewed": true
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_psycopg_graph_scope.py",
@@ -1291,7 +1423,7 @@
     "psycopg"
    ],
    "statement_calls": 4,
-   "reviewed": true
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_psycopg_source_census.py",
@@ -1302,7 +1434,7 @@
    "logic_or_io": "mixed",
    "io_imports": [],
    "statement_calls": 6,
-   "reviewed": true
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_psycopg_subject_observation.py",
@@ -1315,7 +1447,7 @@
     "psycopg"
    ],
    "statement_calls": 2,
-   "reviewed": true
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_query_cache.py",
@@ -1323,11 +1455,12 @@
    "d4_class": "query-read",
    "disposition": "moves",
    "plan_family": "L2",
-   "logic_or_io": "mixed",
-   "io_imports": [
+   "logic_or_io": "logic",
+   "io_imports": [],
+   "statement_calls": 0,
+   "weak_imports": [
     "threading"
-   ],
-   "statement_calls": 0
+   ]
   },
   {
    "path": "packages/python/src/truss/_query_execution.py",
@@ -1335,11 +1468,12 @@
    "d4_class": "query-read",
    "disposition": "moves",
    "plan_family": "L2",
-   "logic_or_io": "mixed",
-   "io_imports": [
+   "logic_or_io": "logic",
+   "io_imports": [],
+   "statement_calls": 0,
+   "weak_imports": [
     "threading"
-   ],
-   "statement_calls": 0
+   ]
   },
   {
    "path": "packages/python/src/truss/_query_runtime.py",
@@ -1351,7 +1485,8 @@
    "io_imports": [
     "psycopg"
    ],
-   "statement_calls": 25
+   "statement_calls": 25,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_query_stream_runtime.py",
@@ -1361,10 +1496,12 @@
    "plan_family": "L2",
    "logic_or_io": "mixed",
    "io_imports": [
-    "psycopg",
-    "time"
+    "psycopg"
    ],
-   "statement_calls": 16
+   "statement_calls": 16,
+   "weak_imports": [
+    "time"
+   ]
   },
   {
    "path": "packages/python/src/truss/_receipt_position.py",
@@ -1374,7 +1511,8 @@
    "plan_family": "L5",
    "logic_or_io": "logic",
    "io_imports": [],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_record_preparation.py",
@@ -1384,7 +1522,8 @@
    "plan_family": "L3",
    "logic_or_io": "mixed",
    "io_imports": [],
-   "statement_calls": 2
+   "statement_calls": 2,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_record_schema.py",
@@ -1394,7 +1533,8 @@
    "plan_family": "L3",
    "logic_or_io": "logic",
    "io_imports": [],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_report_schema.py",
@@ -1404,7 +1544,8 @@
    "plan_family": "L4",
    "logic_or_io": "logic",
    "io_imports": [],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_report_schema_pins.py",
@@ -1414,7 +1555,8 @@
    "plan_family": "keep",
    "logic_or_io": "data",
    "io_imports": [],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_row_event_attribution.py",
@@ -1424,7 +1566,8 @@
    "plan_family": "L5",
    "logic_or_io": "logic",
    "io_imports": [],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_row_group_custody.py",
@@ -1434,7 +1577,8 @@
    "plan_family": "L5",
    "logic_or_io": "logic",
    "io_imports": [],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_row_image.py",
@@ -1444,7 +1588,8 @@
    "plan_family": "L3",
    "logic_or_io": "logic",
    "io_imports": [],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_row_image_capture.py",
@@ -1455,7 +1600,7 @@
    "logic_or_io": "mixed",
    "io_imports": [],
    "statement_calls": 0,
-   "reviewed": true
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_row_image_scalar_shape.py",
@@ -1465,7 +1610,8 @@
    "plan_family": "L3",
    "logic_or_io": "logic",
    "io_imports": [],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_row_image_tree.py",
@@ -1475,7 +1621,8 @@
    "plan_family": "L3",
    "logic_or_io": "logic",
    "io_imports": [],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_row_operation_address.py",
@@ -1485,7 +1632,8 @@
    "plan_family": "L5",
    "logic_or_io": "logic",
    "io_imports": [],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_row_operation_context.py",
@@ -1495,7 +1643,8 @@
    "plan_family": "L5",
    "logic_or_io": "logic",
    "io_imports": [],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_row_operation_custody.py",
@@ -1505,7 +1654,8 @@
    "plan_family": "L5",
    "logic_or_io": "logic",
    "io_imports": [],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_row_registry_correspondence.py",
@@ -1516,7 +1666,7 @@
    "logic_or_io": "mixed",
    "io_imports": [],
    "statement_calls": 0,
-   "reviewed": true
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_row_touch_registry.py",
@@ -1527,7 +1677,7 @@
    "logic_or_io": "mixed",
    "io_imports": [],
    "statement_calls": 0,
-   "reviewed": true
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_runtime_admission.py",
@@ -1538,7 +1688,7 @@
    "logic_or_io": "data",
    "io_imports": [],
    "statement_calls": 0,
-   "reviewed": true
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_runtime_profile.py",
@@ -1548,19 +1698,21 @@
    "plan_family": "keep",
    "logic_or_io": "api",
    "io_imports": [],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_schema_memory.py",
    "lines": 150,
-   "d4_class": "io-host",
-   "disposition": "stays",
-   "plan_family": "keep",
-   "logic_or_io": "io",
-   "io_imports": [
+   "d4_class": "install-migrate-catalog",
+   "disposition": "moves",
+   "plan_family": "L4",
+   "logic_or_io": "logic",
+   "io_imports": [],
+   "statement_calls": 0,
+   "weak_imports": [
     "threading"
-   ],
-   "statement_calls": 0
+   ]
   },
   {
    "path": "packages/python/src/truss/_scram_preparation_login.py",
@@ -1572,7 +1724,9 @@
    "io_imports": [
     "psycopg"
    ],
-   "statement_calls": 1
+   "statement_calls": 1,
+   "weak_imports": [],
+   "evidence": "io"
   },
   {
    "path": "packages/python/src/truss/_security_association_binding.py",
@@ -1582,7 +1736,8 @@
    "plan_family": "L6",
    "logic_or_io": "logic",
    "io_imports": [],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_security_authority_change.py",
@@ -1592,7 +1747,8 @@
    "plan_family": "L6",
    "logic_or_io": "mixed",
    "io_imports": [],
-   "statement_calls": 16
+   "statement_calls": 16,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_security_catalog_assessment.py",
@@ -1602,7 +1758,8 @@
    "plan_family": "L6",
    "logic_or_io": "mixed",
    "io_imports": [],
-   "statement_calls": 6
+   "statement_calls": 6,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_security_catalog_mapping.py",
@@ -1612,7 +1769,8 @@
    "plan_family": "L6",
    "logic_or_io": "logic",
    "io_imports": [],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_security_catalog_read_cut_installation.py",
@@ -1624,7 +1782,8 @@
    "io_imports": [
     "psycopg"
    ],
-   "statement_calls": 6
+   "statement_calls": 6,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_security_catalog_source_binding.py",
@@ -1634,7 +1793,8 @@
    "plan_family": "L6",
    "logic_or_io": "logic",
    "io_imports": [],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_security_catalog_source_epoch.py",
@@ -1644,7 +1804,8 @@
    "plan_family": "L6",
    "logic_or_io": "mixed",
    "io_imports": [],
-   "statement_calls": 6
+   "statement_calls": 6,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_security_catalog_source_installation.py",
@@ -1654,7 +1815,8 @@
    "plan_family": "L6",
    "logic_or_io": "mixed",
    "io_imports": [],
-   "statement_calls": 14
+   "statement_calls": 14,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_security_catalog_subject_helpers.py",
@@ -1664,7 +1826,8 @@
    "plan_family": "L6",
    "logic_or_io": "mixed",
    "io_imports": [],
-   "statement_calls": 4
+   "statement_calls": 4,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_security_catalog_subject_installation.py",
@@ -1676,7 +1839,8 @@
    "io_imports": [
     "psycopg"
    ],
-   "statement_calls": 26
+   "statement_calls": 26,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_security_data_writer.py",
@@ -1686,7 +1850,8 @@
    "plan_family": "L6",
    "logic_or_io": "mixed",
    "io_imports": [],
-   "statement_calls": 16
+   "statement_calls": 16,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_security_data_writer_binding.py",
@@ -1696,7 +1861,8 @@
    "plan_family": "L6",
    "logic_or_io": "mixed",
    "io_imports": [],
-   "statement_calls": 6
+   "statement_calls": 6,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_security_fact_coverage.py",
@@ -1706,7 +1872,8 @@
    "plan_family": "L6",
    "logic_or_io": "logic",
    "io_imports": [],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_security_graph_epoch_read.py",
@@ -1718,7 +1885,8 @@
    "io_imports": [
     "psycopg"
    ],
-   "statement_calls": 7
+   "statement_calls": 7,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_security_graph_source.py",
@@ -1730,7 +1898,8 @@
    "io_imports": [
     "psycopg"
    ],
-   "statement_calls": 2
+   "statement_calls": 2,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_security_graph_subject_installation.py",
@@ -1742,7 +1911,8 @@
    "io_imports": [
     "psycopg"
    ],
-   "statement_calls": 10
+   "statement_calls": 10,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_security_guarded_source.py",
@@ -1752,7 +1922,8 @@
    "plan_family": "L6",
    "logic_or_io": "logic",
    "io_imports": [],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_security_home_installation.py",
@@ -1764,7 +1935,8 @@
    "io_imports": [
     "psycopg"
    ],
-   "statement_calls": 34
+   "statement_calls": 34,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_security_mapping.py",
@@ -1774,7 +1946,8 @@
    "plan_family": "L6",
    "logic_or_io": "mixed",
    "io_imports": [],
-   "statement_calls": 9
+   "statement_calls": 9,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_security_preparation_authority.py",
@@ -1786,7 +1959,8 @@
    "io_imports": [
     "psycopg"
    ],
-   "statement_calls": 5
+   "statement_calls": 5,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_security_publication_registration.py",
@@ -1796,7 +1970,8 @@
    "plan_family": "L6",
    "logic_or_io": "mixed",
    "io_imports": [],
-   "statement_calls": 13
+   "statement_calls": 13,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_security_publication_settlement.py",
@@ -1806,7 +1981,8 @@
    "plan_family": "L6",
    "logic_or_io": "mixed",
    "io_imports": [],
-   "statement_calls": 12
+   "statement_calls": 12,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_security_relational_source.py",
@@ -1816,7 +1992,8 @@
    "plan_family": "L6",
    "logic_or_io": "logic",
    "io_imports": [],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_security_relationship_epoch_read.py",
@@ -1828,7 +2005,8 @@
    "io_imports": [
     "psycopg"
    ],
-   "statement_calls": 7
+   "statement_calls": 7,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_security_relationship_source.py",
@@ -1838,7 +2016,8 @@
    "plan_family": "L6",
    "logic_or_io": "logic",
    "io_imports": [],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_security_source_epoch_installation.py",
@@ -1848,7 +2027,8 @@
    "plan_family": "L6",
    "logic_or_io": "mixed",
    "io_imports": [],
-   "statement_calls": 8
+   "statement_calls": 8,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_server_profile.py",
@@ -1860,7 +2040,7 @@
    "io_imports": [],
    "statement_calls": 0,
    "doc": "Admission of PostgreSQL server and embedded runtime versions (ADR-012).",
-   "reviewed": true
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_startup_custody.py",
@@ -1871,10 +2051,13 @@
    "logic_or_io": "io",
    "io_imports": [
     "pg8000",
-    "socket",
+    "socket"
+   ],
+   "statement_calls": 0,
+   "weak_imports": [
     "threading"
    ],
-   "statement_calls": 0
+   "evidence": "io"
   },
   {
    "path": "packages/python/src/truss/_temporal_compiler.py",
@@ -1882,11 +2065,12 @@
    "d4_class": "install-migrate-catalog",
    "disposition": "moves",
    "plan_family": "L4",
-   "logic_or_io": "mixed",
-   "io_imports": [
+   "logic_or_io": "logic",
+   "io_imports": [],
+   "statement_calls": 0,
+   "weak_imports": [
     "pathlib"
-   ],
-   "statement_calls": 0
+   ]
   },
   {
    "path": "packages/python/src/truss/_temporal_group.py",
@@ -1896,7 +2080,8 @@
    "plan_family": "L3",
    "logic_or_io": "mixed",
    "io_imports": [],
-   "statement_calls": 2
+   "statement_calls": 2,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_temporal_import.py",
@@ -1906,7 +2091,8 @@
    "plan_family": "L3",
    "logic_or_io": "mixed",
    "io_imports": [],
-   "statement_calls": 6
+   "statement_calls": 6,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_temporal_owner.py",
@@ -1914,11 +2100,12 @@
    "d4_class": "install-migrate-catalog",
    "disposition": "moves",
    "plan_family": "L4",
-   "logic_or_io": "mixed",
-   "io_imports": [
+   "logic_or_io": "logic",
+   "io_imports": [],
+   "statement_calls": 0,
+   "weak_imports": [
     "pathlib"
-   ],
-   "statement_calls": 0
+   ]
   },
   {
    "path": "packages/python/src/truss/_temporal_preparation.py",
@@ -1928,7 +2115,8 @@
    "plan_family": "L4",
    "logic_or_io": "logic",
    "io_imports": [],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_temporal_profiles.py",
@@ -1938,7 +2126,8 @@
    "plan_family": "L3",
    "logic_or_io": "logic",
    "io_imports": [],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_temporal_program_custody.py",
@@ -1948,7 +2137,8 @@
    "plan_family": "L4",
    "logic_or_io": "logic",
    "io_imports": [],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_temporal_query_execution.py",
@@ -1960,7 +2150,8 @@
    "io_imports": [
     "psycopg"
    ],
-   "statement_calls": 14
+   "statement_calls": 14,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_temporal_query_runtime.py",
@@ -1970,7 +2161,8 @@
    "plan_family": "L2",
    "logic_or_io": "mixed",
    "io_imports": [],
-   "statement_calls": 4
+   "statement_calls": 4,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_temporal_query_values.py",
@@ -1980,7 +2172,8 @@
    "plan_family": "L2",
    "logic_or_io": "logic",
    "io_imports": [],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_temporal_read.py",
@@ -1990,18 +2183,19 @@
    "plan_family": "L2",
    "logic_or_io": "mixed",
    "io_imports": [],
-   "statement_calls": 4
+   "statement_calls": 4,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_temporal_runtime.py",
    "lines": 60,
-   "d4_class": "install-migrate-catalog",
-   "disposition": "moves",
-   "plan_family": "L4",
+   "d4_class": "api-facade",
+   "disposition": "stays",
+   "plan_family": "keep",
    "logic_or_io": "api",
    "io_imports": [],
    "statement_calls": 0,
-   "reviewed": true
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_temporal_values.py",
@@ -2011,7 +2205,8 @@
    "plan_family": "L3",
    "logic_or_io": "logic",
    "io_imports": [],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_umf_key_tuples.py",
@@ -2022,7 +2217,8 @@
    "logic_or_io": "logic",
    "io_imports": [],
    "statement_calls": 0,
-   "doc": "Truss UMFK1 codec over UMF 0.10 source validated by umf-core; no uniqueness authority."
+   "doc": "Truss UMFK1 codec over UMF 0.10 source validated by umf-core; no uniqueness authority.",
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_umf_validation.py",
@@ -2033,7 +2229,8 @@
    "logic_or_io": "logic",
    "io_imports": [],
    "statement_calls": 0,
-   "doc": "UMF 0.10 document reading and validation through UMF's Rust package (`umf-core`)."
+   "doc": "UMF 0.10 document reading and validation through UMF's Rust package (`umf-core`).",
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/_umfk1.py",
@@ -2044,7 +2241,8 @@
    "logic_or_io": "logic",
    "io_imports": [],
    "statement_calls": 0,
-   "doc": "Clean-room `umf-key-tuple-v1` (UMFK1) encoder written from UMF CONTRACT-040."
+   "doc": "Clean-room `umf-key-tuple-v1` (UMFK1) encoder written from UMF CONTRACT-040.",
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/access.py",
@@ -2052,12 +2250,13 @@
    "d4_class": "security-access",
    "disposition": "moves",
    "plan_family": "L6",
-   "logic_or_io": "mixed",
-   "io_imports": [
-    "time"
-   ],
+   "logic_or_io": "logic",
+   "io_imports": [],
    "statement_calls": 0,
-   "doc": "Typed SDK reads through Truss-owned transactions and original native admission."
+   "doc": "Typed SDK reads through Truss-owned transactions and original native admission.",
+   "weak_imports": [
+    "time"
+   ]
   },
   {
    "path": "packages/python/src/truss/action_transport.py",
@@ -2067,12 +2266,13 @@
    "plan_family": "L5",
    "logic_or_io": "mixed",
    "io_imports": [
-    "psycopg",
-    "time"
+    "psycopg"
    ],
    "statement_calls": 5,
    "doc": "Synchronous, engine-owned transport for generated UMF actions.",
-   "reviewed": true
+   "weak_imports": [
+    "time"
+   ]
   },
   {
    "path": "packages/python/src/truss/assembly.py",
@@ -2081,11 +2281,12 @@
    "disposition": "stays",
    "plan_family": "keep",
    "logic_or_io": "api",
-   "io_imports": [
-    "threading"
-   ],
+   "io_imports": [],
    "statement_calls": 0,
-   "doc": "Inert Python ReferenceAssembly; graph providers remain unavailable."
+   "doc": "Inert Python ReferenceAssembly; graph providers remain unavailable.",
+   "weak_imports": [
+    "threading"
+   ]
   },
   {
    "path": "packages/python/src/truss/assembly_contracts.py",
@@ -2096,7 +2297,8 @@
    "logic_or_io": "api",
    "io_imports": [],
    "statement_calls": 0,
-   "doc": "Python assembly carriers; construction/admission is implemented separately."
+   "doc": "Python assembly carriers; construction/admission is implemented separately.",
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/batched_import.py",
@@ -2106,7 +2308,8 @@
    "plan_family": "L5",
    "logic_or_io": "logic",
    "io_imports": [],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/bulk_action_gateway.py",
@@ -2114,12 +2317,13 @@
    "d4_class": "write-planning",
    "disposition": "moves",
    "plan_family": "L5",
-   "logic_or_io": "mixed",
-   "io_imports": [
-    "threading"
-   ],
+   "logic_or_io": "logic",
+   "io_imports": [],
    "statement_calls": 0,
-   "doc": "Private bounded action registration; no native authority or execution issuer."
+   "doc": "Private bounded action registration; no native authority or execution issuer.",
+   "weak_imports": [
+    "threading"
+   ]
   },
   {
    "path": "packages/python/src/truss/capabilities.py",
@@ -2130,7 +2334,8 @@
    "logic_or_io": "api",
    "io_imports": [],
    "statement_calls": 0,
-   "doc": "Typed providers for the implemented native Python profiles."
+   "doc": "Typed providers for the implemented native Python profiles.",
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/capability_contracts.py",
@@ -2141,7 +2346,8 @@
    "logic_or_io": "api",
    "io_imports": [],
    "statement_calls": 0,
-   "doc": "Structural operation contract for the implemented native Python profiles."
+   "doc": "Structural operation contract for the implemented native Python profiles.",
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/catalog_preparation.py",
@@ -2151,7 +2357,8 @@
    "plan_family": "L5",
    "logic_or_io": "logic",
    "io_imports": [],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/catalog_report_sources.py",
@@ -2161,7 +2368,8 @@
    "plan_family": "L4",
    "logic_or_io": "logic",
    "io_imports": [],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/catalog_results.py",
@@ -2171,7 +2379,8 @@
    "plan_family": "L4",
    "logic_or_io": "logic",
    "io_imports": [],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/catalog_runtime.py",
@@ -2181,11 +2390,13 @@
    "plan_family": "L4",
    "logic_or_io": "mixed",
    "io_imports": [
-    "psycopg",
-    "threading"
+    "psycopg"
    ],
    "statement_calls": 173,
-   "doc": "Public catalog runtime over caller-owned psycopg transactions."
+   "doc": "Public catalog runtime over caller-owned psycopg transactions.",
+   "weak_imports": [
+    "threading"
+   ]
   },
   {
    "path": "packages/python/src/truss/catalog_view.py",
@@ -2195,7 +2406,8 @@
    "plan_family": "L4",
    "logic_or_io": "logic",
    "io_imports": [],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/cli.py",
@@ -2205,14 +2417,17 @@
    "plan_family": "keep",
    "logic_or_io": "io",
    "io_imports": [
-    "os",
-    "pathlib",
     "psycopg",
-    "signal",
-    "threading"
+    "signal"
    ],
    "statement_calls": 0,
-   "doc": "Pinned pgserver development launcher with fresh current Truss installation."
+   "doc": "Pinned pgserver development launcher with fresh current Truss installation.",
+   "weak_imports": [
+    "os",
+    "pathlib",
+    "threading"
+   ],
+   "evidence": "io"
   },
   {
    "path": "packages/python/src/truss/contracts.py",
@@ -2222,31 +2437,32 @@
    "plan_family": "keep",
    "logic_or_io": "api",
    "io_imports": [],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/current_disclosure.py",
    "lines": 39,
-   "d4_class": "security-access",
-   "disposition": "moves",
-   "plan_family": "L6",
+   "d4_class": "api-facade",
+   "disposition": "stays",
+   "plan_family": "keep",
    "logic_or_io": "api",
    "io_imports": [],
    "statement_calls": 0,
    "doc": "Explicit current disclosure query configuration and tagged V2 results.",
-   "reviewed": true
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/current_query.py",
    "lines": 58,
-   "d4_class": "security-access",
-   "disposition": "moves",
-   "plan_family": "L6",
+   "d4_class": "api-facade",
+   "disposition": "stays",
+   "plan_family": "keep",
    "logic_or_io": "api",
    "io_imports": [],
    "statement_calls": 0,
    "doc": "Embedding configuration for current-policy query execution.",
-   "reviewed": true
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/edge_read.py",
@@ -2256,7 +2472,8 @@
    "plan_family": "L2",
    "logic_or_io": "logic",
    "io_imports": [],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/engine_import.py",
@@ -2268,7 +2485,9 @@
    "io_imports": [
     "psycopg"
    ],
-   "statement_calls": 1
+   "statement_calls": 1,
+   "weak_imports": [],
+   "evidence": "io"
   },
   {
    "path": "packages/python/src/truss/execution.py",
@@ -2279,7 +2498,8 @@
    "logic_or_io": "api",
    "io_imports": [],
    "statement_calls": 0,
-   "doc": "Python execution outcome contracts; ports are trusted host integrations."
+   "doc": "Python execution outcome contracts; ports are trusted host integrations.",
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/feed.py",
@@ -2290,7 +2510,8 @@
    "logic_or_io": "logic",
    "io_imports": [],
    "statement_calls": 0,
-   "doc": "Complete committed transaction delivery and caller-asserted source checkpoints."
+   "doc": "Complete committed transaction delivery and caller-asserted source checkpoints.",
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/graph.py",
@@ -2301,7 +2522,8 @@
    "logic_or_io": "logic",
    "io_imports": [],
    "statement_calls": 0,
-   "doc": "Graph interface over accepted UMF records and association relationships (CONTRACT-016, ADR"
+   "doc": "Graph interface over accepted UMF records and association relationships (CONTRACT-016, ADR",
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/graph_closure.py",
@@ -2312,7 +2534,8 @@
    "logic_or_io": "mixed",
    "io_imports": [],
    "statement_calls": 2,
-   "doc": "Scoped closure check for the graph interface's write path (ADR-011 D8)."
+   "doc": "Scoped closure check for the graph interface's write path (ADR-011 D8).",
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/groups.py",
@@ -2322,7 +2545,8 @@
    "plan_family": "L5",
    "logic_or_io": "logic",
    "io_imports": [],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/history.py",
@@ -2332,7 +2556,8 @@
    "plan_family": "L2",
    "logic_or_io": "logic",
    "io_imports": [],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/host.py",
@@ -2343,7 +2568,8 @@
    "logic_or_io": "api",
    "io_imports": [],
    "statement_calls": 0,
-   "doc": "Explicit fresh native host composition; no graph capability or installation."
+   "doc": "Explicit fresh native host composition; no graph capability or installation.",
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/host_cli.py",
@@ -2353,11 +2579,14 @@
    "plan_family": "keep",
    "logic_or_io": "io",
    "io_imports": [
-    "os",
     "psycopg"
    ],
    "statement_calls": 0,
-   "doc": "``truss-py``: the Python host's CONTRACT-015 command-line program."
+   "doc": "``truss-py``: the Python host's CONTRACT-015 command-line program.",
+   "weak_imports": [
+    "os"
+   ],
+   "evidence": "io"
   },
   {
    "path": "packages/python/src/truss/host_operations.py",
@@ -2365,12 +2594,15 @@
    "d4_class": "io-host",
    "disposition": "stays",
    "plan_family": "keep",
-   "logic_or_io": "io",
+   "logic_or_io": "mixed",
    "io_imports": [
     "psycopg"
    ],
    "statement_calls": 2,
-   "doc": "CONTRACT-015/020 ``truss-host`` operations on a caller's psycopg transaction."
+   "doc": "CONTRACT-015/020 ``truss-host`` operations on a caller's psycopg transaction.",
+   "weak_imports": [],
+   "evidence": "io",
+   "residue": "SQLSTATE to outcome mapping moves to the core classifier (ADR-010 decision 4)"
   },
   {
    "path": "packages/python/src/truss/import_runtime.py",
@@ -2380,7 +2612,8 @@
    "plan_family": "L5",
    "logic_or_io": "logic",
    "io_imports": [],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/import_source.py",
@@ -2390,7 +2623,8 @@
    "plan_family": "L5",
    "logic_or_io": "logic",
    "io_imports": [],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/imports.py",
@@ -2400,7 +2634,8 @@
    "plan_family": "L5",
    "logic_or_io": "logic",
    "io_imports": [],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/installation.py",
@@ -2411,7 +2646,8 @@
    "logic_or_io": "mixed",
    "io_imports": [],
    "statement_calls": 1,
-   "doc": "Public installation footprint observation, without readiness authority."
+   "doc": "Public installation footprint observation, without readiness authority.",
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/lifecycle.py",
@@ -2421,7 +2657,8 @@
    "plan_family": "L1",
    "logic_or_io": "logic",
    "io_imports": [],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/load_audit.py",
@@ -2431,7 +2668,8 @@
    "plan_family": "L6",
    "logic_or_io": "logic",
    "io_imports": [],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/local_runtime.py",
@@ -2441,14 +2679,17 @@
    "plan_family": "keep",
    "logic_or_io": "io",
    "io_imports": [
-    "os",
-    "pathlib",
     "subprocess",
     "tempfile",
-    "threading",
     "urllib"
    ],
-   "statement_calls": 1
+   "statement_calls": 1,
+   "weak_imports": [
+    "os",
+    "pathlib",
+    "threading"
+   ],
+   "evidence": "io"
   },
   {
    "path": "packages/python/src/truss/migration_planning.py",
@@ -2458,7 +2699,8 @@
    "plan_family": "L1",
    "logic_or_io": "logic",
    "io_imports": [],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/migrations.py",
@@ -2471,7 +2713,8 @@
     "psycopg"
    ],
    "statement_calls": 10,
-   "doc": "Explicit latest-only administrative migrations over an idle host connection."
+   "doc": "Explicit latest-only administrative migrations over an idle host connection.",
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/numeric.py",
@@ -2482,7 +2725,8 @@
    "logic_or_io": "logic",
    "io_imports": [],
    "statement_calls": 0,
-   "doc": "Python conveniences for already admitted finite numeric tokens."
+   "doc": "Python conveniences for already admitted finite numeric tokens.",
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/object_read.py",
@@ -2492,7 +2736,8 @@
    "plan_family": "L2",
    "logic_or_io": "logic",
    "io_imports": [],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/preparation.py",
@@ -2500,11 +2745,12 @@
    "d4_class": "install-migrate-catalog",
    "disposition": "moves",
    "plan_family": "L4",
-   "logic_or_io": "mixed",
-   "io_imports": [
+   "logic_or_io": "logic",
+   "io_imports": [],
+   "statement_calls": 0,
+   "weak_imports": [
     "pathlib"
-   ],
-   "statement_calls": 0
+   ]
   },
   {
    "path": "packages/python/src/truss/preview.py",
@@ -2515,7 +2761,8 @@
    "logic_or_io": "logic",
    "io_imports": [],
    "statement_calls": 0,
-   "doc": "Read-only advisory group-condition preview carriers."
+   "doc": "Read-only advisory group-condition preview carriers.",
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/psycopg_host.py",
@@ -2523,14 +2770,18 @@
    "d4_class": "io-host",
    "disposition": "stays",
    "plan_family": "keep",
-   "logic_or_io": "io",
+   "logic_or_io": "mixed",
    "io_imports": [
-    "psycopg",
+    "psycopg"
+   ],
+   "statement_calls": 23,
+   "doc": "Supported synchronous psycopg host adoption; no graph or commit authority.",
+   "weak_imports": [
     "threading",
     "time"
    ],
-   "statement_calls": 23,
-   "doc": "Supported synchronous psycopg host adoption; no graph or commit authority."
+   "evidence": "io",
+   "residue": "fixed catalog and identity SQL moves to L1 and L4"
   },
   {
    "path": "packages/python/src/truss/query.py",
@@ -2540,7 +2791,8 @@
    "plan_family": "L2",
    "logic_or_io": "logic",
    "io_imports": [],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/query_stream.py",
@@ -2553,7 +2805,8 @@
     "psycopg"
    ],
    "statement_calls": 1,
-   "doc": "Explicit ordinary-role cursor streams and host-owned connection leases."
+   "doc": "Explicit ordinary-role cursor streams and host-owned connection leases.",
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/reader_catalog.py",
@@ -2563,7 +2816,8 @@
    "plan_family": "L2",
    "logic_or_io": "logic",
    "io_imports": [],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/receipt_visibility.py",
@@ -2573,7 +2827,8 @@
    "plan_family": "L6",
    "logic_or_io": "logic",
    "io_imports": [],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/recovery_registry.py",
@@ -2582,12 +2837,13 @@
    "disposition": "stays",
    "plan_family": "keep",
    "logic_or_io": "io",
-   "io_imports": [
-    "pathlib",
-    "sqlite3"
-   ],
+   "io_imports": [],
    "statement_calls": 15,
-   "doc": "Restart-durable local implementation of CONTRACT-007 HostRecoveryRegistry."
+   "doc": "Restart-durable local implementation of CONTRACT-007 HostRecoveryRegistry.",
+   "weak_imports": [
+    "pathlib"
+   ],
+   "evidence": "io"
   },
   {
    "path": "packages/python/src/truss/temporal.py",
@@ -2598,7 +2854,8 @@
    "logic_or_io": "logic",
    "io_imports": [],
    "statement_calls": 0,
-   "doc": "Public, explicitly selected temporal value contracts."
+   "doc": "Public, explicitly selected temporal value contracts.",
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/timestamp.py",
@@ -2609,7 +2866,8 @@
    "logic_or_io": "logic",
    "io_imports": [],
    "statement_calls": 0,
-   "doc": "Python convenience view of already admitted offset timestamp text."
+   "doc": "Python convenience view of already admitted offset timestamp text.",
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/traversal.py",
@@ -2619,7 +2877,8 @@
    "plan_family": "L2",
    "logic_or_io": "logic",
    "io_imports": [],
-   "statement_calls": 0
+   "statement_calls": 0,
+   "weak_imports": []
   },
   {
    "path": "packages/python/src/truss/weft.py",
@@ -2627,12 +2886,13 @@
    "d4_class": "install-migrate-catalog",
    "disposition": "moves",
    "plan_family": "L4",
-   "logic_or_io": "mixed",
-   "io_imports": [
-    "threading"
-   ],
+   "logic_or_io": "logic",
+   "io_imports": [],
    "statement_calls": 0,
-   "doc": "Experimental compiler boundary. No database execution or authority issuance."
+   "doc": "Experimental compiler boundary. No database execution or authority issuance.",
+   "weak_imports": [
+    "threading"
+   ]
   }
  ],
  "generators": [
