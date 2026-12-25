@@ -188,6 +188,7 @@ class ReportedSegments(list):
 
 @pytest.mark.parametrize('reason, segments_of', (
     ('BULK_RECEIPT_MISMATCH', lambda database, xid: ReportedSegments(segments_for(database, xid))),
+    ('BULK_ITEM_XID_MISMATCH', lambda database, xid: segments_for(database, '1')),
 ))
 def test_segments_that_disagree_with_the_load_are_refused(database, loader_binary, reason, segments_of):
     install_copy_store(database)

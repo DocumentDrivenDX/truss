@@ -93,7 +93,8 @@ host connection:
    (`LOADER_NUL_REFUSED`) and emits each guard key once across those chunks. A loader report that
    disagrees with the delivered rows is refused (`BULK_RECEIPT_MISMATCH`).
 3. **Build.** `SET CONSTRAINTS ALL IMMEDIATE` (fires the deferred commit checks; `CREATE INDEX` refuses
-   while trigger events are pending), rebuild indexes and foreign keys, ANALYZE.
+   while trigger events are pending), rebuild indexes and foreign keys, ANALYZE. Refuse an item that
+   carries another transaction's xid (`BULK_ITEM_XID_MISMATCH`).
 4. **End.** Call `copy_end` and commit. The transaction lock releases at commit or rollback.
 
 **Why it is safe and small.** The guard triggers stay enabled: they accept writes only from the writer's

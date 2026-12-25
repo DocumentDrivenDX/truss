@@ -166,6 +166,12 @@ def verify_multiplicity(connection) -> None:
             'the loaded rows leave an endpoint outside its relationship\'s catalog multiplicity')
 
 
+def verify_item_xid(connection, xid: str) -> None:
+    if connection.execute('SELECT EXISTS (SELECT 1 FROM truss.graph_copy_item WHERE xid <> %s::xid8)',
+                          (xid,), prepare=False).fetchone()[0]:
+        raise BulkLoadRefused('BULK_ITEM_XID_MISMATCH', f'an item carries an xid other than {xid}')
+
+
 def verify_receipts(report, receipts: dict[str, CopyReceipt]) -> None:
     if report is None:
         return
@@ -194,6 +200,7 @@ def load_single_transaction(connection, segments_of: Callable[[str], Iterable[tu
         if report is not None:
             reserve_loader_sequences(connection, report)
         build_write_surface(connection, plan)
+        verify_item_xid(connection, xid)
         verify_multiplicity(connection)
         connection.execute('SELECT truss.runtime_graph_copy_end()', prepare=False)
     return LoadReport(xid=xid, receipts=receipts)
