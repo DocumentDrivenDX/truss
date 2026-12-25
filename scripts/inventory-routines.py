@@ -35,7 +35,8 @@ ROOT = Path(__file__).resolve().parent.parent
 OUTPUT = ROOT / 'docs/helix/02-design/inventory/routines.json'
 SOURCE_ROOT = ROOT / 'packages/python/src/truss'
 EXAMPLE = ROOT / 'packages/python/examples/notes.umf.json'
-SOURCE_DIRECTORIES = ('_catalog_runtime', '_security_bootstrap')
+SOURCE_DIRECTORIES = ('_catalog_runtime', '_security_bootstrap', '_security_source_epoch')
+ORIGINS = {'_catalog_runtime': 'release', '_security_bootstrap': 'bootstrap', '_security_source_epoch': 'source_epoch'}
 CREATE = re.compile(r'create\s+(?:or\s+replace\s+)?(?:function|procedure)\s+(?:(\w+)\.)?"?(\w+)"?\s*\(', re.I)
 ROLE = re.compile(r'\b(truss_[a-z]+)_[0-9a-f]{16}\b')
 CALL = re.compile(r'\b(?:truss\.)?"?([a-z_][a-z0-9_]*)"?\s*\(', re.I)
@@ -91,6 +92,11 @@ def check_checkout():
             raise SystemExit(f'installed truss ({installed}) has SQL that differs from this checkout; reinstall it')
 
 
+def origin_of(sources):
+    origins = {ORIGINS[Path(source).parent.name] for source in sources}
+    return origins.pop() if len(origins) == 1 else 'unknown'
+
+
 def source_files():
     found = {}
     for directory in SOURCE_DIRECTORIES:
@@ -101,6 +107,15 @@ def source_files():
 
 
 SKIPPED = {}
+STAGES = []
+COUNTS = ('SELECT (SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = %s),'
+          ' (SELECT count(*) FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid WHERE NOT t.tgisinternal AND c.relnamespace::regnamespace::text = %s),'
+          ' (SELECT count(*) FROM pg_class c WHERE c.relkind IN (\'r\', \'p\') AND c.relnamespace::regnamespace::text = %s)')
+
+
+def stage(connection, name):
+    routines, triggers, tables = connection.execute(COUNTS, ('truss', 'truss', 'truss')).fetchone()
+    STAGES.append({'after': name, 'routines': routines, 'triggers': triggers, 'tables': tables})
 
 
 def bootstrap_installers():
@@ -191,6 +206,7 @@ def install(directory):
             installed_roles = installed
             host.detach()
             connection.commit()
+            stage(connection, 'install')
             connection.execute('CREATE ROLE inventory_reader NOLOGIN')
             accept_document(params, connection, installed_roles.value)
             for installer in bootstrap_installers():
@@ -202,6 +218,7 @@ def install(directory):
                 if isinstance(result, Ok):
                     connection.commit()
                     SKIPPED.pop(installer.__name__, None)
+                    stage(connection, installer.__name__)
                 else:
                     connection.rollback()
                     SKIPPED[installer.__name__] = repr(host._custody.last_attempt.error)
@@ -232,7 +249,7 @@ def build(routines, triggers, tables):
             'schema': schema, 'name': name, 'arguments': args, 'kind': kind, 'language': language,
             'prosecdef': definer, 'proconfig': sorted(config or []), 'proacl': acl, 'proowner': owner,
             'search_path_set': any(c.startswith('search_path=') for c in (config or [])),
-            'origin': 'bootstrap' if (schema, name) in bootstrap_names else 'release',
+            'origin': 'bootstrap' if (schema, name) in bootstrap_names else origin_of(sources),
             'source_files': sources})
     out_triggers = []
     for schema, table, name, enabled, definition, fschema, function, fargs in triggers:
@@ -259,6 +276,12 @@ def build(routines, triggers, tables):
                    'triggers': len(out_triggers), 'tables': len(out_tables),
                    'routines_without_source_file': sum(1 for r in out_routines if not r['source_files'])},
         'reconciliation': {
+            'routines_by_origin': {o: sum(1 for r in out_routines if r['origin'] == o)
+                                   for o in sorted({r['origin'] for r in out_routines})},
+            'stages': [dict(entry, routines_added=entry['routines'] - before['routines'],
+                            triggers_added=entry['triggers'] - before['triggers'],
+                            tables_added=entry['tables'] - before['tables'])
+                       for before, entry in zip(STAGES, STAGES[1:])],
             'distinct_trigger_names': len({t['name'] for t in out_triggers}),
             'trigger_instances': len(out_triggers),
             'plain_tables': len(plain),

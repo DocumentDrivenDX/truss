@@ -309,7 +309,7 @@
   "counts": {
     "bootstrap_definers_installed": 7,
     "routines": 544,
-    "routines_without_source_file": 7,
+    "routines_without_source_file": 0,
     "security_definer": 259,
     "security_definer_bootstrap_source": 36,
     "security_definer_release": 252,
@@ -322,6 +322,103 @@
     "partitioned_tables": 1,
     "partitions": 1,
     "plain_tables": 60,
+    "routines_by_origin": {
+      "bootstrap": 7,
+      "release": 530,
+      "source_epoch": 7
+    },
+    "stages": [
+      {
+        "after": "source_marker",
+        "routines": 530,
+        "routines_added": 0,
+        "tables": 59,
+        "tables_added": 0,
+        "triggers": 88,
+        "triggers_added": 0
+      },
+      {
+        "after": "source_epoch",
+        "routines": 537,
+        "routines_added": 7,
+        "tables": 59,
+        "tables_added": 0,
+        "triggers": 92,
+        "triggers_added": 4
+      },
+      {
+        "after": "bootstrap_preparation_catalog_cut_in_transaction",
+        "routines": 538,
+        "routines_added": 1,
+        "tables": 59,
+        "tables_added": 0,
+        "triggers": 92,
+        "triggers_added": 0
+      },
+      {
+        "after": "homes",
+        "routines": 538,
+        "routines_added": 0,
+        "tables": 62,
+        "tables_added": 3,
+        "triggers": 92,
+        "triggers_added": 0
+      },
+      {
+        "after": "bootstrap_catalog_read_table_cut_issuer_in_transaction",
+        "routines": 539,
+        "routines_added": 1,
+        "tables": 62,
+        "tables_added": 0,
+        "triggers": 92,
+        "triggers_added": 0
+      },
+      {
+        "after": "bootstrap_role_catalog_cut_issuer_in_transaction",
+        "routines": 540,
+        "routines_added": 1,
+        "tables": 62,
+        "tables_added": 0,
+        "triggers": 92,
+        "triggers_added": 0
+      },
+      {
+        "after": "bootstrap_graph_epoch_read_cut_in_transaction",
+        "routines": 541,
+        "routines_added": 1,
+        "tables": 62,
+        "tables_added": 0,
+        "triggers": 92,
+        "triggers_added": 0
+      },
+      {
+        "after": "bootstrap_preparation_authority_lock_in_transaction",
+        "routines": 542,
+        "routines_added": 1,
+        "tables": 62,
+        "tables_added": 0,
+        "triggers": 92,
+        "triggers_added": 0
+      },
+      {
+        "after": "bootstrap_preparation_data_authority_lock_in_transaction",
+        "routines": 543,
+        "routines_added": 1,
+        "tables": 62,
+        "tables_added": 0,
+        "triggers": 92,
+        "triggers_added": 0
+      },
+      {
+        "after": "bootstrap_owned_action_role_cut_in_transaction",
+        "routines": 544,
+        "routines_added": 1,
+        "tables": 62,
+        "tables_added": 0,
+        "triggers": 92,
+        "triggers_added": 0
+      }
+    ],
     "trigger_instances": 92
   },
   "routines": [
@@ -7784,7 +7881,7 @@
       "kind": "f",
       "language": "plpgsql",
       "name": "runtime_fence_routine_ddl_writer",
-      "origin": "release",
+      "origin": "source_epoch",
       "proacl": [
         "postgres=X/postgres"
       ],
@@ -7795,14 +7892,16 @@
       "prosecdef": false,
       "schema": "truss",
       "search_path_set": true,
-      "source_files": []
+      "source_files": [
+        "packages/python/src/truss/_security_source_epoch/routine-ddl-barrier.sql"
+      ]
     },
     {
       "arguments": "",
       "kind": "f",
       "language": "plpgsql",
       "name": "runtime_fence_selected_epoch_writes",
-      "origin": "release",
+      "origin": "source_epoch",
       "proacl": [
         "postgres=X/postgres"
       ],
@@ -7813,7 +7912,9 @@
       "prosecdef": false,
       "schema": "truss",
       "search_path_set": true,
-      "source_files": []
+      "source_files": [
+        "packages/python/src/truss/_security_source_epoch/read-fence.sql"
+      ]
     },
     {
       "arguments": "operation integer",
@@ -8916,7 +9017,7 @@
       "kind": "f",
       "language": "plpgsql",
       "name": "runtime_immutable_source_epoch",
-      "origin": "release",
+      "origin": "source_epoch",
       "proacl": [
         "postgres=X/postgres"
       ],
@@ -8927,7 +9028,9 @@
       "prosecdef": false,
       "schema": "truss",
       "search_path_set": true,
-      "source_files": []
+      "source_files": [
+        "packages/python/src/truss/_security_source_epoch/immutability.sql"
+      ]
     },
     {
       "arguments": "selected_installation uuid, selected_epoch uuid, selected_release text, selected_digest text, frontier xid8, selected_filters_sha text, last_observed timestamp with time zone, last_invocation uuid",
@@ -9077,7 +9180,7 @@
       "kind": "f",
       "language": "plpgsql",
       "name": "runtime_issue_source_epoch",
-      "origin": "release",
+      "origin": "source_epoch",
       "proacl": [
         "postgres=X/postgres"
       ],
@@ -9088,7 +9191,9 @@
       "prosecdef": false,
       "schema": "truss",
       "search_path_set": true,
-      "source_files": []
+      "source_files": [
+        "packages/python/src/truss/_security_source_epoch/issue.sql"
+      ]
     },
     {
       "arguments": "item jsonb",
@@ -9195,7 +9300,7 @@
       "kind": "f",
       "language": "plpgsql",
       "name": "runtime_lock_fenced_fresh_source_epoch",
-      "origin": "release",
+      "origin": "source_epoch",
       "proacl": [
         "postgres=X/postgres"
       ],
@@ -9206,14 +9311,16 @@
       "prosecdef": false,
       "schema": "truss",
       "search_path_set": true,
-      "source_files": []
+      "source_files": [
+        "packages/python/src/truss/_security_source_epoch/fenced-fresh-lock.sql"
+      ]
     },
     {
       "arguments": "expected_installation text, expected_epoch text, expected_incarnation text",
       "kind": "f",
       "language": "plpgsql",
       "name": "runtime_lock_fresh_source_epoch",
-      "origin": "release",
+      "origin": "source_epoch",
       "proacl": [
         "postgres=X/postgres"
       ],
@@ -9224,14 +9331,16 @@
       "prosecdef": false,
       "schema": "truss",
       "search_path_set": true,
-      "source_files": []
+      "source_files": [
+        "packages/python/src/truss/_security_source_epoch/fresh-lock.sql"
+      ]
     },
     {
       "arguments": "expected_installation text, expected_epoch text, expected_incarnation text",
       "kind": "f",
       "language": "plpgsql",
       "name": "runtime_lock_source_epoch",
-      "origin": "release",
+      "origin": "source_epoch",
       "proacl": [
         "postgres=X/postgres"
       ],
@@ -9242,7 +9351,9 @@
       "prosecdef": false,
       "schema": "truss",
       "search_path_set": true,
-      "source_files": []
+      "source_files": [
+        "packages/python/src/truss/_security_source_epoch/lock.sql"
+      ]
     },
     {
       "arguments": "",
