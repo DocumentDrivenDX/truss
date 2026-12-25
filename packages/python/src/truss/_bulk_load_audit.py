@@ -310,7 +310,6 @@ def _audit_snapshot(connection, *, gate, release_input, limit, expected, prepare
             operation_input = {'release': release_input, 'limit': limit}
             if continuation is not None:
                 operation_input['continuation'] = continuation
-            # and reader admission inside that snapshot (CONTRACT-016).
             outcome = host_operations._audit_records_read(connection, operation_input)
             page, raw = _page_or_refuse(outcome)
             try:
