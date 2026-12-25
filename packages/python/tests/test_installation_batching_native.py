@@ -54,9 +54,7 @@ class _CountingCursor:
 
 class InstallationBatchingNativeTests(unittest.TestCase):
 
-    run_pg = classmethod(test_psycopg_host_native.PsycopgHostNativeTests.run_pg.__func__)
     setUpClass = classmethod(test_psycopg_host_native.PsycopgHostNativeTests.setUpClass.__func__)
-    tearDownClass = classmethod(test_psycopg_host_native.PsycopgHostNativeTests.tearDownClass.__func__)
     tearDown = test_psycopg_host_native.PsycopgHostNativeTests.tearDown
     selected_profile = PsycopgProfile(server=180006)
 

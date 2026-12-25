@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import patch
 import shutil
 
+from server_root import server_root
 from truss import LocalPostgres, LocalRuntimeError
 from truss._runtime_profile import RUNTIME_DISTRIBUTION, SERVER_VERSION
 from truss._server_profile import server_version_admitted
@@ -22,7 +23,7 @@ def query(runtime, sql):
 class LocalRuntimeTests(unittest.TestCase):
     def test_retired_pgserver_version_refuses_before_startup(self):
         for version in ('0.1.4+truss.pg16.15', '18.6.0', '19.0.0'):
-            with self.subTest(version=version), tempfile.TemporaryDirectory() as parent:
+            with self.subTest(version=version), tempfile.TemporaryDirectory(dir=server_root()) as parent:
                 directory = Path(parent) / 'data'
                 with patch('truss.local_runtime.importlib.metadata.version', return_value=version), patch('pgserver.get_server') as start:
                     with self.assertRaisesRegex(LocalRuntimeError, r'Expected pgserver-pg18>=18\.6\.1,<19'):
@@ -32,7 +33,7 @@ class LocalRuntimeTests(unittest.TestCase):
                     self.assertFalse(directory.exists())
 
     def test_later_minor_pgserver_version_admitted_and_reads_installed_server_version(self):
-        with tempfile.TemporaryDirectory(prefix='truss-python-later-minor-', dir='/tmp') as parent:
+        with tempfile.TemporaryDirectory(prefix='truss-python-later-minor-', dir=server_root()) as parent:
             directory = Path(parent) / 'data'
             runtime = LocalPostgres(directory)
             real_run = runtime._run
@@ -49,7 +50,7 @@ class LocalRuntimeTests(unittest.TestCase):
 
     def test_unqualified_bundled_server_version_refuses(self):
         for version, version_num in (('18.5', '180005'), ('19.0', '190000')):
-            with self.subTest(version=version), tempfile.TemporaryDirectory(prefix='truss-python-bad-ver-', dir='/tmp') as parent:
+            with self.subTest(version=version), tempfile.TemporaryDirectory(prefix='truss-python-bad-ver-', dir=server_root()) as parent:
                 directory = Path(parent) / 'data'
                 runtime = LocalPostgres(directory)
                 real_run = runtime._run
@@ -66,7 +67,7 @@ class LocalRuntimeTests(unittest.TestCase):
                 self.assertFalse((directory / 'postmaster.pid').exists())
 
     def test_retained_commit_and_exception_cleanup(self):
-        with tempfile.TemporaryDirectory(prefix='truss-python-runtime-', dir='/tmp') as parent:
+        with tempfile.TemporaryDirectory(prefix='truss-python-runtime-', dir=server_root()) as parent:
             directory = Path(parent) / "retained data's"
             runtime = LocalPostgres(directory)
             with self.assertRaisesRegex(ValueError, 'caller failure'):
@@ -89,7 +90,7 @@ class LocalRuntimeTests(unittest.TestCase):
                 self.assertEqual(query(restarted, 'SELECT value FROM persistence_probe'), '9223372036854775807')
 
     def test_nested_directory_custody_and_independent_servers(self):
-        with tempfile.TemporaryDirectory(prefix='truss-python-runtime-', dir='/tmp') as parent:
+        with tempfile.TemporaryDirectory(prefix='truss-python-runtime-', dir=server_root()) as parent:
             directory = Path(parent) / 'one'
             with LocalPostgres(directory) as first:
                 child = subprocess.run([sys.executable, '-c',
@@ -112,7 +113,7 @@ class LocalRuntimeTests(unittest.TestCase):
                 self.assertEqual(query(first, 'SELECT 3'), '3')
 
     def test_failed_cleanup_retains_lease_until_explicit_recovery(self):
-        with tempfile.TemporaryDirectory(prefix='truss-python-cleanup-') as parent:
+        with tempfile.TemporaryDirectory(prefix='truss-python-cleanup-', dir=server_root()) as parent:
             directory = Path(parent) / 'data'
             runtime = LocalPostgres(directory).__enter__()
             try:
@@ -139,7 +140,7 @@ class LocalRuntimeTests(unittest.TestCase):
                 runtime.close()
 
     def test_constructor_failure_with_postmaster_marker_retains_custody(self):
-        with tempfile.TemporaryDirectory(prefix='truss-python-startup-fault-') as parent:
+        with tempfile.TemporaryDirectory(prefix='truss-python-startup-fault-', dir=server_root()) as parent:
             directory = Path(parent) / 'data'
             runtime = LocalPostgres(directory)
             def fail_startup(*args, **kwargs):
@@ -170,7 +171,7 @@ class LocalRuntimeTests(unittest.TestCase):
                 runtime.close()
 
     def test_nonempty_and_wrong_version_directories_refuse_unchanged(self):
-        with tempfile.TemporaryDirectory(prefix='truss-python-refusal-') as parent:
+        with tempfile.TemporaryDirectory(prefix='truss-python-refusal-', dir=server_root()) as parent:
             directory = Path(parent) / 'foreign'
             directory.mkdir()
             marker = directory / 'consumer-file'

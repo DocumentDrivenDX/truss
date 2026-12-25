@@ -27,7 +27,7 @@ class AuditDisclosureNativeTests(base.ObjectMutationTests):
             self.admin.rollback()
 
     def audit_person(self):
-        params=psycopg.conninfo.conninfo_to_dict(self.runtime.info.connection_uri);params['user']='journal_person'
+        params=psycopg.conninfo.conninfo_to_dict(self.info.connection_uri);params['user']='journal_person'
         connection=psycopg.connect(**params,autocommit=True,options='-c statement_timeout=10000')
         connection.execute('BEGIN READ ONLY')
         host=adopt_psycopg_host(connection,statement_timeout_ms=10000,operation_timeout_ms=30000)

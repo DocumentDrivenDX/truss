@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-import os
 from pathlib import Path
 
 import pytest
@@ -7,12 +6,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'scripts'))
 
-if not os.environ.get('TRUSS_CENSUS_POSTGRES_BIN'):
-    try:
-        import pgserver
-        os.environ['TRUSS_CENSUS_POSTGRES_BIN'] = str(Path(pgserver.__file__).parent / 'pginstall' / 'bin')
-    except ImportError:
-        pass
+from server_root import server_root
 
 SLOW_MODULES: set[str] = {
     'test_stress_registration_native',
@@ -55,32 +49,6 @@ def _has_umf_access():
         return False
 
 
-NEEDS_WORKER = {'test_managed_platform_grants_native', 'test_initialization_custody_native',
-                'test_initialization_custody_derivation_native'}
-_worker = None
-
-
-@pytest.fixture(autouse=True, scope='module')
-def _native_worker(request):
-    global _worker
-    if request.module.__name__ not in NEEDS_WORKER:
-        yield
-        return
-    if _worker is None:
-        from native_fixture import WorkerCluster
-        _worker = WorkerCluster().__enter__()
-    os.environ['TRUSS_NATIVE_WORKER'] = str(_worker.root)
-    yield
-    os.environ.pop('TRUSS_NATIVE_WORKER', None)
-
-
-def pytest_unconfigure(config):
-    global _worker
-    if _worker is not None:
-        _worker.close()
-        _worker = None
-
-
 def pytest_collection_modifyitems(config, items):
     temporal_owner = None
     umf_access = None
@@ -112,4 +80,5 @@ def pytest_collection_modifyitems(config, items):
 
 
 def pytest_configure(config):
+    server_root()
     config.addinivalue_line('markers', 'slow: long-running native module, run by the nightly job')

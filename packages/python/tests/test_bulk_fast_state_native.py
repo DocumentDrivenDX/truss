@@ -2,6 +2,7 @@
 """ADR-014"""
 import json
 import shutil
+from contextlib import closing
 from hashlib import sha256
 from importlib.resources import files
 from unittest.mock import patch
@@ -11,7 +12,8 @@ import psycopg
 import pytest
 from psycopg import sql
 
-from truss import CatalogRuntimeConfiguration, LocalPostgres, Ok, adopt_psycopg_host, create_reference_assembly
+from native_fixture import DatabaseFixture
+from truss import CatalogRuntimeConfiguration, Ok, adopt_psycopg_host, create_reference_assembly
 from truss._installation_spec import installation_spec
 from truss._migration_recipe import load_recipe, plan_route
 from truss._migration_verify import structure
@@ -72,9 +74,9 @@ EXPECTED_CHECK_NAMES = {
 
 
 @pytest.fixture(scope='module')
-def postgres(tmp_path_factory):
-    with LocalPostgres(tmp_path_factory.mktemp('fast-state-pg') / 'data') as server:
-        yield server.info.connection_uri
+def postgres():
+    with closing(DatabaseFixture()) as fixture:
+        yield fixture.connection_uri
 
 
 @pytest.fixture

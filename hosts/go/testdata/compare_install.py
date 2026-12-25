@@ -106,7 +106,7 @@ def snapshot(db, dsn):
 
 
 os.environ["PGTZ"] = "UTC"
-with tempfile.TemporaryDirectory() as root, LocalPostgres(Path(root) / 'pg') as runtime:
+with tempfile.TemporaryDirectory(dir=os.environ.get('TRUSS_TEST_SERVER_ROOT')) as root, LocalPostgres(Path(root) / 'pg') as runtime:
     uri = runtime.info.connection_uri
     reference(uri, Path(sys.argv[2]).read_bytes())
     with psycopg.connect(uri) as db:

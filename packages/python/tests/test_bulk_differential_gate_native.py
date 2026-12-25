@@ -5,12 +5,14 @@ import os
 import shutil
 import subprocess
 import tempfile
+from contextlib import closing
 from pathlib import Path
 
 import psycopg
 import pytest
 
-from truss import (CatalogDocument, CatalogRuntimeConfiguration, LocalPostgres, Ok,
+from native_fixture import DatabaseFixture
+from truss import (CatalogDocument, CatalogRuntimeConfiguration, Ok,
                    adopt_psycopg_host, create_reference_assembly, prepare_catalog)
 from truss._import_runtime import _cell
 
@@ -125,11 +127,8 @@ def umf_verdicts():
 
 @pytest.fixture(scope='module')
 def plpgsql_verdicts(umf_verdicts):
-    root = Path(tempfile.mkdtemp(prefix='truss-s1b-gate-'))
-    runtime = LocalPostgres(root / 'data')
-    runtime.__enter__()
-    try:
-        uri = psycopg.conninfo.conninfo_to_dict(runtime.info.connection_uri)
+    with closing(DatabaseFixture()) as fixture:
+        uri = psycopg.conninfo.conninfo_to_dict(fixture.connection_uri)
         admin = psycopg.connect(**uri, autocommit=True, options='-c statement_timeout=10000')
         admin.execute('BEGIN')
         host = adopt_psycopg_host(admin, statement_timeout_ms=10000, operation_timeout_ms=30000)
@@ -186,9 +185,6 @@ def plpgsql_verdicts(umf_verdicts):
         yield verdicts
         admin.close()
         conn.close()
-    finally:
-        runtime.__exit__(None, None, None)
-        shutil.rmtree(root, ignore_errors=True)
 
 
 def outcome_problems(umf_verdicts, plpgsql_verdicts, cases, recorded, pinned):

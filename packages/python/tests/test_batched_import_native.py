@@ -139,7 +139,7 @@ class BatchedImportTests(legacy.ImportRuntimeTests):
         import psycopg
         c,h,a,t=self.ready(document_ids=('adoc',));built=self.build(a,t,count)
         input=built.context.input(built.records,load_id='engine',asserted_origin=MapValue(entries=()),chunk_size=chunk_size)
-        params=psycopg.conninfo.conninfo_to_dict(self.runtime.info.connection_uri);params['user']='consumer'
+        params=psycopg.conninfo.conninfo_to_dict(self.info.connection_uri);params['user']='consumer'
         info=psycopg.conninfo.make_conninfo(**params);h.detach();c.rollback()
         return input,info
 

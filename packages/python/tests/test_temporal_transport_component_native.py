@@ -13,8 +13,6 @@ ROOT = scalar_fixture.ROOT
 
 
 class TemporalTransportComponentNativeTests(unittest.TestCase):
-    cleanup_owned_runtime = classmethod(scalar_fixture.TemporalCanonicalTextNativeTests.cleanup_owned_runtime.__func__)
-
     @classmethod
     def setUpClass(cls):
         scalar_fixture.TemporalCanonicalTextNativeTests.setUpClass.__func__(cls)

@@ -14,11 +14,14 @@ TRUSS_PG_BIN to a directory holding `initdb` and `pg_ctl` (for example
 /usr/lib/postgresql/16/bin on a Linux CI runner).
 """
 import os
-import shutil
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 from urllib.parse import quote
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'packages/python/tests'))
+from server_root import server_root
 
 
 def _pg_bin_cluster(root: str, bindir: str):
@@ -29,11 +32,7 @@ def _pg_bin_cluster(root: str, bindir: str):
     options = f"-c listen_addresses='' -k {socket_dir} -c fsync=off"
     subprocess.run([os.path.join(bindir, 'pg_ctl'), '-D', data, '-o', options, '-w',
                     '-l', os.path.join(root, 'log'), 'start'], check=True, stdout=subprocess.DEVNULL)
-
-    def stop():
-        subprocess.run([os.path.join(bindir, 'pg_ctl'), '-D', data, '-m', 'immediate', 'stop'],
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    return f'postgresql://postgres@/postgres?host={quote(socket_dir)}', stop
+    return f'postgresql://postgres@/postgres?host={quote(socket_dir)}'
 
 
 def main() -> int:
@@ -41,22 +40,14 @@ def main() -> int:
         print(__doc__, file=sys.stderr)
         return 3
     command = sys.argv[sys.argv.index('--') + 1:]
-    root = tempfile.mkdtemp(prefix='truss-host-test-')
-    stop = None
-    try:
-        bindir = os.environ.get('TRUSS_PG_BIN')
-        if bindir:
-            url, stop = _pg_bin_cluster(root, bindir)
-        else:
-            import pgserver
-            server = pgserver.get_server(os.path.join(root, 'pgdata'), cleanup_mode='delete')
-            url, stop = server.get_uri('postgres'), server.cleanup
-        env = dict(os.environ, TRUSS_TEST_DATABASE_URL=url)
-        return subprocess.run(command, env=env).returncode
-    finally:
-        if stop is not None:
-            stop()
-        shutil.rmtree(root, ignore_errors=True)
+    root = tempfile.mkdtemp(prefix='host-', dir=server_root())
+    bindir = os.environ.get('TRUSS_PG_BIN')
+    if bindir:
+        url = _pg_bin_cluster(root, bindir)
+    else:
+        import pgserver
+        url = pgserver.get_server(os.path.join(root, 'pgdata'), cleanup_mode=None).get_uri('postgres')
+    return subprocess.run(command, env=dict(os.environ, TRUSS_TEST_DATABASE_URL=url)).returncode
 
 
 if __name__ == '__main__':
