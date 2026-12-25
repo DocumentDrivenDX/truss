@@ -1,0 +1,3027 @@
+{
+ "schema": "truss-module-inventory/1",
+ "source": "truss main 12dcc09e9",
+ "counting_rule": {
+  "modules": "every *.py file under packages/python/src/truss, including __init__.py; lines are physical lines (wc -l)",
+  "io_imports": "top-level or function-level import of psycopg, pg8000, subprocess, socket, multiprocessing, threading, selectors, asyncio, os, pathlib, time, tempfile, shutil, signal, fcntl, select, ssl, urllib or http",
+  "statement_calls": "count of .execute(, .executemany(, .fetchone(, .fetchall( and .copy( calls in the module",
+  "logic_or_io": "io: module is in the driver/session/process class (d4_class io-host). api: public facade or carrier. data: pins and manifests. mixed: logic class with an I/O import or statement call, so the host keeps the execution and the logic moves. logic: logic class with neither",
+  "d4_class": "the seven Python-package rows of ADR-015 D4, assigned by module name and, where the name was not decisive, the module docstring; the ADR table is approximate and this list is its refinement",
+  "plan_family": "ADR-015 plan family that replaces the module (L1 to L6), or keep for modules the host retains"
+ },
+ "status": "reviewed: an independent reviewer checked every io-host module and the zero-statement logic modules and the corrections are applied. Not proven: line counts are per file, not split between the part that moves and the part that stays in mixed modules; three row-capture modules were inferred from grep.",
+ "summary": [
+  {
+   "d4_class": "api-facade",
+   "plan_family": "keep",
+   "modules": 17,
+   "lines": 1294,
+   "io": 0,
+   "mixed": 0,
+   "logic": 0
+  },
+  {
+   "d4_class": "install-migrate-catalog",
+   "plan_family": "L1",
+   "modules": 18,
+   "lines": 3550,
+   "io": 0,
+   "mixed": 11,
+   "logic": 7
+  },
+  {
+   "d4_class": "install-migrate-catalog",
+   "plan_family": "L4",
+   "modules": 30,
+   "lines": 5478,
+   "io": 0,
+   "mixed": 18,
+   "logic": 11
+  },
+  {
+   "d4_class": "io-host",
+   "plan_family": "keep",
+   "modules": 45,
+   "lines": 9912,
+   "io": 45,
+   "mixed": 0,
+   "logic": 0
+  },
+  {
+   "d4_class": "query-read",
+   "plan_family": "L2",
+   "modules": 16,
+   "lines": 2288,
+   "io": 0,
+   "mixed": 8,
+   "logic": 8
+  },
+  {
+   "d4_class": "security-access",
+   "plan_family": "L6",
+   "modules": 52,
+   "lines": 7091,
+   "io": 0,
+   "mixed": 36,
+   "logic": 13
+  },
+  {
+   "d4_class": "umf-semantics",
+   "plan_family": "L3",
+   "modules": 20,
+   "lines": 2520,
+   "io": 0,
+   "mixed": 4,
+   "logic": 16
+  },
+  {
+   "d4_class": "write-planning",
+   "plan_family": "L5",
+   "modules": 30,
+   "lines": 5421,
+   "io": 0,
+   "mixed": 14,
+   "logic": 16
+  }
+ ],
+ "modules": [
+  {
+   "path": "packages/python/src/truss/__init__.py",
+   "lines": 181,
+   "d4_class": "api-facade",
+   "disposition": "stays",
+   "plan_family": "keep",
+   "logic_or_io": "api",
+   "io_imports": [],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_acceptance_json.py",
+   "lines": 183,
+   "d4_class": "umf-semantics",
+   "disposition": "moves",
+   "plan_family": "L3",
+   "logic_or_io": "logic",
+   "io_imports": [],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_action_authority_observation.py",
+   "lines": 89,
+   "d4_class": "security-access",
+   "disposition": "moves",
+   "plan_family": "L6",
+   "logic_or_io": "mixed",
+   "io_imports": [],
+   "statement_calls": 0,
+   "reviewed": true
+  },
+  {
+   "path": "packages/python/src/truss/_action_identity_codec.py",
+   "lines": 33,
+   "d4_class": "security-access",
+   "disposition": "moves",
+   "plan_family": "L6",
+   "logic_or_io": "logic",
+   "io_imports": [],
+   "statement_calls": 0,
+   "reviewed": true
+  },
+  {
+   "path": "packages/python/src/truss/_action_role_installation.py",
+   "lines": 127,
+   "d4_class": "security-access",
+   "disposition": "moves",
+   "plan_family": "L6",
+   "logic_or_io": "mixed",
+   "io_imports": [
+    "psycopg"
+   ],
+   "statement_calls": 8
+  },
+  {
+   "path": "packages/python/src/truss/_action_store.py",
+   "lines": 264,
+   "d4_class": "security-access",
+   "disposition": "moves",
+   "plan_family": "L6",
+   "logic_or_io": "mixed",
+   "io_imports": [
+    "psycopg"
+   ],
+   "statement_calls": 35,
+   "reviewed": true
+  },
+  {
+   "path": "packages/python/src/truss/_action_subject_installation.py",
+   "lines": 104,
+   "d4_class": "security-access",
+   "disposition": "moves",
+   "plan_family": "L6",
+   "logic_or_io": "mixed",
+   "io_imports": [
+    "psycopg"
+   ],
+   "statement_calls": 15
+  },
+  {
+   "path": "packages/python/src/truss/_adoption_cancellation.py",
+   "lines": 34,
+   "d4_class": "io-host",
+   "disposition": "stays",
+   "plan_family": "keep",
+   "logic_or_io": "io",
+   "io_imports": [
+    "threading"
+   ],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_batched_import_runtime.py",
+   "lines": 219,
+   "d4_class": "write-planning",
+   "disposition": "moves",
+   "plan_family": "L5",
+   "logic_or_io": "mixed",
+   "io_imports": [],
+   "statement_calls": 8
+  },
+  {
+   "path": "packages/python/src/truss/_borrowed_host.py",
+   "lines": 164,
+   "d4_class": "io-host",
+   "disposition": "stays",
+   "plan_family": "keep",
+   "logic_or_io": "io",
+   "io_imports": [
+    "pg8000",
+    "socket"
+   ],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_bounded_receive.py",
+   "lines": 73,
+   "d4_class": "io-host",
+   "disposition": "stays",
+   "plan_family": "keep",
+   "logic_or_io": "io",
+   "io_imports": [
+    "threading"
+   ],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_bulk_job_control.py",
+   "lines": 173,
+   "d4_class": "write-planning",
+   "disposition": "moves",
+   "plan_family": "L5",
+   "logic_or_io": "logic",
+   "io_imports": [],
+   "statement_calls": 0,
+   "doc": "Pure bulk job-control core (UMF CONTRACT-904 / Truss CONTRACT-013); no I/O, no native cust"
+  },
+  {
+   "path": "packages/python/src/truss/_bulk_load_audit.py",
+   "lines": 365,
+   "d4_class": "security-access",
+   "disposition": "moves",
+   "plan_family": "L6",
+   "logic_or_io": "mixed",
+   "io_imports": [
+    "os",
+    "pathlib",
+    "psycopg"
+   ],
+   "statement_calls": 14
+  },
+  {
+   "path": "packages/python/src/truss/_bulk_load_audit_storage.py",
+   "lines": 190,
+   "d4_class": "security-access",
+   "disposition": "moves",
+   "plan_family": "L6",
+   "logic_or_io": "mixed",
+   "io_imports": [],
+   "statement_calls": 6
+  },
+  {
+   "path": "packages/python/src/truss/_bulk_load_catalog.py",
+   "lines": 222,
+   "d4_class": "write-planning",
+   "disposition": "moves",
+   "plan_family": "L5",
+   "logic_or_io": "mixed",
+   "io_imports": [],
+   "statement_calls": 6
+  },
+  {
+   "path": "packages/python/src/truss/_bulk_load_driver.py",
+   "lines": 188,
+   "d4_class": "write-planning",
+   "disposition": "moves",
+   "plan_family": "L5",
+   "logic_or_io": "mixed",
+   "io_imports": [
+    "psycopg"
+   ],
+   "statement_calls": 22,
+   "reviewed": true
+  },
+  {
+   "path": "packages/python/src/truss/_bulk_load_parallel.py",
+   "lines": 250,
+   "d4_class": "io-host",
+   "disposition": "stays",
+   "plan_family": "keep",
+   "logic_or_io": "io",
+   "io_imports": [
+    "psycopg",
+    "threading"
+   ],
+   "statement_calls": 9
+  },
+  {
+   "path": "packages/python/src/truss/_bulk_load_process.py",
+   "lines": 231,
+   "d4_class": "io-host",
+   "disposition": "stays",
+   "plan_family": "keep",
+   "logic_or_io": "io",
+   "io_imports": [
+    "os",
+    "pathlib",
+    "psycopg",
+    "subprocess",
+    "threading"
+   ],
+   "statement_calls": 1
+  },
+  {
+   "path": "packages/python/src/truss/_bulk_load_transport.py",
+   "lines": 83,
+   "d4_class": "io-host",
+   "disposition": "stays",
+   "plan_family": "keep",
+   "logic_or_io": "io",
+   "io_imports": [
+    "psycopg"
+   ],
+   "statement_calls": 1
+  },
+  {
+   "path": "packages/python/src/truss/_bulk_read_gate.py",
+   "lines": 108,
+   "d4_class": "write-planning",
+   "disposition": "moves",
+   "plan_family": "L5",
+   "logic_or_io": "mixed",
+   "io_imports": [
+    "psycopg"
+   ],
+   "statement_calls": 12
+  },
+  {
+   "path": "packages/python/src/truss/_bulk_set_values.py",
+   "lines": 103,
+   "d4_class": "umf-semantics",
+   "disposition": "moves",
+   "plan_family": "L3",
+   "logic_or_io": "logic",
+   "io_imports": [],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_canonical_wire_tree.py",
+   "lines": 49,
+   "d4_class": "umf-semantics",
+   "disposition": "moves",
+   "plan_family": "L3",
+   "logic_or_io": "logic",
+   "io_imports": [],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_catalog_definition_source.py",
+   "lines": 113,
+   "d4_class": "install-migrate-catalog",
+   "disposition": "moves",
+   "plan_family": "L4",
+   "logic_or_io": "logic",
+   "io_imports": [],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_catalog_installation.py",
+   "lines": 262,
+   "d4_class": "install-migrate-catalog",
+   "disposition": "moves",
+   "plan_family": "L1",
+   "logic_or_io": "mixed",
+   "io_imports": [],
+   "statement_calls": 0,
+   "reviewed": true
+  },
+  {
+   "path": "packages/python/src/truss/_catalog_report_semantics.py",
+   "lines": 72,
+   "d4_class": "install-migrate-catalog",
+   "disposition": "moves",
+   "plan_family": "L4",
+   "logic_or_io": "logic",
+   "io_imports": [],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_catalog_source_reference.py",
+   "lines": 36,
+   "d4_class": "install-migrate-catalog",
+   "disposition": "moves",
+   "plan_family": "L4",
+   "logic_or_io": "logic",
+   "io_imports": [],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_catalog_support.py",
+   "lines": 165,
+   "d4_class": "install-migrate-catalog",
+   "disposition": "moves",
+   "plan_family": "L1",
+   "logic_or_io": "logic",
+   "io_imports": [],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_catalog_view_build.py",
+   "lines": 153,
+   "d4_class": "install-migrate-catalog",
+   "disposition": "moves",
+   "plan_family": "L4",
+   "logic_or_io": "logic",
+   "io_imports": [],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_construction_recovery.py",
+   "lines": 220,
+   "d4_class": "io-host",
+   "disposition": "stays",
+   "plan_family": "keep",
+   "logic_or_io": "io",
+   "io_imports": [
+    "threading"
+   ],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_core10_catalog_release.py",
+   "lines": 2,
+   "d4_class": "api-facade",
+   "disposition": "stays",
+   "plan_family": "keep",
+   "logic_or_io": "data",
+   "io_imports": [],
+   "statement_calls": 0,
+   "doc": "Current UMF 0.10 catalog validator manifest pin."
+  },
+  {
+   "path": "packages/python/src/truss/_current_disclosure_originals.py",
+   "lines": 96,
+   "d4_class": "security-access",
+   "disposition": "moves",
+   "plan_family": "L6",
+   "logic_or_io": "logic",
+   "io_imports": [],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_current_query_originals.py",
+   "lines": 126,
+   "d4_class": "security-access",
+   "disposition": "moves",
+   "plan_family": "L6",
+   "logic_or_io": "logic",
+   "io_imports": [],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_current_query_pipe.py",
+   "lines": 30,
+   "d4_class": "security-access",
+   "disposition": "moves",
+   "plan_family": "L6",
+   "logic_or_io": "logic",
+   "io_imports": [],
+   "statement_calls": 0,
+   "doc": "Strict JSON envelope decoding for retained current-query source frames."
+  },
+  {
+   "path": "packages/python/src/truss/_current_query_protection.py",
+   "lines": 244,
+   "d4_class": "security-access",
+   "disposition": "moves",
+   "plan_family": "L6",
+   "logic_or_io": "mixed",
+   "io_imports": [
+    "psycopg"
+   ],
+   "statement_calls": 41
+  },
+  {
+   "path": "packages/python/src/truss/_current_query_runtime.py",
+   "lines": 17,
+   "d4_class": "security-access",
+   "disposition": "moves",
+   "plan_family": "L6",
+   "logic_or_io": "api",
+   "io_imports": [],
+   "statement_calls": 0,
+   "doc": "Current-policy query and disclosure routes: unavailable until UMF ships a native security",
+   "reviewed": true
+  },
+  {
+   "path": "packages/python/src/truss/_current_query_sources.py",
+   "lines": 229,
+   "d4_class": "security-access",
+   "disposition": "moves",
+   "plan_family": "L6",
+   "logic_or_io": "mixed",
+   "io_imports": [],
+   "statement_calls": 21
+  },
+  {
+   "path": "packages/python/src/truss/_current_query_subjects.py",
+   "lines": 233,
+   "d4_class": "security-access",
+   "disposition": "moves",
+   "plan_family": "L6",
+   "logic_or_io": "mixed",
+   "io_imports": [
+    "psycopg"
+   ],
+   "statement_calls": 14
+  },
+  {
+   "path": "packages/python/src/truss/_directory_resources.py",
+   "lines": 68,
+   "d4_class": "io-host",
+   "disposition": "stays",
+   "plan_family": "keep",
+   "logic_or_io": "io",
+   "io_imports": [
+    "os",
+    "threading"
+   ],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_engine_action_session.py",
+   "lines": 130,
+   "d4_class": "io-host",
+   "disposition": "stays",
+   "plan_family": "keep",
+   "logic_or_io": "io",
+   "io_imports": [
+    "psycopg",
+    "time"
+   ],
+   "statement_calls": 2
+  },
+  {
+   "path": "packages/python/src/truss/_engine_preparation.py",
+   "lines": 226,
+   "d4_class": "io-host",
+   "disposition": "stays",
+   "plan_family": "keep",
+   "logic_or_io": "io",
+   "io_imports": [
+    "psycopg",
+    "threading"
+   ],
+   "statement_calls": 0,
+   "reviewed": true
+  },
+  {
+   "path": "packages/python/src/truss/_graph_copy_boundary.py",
+   "lines": 66,
+   "d4_class": "write-planning",
+   "disposition": "moves",
+   "plan_family": "L5",
+   "logic_or_io": "mixed",
+   "io_imports": [],
+   "statement_calls": 6
+  },
+  {
+   "path": "packages/python/src/truss/_group_runtime.py",
+   "lines": 564,
+   "d4_class": "write-planning",
+   "disposition": "moves",
+   "plan_family": "L5",
+   "logic_or_io": "mixed",
+   "io_imports": [],
+   "statement_calls": 11
+  },
+  {
+   "path": "packages/python/src/truss/_host_call_recovery.py",
+   "lines": 149,
+   "d4_class": "io-host",
+   "disposition": "stays",
+   "plan_family": "keep",
+   "logic_or_io": "io",
+   "io_imports": [
+    "threading"
+   ],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_host_contracts.py",
+   "lines": 12,
+   "d4_class": "api-facade",
+   "disposition": "stays",
+   "plan_family": "keep",
+   "logic_or_io": "api",
+   "io_imports": [],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_host_control_custody.py",
+   "lines": 249,
+   "d4_class": "io-host",
+   "disposition": "stays",
+   "plan_family": "keep",
+   "logic_or_io": "io",
+   "io_imports": [
+    "pg8000",
+    "threading"
+   ],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_host_execution.py",
+   "lines": 293,
+   "d4_class": "io-host",
+   "disposition": "stays",
+   "plan_family": "keep",
+   "logic_or_io": "io",
+   "io_imports": [
+    "threading"
+   ],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_host_session.py",
+   "lines": 319,
+   "d4_class": "io-host",
+   "disposition": "stays",
+   "plan_family": "keep",
+   "logic_or_io": "io",
+   "io_imports": [
+    "threading"
+   ],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_import_runtime.py",
+   "lines": 266,
+   "d4_class": "write-planning",
+   "disposition": "moves",
+   "plan_family": "L5",
+   "logic_or_io": "mixed",
+   "io_imports": [],
+   "statement_calls": 15
+  },
+  {
+   "path": "packages/python/src/truss/_initialization_custody.py",
+   "lines": 275,
+   "d4_class": "install-migrate-catalog",
+   "disposition": "moves",
+   "plan_family": "L1",
+   "logic_or_io": "mixed",
+   "io_imports": [],
+   "statement_calls": 17,
+   "doc": "Private journal initializer custody. PostgreSQL alone derives calendar bounds."
+  },
+  {
+   "path": "packages/python/src/truss/_installation_archive.py",
+   "lines": 50,
+   "d4_class": "install-migrate-catalog",
+   "disposition": "moves",
+   "plan_family": "L1",
+   "logic_or_io": "logic",
+   "io_imports": [],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_installation_definition_release.py",
+   "lines": 3,
+   "d4_class": "api-facade",
+   "disposition": "stays",
+   "plan_family": "keep",
+   "logic_or_io": "data",
+   "io_imports": [],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_installation_metadata.py",
+   "lines": 124,
+   "d4_class": "install-migrate-catalog",
+   "disposition": "moves",
+   "plan_family": "L1",
+   "logic_or_io": "mixed",
+   "io_imports": [],
+   "statement_calls": 0,
+   "reviewed": true
+  },
+  {
+   "path": "packages/python/src/truss/_installation_privileges.py",
+   "lines": 775,
+   "d4_class": "install-migrate-catalog",
+   "disposition": "moves",
+   "plan_family": "L1",
+   "logic_or_io": "mixed",
+   "io_imports": [
+    "psycopg"
+   ],
+   "statement_calls": 53
+  },
+  {
+   "path": "packages/python/src/truss/_installation_resources.py",
+   "lines": 142,
+   "d4_class": "install-migrate-catalog",
+   "disposition": "moves",
+   "plan_family": "L1",
+   "logic_or_io": "logic",
+   "io_imports": [],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_installation_spec.py",
+   "lines": 17,
+   "d4_class": "api-facade",
+   "disposition": "stays",
+   "plan_family": "keep",
+   "logic_or_io": "api",
+   "io_imports": [],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_installation_sql_batch.py",
+   "lines": 50,
+   "d4_class": "install-migrate-catalog",
+   "disposition": "moves",
+   "plan_family": "L1",
+   "logic_or_io": "mixed",
+   "io_imports": [
+    "psycopg"
+   ],
+   "statement_calls": 1
+  },
+  {
+   "path": "packages/python/src/truss/_installation_statement_release.py",
+   "lines": 3,
+   "d4_class": "api-facade",
+   "disposition": "stays",
+   "plan_family": "keep",
+   "logic_or_io": "data",
+   "io_imports": [],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_installed_admission_inventory.py",
+   "lines": 391,
+   "d4_class": "install-migrate-catalog",
+   "disposition": "moves",
+   "plan_family": "L1",
+   "logic_or_io": "mixed",
+   "io_imports": [],
+   "statement_calls": 0,
+   "reviewed": true
+  },
+  {
+   "path": "packages/python/src/truss/_lifecycle_runtime.py",
+   "lines": 106,
+   "d4_class": "install-migrate-catalog",
+   "disposition": "moves",
+   "plan_family": "L1",
+   "logic_or_io": "mixed",
+   "io_imports": [],
+   "statement_calls": 6
+  },
+  {
+   "path": "packages/python/src/truss/_load_audit_runtime.py",
+   "lines": 612,
+   "d4_class": "security-access",
+   "disposition": "moves",
+   "plan_family": "L6",
+   "logic_or_io": "mixed",
+   "io_imports": [],
+   "statement_calls": 10
+  },
+  {
+   "path": "packages/python/src/truss/_migration_execute.py",
+   "lines": 101,
+   "d4_class": "install-migrate-catalog",
+   "disposition": "moves",
+   "plan_family": "L1",
+   "logic_or_io": "mixed",
+   "io_imports": [
+    "psycopg",
+    "time"
+   ],
+   "statement_calls": 26
+  },
+  {
+   "path": "packages/python/src/truss/_migration_recipe.py",
+   "lines": 103,
+   "d4_class": "install-migrate-catalog",
+   "disposition": "moves",
+   "plan_family": "L1",
+   "logic_or_io": "logic",
+   "io_imports": [],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_migration_verify.py",
+   "lines": 303,
+   "d4_class": "install-migrate-catalog",
+   "disposition": "moves",
+   "plan_family": "L1",
+   "logic_or_io": "mixed",
+   "io_imports": [
+    "psycopg"
+   ],
+   "statement_calls": 39
+  },
+  {
+   "path": "packages/python/src/truss/_native_admission_capture.py",
+   "lines": 129,
+   "d4_class": "io-host",
+   "disposition": "stays",
+   "plan_family": "keep",
+   "logic_or_io": "io",
+   "io_imports": [],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_native_admission_request.py",
+   "lines": 103,
+   "d4_class": "io-host",
+   "disposition": "stays",
+   "plan_family": "keep",
+   "logic_or_io": "io",
+   "io_imports": [],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_native_adoption.py",
+   "lines": 302,
+   "d4_class": "io-host",
+   "disposition": "stays",
+   "plan_family": "keep",
+   "logic_or_io": "io",
+   "io_imports": [],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_native_arbitration.py",
+   "lines": 517,
+   "d4_class": "io-host",
+   "disposition": "stays",
+   "plan_family": "keep",
+   "logic_or_io": "io",
+   "io_imports": [
+    "threading"
+   ],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_native_attachment.py",
+   "lines": 67,
+   "d4_class": "io-host",
+   "disposition": "stays",
+   "plan_family": "keep",
+   "logic_or_io": "io",
+   "io_imports": [],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_native_bootstrap.py",
+   "lines": 132,
+   "d4_class": "io-host",
+   "disposition": "stays",
+   "plan_family": "keep",
+   "logic_or_io": "io",
+   "io_imports": [],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_native_cancellation.py",
+   "lines": 245,
+   "d4_class": "io-host",
+   "disposition": "stays",
+   "plan_family": "keep",
+   "logic_or_io": "io",
+   "io_imports": [
+    "socket",
+    "threading",
+    "time"
+   ],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_native_deadline.py",
+   "lines": 46,
+   "d4_class": "io-host",
+   "disposition": "stays",
+   "plan_family": "keep",
+   "logic_or_io": "io",
+   "io_imports": [
+    "time"
+   ],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_native_driver_profile.py",
+   "lines": 128,
+   "d4_class": "io-host",
+   "disposition": "stays",
+   "plan_family": "keep",
+   "logic_or_io": "io",
+   "io_imports": [
+    "pg8000"
+   ],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_native_epoch_acquisitions.py",
+   "lines": 102,
+   "d4_class": "io-host",
+   "disposition": "stays",
+   "plan_family": "keep",
+   "logic_or_io": "io",
+   "io_imports": [],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_native_fresh_epoch_capture.py",
+   "lines": 174,
+   "d4_class": "install-migrate-catalog",
+   "disposition": "moves",
+   "plan_family": "L4",
+   "logic_or_io": "mixed",
+   "io_imports": [],
+   "statement_calls": 0,
+   "reviewed": true
+  },
+  {
+   "path": "packages/python/src/truss/_native_graph_correspondence.py",
+   "lines": 101,
+   "d4_class": "install-migrate-catalog",
+   "disposition": "moves",
+   "plan_family": "L4",
+   "logic_or_io": "mixed",
+   "io_imports": [],
+   "statement_calls": 0,
+   "reviewed": true
+  },
+  {
+   "path": "packages/python/src/truss/_native_ingress_deadline.py",
+   "lines": 81,
+   "d4_class": "io-host",
+   "disposition": "stays",
+   "plan_family": "keep",
+   "logic_or_io": "io",
+   "io_imports": [
+    "socket"
+   ],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_native_model_correspondence.py",
+   "lines": 125,
+   "d4_class": "install-migrate-catalog",
+   "disposition": "moves",
+   "plan_family": "L4",
+   "logic_or_io": "mixed",
+   "io_imports": [],
+   "statement_calls": 0,
+   "reviewed": true
+  },
+  {
+   "path": "packages/python/src/truss/_native_operation.py",
+   "lines": 452,
+   "d4_class": "io-host",
+   "disposition": "stays",
+   "plan_family": "keep",
+   "logic_or_io": "io",
+   "io_imports": [
+    "pg8000",
+    "threading"
+   ],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_native_operation_ordinals.py",
+   "lines": 335,
+   "d4_class": "io-host",
+   "disposition": "stays",
+   "plan_family": "keep",
+   "logic_or_io": "io",
+   "io_imports": [],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_native_outbound.py",
+   "lines": 157,
+   "d4_class": "io-host",
+   "disposition": "stays",
+   "plan_family": "keep",
+   "logic_or_io": "io",
+   "io_imports": [],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_native_pg8000.py",
+   "lines": 474,
+   "d4_class": "io-host",
+   "disposition": "stays",
+   "plan_family": "keep",
+   "logic_or_io": "io",
+   "io_imports": [
+    "pg8000",
+    "threading"
+   ],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_native_result_custody.py",
+   "lines": 366,
+   "d4_class": "io-host",
+   "disposition": "stays",
+   "plan_family": "keep",
+   "logic_or_io": "io",
+   "io_imports": [
+    "pg8000"
+   ],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_native_source_census.py",
+   "lines": 161,
+   "d4_class": "install-migrate-catalog",
+   "disposition": "moves",
+   "plan_family": "L4",
+   "logic_or_io": "mixed",
+   "io_imports": [],
+   "statement_calls": 0,
+   "reviewed": true
+  },
+  {
+   "path": "packages/python/src/truss/_native_source_descriptor.py",
+   "lines": 100,
+   "d4_class": "install-migrate-catalog",
+   "disposition": "moves",
+   "plan_family": "L4",
+   "logic_or_io": "logic",
+   "io_imports": [],
+   "statement_calls": 0,
+   "reviewed": true
+  },
+  {
+   "path": "packages/python/src/truss/_native_source_observation.py",
+   "lines": 142,
+   "d4_class": "install-migrate-catalog",
+   "disposition": "moves",
+   "plan_family": "L4",
+   "logic_or_io": "mixed",
+   "io_imports": [],
+   "statement_calls": 3,
+   "reviewed": true
+  },
+  {
+   "path": "packages/python/src/truss/_native_string_request.py",
+   "lines": 48,
+   "d4_class": "io-host",
+   "disposition": "stays",
+   "plan_family": "keep",
+   "logic_or_io": "io",
+   "io_imports": [],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_native_transactions.py",
+   "lines": 521,
+   "d4_class": "io-host",
+   "disposition": "stays",
+   "plan_family": "keep",
+   "logic_or_io": "io",
+   "io_imports": [],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_operation_admission.py",
+   "lines": 86,
+   "d4_class": "io-host",
+   "disposition": "stays",
+   "plan_family": "keep",
+   "logic_or_io": "io",
+   "io_imports": [
+    "threading"
+   ],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_operation_arbitration.py",
+   "lines": 319,
+   "d4_class": "io-host",
+   "disposition": "stays",
+   "plan_family": "keep",
+   "logic_or_io": "io",
+   "io_imports": [
+    "threading"
+   ],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_operation_ordinal.py",
+   "lines": 126,
+   "d4_class": "io-host",
+   "disposition": "stays",
+   "plan_family": "keep",
+   "logic_or_io": "io",
+   "io_imports": [
+    "threading"
+   ],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_operation_registry.py",
+   "lines": 55,
+   "d4_class": "write-planning",
+   "disposition": "moves",
+   "plan_family": "L5",
+   "logic_or_io": "logic",
+   "io_imports": [],
+   "statement_calls": 0,
+   "reviewed": true
+  },
+  {
+   "path": "packages/python/src/truss/_owned_import_runtime.py",
+   "lines": 189,
+   "d4_class": "write-planning",
+   "disposition": "moves",
+   "plan_family": "L5",
+   "logic_or_io": "mixed",
+   "io_imports": [],
+   "statement_calls": 14
+  },
+  {
+   "path": "packages/python/src/truss/_owner_evidence_json.py",
+   "lines": 83,
+   "d4_class": "umf-semantics",
+   "disposition": "moves",
+   "plan_family": "L3",
+   "logic_or_io": "logic",
+   "io_imports": [],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_preparation_bridge_inventory.py",
+   "lines": 13,
+   "d4_class": "api-facade",
+   "disposition": "stays",
+   "plan_family": "keep",
+   "logic_or_io": "data",
+   "io_imports": [],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_preparation_catalog_cut.py",
+   "lines": 104,
+   "d4_class": "install-migrate-catalog",
+   "disposition": "moves",
+   "plan_family": "L4",
+   "logic_or_io": "mixed",
+   "io_imports": [
+    "psycopg"
+   ],
+   "statement_calls": 9
+  },
+  {
+   "path": "packages/python/src/truss/_preparation_compiler_replay.py",
+   "lines": 80,
+   "d4_class": "install-migrate-catalog",
+   "disposition": "moves",
+   "plan_family": "L4",
+   "logic_or_io": "mixed",
+   "io_imports": [
+    "os",
+    "pathlib",
+    "subprocess"
+   ],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_preparation_data_claim.py",
+   "lines": 83,
+   "d4_class": "install-migrate-catalog",
+   "disposition": "moves",
+   "plan_family": "L4",
+   "logic_or_io": "mixed",
+   "io_imports": [],
+   "statement_calls": 0,
+   "reviewed": true
+  },
+  {
+   "path": "packages/python/src/truss/_preparation_program.py",
+   "lines": 182,
+   "d4_class": "install-migrate-catalog",
+   "disposition": "moves",
+   "plan_family": "L4",
+   "logic_or_io": "mixed",
+   "io_imports": [
+    "psycopg"
+   ],
+   "statement_calls": 14
+  },
+  {
+   "path": "packages/python/src/truss/_preparation_seal_installation.py",
+   "lines": 122,
+   "d4_class": "install-migrate-catalog",
+   "disposition": "moves",
+   "plan_family": "L4",
+   "logic_or_io": "mixed",
+   "io_imports": [
+    "psycopg"
+   ],
+   "statement_calls": 17
+  },
+  {
+   "path": "packages/python/src/truss/_preparation_selection.py",
+   "lines": 124,
+   "d4_class": "install-migrate-catalog",
+   "disposition": "moves",
+   "plan_family": "L4",
+   "logic_or_io": "mixed",
+   "io_imports": [
+    "psycopg"
+   ],
+   "statement_calls": 10
+  },
+  {
+   "path": "packages/python/src/truss/_preparation_source_epoch.py",
+   "lines": 315,
+   "d4_class": "install-migrate-catalog",
+   "disposition": "moves",
+   "plan_family": "L4",
+   "logic_or_io": "mixed",
+   "io_imports": [],
+   "statement_calls": 27
+  },
+  {
+   "path": "packages/python/src/truss/_preview_runtime.py",
+   "lines": 159,
+   "d4_class": "write-planning",
+   "disposition": "moves",
+   "plan_family": "L5",
+   "logic_or_io": "mixed",
+   "io_imports": [],
+   "statement_calls": 4
+  },
+  {
+   "path": "packages/python/src/truss/_psycopg_census_cut.py",
+   "lines": 25,
+   "d4_class": "security-access",
+   "disposition": "moves",
+   "plan_family": "L6",
+   "logic_or_io": "mixed",
+   "io_imports": [],
+   "statement_calls": 0,
+   "reviewed": true
+  },
+  {
+   "path": "packages/python/src/truss/_psycopg_dependency_fact_cut.py",
+   "lines": 221,
+   "d4_class": "security-access",
+   "disposition": "moves",
+   "plan_family": "L6",
+   "logic_or_io": "mixed",
+   "io_imports": [
+    "psycopg"
+   ],
+   "statement_calls": 3,
+   "reviewed": true
+  },
+  {
+   "path": "packages/python/src/truss/_psycopg_epoch_cut.py",
+   "lines": 250,
+   "d4_class": "security-access",
+   "disposition": "moves",
+   "plan_family": "L6",
+   "logic_or_io": "mixed",
+   "io_imports": [
+    "psycopg"
+   ],
+   "statement_calls": 9,
+   "reviewed": true
+  },
+  {
+   "path": "packages/python/src/truss/_psycopg_fact_cut.py",
+   "lines": 126,
+   "d4_class": "security-access",
+   "disposition": "moves",
+   "plan_family": "L6",
+   "logic_or_io": "mixed",
+   "io_imports": [
+    "psycopg"
+   ],
+   "statement_calls": 5,
+   "reviewed": true
+  },
+  {
+   "path": "packages/python/src/truss/_psycopg_graph_scope.py",
+   "lines": 80,
+   "d4_class": "security-access",
+   "disposition": "moves",
+   "plan_family": "L6",
+   "logic_or_io": "mixed",
+   "io_imports": [
+    "psycopg"
+   ],
+   "statement_calls": 4,
+   "reviewed": true
+  },
+  {
+   "path": "packages/python/src/truss/_psycopg_source_census.py",
+   "lines": 73,
+   "d4_class": "install-migrate-catalog",
+   "disposition": "moves",
+   "plan_family": "L4",
+   "logic_or_io": "mixed",
+   "io_imports": [],
+   "statement_calls": 6,
+   "reviewed": true
+  },
+  {
+   "path": "packages/python/src/truss/_psycopg_subject_observation.py",
+   "lines": 143,
+   "d4_class": "security-access",
+   "disposition": "moves",
+   "plan_family": "L6",
+   "logic_or_io": "mixed",
+   "io_imports": [
+    "psycopg"
+   ],
+   "statement_calls": 2,
+   "reviewed": true
+  },
+  {
+   "path": "packages/python/src/truss/_query_cache.py",
+   "lines": 64,
+   "d4_class": "query-read",
+   "disposition": "moves",
+   "plan_family": "L2",
+   "logic_or_io": "mixed",
+   "io_imports": [
+    "threading"
+   ],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_query_execution.py",
+   "lines": 216,
+   "d4_class": "query-read",
+   "disposition": "moves",
+   "plan_family": "L2",
+   "logic_or_io": "mixed",
+   "io_imports": [
+    "threading"
+   ],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_query_runtime.py",
+   "lines": 522,
+   "d4_class": "query-read",
+   "disposition": "moves",
+   "plan_family": "L2",
+   "logic_or_io": "mixed",
+   "io_imports": [
+    "psycopg"
+   ],
+   "statement_calls": 25
+  },
+  {
+   "path": "packages/python/src/truss/_query_stream_runtime.py",
+   "lines": 207,
+   "d4_class": "query-read",
+   "disposition": "moves",
+   "plan_family": "L2",
+   "logic_or_io": "mixed",
+   "io_imports": [
+    "psycopg",
+    "time"
+   ],
+   "statement_calls": 16
+  },
+  {
+   "path": "packages/python/src/truss/_receipt_position.py",
+   "lines": 74,
+   "d4_class": "write-planning",
+   "disposition": "moves",
+   "plan_family": "L5",
+   "logic_or_io": "logic",
+   "io_imports": [],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_record_preparation.py",
+   "lines": 92,
+   "d4_class": "umf-semantics",
+   "disposition": "moves",
+   "plan_family": "L3",
+   "logic_or_io": "mixed",
+   "io_imports": [],
+   "statement_calls": 2
+  },
+  {
+   "path": "packages/python/src/truss/_record_schema.py",
+   "lines": 567,
+   "d4_class": "umf-semantics",
+   "disposition": "moves",
+   "plan_family": "L3",
+   "logic_or_io": "logic",
+   "io_imports": [],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_report_schema.py",
+   "lines": 30,
+   "d4_class": "install-migrate-catalog",
+   "disposition": "moves",
+   "plan_family": "L4",
+   "logic_or_io": "logic",
+   "io_imports": [],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_report_schema_pins.py",
+   "lines": 2,
+   "d4_class": "api-facade",
+   "disposition": "stays",
+   "plan_family": "keep",
+   "logic_or_io": "data",
+   "io_imports": [],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_row_event_attribution.py",
+   "lines": 116,
+   "d4_class": "write-planning",
+   "disposition": "moves",
+   "plan_family": "L5",
+   "logic_or_io": "logic",
+   "io_imports": [],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_row_group_custody.py",
+   "lines": 38,
+   "d4_class": "write-planning",
+   "disposition": "moves",
+   "plan_family": "L5",
+   "logic_or_io": "logic",
+   "io_imports": [],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_row_image.py",
+   "lines": 79,
+   "d4_class": "umf-semantics",
+   "disposition": "moves",
+   "plan_family": "L3",
+   "logic_or_io": "logic",
+   "io_imports": [],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_row_image_capture.py",
+   "lines": 49,
+   "d4_class": "umf-semantics",
+   "disposition": "moves",
+   "plan_family": "L3",
+   "logic_or_io": "mixed",
+   "io_imports": [],
+   "statement_calls": 0,
+   "reviewed": true
+  },
+  {
+   "path": "packages/python/src/truss/_row_image_scalar_shape.py",
+   "lines": 28,
+   "d4_class": "umf-semantics",
+   "disposition": "moves",
+   "plan_family": "L3",
+   "logic_or_io": "logic",
+   "io_imports": [],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_row_image_tree.py",
+   "lines": 64,
+   "d4_class": "umf-semantics",
+   "disposition": "moves",
+   "plan_family": "L3",
+   "logic_or_io": "logic",
+   "io_imports": [],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_row_operation_address.py",
+   "lines": 78,
+   "d4_class": "write-planning",
+   "disposition": "moves",
+   "plan_family": "L5",
+   "logic_or_io": "logic",
+   "io_imports": [],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_row_operation_context.py",
+   "lines": 55,
+   "d4_class": "write-planning",
+   "disposition": "moves",
+   "plan_family": "L5",
+   "logic_or_io": "logic",
+   "io_imports": [],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_row_operation_custody.py",
+   "lines": 113,
+   "d4_class": "write-planning",
+   "disposition": "moves",
+   "plan_family": "L5",
+   "logic_or_io": "logic",
+   "io_imports": [],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_row_registry_correspondence.py",
+   "lines": 133,
+   "d4_class": "write-planning",
+   "disposition": "moves",
+   "plan_family": "L5",
+   "logic_or_io": "mixed",
+   "io_imports": [],
+   "statement_calls": 0,
+   "reviewed": true
+  },
+  {
+   "path": "packages/python/src/truss/_row_touch_registry.py",
+   "lines": 66,
+   "d4_class": "write-planning",
+   "disposition": "moves",
+   "plan_family": "L5",
+   "logic_or_io": "mixed",
+   "io_imports": [],
+   "statement_calls": 0,
+   "reviewed": true
+  },
+  {
+   "path": "packages/python/src/truss/_runtime_admission.py",
+   "lines": 28,
+   "d4_class": "api-facade",
+   "disposition": "stays",
+   "plan_family": "keep",
+   "logic_or_io": "data",
+   "io_imports": [],
+   "statement_calls": 0,
+   "reviewed": true
+  },
+  {
+   "path": "packages/python/src/truss/_runtime_profile.py",
+   "lines": 10,
+   "d4_class": "api-facade",
+   "disposition": "stays",
+   "plan_family": "keep",
+   "logic_or_io": "api",
+   "io_imports": [],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_schema_memory.py",
+   "lines": 150,
+   "d4_class": "io-host",
+   "disposition": "stays",
+   "plan_family": "keep",
+   "logic_or_io": "io",
+   "io_imports": [
+    "threading"
+   ],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_scram_preparation_login.py",
+   "lines": 57,
+   "d4_class": "io-host",
+   "disposition": "stays",
+   "plan_family": "keep",
+   "logic_or_io": "io",
+   "io_imports": [
+    "psycopg"
+   ],
+   "statement_calls": 1
+  },
+  {
+   "path": "packages/python/src/truss/_security_association_binding.py",
+   "lines": 294,
+   "d4_class": "security-access",
+   "disposition": "moves",
+   "plan_family": "L6",
+   "logic_or_io": "logic",
+   "io_imports": [],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_security_authority_change.py",
+   "lines": 69,
+   "d4_class": "security-access",
+   "disposition": "moves",
+   "plan_family": "L6",
+   "logic_or_io": "mixed",
+   "io_imports": [],
+   "statement_calls": 16
+  },
+  {
+   "path": "packages/python/src/truss/_security_catalog_assessment.py",
+   "lines": 58,
+   "d4_class": "security-access",
+   "disposition": "moves",
+   "plan_family": "L6",
+   "logic_or_io": "mixed",
+   "io_imports": [],
+   "statement_calls": 6
+  },
+  {
+   "path": "packages/python/src/truss/_security_catalog_mapping.py",
+   "lines": 84,
+   "d4_class": "security-access",
+   "disposition": "moves",
+   "plan_family": "L6",
+   "logic_or_io": "logic",
+   "io_imports": [],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_security_catalog_read_cut_installation.py",
+   "lines": 86,
+   "d4_class": "security-access",
+   "disposition": "moves",
+   "plan_family": "L6",
+   "logic_or_io": "mixed",
+   "io_imports": [
+    "psycopg"
+   ],
+   "statement_calls": 6
+  },
+  {
+   "path": "packages/python/src/truss/_security_catalog_source_binding.py",
+   "lines": 67,
+   "d4_class": "security-access",
+   "disposition": "moves",
+   "plan_family": "L6",
+   "logic_or_io": "logic",
+   "io_imports": [],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_security_catalog_source_epoch.py",
+   "lines": 104,
+   "d4_class": "security-access",
+   "disposition": "moves",
+   "plan_family": "L6",
+   "logic_or_io": "mixed",
+   "io_imports": [],
+   "statement_calls": 6
+  },
+  {
+   "path": "packages/python/src/truss/_security_catalog_source_installation.py",
+   "lines": 122,
+   "d4_class": "security-access",
+   "disposition": "moves",
+   "plan_family": "L6",
+   "logic_or_io": "mixed",
+   "io_imports": [],
+   "statement_calls": 14
+  },
+  {
+   "path": "packages/python/src/truss/_security_catalog_subject_helpers.py",
+   "lines": 38,
+   "d4_class": "security-access",
+   "disposition": "moves",
+   "plan_family": "L6",
+   "logic_or_io": "mixed",
+   "io_imports": [],
+   "statement_calls": 4
+  },
+  {
+   "path": "packages/python/src/truss/_security_catalog_subject_installation.py",
+   "lines": 274,
+   "d4_class": "security-access",
+   "disposition": "moves",
+   "plan_family": "L6",
+   "logic_or_io": "mixed",
+   "io_imports": [
+    "psycopg"
+   ],
+   "statement_calls": 26
+  },
+  {
+   "path": "packages/python/src/truss/_security_data_writer.py",
+   "lines": 96,
+   "d4_class": "security-access",
+   "disposition": "moves",
+   "plan_family": "L6",
+   "logic_or_io": "mixed",
+   "io_imports": [],
+   "statement_calls": 16
+  },
+  {
+   "path": "packages/python/src/truss/_security_data_writer_binding.py",
+   "lines": 71,
+   "d4_class": "security-access",
+   "disposition": "moves",
+   "plan_family": "L6",
+   "logic_or_io": "mixed",
+   "io_imports": [],
+   "statement_calls": 6
+  },
+  {
+   "path": "packages/python/src/truss/_security_fact_coverage.py",
+   "lines": 82,
+   "d4_class": "security-access",
+   "disposition": "moves",
+   "plan_family": "L6",
+   "logic_or_io": "logic",
+   "io_imports": [],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_security_graph_epoch_read.py",
+   "lines": 142,
+   "d4_class": "security-access",
+   "disposition": "moves",
+   "plan_family": "L6",
+   "logic_or_io": "mixed",
+   "io_imports": [
+    "psycopg"
+   ],
+   "statement_calls": 7
+  },
+  {
+   "path": "packages/python/src/truss/_security_graph_source.py",
+   "lines": 83,
+   "d4_class": "security-access",
+   "disposition": "moves",
+   "plan_family": "L6",
+   "logic_or_io": "mixed",
+   "io_imports": [
+    "psycopg"
+   ],
+   "statement_calls": 2
+  },
+  {
+   "path": "packages/python/src/truss/_security_graph_subject_installation.py",
+   "lines": 187,
+   "d4_class": "security-access",
+   "disposition": "moves",
+   "plan_family": "L6",
+   "logic_or_io": "mixed",
+   "io_imports": [
+    "psycopg"
+   ],
+   "statement_calls": 10
+  },
+  {
+   "path": "packages/python/src/truss/_security_guarded_source.py",
+   "lines": 55,
+   "d4_class": "security-access",
+   "disposition": "moves",
+   "plan_family": "L6",
+   "logic_or_io": "logic",
+   "io_imports": [],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_security_home_installation.py",
+   "lines": 86,
+   "d4_class": "security-access",
+   "disposition": "moves",
+   "plan_family": "L6",
+   "logic_or_io": "mixed",
+   "io_imports": [
+    "psycopg"
+   ],
+   "statement_calls": 34
+  },
+  {
+   "path": "packages/python/src/truss/_security_mapping.py",
+   "lines": 163,
+   "d4_class": "security-access",
+   "disposition": "moves",
+   "plan_family": "L6",
+   "logic_or_io": "mixed",
+   "io_imports": [],
+   "statement_calls": 9
+  },
+  {
+   "path": "packages/python/src/truss/_security_preparation_authority.py",
+   "lines": 273,
+   "d4_class": "security-access",
+   "disposition": "moves",
+   "plan_family": "L6",
+   "logic_or_io": "mixed",
+   "io_imports": [
+    "psycopg"
+   ],
+   "statement_calls": 5
+  },
+  {
+   "path": "packages/python/src/truss/_security_publication_registration.py",
+   "lines": 62,
+   "d4_class": "security-access",
+   "disposition": "moves",
+   "plan_family": "L6",
+   "logic_or_io": "mixed",
+   "io_imports": [],
+   "statement_calls": 13
+  },
+  {
+   "path": "packages/python/src/truss/_security_publication_settlement.py",
+   "lines": 61,
+   "d4_class": "security-access",
+   "disposition": "moves",
+   "plan_family": "L6",
+   "logic_or_io": "mixed",
+   "io_imports": [],
+   "statement_calls": 12
+  },
+  {
+   "path": "packages/python/src/truss/_security_relational_source.py",
+   "lines": 12,
+   "d4_class": "security-access",
+   "disposition": "moves",
+   "plan_family": "L6",
+   "logic_or_io": "logic",
+   "io_imports": [],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_security_relationship_epoch_read.py",
+   "lines": 140,
+   "d4_class": "security-access",
+   "disposition": "moves",
+   "plan_family": "L6",
+   "logic_or_io": "mixed",
+   "io_imports": [
+    "psycopg"
+   ],
+   "statement_calls": 7
+  },
+  {
+   "path": "packages/python/src/truss/_security_relationship_source.py",
+   "lines": 61,
+   "d4_class": "security-access",
+   "disposition": "moves",
+   "plan_family": "L6",
+   "logic_or_io": "logic",
+   "io_imports": [],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_security_source_epoch_installation.py",
+   "lines": 116,
+   "d4_class": "security-access",
+   "disposition": "moves",
+   "plan_family": "L6",
+   "logic_or_io": "mixed",
+   "io_imports": [],
+   "statement_calls": 8
+  },
+  {
+   "path": "packages/python/src/truss/_server_profile.py",
+   "lines": 44,
+   "d4_class": "install-migrate-catalog",
+   "disposition": "moves",
+   "plan_family": "L1",
+   "logic_or_io": "logic",
+   "io_imports": [],
+   "statement_calls": 0,
+   "doc": "Admission of PostgreSQL server and embedded runtime versions (ADR-012).",
+   "reviewed": true
+  },
+  {
+   "path": "packages/python/src/truss/_startup_custody.py",
+   "lines": 184,
+   "d4_class": "io-host",
+   "disposition": "stays",
+   "plan_family": "keep",
+   "logic_or_io": "io",
+   "io_imports": [
+    "pg8000",
+    "socket",
+    "threading"
+   ],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_temporal_compiler.py",
+   "lines": 50,
+   "d4_class": "install-migrate-catalog",
+   "disposition": "moves",
+   "plan_family": "L4",
+   "logic_or_io": "mixed",
+   "io_imports": [
+    "pathlib"
+   ],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_temporal_group.py",
+   "lines": 47,
+   "d4_class": "umf-semantics",
+   "disposition": "moves",
+   "plan_family": "L3",
+   "logic_or_io": "mixed",
+   "io_imports": [],
+   "statement_calls": 2
+  },
+  {
+   "path": "packages/python/src/truss/_temporal_import.py",
+   "lines": 67,
+   "d4_class": "umf-semantics",
+   "disposition": "moves",
+   "plan_family": "L3",
+   "logic_or_io": "mixed",
+   "io_imports": [],
+   "statement_calls": 6
+  },
+  {
+   "path": "packages/python/src/truss/_temporal_owner.py",
+   "lines": 109,
+   "d4_class": "install-migrate-catalog",
+   "disposition": "moves",
+   "plan_family": "L4",
+   "logic_or_io": "mixed",
+   "io_imports": [
+    "pathlib"
+   ],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_temporal_preparation.py",
+   "lines": 165,
+   "d4_class": "install-migrate-catalog",
+   "disposition": "moves",
+   "plan_family": "L4",
+   "logic_or_io": "logic",
+   "io_imports": [],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_temporal_profiles.py",
+   "lines": 29,
+   "d4_class": "umf-semantics",
+   "disposition": "moves",
+   "plan_family": "L3",
+   "logic_or_io": "logic",
+   "io_imports": [],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_temporal_program_custody.py",
+   "lines": 60,
+   "d4_class": "install-migrate-catalog",
+   "disposition": "moves",
+   "plan_family": "L4",
+   "logic_or_io": "logic",
+   "io_imports": [],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_temporal_query_execution.py",
+   "lines": 331,
+   "d4_class": "query-read",
+   "disposition": "moves",
+   "plan_family": "L2",
+   "logic_or_io": "mixed",
+   "io_imports": [
+    "psycopg"
+   ],
+   "statement_calls": 14
+  },
+  {
+   "path": "packages/python/src/truss/_temporal_query_runtime.py",
+   "lines": 94,
+   "d4_class": "query-read",
+   "disposition": "moves",
+   "plan_family": "L2",
+   "logic_or_io": "mixed",
+   "io_imports": [],
+   "statement_calls": 4
+  },
+  {
+   "path": "packages/python/src/truss/_temporal_query_values.py",
+   "lines": 109,
+   "d4_class": "query-read",
+   "disposition": "moves",
+   "plan_family": "L2",
+   "logic_or_io": "logic",
+   "io_imports": [],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_temporal_read.py",
+   "lines": 175,
+   "d4_class": "query-read",
+   "disposition": "moves",
+   "plan_family": "L2",
+   "logic_or_io": "mixed",
+   "io_imports": [],
+   "statement_calls": 4
+  },
+  {
+   "path": "packages/python/src/truss/_temporal_runtime.py",
+   "lines": 60,
+   "d4_class": "install-migrate-catalog",
+   "disposition": "moves",
+   "plan_family": "L4",
+   "logic_or_io": "api",
+   "io_imports": [],
+   "statement_calls": 0,
+   "reviewed": true
+  },
+  {
+   "path": "packages/python/src/truss/_temporal_values.py",
+   "lines": 41,
+   "d4_class": "umf-semantics",
+   "disposition": "moves",
+   "plan_family": "L3",
+   "logic_or_io": "logic",
+   "io_imports": [],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/_umf_key_tuples.py",
+   "lines": 141,
+   "d4_class": "umf-semantics",
+   "disposition": "moves",
+   "plan_family": "L3",
+   "logic_or_io": "logic",
+   "io_imports": [],
+   "statement_calls": 0,
+   "doc": "Truss UMFK1 codec over UMF 0.10 source validated by umf-core; no uniqueness authority."
+  },
+  {
+   "path": "packages/python/src/truss/_umf_validation.py",
+   "lines": 96,
+   "d4_class": "umf-semantics",
+   "disposition": "moves",
+   "plan_family": "L3",
+   "logic_or_io": "logic",
+   "io_imports": [],
+   "statement_calls": 0,
+   "doc": "UMF 0.10 document reading and validation through UMF's Rust package (`umf-core`)."
+  },
+  {
+   "path": "packages/python/src/truss/_umfk1.py",
+   "lines": 172,
+   "d4_class": "umf-semantics",
+   "disposition": "moves",
+   "plan_family": "L3",
+   "logic_or_io": "logic",
+   "io_imports": [],
+   "statement_calls": 0,
+   "doc": "Clean-room `umf-key-tuple-v1` (UMFK1) encoder written from UMF CONTRACT-040."
+  },
+  {
+   "path": "packages/python/src/truss/access.py",
+   "lines": 311,
+   "d4_class": "security-access",
+   "disposition": "moves",
+   "plan_family": "L6",
+   "logic_or_io": "mixed",
+   "io_imports": [
+    "time"
+   ],
+   "statement_calls": 0,
+   "doc": "Typed SDK reads through Truss-owned transactions and original native admission."
+  },
+  {
+   "path": "packages/python/src/truss/action_transport.py",
+   "lines": 693,
+   "d4_class": "write-planning",
+   "disposition": "moves",
+   "plan_family": "L5",
+   "logic_or_io": "mixed",
+   "io_imports": [
+    "psycopg",
+    "time"
+   ],
+   "statement_calls": 5,
+   "doc": "Synchronous, engine-owned transport for generated UMF actions.",
+   "reviewed": true
+  },
+  {
+   "path": "packages/python/src/truss/assembly.py",
+   "lines": 211,
+   "d4_class": "api-facade",
+   "disposition": "stays",
+   "plan_family": "keep",
+   "logic_or_io": "api",
+   "io_imports": [
+    "threading"
+   ],
+   "statement_calls": 0,
+   "doc": "Inert Python ReferenceAssembly; graph providers remain unavailable."
+  },
+  {
+   "path": "packages/python/src/truss/assembly_contracts.py",
+   "lines": 50,
+   "d4_class": "api-facade",
+   "disposition": "stays",
+   "plan_family": "keep",
+   "logic_or_io": "api",
+   "io_imports": [],
+   "statement_calls": 0,
+   "doc": "Python assembly carriers; construction/admission is implemented separately."
+  },
+  {
+   "path": "packages/python/src/truss/batched_import.py",
+   "lines": 102,
+   "d4_class": "write-planning",
+   "disposition": "moves",
+   "plan_family": "L5",
+   "logic_or_io": "logic",
+   "io_imports": [],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/bulk_action_gateway.py",
+   "lines": 182,
+   "d4_class": "write-planning",
+   "disposition": "moves",
+   "plan_family": "L5",
+   "logic_or_io": "mixed",
+   "io_imports": [
+    "threading"
+   ],
+   "statement_calls": 0,
+   "doc": "Private bounded action registration; no native authority or execution issuer."
+  },
+  {
+   "path": "packages/python/src/truss/capabilities.py",
+   "lines": 232,
+   "d4_class": "api-facade",
+   "disposition": "stays",
+   "plan_family": "keep",
+   "logic_or_io": "api",
+   "io_imports": [],
+   "statement_calls": 0,
+   "doc": "Typed providers for the implemented native Python profiles."
+  },
+  {
+   "path": "packages/python/src/truss/capability_contracts.py",
+   "lines": 137,
+   "d4_class": "api-facade",
+   "disposition": "stays",
+   "plan_family": "keep",
+   "logic_or_io": "api",
+   "io_imports": [],
+   "statement_calls": 0,
+   "doc": "Structural operation contract for the implemented native Python profiles."
+  },
+  {
+   "path": "packages/python/src/truss/catalog_preparation.py",
+   "lines": 31,
+   "d4_class": "write-planning",
+   "disposition": "moves",
+   "plan_family": "L5",
+   "logic_or_io": "logic",
+   "io_imports": [],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/catalog_report_sources.py",
+   "lines": 71,
+   "d4_class": "install-migrate-catalog",
+   "disposition": "moves",
+   "plan_family": "L4",
+   "logic_or_io": "logic",
+   "io_imports": [],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/catalog_results.py",
+   "lines": 117,
+   "d4_class": "install-migrate-catalog",
+   "disposition": "moves",
+   "plan_family": "L4",
+   "logic_or_io": "logic",
+   "io_imports": [],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/catalog_runtime.py",
+   "lines": 1927,
+   "d4_class": "install-migrate-catalog",
+   "disposition": "moves",
+   "plan_family": "L4",
+   "logic_or_io": "mixed",
+   "io_imports": [
+    "psycopg",
+    "threading"
+   ],
+   "statement_calls": 173,
+   "doc": "Public catalog runtime over caller-owned psycopg transactions."
+  },
+  {
+   "path": "packages/python/src/truss/catalog_view.py",
+   "lines": 164,
+   "d4_class": "install-migrate-catalog",
+   "disposition": "moves",
+   "plan_family": "L4",
+   "logic_or_io": "logic",
+   "io_imports": [],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/cli.py",
+   "lines": 176,
+   "d4_class": "io-host",
+   "disposition": "stays",
+   "plan_family": "keep",
+   "logic_or_io": "io",
+   "io_imports": [
+    "os",
+    "pathlib",
+    "psycopg",
+    "signal",
+    "threading"
+   ],
+   "statement_calls": 0,
+   "doc": "Pinned pgserver development launcher with fresh current Truss installation."
+  },
+  {
+   "path": "packages/python/src/truss/contracts.py",
+   "lines": 209,
+   "d4_class": "api-facade",
+   "disposition": "stays",
+   "plan_family": "keep",
+   "logic_or_io": "api",
+   "io_imports": [],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/current_disclosure.py",
+   "lines": 39,
+   "d4_class": "security-access",
+   "disposition": "moves",
+   "plan_family": "L6",
+   "logic_or_io": "api",
+   "io_imports": [],
+   "statement_calls": 0,
+   "doc": "Explicit current disclosure query configuration and tagged V2 results.",
+   "reviewed": true
+  },
+  {
+   "path": "packages/python/src/truss/current_query.py",
+   "lines": 58,
+   "d4_class": "security-access",
+   "disposition": "moves",
+   "plan_family": "L6",
+   "logic_or_io": "api",
+   "io_imports": [],
+   "statement_calls": 0,
+   "doc": "Embedding configuration for current-policy query execution.",
+   "reviewed": true
+  },
+  {
+   "path": "packages/python/src/truss/edge_read.py",
+   "lines": 38,
+   "d4_class": "query-read",
+   "disposition": "moves",
+   "plan_family": "L2",
+   "logic_or_io": "logic",
+   "io_imports": [],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/engine_import.py",
+   "lines": 184,
+   "d4_class": "io-host",
+   "disposition": "stays",
+   "plan_family": "keep",
+   "logic_or_io": "io",
+   "io_imports": [
+    "psycopg"
+   ],
+   "statement_calls": 1
+  },
+  {
+   "path": "packages/python/src/truss/execution.py",
+   "lines": 78,
+   "d4_class": "api-facade",
+   "disposition": "stays",
+   "plan_family": "keep",
+   "logic_or_io": "api",
+   "io_imports": [],
+   "statement_calls": 0,
+   "doc": "Python execution outcome contracts; ports are trusted host integrations."
+  },
+  {
+   "path": "packages/python/src/truss/feed.py",
+   "lines": 116,
+   "d4_class": "query-read",
+   "disposition": "moves",
+   "plan_family": "L2",
+   "logic_or_io": "logic",
+   "io_imports": [],
+   "statement_calls": 0,
+   "doc": "Complete committed transaction delivery and caller-asserted source checkpoints."
+  },
+  {
+   "path": "packages/python/src/truss/graph.py",
+   "lines": 469,
+   "d4_class": "write-planning",
+   "disposition": "moves",
+   "plan_family": "L5",
+   "logic_or_io": "logic",
+   "io_imports": [],
+   "statement_calls": 0,
+   "doc": "Graph interface over accepted UMF records and association relationships (CONTRACT-016, ADR"
+  },
+  {
+   "path": "packages/python/src/truss/graph_closure.py",
+   "lines": 136,
+   "d4_class": "write-planning",
+   "disposition": "moves",
+   "plan_family": "L5",
+   "logic_or_io": "mixed",
+   "io_imports": [],
+   "statement_calls": 2,
+   "doc": "Scoped closure check for the graph interface's write path (ADR-011 D8)."
+  },
+  {
+   "path": "packages/python/src/truss/groups.py",
+   "lines": 421,
+   "d4_class": "write-planning",
+   "disposition": "moves",
+   "plan_family": "L5",
+   "logic_or_io": "logic",
+   "io_imports": [],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/history.py",
+   "lines": 55,
+   "d4_class": "query-read",
+   "disposition": "moves",
+   "plan_family": "L2",
+   "logic_or_io": "logic",
+   "io_imports": [],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/host.py",
+   "lines": 106,
+   "d4_class": "api-facade",
+   "disposition": "stays",
+   "plan_family": "keep",
+   "logic_or_io": "api",
+   "io_imports": [],
+   "statement_calls": 0,
+   "doc": "Explicit fresh native host composition; no graph capability or installation."
+  },
+  {
+   "path": "packages/python/src/truss/host_cli.py",
+   "lines": 79,
+   "d4_class": "io-host",
+   "disposition": "stays",
+   "plan_family": "keep",
+   "logic_or_io": "io",
+   "io_imports": [
+    "os",
+    "psycopg"
+   ],
+   "statement_calls": 0,
+   "doc": "``truss-py``: the Python host's CONTRACT-015 command-line program."
+  },
+  {
+   "path": "packages/python/src/truss/host_operations.py",
+   "lines": 552,
+   "d4_class": "io-host",
+   "disposition": "stays",
+   "plan_family": "keep",
+   "logic_or_io": "io",
+   "io_imports": [
+    "psycopg"
+   ],
+   "statement_calls": 2,
+   "doc": "CONTRACT-015/020 ``truss-host`` operations on a caller's psycopg transaction."
+  },
+  {
+   "path": "packages/python/src/truss/import_runtime.py",
+   "lines": 55,
+   "d4_class": "write-planning",
+   "disposition": "moves",
+   "plan_family": "L5",
+   "logic_or_io": "logic",
+   "io_imports": [],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/import_source.py",
+   "lines": 20,
+   "d4_class": "write-planning",
+   "disposition": "moves",
+   "plan_family": "L5",
+   "logic_or_io": "logic",
+   "io_imports": [],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/imports.py",
+   "lines": 330,
+   "d4_class": "write-planning",
+   "disposition": "moves",
+   "plan_family": "L5",
+   "logic_or_io": "logic",
+   "io_imports": [],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/installation.py",
+   "lines": 137,
+   "d4_class": "install-migrate-catalog",
+   "disposition": "moves",
+   "plan_family": "L1",
+   "logic_or_io": "mixed",
+   "io_imports": [],
+   "statement_calls": 1,
+   "doc": "Public installation footprint observation, without readiness authority."
+  },
+  {
+   "path": "packages/python/src/truss/lifecycle.py",
+   "lines": 63,
+   "d4_class": "install-migrate-catalog",
+   "disposition": "moves",
+   "plan_family": "L1",
+   "logic_or_io": "logic",
+   "io_imports": [],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/load_audit.py",
+   "lines": 176,
+   "d4_class": "security-access",
+   "disposition": "moves",
+   "plan_family": "L6",
+   "logic_or_io": "logic",
+   "io_imports": [],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/local_runtime.py",
+   "lines": 267,
+   "d4_class": "io-host",
+   "disposition": "stays",
+   "plan_family": "keep",
+   "logic_or_io": "io",
+   "io_imports": [
+    "os",
+    "pathlib",
+    "subprocess",
+    "tempfile",
+    "threading",
+    "urllib"
+   ],
+   "statement_calls": 1
+  },
+  {
+   "path": "packages/python/src/truss/migration_planning.py",
+   "lines": 190,
+   "d4_class": "install-migrate-catalog",
+   "disposition": "moves",
+   "plan_family": "L1",
+   "logic_or_io": "logic",
+   "io_imports": [],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/migrations.py",
+   "lines": 269,
+   "d4_class": "install-migrate-catalog",
+   "disposition": "moves",
+   "plan_family": "L1",
+   "logic_or_io": "mixed",
+   "io_imports": [
+    "psycopg"
+   ],
+   "statement_calls": 10,
+   "doc": "Explicit latest-only administrative migrations over an idle host connection."
+  },
+  {
+   "path": "packages/python/src/truss/numeric.py",
+   "lines": 56,
+   "d4_class": "umf-semantics",
+   "disposition": "moves",
+   "plan_family": "L3",
+   "logic_or_io": "logic",
+   "io_imports": [],
+   "statement_calls": 0,
+   "doc": "Python conveniences for already admitted finite numeric tokens."
+  },
+  {
+   "path": "packages/python/src/truss/object_read.py",
+   "lines": 102,
+   "d4_class": "query-read",
+   "disposition": "moves",
+   "plan_family": "L2",
+   "logic_or_io": "logic",
+   "io_imports": [],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/preparation.py",
+   "lines": 295,
+   "d4_class": "install-migrate-catalog",
+   "disposition": "moves",
+   "plan_family": "L4",
+   "logic_or_io": "mixed",
+   "io_imports": [
+    "pathlib"
+   ],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/preview.py",
+   "lines": 100,
+   "d4_class": "write-planning",
+   "disposition": "moves",
+   "plan_family": "L5",
+   "logic_or_io": "logic",
+   "io_imports": [],
+   "statement_calls": 0,
+   "doc": "Read-only advisory group-condition preview carriers."
+  },
+  {
+   "path": "packages/python/src/truss/psycopg_host.py",
+   "lines": 975,
+   "d4_class": "io-host",
+   "disposition": "stays",
+   "plan_family": "keep",
+   "logic_or_io": "io",
+   "io_imports": [
+    "psycopg",
+    "threading",
+    "time"
+   ],
+   "statement_calls": 23,
+   "doc": "Supported synchronous psycopg host adoption; no graph or commit authority."
+  },
+  {
+   "path": "packages/python/src/truss/query.py",
+   "lines": 104,
+   "d4_class": "query-read",
+   "disposition": "moves",
+   "plan_family": "L2",
+   "logic_or_io": "logic",
+   "io_imports": [],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/query_stream.py",
+   "lines": 70,
+   "d4_class": "query-read",
+   "disposition": "moves",
+   "plan_family": "L2",
+   "logic_or_io": "mixed",
+   "io_imports": [
+    "psycopg"
+   ],
+   "statement_calls": 1,
+   "doc": "Explicit ordinary-role cursor streams and host-owned connection leases."
+  },
+  {
+   "path": "packages/python/src/truss/reader_catalog.py",
+   "lines": 61,
+   "d4_class": "query-read",
+   "disposition": "moves",
+   "plan_family": "L2",
+   "logic_or_io": "logic",
+   "io_imports": [],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/receipt_visibility.py",
+   "lines": 17,
+   "d4_class": "security-access",
+   "disposition": "moves",
+   "plan_family": "L6",
+   "logic_or_io": "logic",
+   "io_imports": [],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/recovery_registry.py",
+   "lines": 63,
+   "d4_class": "io-host",
+   "disposition": "stays",
+   "plan_family": "keep",
+   "logic_or_io": "io",
+   "io_imports": [
+    "pathlib",
+    "sqlite3"
+   ],
+   "statement_calls": 15,
+   "doc": "Restart-durable local implementation of CONTRACT-007 HostRecoveryRegistry."
+  },
+  {
+   "path": "packages/python/src/truss/temporal.py",
+   "lines": 536,
+   "d4_class": "umf-semantics",
+   "disposition": "moves",
+   "plan_family": "L3",
+   "logic_or_io": "logic",
+   "io_imports": [],
+   "statement_calls": 0,
+   "doc": "Public, explicitly selected temporal value contracts."
+  },
+  {
+   "path": "packages/python/src/truss/timestamp.py",
+   "lines": 38,
+   "d4_class": "umf-semantics",
+   "disposition": "moves",
+   "plan_family": "L3",
+   "logic_or_io": "logic",
+   "io_imports": [],
+   "statement_calls": 0,
+   "doc": "Python convenience view of already admitted offset timestamp text."
+  },
+  {
+   "path": "packages/python/src/truss/traversal.py",
+   "lines": 24,
+   "d4_class": "query-read",
+   "disposition": "moves",
+   "plan_family": "L2",
+   "logic_or_io": "logic",
+   "io_imports": [],
+   "statement_calls": 0
+  },
+  {
+   "path": "packages/python/src/truss/weft.py",
+   "lines": 170,
+   "d4_class": "install-migrate-catalog",
+   "disposition": "moves",
+   "plan_family": "L4",
+   "logic_or_io": "mixed",
+   "io_imports": [
+    "threading"
+   ],
+   "statement_calls": 0,
+   "doc": "Experimental compiler boundary. No database execution or authority issuance."
+  }
+ ],
+ "generators": [
+  {
+   "path": "scripts/build-action-role-registry.ts",
+   "lines": 47,
+   "language": "typescript",
+   "kind": "storage DDL generator",
+   "plan_family": "layout, class B pending (ADR-015 D13)",
+   "output": "action-role-registry storage SQL and proposal UMF document (packages/postgresql/generated and python _security_bootstrap)",
+   "consumer": "python installation: _security_bootstrap/*.sql read by the install path; packages/postgresql generated copy"
+  },
+  {
+   "path": "scripts/build-action-store.ts",
+   "lines": 75,
+   "language": "typescript",
+   "kind": "storage DDL generator",
+   "plan_family": "layout, class B pending (ADR-015 D13)",
+   "output": "action-store core and storage SQL and proposal UMF documents (packages/postgresql/generated and python _security_bootstrap)",
+   "consumer": "python installation: _security_bootstrap/*.sql read by the install path; packages/postgresql generated copy"
+  },
+  {
+   "path": "scripts/build-preparation-anchor.ts",
+   "lines": 42,
+   "language": "typescript",
+   "kind": "storage DDL generator",
+   "plan_family": "layout, class B pending (ADR-015 D13)",
+   "output": "preparation-attempt-anchor storage SQL (packages/postgresql/generated and python _security_bootstrap)",
+   "consumer": "python installation: _security_bootstrap/*.sql read by the install path; packages/postgresql generated copy"
+  },
+  {
+   "path": "scripts/build-preparation-program.ts",
+   "lines": 36,
+   "language": "typescript",
+   "kind": "storage DDL generator",
+   "plan_family": "layout, class B pending (ADR-015 D13)",
+   "output": "preparation-program storage SQL (packages/postgresql/generated and python _security_bootstrap)",
+   "consumer": "python installation: _security_bootstrap/*.sql read by the install path; packages/postgresql generated copy"
+  },
+  {
+   "path": "scripts/build-preparation-seal.ts",
+   "lines": 67,
+   "language": "typescript",
+   "kind": "storage DDL generator",
+   "plan_family": "layout, class B pending (ADR-015 D13)",
+   "output": "preparation-seal storage SQL (packages/postgresql/generated and python _security_bootstrap)",
+   "consumer": "python installation: _security_bootstrap/*.sql read by the install path; packages/postgresql generated copy"
+  },
+  {
+   "path": "scripts/build-preparation-source-storage.ts",
+   "lines": 25,
+   "language": "typescript",
+   "kind": "storage DDL generator",
+   "plan_family": "layout, class B pending (ADR-015 D13)",
+   "output": "preparation-program-sources storage SQL (packages/postgresql/generated and python _security_bootstrap)",
+   "consumer": "python installation: _security_bootstrap/*.sql read by the install path; packages/postgresql generated copy"
+  },
+  {
+   "path": "scripts/build-authority-epoch-reason.ts",
+   "lines": 14,
+   "language": "typescript",
+   "kind": "storage DDL generator",
+   "plan_family": "L6",
+   "output": "authority-epoch-reason storage owner export under packages/postgresql",
+   "consumer": "packages/postgresql generated SQL and UMF proposal documents; installed through the python installation definitions"
+  },
+  {
+   "path": "scripts/build-authorization-graph-fact-scope.ts",
+   "lines": 14,
+   "language": "typescript",
+   "kind": "storage DDL generator",
+   "plan_family": "L6",
+   "output": "authorization-graph-fact-scope storage owner export under packages/postgresql",
+   "consumer": "packages/postgresql generated SQL and UMF proposal documents; installed through the python installation definitions"
+  },
+  {
+   "path": "scripts/build-catalog-revision-custody-layout.ts",
+   "lines": 53,
+   "language": "typescript",
+   "kind": "storage DDL generator",
+   "plan_family": "L4",
+   "output": "catalog-revision-custody storage owner export under packages/postgresql",
+   "consumer": "packages/postgresql generated SQL and UMF proposal documents; installed through the python installation definitions"
+  },
+  {
+   "path": "scripts/build-layout-migration-storage.ts",
+   "lines": 48,
+   "language": "typescript",
+   "kind": "storage DDL generator",
+   "plan_family": "L1",
+   "output": "layout-migration storage and immutability owner exports under packages/postgresql",
+   "consumer": "packages/postgresql generated SQL and UMF proposal documents; installed through the python installation definitions"
+  },
+  {
+   "path": "scripts/build-operation-configuration-layout.ts",
+   "lines": 44,
+   "language": "typescript",
+   "kind": "storage DDL generator",
+   "plan_family": "L5",
+   "output": "operation-configuration storage owner export under packages/postgresql",
+   "consumer": "packages/postgresql generated SQL and UMF proposal documents; installed through the python installation definitions"
+  },
+  {
+   "path": "scripts/build-source-epoch-layout.ts",
+   "lines": 49,
+   "language": "typescript",
+   "kind": "storage DDL generator",
+   "plan_family": "L1",
+   "output": "source-epoch storage owner export under packages/postgresql",
+   "consumer": "packages/postgresql generated SQL and UMF proposal documents; installed through the python installation definitions"
+  },
+  {
+   "path": "scripts/build-import-source-storage.ts",
+   "lines": 84,
+   "language": "typescript",
+   "kind": "storage DDL generator",
+   "plan_family": "L5",
+   "output": "import-source storage SQL and upgrade under packages/postgresql",
+   "consumer": "packages/postgresql generated SQL and UMF proposal documents; installed through the python installation definitions"
+  },
+  {
+   "path": "scripts/build-owned-object-transition.ts",
+   "lines": 101,
+   "language": "typescript",
+   "kind": "storage DDL generator",
+   "plan_family": "L5",
+   "output": "owned-object-transition SQL, upgrade and operations.sql under packages/postgresql",
+   "consumer": "packages/postgresql generated SQL and UMF proposal documents; installed through the python installation definitions; packages/python/src/truss/_catalog_runtime/operations.sql"
+  },
+  {
+   "path": "scripts/build-owned-operation-storage.ts",
+   "lines": 73,
+   "language": "typescript",
+   "kind": "storage DDL generator",
+   "plan_family": "L5",
+   "output": "owned-operation storage SQL under packages/postgresql",
+   "consumer": "packages/postgresql generated SQL and UMF proposal documents; installed through the python installation definitions"
+  },
+  {
+   "path": "scripts/build-unified-object-transition.ts",
+   "lines": 53,
+   "language": "typescript",
+   "kind": "storage DDL generator",
+   "plan_family": "L5",
+   "output": "unified object-transition SQL and upgrade under packages/postgresql",
+   "consumer": "packages/postgresql generated SQL and UMF proposal documents; installed through the python installation definitions"
+  },
+  {
+   "path": "scripts/build-layout-migration-storage-probe.py",
+   "lines": 75,
+   "language": "python",
+   "kind": "storage DDL generator",
+   "plan_family": "L1",
+   "output": "layout-migration owner exports and rollback probe SQL",
+   "consumer": "packages/postgresql/generated; migration verification"
+  },
+  {
+   "path": "scripts/build-asserted-origin-admission.py",
+   "lines": 22,
+   "language": "python",
+   "kind": "native admission SQL generator",
+   "plan_family": "L6",
+   "output": "operation admission SQL under packages/postgresql/native",
+   "consumer": "packages/postgresql native admission install path"
+  },
+  {
+   "path": "scripts/build-configuration-context-admission.py",
+   "lines": 58,
+   "language": "python",
+   "kind": "native admission SQL generator",
+   "plan_family": "L6",
+   "output": "operation configuration-context admission SQL under packages/postgresql/native",
+   "consumer": "packages/postgresql native admission install path"
+  },
+  {
+   "path": "scripts/build-epoch-context-admission.py",
+   "lines": 23,
+   "language": "python",
+   "kind": "native admission SQL generator",
+   "plan_family": "L6",
+   "output": "operation epoch-context admission SQL under packages/postgresql/native",
+   "consumer": "packages/postgresql native admission install path"
+  },
+  {
+   "path": "scripts/build-epoch-context-collector.py",
+   "lines": 20,
+   "language": "python",
+   "kind": "native admission SQL generator",
+   "plan_family": "L6",
+   "output": "catalog epoch-context SQL under packages/postgresql/native",
+   "consumer": "packages/postgresql native admission install path"
+  },
+  {
+   "path": "scripts/build-captured-origin-collector.py",
+   "lines": 17,
+   "language": "python",
+   "kind": "native admission SQL generator",
+   "plan_family": "L6",
+   "output": "catalog captured-context SQL under packages/postgresql/native",
+   "consumer": "packages/postgresql native admission install path"
+  },
+  {
+   "path": "scripts/build-catalog-custody-branch.ts",
+   "lines": 64,
+   "language": "typescript",
+   "kind": "catalog custody evidence generator",
+   "plan_family": "L4",
+   "output": "catalog-custody branch manifest and catalog-report SQL under packages/postgresql/native",
+   "consumer": "packages/postgresql native catalog custody and current-union composition admission"
+  },
+  {
+   "path": "scripts/build-catalog-custody-prerequisite-reference.py",
+   "lines": 124,
+   "language": "python",
+   "kind": "catalog custody reference-fixture generator",
+   "plan_family": "L4",
+   "output": "receipt, reference and selection JSON for catalog custody",
+   "consumer": "packages/postgresql native catalog custody composition admission"
+  },
+  {
+   "path": "scripts/build-catalog-custody-reference.py",
+   "lines": 124,
+   "language": "python",
+   "kind": "catalog custody reference-fixture generator",
+   "plan_family": "L4",
+   "output": "receipt, reference and selection JSON for catalog custody",
+   "consumer": "packages/postgresql native catalog custody composition admission"
+  },
+  {
+   "path": "scripts/build-catalog-custody-registration-reference.py",
+   "lines": 124,
+   "language": "python",
+   "kind": "catalog custody reference-fixture generator",
+   "plan_family": "L4",
+   "output": "receipt, reference and selection JSON for catalog custody",
+   "consumer": "packages/postgresql native catalog custody composition admission"
+  },
+  {
+   "path": "scripts/build-catalog-finalization-reference.py",
+   "lines": 129,
+   "language": "python",
+   "kind": "catalog custody reference-fixture generator",
+   "plan_family": "L4",
+   "output": "receipt, reference and selection JSON for catalog custody",
+   "consumer": "packages/postgresql native catalog custody composition admission"
+  },
+  {
+   "path": "scripts/build-feed-source-custody-runtime-manifest.py",
+   "lines": 37,
+   "language": "python",
+   "kind": "installed-SQL manifest generator",
+   "plan_family": "L1",
+   "output": "python _catalog_runtime manifest (feed-custody, query, read, runtime SQL)",
+   "consumer": "python installation: _catalog_runtime/manifest.json"
+  },
+  {
+   "path": "scripts/build-person-entrypoints.py",
+   "lines": 94,
+   "language": "python",
+   "kind": "installed-SQL generator",
+   "plan_family": "L6",
+   "output": "_catalog_runtime/person-entrypoints.json and .sql (class P wrappers)",
+   "consumer": "python installation: _catalog_runtime"
+  },
+  {
+   "path": "scripts/build-owned-runtime.py",
+   "lines": 46,
+   "language": "python",
+   "kind": "installed-SQL generator",
+   "plan_family": "L5",
+   "output": "owned bulk-create, bulk-edge, bulk-update, delete, execute SQL",
+   "consumer": "python installation: _catalog_runtime"
+  },
+  {
+   "path": "scripts/build-python-installation-definitions.py",
+   "lines": 64,
+   "language": "python",
+   "kind": "python installation generator",
+   "plan_family": "L1",
+   "output": "_installation definitions.json, definitions.sql, statements.json and manifest.json",
+   "consumer": "python package installation path (_installation_*); replaced by L1.a Rust generator"
+  },
+  {
+   "path": "scripts/build-python-installation-sources.py",
+   "lines": 70,
+   "language": "python",
+   "kind": "python installation generator",
+   "plan_family": "L1",
+   "output": "_installation definitions.json, definitions.sql, statements.json and manifest.json",
+   "consumer": "python package installation path (_installation_*); replaced by L1.a Rust generator"
+  },
+  {
+   "path": "scripts/build-python-installation-statements.ts",
+   "lines": 125,
+   "language": "typescript",
+   "kind": "python installation generator",
+   "plan_family": "L1",
+   "output": "_installation definitions.json, definitions.sql, statements.json and manifest.json",
+   "consumer": "python package installation path (_installation_*); replaced by L1.a Rust generator"
+  },
+  {
+   "path": "scripts/build-go-catalog.py",
+   "lines": 44,
+   "language": "python",
+   "kind": "Go host catalog generator",
+   "plan_family": "Go (G12a, held under D16)",
+   "output": "_catalog_runtime/manifest.json copy for the Go host",
+   "consumer": "hosts/go catalog and install tests; deleted by G12a"
+  },
+  {
+   "path": "scripts/build-go-runtime.py",
+   "lines": 32,
+   "language": "python",
+   "kind": "Go host release generator",
+   "plan_family": "Go (G12a, held under D16)",
+   "output": "hosts/go/release copy of the catalog manifest",
+   "consumer": "hosts.yml CI and the Go release procedure in AGENTS.md; deleted by G12a"
+  },
+  {
+   "path": "scripts/build-weft-python.py",
+   "lines": 52,
+   "language": "python",
+   "kind": "runtime packaging",
+   "plan_family": "L0",
+   "output": "truss-weft-python-build.json",
+   "consumer": "weft Python bridge build; replaced by UMF wheel dispatch (ADR-015 D3)"
+  },
+  {
+   "path": "scripts/build-weft-runtime-python.py",
+   "lines": 87,
+   "language": "python",
+   "kind": "runtime packaging",
+   "plan_family": "L0",
+   "output": "Weft runtime Python package build",
+   "consumer": "weft Python bridge build; replaced by UMF wheel dispatch (ADR-015 D3)"
+  },
+  {
+   "path": "scripts/build-weft-source.py",
+   "lines": 20,
+   "language": "python",
+   "kind": "runtime packaging",
+   "plan_family": "L0",
+   "output": "truss-weft-build.json",
+   "consumer": "packages/weft README build; replaced by UMF wheel dispatch (ADR-015 D3)"
+  },
+  {
+   "path": "scripts/build-weft.ts",
+   "lines": 9,
+   "language": "typescript",
+   "kind": "runtime packaging",
+   "plan_family": "L0",
+   "output": "Weft package build",
+   "consumer": "root package.json build script"
+  },
+  {
+   "path": "scripts/build-umf-runtime.ts",
+   "lines": 33,
+   "language": "typescript",
+   "kind": "runtime packaging",
+   "plan_family": "L3",
+   "output": "umf-bun package.json and producer manifest",
+   "consumer": "bun_executable paths in _umf_key_tuples and preparation, plus packages/umf-bun and packages/postgresql READMEs; deleted with UMF key tuples (ADR-015 D7)"
+  },
+  {
+   "path": "scripts/build-pg-runtime.ts",
+   "lines": 15,
+   "language": "typescript",
+   "kind": "runtime packaging",
+   "plan_family": "L1",
+   "output": "PostgreSQL runtime build evidence",
+   "consumer": "root package.json build script"
+  },
+  {
+   "path": "scripts/build-postgresql.ts",
+   "lines": 52,
+   "language": "typescript",
+   "kind": "runtime packaging",
+   "plan_family": "L1",
+   "output": "PostgreSQL package build evidence and inert profile",
+   "consumer": "packages/postgresql build"
+  },
+  {
+   "path": "scripts/build-hf-conformance-archive.py",
+   "lines": 17,
+   "language": "python",
+   "kind": "CI archive",
+   "plan_family": "keep",
+   "output": "conformance archive",
+   "consumer": ".github/workflows/nightly.yml"
+  }
+ ]
+}

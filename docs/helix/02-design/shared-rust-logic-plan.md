@@ -268,3 +268,40 @@ Truss compile/check pairs leave Weft in L0.
 | An error in the shared logic reaches every host | Fixtures written from the contracts by someone other than the logic's author; UMF's fixtures through every interface; the audit |
 | The Python host mixes old and new paths on one database | One family switches per release, with a migration where the stored form changes (D8) |
 | cgo distribution for Go | ADR-015 D11's table |
+
+## Stage 0 inventory: Python modules and generators
+
+The module-by-module list is `docs/helix/02-design/inventory/modules.json` (228
+modules, 37.6k lines, and the 43 `scripts/build-*` generators with their plan
+family and consumer). Its counting rule is in the file. An independent reviewer
+checked the logic-or-I/O calls and the corrections are applied.
+
+| ADR-015 D4 class | Modules | Lines | Family | Disposition |
+|---|---|---|---|---|
+| I/O host | 45 | 9.9k | keep | Stays |
+| API facade, pins | 17 | 1.3k | keep | Stays |
+| UMF semantics | 20 | 2.5k | L3 | Moves |
+| Query and read shaping | 16 | 2.3k | L2 | Moves |
+| Installation, migration (L1) | 18 | 3.6k | L1 | Moves |
+| Catalog, preparation (L4) | 30 | 5.5k | L4 | Moves |
+| Write planning and operations | 30 | 5.4k | L5 | Moves |
+| Security, access, audits | 52 | 7.1k | L6 (audits in file class 6) | Moves |
+
+Findings:
+
+- **The I/O host is bigger than D4 estimated.** D4 counted 22 modules and 5.9k
+  lines. The inventory has 45 modules and 9.9k lines after review moved 21
+  modules (about 3.5k lines) out as logic. The remainder is mostly the
+  pg8000 native boundary's custody, arbitration, recovery and admission
+  sequencing. It is I/O under D2, so the 5k to 10k end state holds only at its
+  top, and only if that custody layer is simplified in stage 3.
+- **Mixed modules.** 91 of the 183 moving modules issue statements or import
+  I/O libraries as well as holding logic. The logic moves; the host keeps the
+  execution. Their lines are not split between the part that moves and the part
+  that stays.
+- **Generators.** Of 43, 9 map to L1, 8 to L6, 6 to L5, 6 to L4, 4 to L0
+  (Weft packaging), 1 to L3, 2 to the Go release path (deleted by G12a), 6 to
+  layout class B pending D13, and 1 CI archive stays.
+- **Not proven.** Statement counts come from a text match on `.execute(` and
+  similar calls, so modules that use other helpers were found by review only
+  for the io-host and zero-statement modules.
