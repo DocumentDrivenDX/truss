@@ -7,6 +7,8 @@ ddx:
   authoring:
     home: repo
   links:
+    - id: ADR-015
+      kind: informed_by
     - id: ADR-010
       kind: informed_by
     - id: ADR-008
@@ -23,32 +25,54 @@ ddx:
       kind: informed_by
 ---
 
-# Contract: Host interface over Weft operations
+# Contract: Host interface over the shared Truss logic
 
 **Type:** library/protocol. **Version:** `truss-host/0.1`; `0.2` for the graph operations, `0.3` for checked graph operations (below).
 **Status:** draft. Slice 1 (installation inspection) is the first realized
-operation; the rest of the operation table is the target surface.
+operation; the rest of the operation table is the target surface. The program protocol is the
+one every host runs today against Weft's compile/check pairs. ADR-015 moves those functions into
+UMF's Truss storage crate without changing their shape (family L0); later families recast them
+(below, "Program contracts").
 
 ## Purpose
 
 Define the one interface every Truss host implements: the Rust CLI and the
-Python, TypeScript and Go modules (ADR-010 D4). It fixes:
+Python, TypeScript and Go modules (ADR-015 D5, D14). It fixes:
 
-- how a host runs a Weft operation;
+- how a host runs an operation of the shared logic: its fixed functions, in order;
+- what the host must enforce between those functions (its obligations);
 - what the host's driver adapter must provide;
-- how outcomes and failures are reported;
-- the public operation set and its naming per platform.
+- how outcomes and native failures are reported and classified;
+- the public operation set and its naming per platform;
+- what the thinness check and the parity check cover.
 
 ## Scope and Boundaries
 
-- **Weft** owns the shared computation: SQL, parameters, planning, verification
-  and decoding.
-- **The host** owns I/O, custody and API shape.
-- **UMF** semantics reach hosts only through Weft.
+- **The shared logic** (ADR-015 D1, D3) owns every decision: SQL text, parameters, planning,
+  verification, decoding, refusals and the classification of native failures. It is pure Rust,
+  owned by UMF, in the Truss storage crate, and reached through UMF's one dispatch. Weft supplies
+  generic logical SQL lowering inside it. Until a family moves (ADR-015 D17, D20), its functions
+  are still Weft's compile/check pairs and this contract applies to them unchanged.
+- **The host** owns I/O, custody, sequencing and API shape (ADR-015 D2): connections,
+  transactions, savepoints, driver calls with text results, cancellation and deadlines, calling
+  the fixed functions in the order below, and mapping named outcomes to platform types.
+- **UMF** semantics reach hosts only through the shared logic.
 - CONTRACT-007 and ADR-008 custody rules apply unchanged. This contract states
   how hosts realize them; it does not relax them.
 
 ## Normative Surface
+
+### Hosts
+
+| Host | Package | Driver | Interface to the shared logic | Text-result mechanism | Status |
+|---|---|---|---|---|---|
+| Python | `umf-truss` (`packages/python`) | psycopg 3 | The `umf-core` wheel's dispatch. Weft's `umf_weft` module until family L0 reaches it | `binary=False`, text loaders for every type OID | Ships. Moves one family per release (ADR-015 D17) |
+| TypeScript | `@documentdrivendx/truss` (`hosts/typescript`) | `pg` on Node 22 or later; `Bun.sql` on Bun | UMF's WebAssembly package. No native Node addon | Statement-level `::text` casts emitted by the shared logic; raw text type parsers for `pg` | Rebuilt on demand (ADR-015 D5, D19) |
+| Go | `truss` Go module (`hosts/go`) | `pgx` v5 | UMF's Go package (`bindings/core/go`): cgo over a C ABI, JSON in and out (ADR-015 D11) | `QueryResultFormats{pgx.TextFormatCode}`, raw `[]byte` values | Held and experimental (ADR-015 D16): Weft under wazero and its routine copy until the one change of D11 |
+| Rust | `truss` crate and CLI (`hosts/rust`) | `tokio-postgres` | The Truss storage crate by git tag, pinned in `pins.json` | `simple_query` for unparameterized statements; otherwise `query_raw` with text-format results | Rebuilt over the crate |
+
+A process links one `umf-core`. No host ships a second build of the shared logic, its own Weft
+build for Truss operations once its family has moved, or a Truss-specific native library.
 
 ### Operation protocol
 
@@ -58,30 +82,26 @@ Every public operation follows the same loop:
 request ──compile──▶ program ──host executes──▶ results ──check──▶ outcome | program
 ```
 
-1. **Compile.** The host passes a request envelope to the Weft operation's
-   compile function and receives a program, or a refusal.
+1. **Compile.** The host passes a request envelope to the operation's compile
+   function and receives a program, or a refusal.
 2. **Execute.** The host runs the program's statements in order on the caller's
-   connection, inside one operation savepoint, and collects each statement's
+   connection, under the savepoint its obligations name, and collects each statement's
    result.
-3. **Check.** The host passes the original program and the results to the Weft
+3. **Check.** The host passes the original program and the results to the operation's
    check function. It returns one of three things:
    - a terminal outcome (`ok`, `refused` or `error`);
    - a refusal;
    - a continuation program, for operations whose next statements depend on
      earlier rows. The host repeats from step 2 with it.
 
-**When the savepoint ends.** By default each round runs in its own operation savepoint, which the
-host releases after the round, or rolls back when a statement failed (Weft CONTRACT-020 §2.3).
-Some hosts and operations keep one savepoint until the last check:
+**When the savepoint ends.** With `operation_savepoint` each round runs in its own savepoint,
+which the host releases after the round, or rolls back when a statement failed. With
+`checked_savepoint` the host keeps one savepoint until the last check (below, "Obligations").
 
-- every host, for an operation with the obligation `checked_savepoint`;
-- a host whose checks can be cancelled or run out of memory, for every operation. That is the Go
-  host, where a call into Weft stops with its context or at its memory limit.
-
-Such a host opens the savepoint before the first round and after any `setup`, keeps it through
-every round and check, and releases it only when the final check returns `ok`. On any other end it
-rolls back to it and then releases it. A native error inside a round is rolled back to a savepoint
-of that round, so that a continuation program can still run.
+The Go host, while it is held on wazero, also keeps one savepoint until the last check for every
+operation, because a call into Weft there stops with its context or at its memory limit. A host
+on UMF's interfaces (the wheel, the WebAssembly package, cgo, the crate) cannot be stopped inside
+a call (UMF SD-039 §3.7) and follows the obligations as written.
 
 The host never edits, filters or reorders statements, parameters or rows. Each
 operation has a bounded number of continuation rounds, carried in the program.
@@ -93,9 +113,8 @@ The host refuses with `execution_obligation` when that bound is exceeded.
 {"protocol": "truss-host/0.1", "operation": "installation.inspect", "input": { }}
 ```
 
-`input` is operation-specific and defined by the Weft operation's schema.
-Values inside it use CONTRACT-010 exact transport: integers, decimals and
-timestamps are strings tagged with a family, never JSON numbers.
+`input` is operation-specific and defined by the operation's schema in the shared logic.
+Values inside it use CONTRACT-010 exact transport (below, "Text carriers").
 
 #### Program
 
@@ -117,6 +136,9 @@ timestamps are strings tagged with a family, never JSON numbers.
 - `columns` is the exact column count the host must observe.
 - `obligations` lists what the host must enforce. A host that does not
   recognize an obligation refuses before executing anything.
+- `setup`, when present, is the statement of the obligation `transaction_setup`.
+- `state`, when present, is opaque to the host. The host passes it back inside the program and
+  never reads or changes it.
 - `digest` covers the program so that the check can detect a changed program.
 
 #### Results
@@ -128,13 +150,15 @@ timestamps are strings tagged with a family, never JSON numbers.
 or, for a failed statement:
 
 ```json
-{"statements": [{"error": {"class": "native", "sqlstate": "42501"}}]}
+{"statements": [{"error": {"class": "native", "sqlstate": "23505", "constraint": "object_key_bucket_pkey"}}]}
 ```
 
 - Every cell is a string or `null`. SQL NULL becomes `null`.
 - The host never applies driver decoding to numbers, JSON or timestamps.
 - Statements after the first error are not executed. The host rolls back to the
   savepoint of the round and reports the error to the check.
+- A `native` error carries the classifier input (below, "Native failures"): `sqlstate`, and
+  `constraint` when the driver reports a constraint name. The host adds nothing else.
 - **Commands, for the installing steps only** (Weft CONTRACT-020 §15). A command has `columns` 0 and
   no `params`, and may hold several SQL statements, for example a release file. The host sends its
   text unchanged, reads the result of every statement in it, and reports `{"rows": []}`. A row from
@@ -152,6 +176,106 @@ Hosts map these to platform idioms: Python and TypeScript return
 `Ok`/`Error`-style results, Go returns `(value, error)`, and Rust returns
 `Result`. The `code` and `class` values pass through unchanged.
 
+### Binding to the shared logic
+
+One calling convention (ADR-015 D2): UMF's single dispatch, a named operation with JSON in and
+JSON out, in every interface. There are no callbacks, no handles and no I/O.
+
+- **Names.** Each fixed function is one dispatch operation named `truss/<family>/<function>`.
+  For the operations of the table below, the family segment is the Truss operation name and the
+  function is the fixed function's name: `truss/graph.replace/compile`,
+  `truss/graph.replace/check`, `truss/graph.changes/checkRow`. `truss/contractVersions` is the
+  one operation without a family segment (ADR-015 D9).
+- **Until a family moves**, a host calls the same functions through Weft: `compile_truss_X_json`
+  and `check_truss_X_json`, with `X` the operation name with dots as underscores, and
+  `check_truss_graph_changes_row_json` for the row function. Weft exposes them in `weft-python`,
+  `weft-wasm`, the Weft C ABI (`weft_call` and `weft_free`) and its crates. Input and output bytes
+  are identical on both paths (the plan's family L0 moves the code unchanged); the differential
+  gate of each family's switch shows it.
+- **Versions.** A host pins the release of the shared logic it was qualified against, refuses a
+  binding that reports a different `truss-host` major version, and compares
+  `truss/contractVersions` with the installation marker when it attaches (ADR-015 D9). On a
+  mismatch it refuses writes with `LOGIC_CONTRACT_SKEW` and allows reads.
+
+### Program contracts
+
+Each operation is a short, fixed list of named pure functions (ADR-015 D2). The host calls them
+in the order given and runs the returned statements between them. For every operation below
+the list is:
+
+1. `compile(request)` → a program, or an outcome. Called once.
+2. `check(program, results)` → an outcome, or the next program. Called once per round. The next
+   program's `round` is one more than the checked program's. `max_rounds` is a constant of the
+   operation, fixed by `compile` and checked by `check`; it never depends on the request.
+3. Only for an operation with `stream_rows`: `checkRow(program, state, row)` →
+   `{"state": …, "items": […]}`, or an outcome. Called once per row, between the execution of
+   the round's one statement and its `check`.
+
+No host calls any other function of the operation, calls one out of this order, or keeps its
+own record of earlier rounds: everything a later round needs is in the program's `state`.
+
+The table states each operation's program contract as the current compile/check pairs produce it
+(Weft `crates/weft-runtime/src/truss_graph/program.rs`, `advance`; `truss_host.rs` for
+`installation.inspect`). Weft CONTRACT-020 §2.5 gives the basis of each `max_rounds`.
+
+| Operation | Fixed functions | `max_rounds` | Protocols | Obligations |
+|---|---|---|---|---|
+| `installation.inspect` | compile, check | 1 | 0.1, 0.2, 0.3 | `text_results`, `operation_savepoint` |
+| `object.read_by_key` | compile, check | 2 | 0.2, 0.3 | `text_results`, `operation_savepoint`; with 0.3 also `transaction_setup` in round 1 |
+| `edge.read_by_key` | compile, check | 4 | 0.2, 0.3 | as `object.read_by_key` |
+| `edges.neighborhood` | compile, check | 8 | 0.2, 0.3 | as `object.read_by_key` |
+| `history.revisions` | compile, check | 8 | 0.2, 0.3 | as `object.read_by_key` |
+| `feed.read_after` | compile, check | 12 | 0.2, 0.3 | as `object.read_by_key` |
+| `graph.apply` (`group.apply`) | compile, check | 8192 | 0.2, 0.3 | as `object.read_by_key` |
+| `graph.closure.inspect` | compile, check | 2 | 0.2, 0.3; `fixed_body` only with 0.3 | `text_results`, `operation_savepoint`. Never `transaction_setup` |
+| `records.read` | compile, check | 2 | 0.3 | `text_results`, `transaction_setup` in round 1, `operation_savepoint` |
+| `graph.replace` | compile, check | 1 | 0.3 | `text_results`, `transaction_setup`, `checked_savepoint` |
+| `graph.apply_batch` | compile, check | 1 | 0.3 | `text_results`, `transaction_setup`, `checked_savepoint` |
+| `graph.reset_positions` | compile, check | 1 | 0.3 | `text_results`, `transaction_setup`, `checked_savepoint` |
+| `graph.changes` | compile, checkRow, check | 1 | 0.3 | `text_results`, `transaction_setup`, `checked_savepoint`, `stream_rows` |
+| `installation.install` | compile, check | 2 | 0.3 | `text_results`, `transaction_setup` in round 1, `checked_savepoint`; commands |
+| `catalog.accept` | compile, check | 1 | 0.3 | `text_results`, `transaction_setup`, `checked_savepoint`; commands |
+| `module_access.grant` | compile, check | 2 | 0.3 | `text_results`, `transaction_setup` in round 1, `checked_savepoint`; commands |
+
+Every statement of these programs returns exactly one row of one text cell, except a command (no
+rows) and the one statement of `graph.changes` (any number of rows, each streamed).
+`installation.inspect` returns one row of seven cells.
+
+Weft's query compilers that return SQL and no program (`compile_truss_runtime_json`,
+`compile_truss_runtime_page_json`, `compile_truss_postgresql_json`) are single pure functions with
+no host obligations; they move with family L0.
+
+**When a family is recast.** The designs of families L2 (reads) and L5 (writes) replace a pair with named functions,
+for example `plan` then `interpret`, each returning set-based statements for the whole batch
+(ADR-015 D2, D18). The design that recasts a family updates its rows here, in the same pull
+request: the function names in order, what each takes and returns, the statements' row shape and
+the obligations. Each recast operation keeps a fixed number of calls, known before the first
+call, and uses only the obligations of the next section. A new obligation needs a minor version
+of this contract.
+
+### Obligations
+
+A host enforces every obligation a program lists, and refuses with `execution_obligation`,
+before running anything, a program that lists one it does not know.
+
+| Obligation | The host must |
+|---|---|
+| `text_results` | Run every statement with text results: every cell a string or `null`, no driver decoding, and the observed column count equal to `columns`. A different count is an `execution_obligation`. Every program lists it |
+| `operation_savepoint` | Open a savepoint before each round's first statement and release it after the round. When a statement fails, roll back to it, release it and pass the error to `check`. The round's writes then stay in the caller's transaction |
+| `checked_savepoint` | In place of `operation_savepoint`; a program never lists both. Open one savepoint after `setup` and before round 1, and keep it through every round and check. When the final `check` returns `ok`, release it and only then report `ok`. On any other end (any `refused`, including one that was a native error, any `error`, and a stop or failure of the caller) roll back to it and release it. A native error inside a round is rolled back to a savepoint of that round, so that a continuation program can still run |
+| `transaction_setup` | Run the program's `setup` statement once, before round 1, inside a savepoint of its own and under the same custody as the operation. Release that savepoint before the first round's. `setup` is not one of the `statements` and its row is ignored. If it fails, roll back to that savepoint, release it, run nothing else and report the error by "Error semantics" |
+| `stream_rows` | Run the round's one statement once and read its rows as they arrive, holding only the current one. Pass each row, in order, to `checkRow` with the `state` it last returned, starting from `null`; hand its `items` to the caller as provisional. If `checkRow` returns an outcome, that is the first cause: hand on nothing more, cancel or close the query and drain it. After the driver confirms the statement ended and no `checkRow` failed, call `check` with `{"statements": [{"stream": <last state>}]}`. Only its `ok`, followed by the release of the savepoint, makes the items valid |
+
+**Cleanup.** With `checked_savepoint`, the first cause is what the host reports: the `refused` or
+`error` outcome, a failed release after `ok`, or the caller's own error. If the host cannot
+confirm that both the rollback and the release succeeded, it keeps that cause and adds the signal
+`transaction_unusable` (`"transaction_unusable": true` in an outcome, or joined to the caller's
+error in the platform's form). The caller must then roll back its transaction.
+
+The detailed rules of these obligations are Weft CONTRACT-020 §2.3, §2.9 and §14 until the
+storage contracts move into UMF's workspace with the code (ADR-015 D3); this table is the host's
+side of them, and where the two differ this contract is wrong and is corrected.
+
 ### Driver adapter
 
 Each host implements this adapter over its native driver:
@@ -162,72 +286,112 @@ Each host implements this adapter over its native driver:
 | Commands with several statements | Only for the installing steps: the simple query protocol, on the same connection, with the text unchanged and every result read to the end |
 | Text results | Every column returned as text or NULL; the observed column count is reported |
 | Savepoints | Create, release and roll back to a named operation savepoint inside the caller's transaction |
-| Error classes | `native` with SQLSTATE, `transport_lost`, `cancelled`, `deadline` |
+| Error reports | `native` with SQLSTATE and constraint name; `transport_lost`, `cancelled`, `deadline` |
 | Deadline | A per-operation deadline that cancels the running statement |
 
 The adapter never begins, commits, rolls back or retries the caller's
 transaction. When the outcome of a transport loss or cancellation is unknown,
-the host reports `transport_lost`; it never reports success. Native SQLSTATE
-`P1403` maps to business `authorization_denied`. Every other SQLSTATE keeps its
-execution meaning (CONTRACT-007).
+the host reports `transport_lost`; it never reports success.
 
-| Host | Driver | Text-result mechanism |
-|---|---|---|
-| Rust | `tokio-postgres` | `simple_query` for unparameterized statements; otherwise `query_raw` with text-format results |
-| Python | psycopg 3 | `binary=False`, text loaders for every type OID |
-| TypeScript | `Bun.sql` / `pg` | Statement-level text cast (`::text`) emitted by Weft; raw text type parsers for `pg` |
-| Go | `pgx` v5 | `QueryResultFormats{pgx.TextFormatCode}`, raw `[]byte` values |
-
-Weft-emitted SQL casts every result column to `text`. That gives every driver
+The shared logic's SQL casts every result column to `text`. That gives every driver
 the same values even where a driver cannot disable its own decoding.
 
-### Weft operation binding
+### Native failures
 
-Each Truss operation `X` corresponds to the Weft functions
-`compile_truss_X_json(request) -> program_or_refusal` and
-`check_truss_X_json(program, results) -> outcome_or_program`. They are exposed by:
+The host classifies no native failure itself (ADR-015 D2; UMF ADR-010 decision 4).
 
-- `weft-python` as module functions;
-- `weft-wasm` as exported functions;
-- the Weft C ABI (`weft-ffi`) as `weft_call(name, input) -> output`, with the
-  output freed by `weft_free`;
-- the Weft crates directly, for the Rust CLI.
+- **Classifier input.** For a failed statement the host reports the SQLSTATE (five characters)
+  and the constraint name, exactly as the driver gives them: psycopg's `diag.constraint_name`,
+  `pg`'s `constraint`, pgx's `PgError.ConstraintName`, tokio-postgres's `DbError::constraint()`.
+  A missing constraint name is omitted, not sent as an empty string. The host sends no message
+  text, detail, hint or row data.
+- **Where it goes.** The result entry carries it to `check`. Once UMF's classifier operation
+  exists (UMF ADR-010 decision 4), the recast functions pass it, with the operation's refusal table, to that
+  one classifier, which returns `{name, code, message, retryable}` with `name` one of
+  `CONFLICT`, `DENIED`, `PRECONDITION_FAILED`, `RETRY` or `NATIVE_FAILURE`.
+- **What the host does with the answer.** It maps the named outcome to its platform's error
+  type, and may retry only when `retryable` is true and the caller's custody allows it
+  (CONTRACT-007). It never reads a SQLSTATE to decide anything.
+- **Today's pairs** map the SQLSTATE at the site that consumed it (Weft CONTRACT-020 §2.7): `P1403`
+  is `refused` / `authorization_denied`, `55P03` is `refused` / `busy` where §5 or §14 says so, and
+  every other SQLSTATE is `error` / `native`. They ignore `constraint`. A host sends it already, so
+  that the recast functions need no host change.
+- **Open for the classifier and family L5.** UMF's table puts `42501` under `DENIED`; Truss's installed routines
+  raise `P1403` for an authorization refusal. The Truss operations' refusal table must keep
+  `P1403` as `authorization_denied`, and the recast family states how it reaches the classifier.
 
-All of them are JSON in and JSON out, with no callbacks and no I/O. A host pins
-the Weft version it was qualified against and refuses a binding that reports a
-different `truss-host` protocol major version.
+### Text carriers
+
+No stored integer, decimal or timestamp crosses the interface as a JSON number, in either
+direction (ADR-001, ADR-006, CONTRACT-010). The JSON face of every interface is binary64.
+
+- **Statement parameters** are text (`{"family": "text", "value": …}`).
+- **Result cells** are text or `null`.
+- **Requests and outcomes** carry integers, decimals, timestamps and dates as tagged CONTRACT-010
+  strings inside values, and every count, index, position, id, revision and version as a JSON
+  string: `detail.index` is `"2"`, `ReplaceResult` counts are strings on the wire (`created`,
+  `changed`, `deleted`, `unchanged`), and `graph.changes`'s `parts` and `items` totals are strings.
+  The only JSON numbers on the wire are the program members `round`, `max_rounds` and `columns`,
+  which are bounded small constants and never stored values.
+- **Known deviation.** `graph.apply_batch` refusal diagnostics carry each entry's `index` as a JSON
+  number today (CONTRACT-016). Family L5 makes it a string, with a pure fixture, in the same change
+  that moves the size and validation refusals into the core.
+- **Hosts** keep these as text, or as an exact platform type (Python `int` and `Decimal`, Go
+  `string`, `bigint` or a decimal type in TypeScript, Rust integer and decimal types). Never a JS
+  `number`, a Go `float64` or a `Date` (AGENTS.md, ADR-001).
+
+A pure fixture for each operation that returns a count or a stored number shows the string carrier
+(for the graph writes, the stage 2 fixtures and family L5).
+
+### Structural limits
+
+The shared logic bounds the work of every call with its own structural limits. These bounds
+replace any host-side memory cap: a host on a native interface sets no memory limit on the logic,
+and the Go host drops `CatalogOptions.WeftMemory` and its instance pool with wazero (ADR-015 D11).
+
+| Limit | Value today |
+|---|---|
+| Request bytes | Per operation (`max_request_bytes`): 1 MiB for the reads, `records.read`, `graph.changes` and `graph.reset_positions`; 8 MiB for `graph.apply`, `graph.closure.inspect`, installing and granting; 24 MiB for `catalog.accept`; 37,115,224 bytes for `graph.replace`; and the `graph.apply_batch` budget of CONTRACT-016 |
+| Program bytes | 64 MiB |
+| Results bytes | 48 MiB per `check` |
+| Statements per round | 256 |
+| JSON depth | 128 for requests and results, 130 for programs |
+| Rounds | `max_rounds`, per operation (table above) |
+| Transport | UMF's tagged transport limits on byte length, value count and depth, in every interface |
+
+- Over a limit, the logic returns an outcome, never a partial result. A request over its bound is
+  `refused` (`too_large` for `graph.replace` and `graph.apply_batch`, `invalid_request` otherwise).
+  A program the logic would emit over its bound is `refused` / `invalid`. A program or results
+  handed to `check` over its bound is `error` / `execution_obligation`.
+- A call into the logic cannot be cancelled once started (UMF SD-039 §3.7). Cancellation and
+  deadlines apply to statements, and the host decides whether to start the next call.
+- Stack overflow and allocation failure abort the process in every native interface. The depth
+  limits bound recursion.
+- These values belong to the logic and may change with its contract version. A host neither
+  repeats nor checks them.
 
 ### `truss-host/0.3`
 
-**Status:** implemented by the Python and Go hosts. The version belongs to each request, and a program echoes it. Weft
-CONTRACT-020 §2.1 lists which operation accepts which version. A host that sends 0.1 and 0.2 stays
-as it is: it gets the same programs, and Weft refuses it only the three copy store operations, the three
-installing ones (§15) and the fixed body check of `graph.closure.inspect`.
+**Status:** implemented by the Python and Go hosts. The version belongs to each request, and a
+program echoes it. The table above lists which operation accepts which version. A host that sends
+0.1 and 0.2 stays as it is: it gets the same programs, and it is refused only the copy store
+operations, the installing ones and the fixed body check of `graph.closure.inspect`.
 
-Before a host sends 0.3 with any operation it does all of the following, as Weft CONTRACT-020
-defines it:
-
-| Duty | Weft CONTRACT-020 |
-|---|---|
-| The program member `setup` and the obligation `transaction_setup` | §2.9 |
-| The obligation `checked_savepoint`, in place of `operation_savepoint` | §14 |
-| The cleanup after a refusal, an error or a stop, with the signal `transaction_unusable` | §14 |
-| The obligation `stream_rows`, with the row check as a third function | §14.2 |
-| Commands with several statements, if the host offers the installing steps | §15 |
-
-It also refuses a Weft binding that reports an older protocol. In these programs `setup` takes the
-place of a `truss.runtime_digest` that the host sets on its connection. For custody, CONTRACT-007
-still wins: a host whose own savepoint encloses the operation runs the checks before it ends it.
+Before a host sends 0.3 with any operation it implements every obligation of the table, and
+commands if it offers the installing steps. It also refuses a binding that reports an older
+protocol. In these programs `setup` takes the place of a `truss.runtime_digest` that the host sets
+on its connection. For custody, CONTRACT-007 still wins: a host whose own savepoint encloses the
+operation runs the checks before it ends it.
 
 ### Operation set
 
 | Operation | Truss API | Status |
 |---|---|---|
-| `installation.inspect` | `inspect_installation` | Slice 1: Weft operation and all four hosts |
-| `object.read` | `read_object` | Next; Weft engine read exists, Truss envelope to be added |
-| `catalog.view` | `view_catalog` | Planned; Python logic to move to Weft |
+| `installation.inspect` | `inspect_installation` | Slice 1: all four hosts |
+| `object.read` | `read_object` | Next; engine read exists, Truss envelope to be added |
+| `catalog.view` | `view_catalog` | Planned; Python logic moves to the shared logic (L2) |
 | `catalog.accept` | `accept_catalog` | Experimental in the Go bootstrap with a prepared bundle |
-| `group.apply` | `apply_group` | Planned; mutation, gated by installed closure qualification. CONTRACT-016 adds key-addressed put and delete |
+| `group.apply` | `apply_group` | Planned; mutation, gated by the routine closure check. CONTRACT-016 adds key-addressed put and delete |
 | `import.apply` | `import_objects` | Planned; mutation, gated as above |
 | `feed.read`, `feed.ack` | `read_feed`, `ack_feed` | Planned |
 | `history.read` | `read_history` | Planned |
@@ -236,7 +400,7 @@ still wins: a host whose own savepoint encloses the operation runs the checks be
 | `history.revisions` | `entity_revisions` | Proposed (CONTRACT-016) |
 | `feed.read_after` | `read_feed_after` | Proposed (CONTRACT-016) |
 | `graph.replace`, `graph.changes`, `graph.reset_positions` | `replace`, `changes`, `reset_positions` | Experimental in Go on copy stores (ADR-013) |
-| `graph.apply_batch` | `apply_batch` | Installed database entry for copy stores. Host execution requires the Weft compile/check pair (CONTRACT-016) |
+| `graph.apply_batch` | `apply_batch` | Installed database entry for copy stores. Host execution requires the compile/check pair (CONTRACT-016) |
 | `installation.install`, `module_access.grant` | `install`, `configure_access` | Experimental in Go for a fresh private database (below) |
 
 Names are snake_case in Python and the Rust CLI, camelCase in TypeScript, and
@@ -269,7 +433,10 @@ form (`truss inspect-installation`).
 
 ### Go module
 
-**Status:** experimental (ADR-013). Go implements the API below, `InspectInstallation` and `RunOperation`.
+**Status:** experimental (ADR-013), and held (ADR-015 D16). Go implements the API below, `InspectInstallation` and `RunOperation`.
+This section describes the held host on Weft under wazero. The one change of ADR-015 D11 moves it
+to UMF's Go package; that change removes `CatalogOptions`, the catalog bundle and package
+`local`'s Weft cache, and updates this section.
 
 Package `truss` (`github.com/DocumentDrivenDX/truss/hosts/go`) works on the caller's `pgx`
 transaction and never begins or settles it. The transaction must be `READ COMMITTED`, and the
@@ -398,7 +565,8 @@ the deferred catalog completion check as the registrar before restoring the admi
 Installation preserves the session time zone and works with a non-UTC server default.
 A copy store that Python installed can be used from Go.
 
-**Weft's memory.** Each call has exclusive use of an instance. The host limits its linear
+**Weft's memory (held host only).** On UMF's Go package the core's structural limits bound each
+call and the host sets no memory limit ("Structural limits"). Until then: each call has exclusive use of an instance. The host limits its linear
 memory with `CatalogOptions.WeftMemory`. Concurrent calls can each use the full limit.
 The host sets no concurrency limit. The default is 512 MiB (ADR-013 D2). A 16 MiB set of many small items can need 422 MiB. A trap or allocation failure returns
 `*OutcomeError` with class `execution_obligation` and nothing is stored. The host keeps up
@@ -782,7 +950,48 @@ and the expected outcome. Every host runs the same cases through its host CLI,
 which exercises its public API, against an owned pgserver cluster (AGENTS.md).
 Host-native tests additionally cover what a CLI cannot show, such as custody of
 a caller-supplied transaction. A host's receipt names the
-host, driver version, Weft version, PostgreSQL version and platform.
+host and its version, the driver version, the release of the shared logic and its contract
+versions (ADR-015 D9), the PostgreSQL version and the platform (ADR-015 D6).
+
+#### Parity scope
+
+Parity covers every operation of the program-contract table, not only `installation.inspect`
+(ADR-015 D6, V2).
+
+- **Database cases** live in `fixtures/truss-db/`, in UMF's fixture format. Each holds a setup,
+  one host action (`{"name": "truss", "operation": …, "input": …}`), the expected outcome, the
+  expected canonical dump and the clause of this or another contract it covers.
+- **Every host runs every case** through its public interface with UMF's database harness at the
+  pinned revision and UMF's one comparison function, on every PostgreSQL version it claims
+  (ADR-012). Python supplies its actions in process. Rust, TypeScript and Go supply them through
+  their host CLIs, with one `--actions` provider for all three.
+- **A case passes** when the outcome compares equal and the canonical dump compares equal.
+  Comparing CLI output with CLI output, as CONTRACT-015-AC3 does today, is the inspect-only
+  subset and is retired when the harness runs the four CLIs.
+- **Pure cases** (no database) live with the storage crate in UMF and pass in UMF's CI through
+  every interface (ADR-015 D6). They are not repeated here.
+- A host claims an operation only when it passes every database case of that operation. A host
+  that passes none is listed as not supporting it, not as failing.
+
+#### Thinness scope
+
+The thinness check (`scripts/check-host-thinness.py`, CONTRACT-015-AC7) covers every host source
+(ADR-015 V3): `hosts/rust/src`, `hosts/go` except tests, `hosts/typescript/src` and `bin`, and
+each Python module that runs an operation (`host_operations.py`, `host_cli.py`, `installation.py`,
+`graph.py`, `graph_closure.py`, and every module a family's switch moves onto the shared logic).
+It fails on any of:
+
+- SQL text, other than the platform-process proofs of package `local` that it lists exactly;
+- planning, validation, decoding or encoding of stored values, or paging and merging of rows;
+- reading a SQLSTATE or constraint name for anything but passing it on;
+- calling an operation's functions out of the order of its program contract, or calling a
+  function that is not in it;
+- reaching Weft or an installed routine directly for an operation whose family has moved.
+
+A family's Python modules enter the check in the pull request that switches that family
+(ADR-015 D17). Exemptions name a file and a reason, and each names the change that removes
+it. The held Go host's `apply_batch.go` and `replace.go` validation and its bulk path are exempt
+until the one change of ADR-015 D11 and its follow-up remove them.
 
 #### Slice 1 acceptance (`installation.inspect`)
 
@@ -804,8 +1013,8 @@ Tests cite these IDs with `@covers`.
 - **CONTRACT-015-AC6**: every host CLI exits 0 with the envelope, 1 when the
   database is unreachable, 3 when nothing is configured, and never prints the
   password.
-- **CONTRACT-015-AC7**: host sources hold no SQL text or result decoding
-  (`scripts/check-host-thinness.py`).
+- **CONTRACT-015-AC7**: host sources hold no SQL text, planning, validation, decoding or SQLSTATE
+  classification, within the thinness scope above (`scripts/check-host-thinness.py`).
 
 The commands are in `hosts/README.md`; CI is `.github/workflows/hosts.yml`.
 
@@ -814,28 +1023,30 @@ The commands are in `hosts/README.md`; CI is `.github/workflows/hosts.yml`.
 - CONTRACT-007 and ADR-008 govern custody. Where this contract and CONTRACT-007
   differ on custody, CONTRACT-007 wins.
 - CONTRACT-010 governs value transport inside `input` and `value`.
-- The protocol string is `truss-host/<major>.<minor>`. A host refuses a Weft
-  binding with a different major version. Minor versions add operations or
-  optional fields only.
-- Each Weft operation's own request and result schemas are versioned in Weft.
-  This contract fixes only the envelope and the host obligations.
+- The protocol string is `truss-host/<major>.<minor>`. A host refuses a binding
+  with a different major version. Minor versions add operations, optional fields or obligations
+  only.
+- Each operation's own request and result schemas are versioned with the shared logic, in Weft
+  until its family moves and in UMF's Truss storage crate after. This contract fixes the
+  envelope, the program contracts, the obligations and the classifier input.
 
 ## Error Semantics
 
 | Situation | Outcome |
 |---|---|
-| Compile refuses the request | `refused` with Weft's code; nothing is executed |
+| Compile refuses the request | `refused` with the logic's code; nothing is executed |
+| Request, program or results over a structural limit | As "Structural limits": `refused` for a request or an emitted program, `error` / `execution_obligation` for what the host hands to `check` |
 | Unknown obligation in a program | `error` / `execution_obligation`, before any statement runs |
 | Observed column count differs from `columns` | `error` / `execution_obligation` |
-| Native error, SQLSTATE `P1403` | `refused` / `authorization_denied` |
-| Native error, any other SQLSTATE | `error` / `native`, with the SQLSTATE |
+| Native error | The check decides, from the SQLSTATE and constraint name ("Native failures"). Today: `P1403` is `refused` / `authorization_denied`, `55P03` is `refused` / `busy` at the sites that say so, any other is `error` / `native` with the SQLSTATE |
 | Transport lost or outcome unknown | `error` / `transport_lost`; never `ok` |
 | Cancellation or deadline | `error` / `cancelled` or `deadline` |
 | Check detects a malformed result or a changed program digest | `error` / `execution_obligation` |
 | Continuation rounds exceed `max_rounds` | `error` / `execution_obligation` |
 
 After any `error`, the host has rolled back to the operation savepoint when the
-connection is still usable. The caller's transaction is left to the caller.
+connection is still usable, or added `transaction_unusable` when it could not confirm that. The
+caller's transaction is left to the caller.
 
 ## Examples
 
