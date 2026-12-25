@@ -74,6 +74,9 @@ archive.
 python scripts/check-go-host.py [--python PATH] [--with-local] [--no-test]
 ```
 
+`scripts/release-go-host.py --dry-run` builds the release-only commit on top of that command and
+smoke-tests `go get` of it; see [hosts/go/README.md](go/README.md#releases).
+
 The application developer uses the matching `umf-truss` Python preparer once
 per release or catalog change. Repeat `--document REVISION FILE` in source order.
 The document supplies its own ID. The default acceptance settings come from
