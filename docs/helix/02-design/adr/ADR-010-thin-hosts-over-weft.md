@@ -3,7 +3,7 @@ ddx:
   id: ADR-010
   type: adr
   activity: design
-  status: accepted
+  status: superseded
   authoring:
     home: repo
   links:

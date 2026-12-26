@@ -11,8 +11,9 @@ logic.
 
 ADR-015 sets the direction: hosts become minimal native I/O with all logic in shared Rust from UMF,
 reached through one interface per language (Python native wheel, TypeScript WebAssembly, Go cgo over
-a C ABI). Go is held until UMF has a Go interface (D16). CONTRACT-015 and the thinness check are
-re-scoped in a later slice, so this README and CONTRACT-015 differ until then.
+a C ABI). Go is held until UMF has a Go interface (D16). CONTRACT-015 already reflects ADR-015
+(re-scoped in Truss PR 168) and marks its target thinness scope not yet checked; only
+`scripts/check-host-thinness.py` awaits re-scoping.
 
 | Host | Directory | Driver | Weft binding | CLI |
 |---|---|---|---|---|

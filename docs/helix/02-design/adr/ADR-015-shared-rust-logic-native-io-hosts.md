@@ -33,11 +33,11 @@ ddx:
 
 | Field | Value |
 |-------|-------|
-| Status | **Accepted on 2026-12-25.** Every question was decided by the owner on 2026-12-23. The rule in D1 is the owner's answer. D3, D13 and D14 record the owner's rulings (D13 after the threat model in PR 154), and D15 to D20 record the owner's answers to the remaining questions. D2 follows UMF ADR-010 (UMF PR 354, merged at `3e618b59`, 2026-12-25), whose decision 5 records the Truss storage crate (D3). UMF SD-039 (UMF PR 403, merged) designs the Go interface. UMF PR 405 marked UMF ADR-010 and SD-039 accepted. The D12 edits are made in this change and in Truss PR 168 (CONTRACT-015) and Truss PR 176, which carries the prerequisite-8 document edits (ADR-011 D8, CONTRACT-016, FEAT-009), which merge before it. |
+| Status | **Accepted on 2026-12-25.** Every question was decided by the owner on 2026-12-23. The rule in D1 is the owner's answer. D3, D13 and D14 record the owner's rulings (D13 after the threat model in PR 154), and D15 to D20 record the owner's answers to the remaining questions. D2 follows UMF ADR-010 (UMF PR 354, merged at `3e618b59`, 2026-12-25), whose decision 5 records the Truss storage crate (D3). UMF SD-039 (UMF PR 403, merged) designs the Go interface. UMF PR 405 marked UMF ADR-010 and SD-039 accepted. The D12 edits are made in this change and in Truss PR 168 (CONTRACT-015) and Truss PR 176, which carries the prerequisite-8 document edits (ADR-011 D8, CONTRACT-016, FEAT-009), which merged before it. |
 | Date | 2026-12-23; accepted 2026-12-25 |
 | Decider | Project owner |
 | Drafted by | Claude Code agent |
-| Supersedes | [ADR-010](ADR-010-thin-hosts-over-weft.md) in full and the remaining decisions of [ADR-001](ADR-001-language-and-portable-core.md), once accepted |
+| Supersedes | [ADR-010](ADR-010-thin-hosts-over-weft.md) in full and the remaining decisions of [ADR-001](ADR-001-language-and-portable-core.md) |
 | Amends | [ADR-003](ADR-003-conforming-implementations-and-shared-contracts.md): its 2026-10-17 Bun-free amendment, its 2026-10-15 key-derivation amendment (D15) and its "Amended by ADR-010" block. [ADR-011](ADR-011-graph-interface-over-umf.md): D8 stays; its routine closure check is re-scoped to the routines and privileges that survive (D13). [ADR-013](ADR-013-embedded-go-library.md): Go reaches the logic through cgo over a C ABI (D11). AGENTS.md: the boundary and decisions in force (D12) |
 | Plan | [shared-rust-logic-plan.md](../shared-rust-logic-plan.md) |
 

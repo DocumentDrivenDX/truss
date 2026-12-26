@@ -33,7 +33,7 @@ ddx:
 | Date | 2026-12-12 |
 | Decider | Project owner |
 | Amends | ADR-010 D4, Go row: Weft runs as WebAssembly, not through cgo. ADR-002: a copy store keeps no history (D1) |
-| Amended by | [ADR-015](ADR-015-shared-rust-logic-native-io-hosts.md) D11, once accepted: Go will reach the shared logic through cgo over a C ABI once UMF's Go interface (SD-039) exists. Until then Go is held as it is and D2 stays in effect (ADR-015 D11, D16) |
+| Amended by | [ADR-015](ADR-015-shared-rust-logic-native-io-hosts.md) D11 (2026-12-25): Go will reach the shared logic through cgo over a C ABI once UMF's Go interface (SD-039) exists. Until then Go is held as it is and D2 stays in effect (ADR-015 D11, D16) |
 | Related | [CONTRACT-015 §Go module](../contracts/CONTRACT-015-host-interface.md#go-module) has the planned Go API |
 
 ## Problem
