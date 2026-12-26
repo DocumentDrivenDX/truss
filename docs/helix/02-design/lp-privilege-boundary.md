@@ -3,9 +3,9 @@
 **Status** Design for family LP (ADR-015 D13; plan, "Stage 3 prerequisites"). LP.2 builds it in the
 UMF crate's SQL after L1.a; LP.3 runs the Python host under it. Documents and a measurement script
 only. No installed SQL changes here. The mechanism is proposed for acceptance. Its cost is not yet
-accepted: section 8 measured it on a real store, found that one-document writes exceed ADR-015
-D18's 0.08 ms budget, and proposes a change that LP.2 must measure first. Whether that budget
-applies to one-document writes is the owner's decision (section 8, "The bar").
+accepted: D18's bar applies per document in grouped writes, and section 8 could not resolve the
+groups. One-document writes add about 1 ms, a known cost of single writes that does not fail the
+design. Section 8 also proposes a change that LP.2 must measure first.
 
 Roles are named by function: *owner*, *registrar*, *installer*, *administrator*, *module reader*,
 *module writer*, *person* (a login role), *host*. Privilege classes T, R, F, B, H, P, M and I are
@@ -330,14 +330,9 @@ whole batch. Before each family switches, it is measured against today's path, a
 set-based statement (reversal condition 2)." ADR-014 G4 states the same budget for the whole
 small-change cost per document.
 
-The bar can be read two ways, and the owner is deciding which applies:
-
-- **Per document in grouped writes.** The budget is the cost per document of a set-based batch.
-  The figures that test it are the 10- and 100-document groups.
-- **A ceiling on single writes too.** The budget also bounds a write of one document. The figures
-  that test it are the one-document writes as well as the groups.
-
-This document does not settle the reading. It reports the figures for both.
+D18 reads the bar per document in grouped writes, against today's path. The figures that test it
+are the 10- and 100-document groups. A one-document write is not held to 0.08 ms: what LP adds to
+it is a known cost of single writes, recorded here, and it does not fail the design.
 
 LP adds no logic of its own. It adds the policies' share to every host statement that L2 and L5
 issue. This section therefore reports two things:
@@ -462,14 +457,12 @@ evidence.
 
 ### What the numbers mean
 
-- **One-document writes exceed the budget.** Every resolved one-document figure is +0.9 to +1.8 ms
-  per document, 11 to 23 times the 0.08 ms budget. That is a miss if the budget is also a ceiling
-  on single writes. It is not a test of the bar if the budget applies only per document in grouped
-  writes. The unresolved ones have medians in the same range.
-  Issuing the write as one statement with data-modifying CTEs does not change this.
+- **One-document writes carry a known cost.** Every resolved one-document figure is +0.9 to
+  +1.8 ms, on a write that takes 20 to 24 ms today. The unresolved ones have medians in the same
+  range. Issuing the write as one statement with data-modifying CTEs does not change this. D18 does
+  not hold single writes to 0.08 ms, so this is a known cost, not a miss.
 - **Set-based groups show no measurable overhead, but they are not shown to meet the budget.**
-  Under either reading these figures count. The
-  100-document group is unresolved within ±0.12 ms, and the 10-document group is unresolved with
+  These are the figures D18 judges. The 100-document group is unresolved within ±0.12 ms, and the 10-document group is unresolved with
   medians of +0.03 to +0.14 ms. The spread is wider than the budget, so this run cannot say either
   meets it.
 - **Reads add +0.18 to +0.63 ms per statement** where resolved, more at 300 modules than at 100.
@@ -489,17 +482,15 @@ evidence.
   `INSERT ... RETURNING` also applies the `SELECT` policy. The client-side overhead is larger
   than the server-side sum of these parts. Under this machine's load that gap is not explained.
 - **Today's path** costs 20 to 24 ms per one-document write from the Python client, and 1.0 to
-  1.1 ms per document in a 100-document group. Against that, the policies add a few percent. The
-  budget is 0.08 ms, though, and the policies alone exceed it for one-document writes.
+  1.1 ms per document in a 100-document group. Against that, the policies add a few percent.
 - **The first statement on a new connection is unresolved**: spreads of 20 to 226 ms against
   medians of +2.3 to +3.1 ms.
 - **The loop predicate is rejected.** It costs about the same at 25% enrolment and grows with the
   whole store rather than with the session's enrolment.
 
-**Verdict on cost: the run cannot show that the design meets D18 under either reading.** For
-groups the figures are unresolved. For one-document writes the policies exceed the budget, which
-fails D18 if the budget is a ceiling on single writes too; the owner is deciding that reading. LP
-is not ready to be accepted on cost.
+**Verdict on cost: the run cannot show that the design meets D18.** The group figures, which D18
+judges, are unresolved. The one-document cost of about 1 ms is a known cost of single writes. LP is
+not ready to be accepted on cost until a group run resolves under the budget.
 
 ### Proposed change, to be measured before acceptance
 
@@ -520,8 +511,8 @@ Writes check each row with a per-type predicate, and only reads use the per-stat
 Estimated from the server-side parts, a one-document create would add about 20 µs and an update
 about 80 µs at 75 enrolled modules. That is an estimate, not a measurement. LP.2 adds this form to
 the script (`--predicate per-row`) and repeats the client runs at 100 and 300 modules, on a quiet
-machine. LP is accepted on cost only if those runs resolve group writes under the budget,
-and one-document writes too if the owner reads D18 as a ceiling on single writes.
+machine. LP is accepted on cost only if those runs resolve the 10- and 100-document group writes
+under the budget per document. The one-document figures are recorded as the known cost of single writes.
 
 Rules for the shared logic that follow from these runs, whichever predicate is chosen:
 
@@ -617,8 +608,6 @@ None of these changes the mechanism.
   is not measured.
 - **The estimator.** Section 8's figures are differences of medians from a revision that did not
   save per-round samples. They are not recomputed as medians of paired differences.
-- **Which reading of D18 applies** (per document in grouped writes, or a ceiling on single writes
-  too). The owner is deciding.
 - **Noise.** The runs shared the machine with other workers at load averages of 48 to 97. Many
   figures are unresolved for that reason, including the 10- and 100-document groups and the first
   statement on a new connection. The gap between client-side overhead and the server-side parts is

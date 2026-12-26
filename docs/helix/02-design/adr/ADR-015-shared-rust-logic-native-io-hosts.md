@@ -526,6 +526,13 @@ path, and ADR-014's 0.08 ms-per-document small-change budget is the bar. A
 family that misses it keeps one generated set-based statement (reversal
 condition 2).
 
+The bar is read per document in grouped writes, against today's path (owner
+ruling, 2026-12-25). A family's grouped writes of 10 and 100 documents must add
+no more than 0.08 ms per document over today's path for the same group. A write
+of one document is not held to 0.08 ms. Its added cost is a known cost of single
+writes and is recorded with the family's measurement; LP's policies, for
+example, add about 1 ms to a one-document write that takes about 20 ms today.
+
 ### D19. Node and Bun only for the TypeScript host (owner ruling, 2026-12-23)
 
 Node and Bun may be used in this repository only by the TypeScript host, its
