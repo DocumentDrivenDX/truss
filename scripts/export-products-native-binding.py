@@ -5,6 +5,7 @@ No protected RR/bulk claim. Role setup is installation operations; objects and
 catalog acceptance use actual public Truss APIs. Never infer allocated IDs.
 """
 import argparse
+from contextlib import nullcontext
 import hashlib
 import json
 from pathlib import Path
@@ -19,7 +20,7 @@ from truss.groups import AuthoredValue,CreateObject,RootlessOwnership,GroupSucce
 from truss.catalog_runtime import _release,_pin_cursor
 
 
-def run(model_path,output,bun,*,bootstrap_source_epoch=False,install_seal_storage=False,register_action_store=False,register_preparation_program=False):
+def run(model_path,output,bun,*,bootstrap_source_epoch=False,install_seal_storage=False,register_action_store=False,register_preparation_program=False,database_uri=None):
     source_epoch=None;seal_storage=None;action_store=None
     output=output.resolve()
     if output.exists() and any(output.iterdir()):raise ValueError('New empty output directory required')
@@ -32,8 +33,8 @@ def run(model_path,output,bun,*,bootstrap_source_epoch=False,install_seal_storag
     content=original;document_sha256=hashlib.sha256(content).hexdigest()
     documents=(CatalogDocument(document['id'],document_sha256,content,document_sha256),)
     manifest,digest,_=_release()
-    with LocalPostgres(output/'postgres') as runtime:
-        params=psycopg.conninfo.conninfo_to_dict(runtime.info.connection_uri)
+    with (LocalPostgres(output/'postgres') if database_uri is None else nullcontext()) as runtime:
+        params=psycopg.conninfo.conninfo_to_dict(database_uri if runtime is None else runtime.info.connection_uri)
         with psycopg.connect(**params,autocommit=True,options='-c statement_timeout=10000') as admin:
             with transaction(admin) as (assembly,tx):installed=success(assembly.install_in_transaction(tx))
             admin.execute('CREATE ROLE products_person LOGIN')

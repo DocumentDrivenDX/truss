@@ -2,6 +2,7 @@
 """One folder per test run for PostgreSQL data; servers in it stop when the run ends or gets SIGTERM.
 
 Usage: server_root.py CMD... runs CMD with such a folder, named in TRUSS_TEST_SERVER_ROOT.
+CMD must not read from the terminal.
 """
 import atexit
 import os
@@ -18,10 +19,14 @@ import traceback
 _VARIABLE = 'TRUSS_TEST_SERVER_ROOT'
 
 
-def server_root():
+def server_root(parent=None):
     """The run's folder. The first process to ask owns it; its children inherit it."""
-    if _VARIABLE not in os.environ:
-        os.environ[_VARIABLE] = tempfile.mkdtemp(prefix='truss-tests-', dir=Path('/tmp').resolve())
+    if not os.environ.get(_VARIABLE):
+        if parent is None:
+            parent = Path(tempfile.gettempdir()).resolve()
+            if len(os.fsencode(parent / 'truss-tests-XXXXXXXX/host-XXXXXXXX/pgdata/.s.PGSQL.5432')) >= 104:
+                parent = Path('/tmp').resolve()
+        os.environ[_VARIABLE] = tempfile.mkdtemp(prefix='truss-tests-', dir=parent)
         atexit.register(_close, Path(os.environ[_VARIABLE]))
         signal.signal(signal.SIGTERM, _interrupt)
     return Path(os.environ[_VARIABLE])
@@ -34,8 +39,10 @@ def run(command, **variables):
         try:
             return child.wait()
         finally:
-            if child.returncode is None:
+            try:
                 os.killpg(child.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
 
 
 def _interrupt(signum, frame):

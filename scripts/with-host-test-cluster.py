@@ -7,7 +7,7 @@ Usage: with-host-test-cluster.py -- CMD...
 Starts a cluster in a new temporary directory on a Unix socket only (no TCP
 listener), exports TRUSS_TEST_DATABASE_URL (the admin URL for the `postgres`
 database), runs CMD, then stops the cluster and deletes its directory. Tests
-create and drop their own databases.
+create and drop their own databases. CMD must not read from the terminal.
 
 The cluster comes from pgserver when it is importable. Otherwise, set
 TRUSS_PG_BIN to a directory holding `initdb` and `pg_ctl` (for example

@@ -9,12 +9,15 @@ import tempfile
 import unittest
 
 from server_root import server_root
+from native_fixture import DatabaseFixture
 
 _ROOT = Path(__file__).resolve().parents[3]
 
 
 class ActionStoreNativeTests(unittest.TestCase):
     def test_register_commit_reopen_retry_and_public_products(self):
+        fixture = DatabaseFixture()
+        self.addCleanup(fixture.close)
         spec = importlib.util.spec_from_file_location(
             'products_action_store_workflow',
             _ROOT / 'scripts/export-products-native-binding.py',
@@ -26,7 +29,7 @@ class ActionStoreNativeTests(unittest.TestCase):
             output = Path(directory) / 'products'
             with contextlib.redirect_stdout(io.StringIO()):
                 module.run(model, output, shutil.which('bun') or 'bun',
-                           bootstrap_source_epoch=True, register_action_store=True)
+                           bootstrap_source_epoch=True, register_action_store=True, database_uri=fixture.connection_uri)
             report = json.loads((output / 'receipt.json').read_bytes())
             self.assertEqual(report['nativeObjectIds'], ['1', '2'])
             self.assertEqual(report['actionStore']['bindingCorrespondence'], 'matches')
