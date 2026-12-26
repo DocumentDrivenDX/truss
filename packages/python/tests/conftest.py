@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
+import importlib
 import os
 from pathlib import Path
 
@@ -34,7 +35,7 @@ UMF_ACCESS_MODULES = {'test_temporal_engine_native', 'test_temporal_target_relea
 
 def _has_umf_access():
     try:
-        import umf_access  # noqa: F401
+        importlib.import_module('umf_access')
         return True
     except ImportError:
         return False

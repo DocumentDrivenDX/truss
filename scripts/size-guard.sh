@@ -12,8 +12,7 @@ while IFS=$'\t' read -r -d '' meta f; do
     allowed=0
     while IFS= read -r pat; do
       case "$pat" in ''|'#'*) continue ;; esac
-      # shellcheck disable=SC2254
-      case "$f" in $pat) allowed=1; break ;; esac
+      if [[ $f == $pat ]]; then allowed=1; break; fi
     done < .size-allowlist
     if [ "$allowed" -eq 0 ]; then
       echo "size-guard: $f is $size bytes (> 1 MiB) and not in .size-allowlist" >&2

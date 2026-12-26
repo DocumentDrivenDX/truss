@@ -8,7 +8,7 @@ from truss import host_operations
 
 try:
     import psycopg
-except ImportError:  # pragma: no cover
+except ImportError:
     psycopg = None
 
 ADMIN = os.environ.get('TRUSS_TEST_DATABASE_URL')

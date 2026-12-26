@@ -33,7 +33,7 @@ fn validate(e: &umf_core::Engine, src: &Value, id: &Value, vals: &Value, dv: &um
         if std::env::var("UMF_DEBUG").is_ok() { match &body { Ok(b) => eprintln!("body: {}", umf_core::serialization::write_json_value(b, umf_core::serialization::Format::Json, &mut Context::ordinary()).map(|t| t.to_utf8().unwrap_or_default()).unwrap_or_default()), Err(er) => eprintln!("err {} {}", er.code, er.message.to_utf8().unwrap_or_default()) } }
         return match body { Ok(b) => get(&b, "validation").and_then(|v| get(v, "valid")) == Some(&Value::Bool(true)), Err(_) => false };
     }
-    #[allow(unreachable_code)]
+    #[cfg(not(feature = "patched"))]
     true
 }
 
