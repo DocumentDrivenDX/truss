@@ -2,25 +2,22 @@
 import json
 import os
 from pathlib import Path
-import tempfile
 import unittest
 import psycopg
-from truss import (LocalPostgres,Ok,Error,adopt_psycopg_host,
+from native_fixture import class_database,own_server
+from truss import (Ok,Error,adopt_psycopg_host,
                    create_reference_assembly,CatalogRuntimeConfiguration,CatalogDocument,ModuleAccessBatchRefused)
 from test_catalog_relational_support import relational_document
 
 class PublicCatalogRuntimeTests(unittest.TestCase):
+    isolated_server=False
     @classmethod
     def setUpClass(cls):
-        cls.root=Path(tempfile.mkdtemp(prefix='truss-public-catalog-'))
-        cls.runtime=LocalPostgres(cls.root/'data')
-        cls.addClassCleanup(cls.cleanup)
-        cls.runtime.__enter__();cls.info=cls.runtime.info
-    @classmethod
-    def cleanup(cls):
-        cls.runtime.__exit__(None,None,None)
-        import shutil
-        shutil.rmtree(cls.root)
+        if cls.isolated_server:
+            runtime=own_server()
+            cls.addClassCleanup(runtime.close)
+            cls.info=runtime.__enter__().info
+        else:cls.info=class_database(cls)
     def setUp(self):
         self.consumer_connections=[]
         self.admin=psycopg.connect(**psycopg.conninfo.conninfo_to_dict(self.info.connection_uri),autocommit=True,options='-c statement_timeout=10000')

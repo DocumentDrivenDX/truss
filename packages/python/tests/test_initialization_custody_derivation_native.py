@@ -1,7 +1,5 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 from contextlib import contextmanager
-import os
-from pathlib import Path
 import re
 import unittest
 from unittest.mock import patch
@@ -56,13 +54,10 @@ class _NoClockCursor:
 
 class InitializationCustodyDerivationNativeTests(unittest.TestCase):
     def setUp(self):
-        worker = os.environ.get('TRUSS_NATIVE_WORKER')
-        if not worker:
-            raise RuntimeError('JH derivation requires campaign-owned TRUSS_NATIVE_WORKER')
-        self.fixture = DatabaseFixture(Path(worker))
-        self.addCleanup(self.fixture.cleanup)
+        self.fixture = DatabaseFixture()
+        self.addCleanup(self.fixture.close)
         self.connection = psycopg.connect(
-            self.fixture.get_uri(), autocommit=False, options='-c statement_timeout=10000')
+            self.fixture.connection_uri, autocommit=False, options='-c statement_timeout=10000')
         self.addCleanup(self.connection.close)
         self.addCleanup(self.connection.rollback)
         self.connection.execute("SELECT set_config('DateStyle','ISO, YMD',true)")

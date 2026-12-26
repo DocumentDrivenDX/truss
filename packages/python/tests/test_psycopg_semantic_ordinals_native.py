@@ -1,50 +1,17 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-from pathlib import Path
-import os
-import shutil
-import subprocess
-import tempfile
 import unittest
 from unittest.mock import patch
 import psycopg
+from native_fixture import class_database
 from truss import Ok, Error, adopt_psycopg_host
 from truss._operation_ordinal import OperationOrdinalIssuer
-from truss._server_profile import server_version_admitted
 import truss.psycopg_host as host_module
 
 class SemanticOrdinalTests(unittest.TestCase):
     @classmethod
-    def run_pg(cls, name, *args):
-        subprocess.run([str(cls.pgbin/name), *args], check=True,
-                       capture_output=True, text=True, timeout=60)
-
-    @classmethod
     def setUpClass(cls):
-        cls.root = Path(tempfile.mkdtemp(prefix='truss-role-', dir='/tmp'))
-        cls.data = cls.root/'data'
-        cls.socket = cls.root/'socket'
-        cls.pgbin = Path(os.environ['TRUSS_CENSUS_POSTGRES_BIN'])
-        cls.database = 'postgres'
-        cls.start_attempted = False
-        cls.addClassCleanup(cls.cleanup_owned_server)
-        cls.socket.mkdir()
-        cls.run_pg('initdb', '-D', str(cls.data), '-U', 'postgres', '--auth=trust', '--encoding=UTF8')
-        cls.start_attempted = True
-        cls.run_pg('pg_ctl', '-D', str(cls.data), '-l', str(cls.root/'server.log'), '-w',
-                   '-o', f"-h '' -k {cls.socket}", 'start')
-        with psycopg.connect(host=str(cls.socket), user='postgres', dbname=cls.database) as conn:
-            actual = conn.execute('SHOW server_version_num').fetchone()[0]
-            if not server_version_admitted(actual):
-                raise RuntimeError(f'Expected PostgreSQL 18.6+, got {actual}')
-
-    @classmethod
-    def cleanup_owned_server(cls):
-        if cls.start_attempted:
-            try:
-                cls.run_pg('pg_ctl', '-D', str(cls.data), '-w', '-m', 'immediate', 'stop')
-            except Exception as error:
-                raise RuntimeError(f'Shutdown unconfirmed; retained {cls.root}') from error
-        shutil.rmtree(cls.root)
+        fixture = class_database(cls)
+        cls.socket, cls.database = fixture.socket_directory, fixture.name
 
     def setUp(self):
         self.connection = psycopg.connect(host=str(self.socket), user='postgres',

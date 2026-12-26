@@ -5,7 +5,7 @@ import argparse,zipfile
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 p=argparse.ArgumentParser(description=__doc__);p.add_argument('--output',required=True,type=Path);a=p.parse_args()
-paths=[ROOT/'scripts/run-hf-conformance.py',ROOT/'scripts/native_fixture.py']
+paths=[ROOT/'scripts/run-hf-conformance.py']
 paths+=[q for q in (ROOT/'packages/python/tests').rglob('*') if q.is_file() and '__pycache__' not in q.parts and q.suffix!='.pyc']
 paths+=[ROOT/'packages/python'/name for name in ('LICENSE.md','LICENSE-MIT','LICENSE-APACHE')]
 a.output.parent.mkdir(parents=True,exist_ok=True)

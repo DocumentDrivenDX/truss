@@ -31,7 +31,7 @@ class InstallationObservationTests(unittest.TestCase):
 @unittest.skipUnless(WEFT_TRUSS_HOST,'needs a Weft binding exporting the truss-host pair (umf-weft 0.4.58+)')
 class NativeInstallationObservationTests(NativeBoundaryFixture,unittest.TestCase):
     def setUp(self):
-        self.host=connect_pg8000_host(user='postgres',database='postgres',unix_sock=self.kwargs['unix_sock'])
+        self.host=connect_pg8000_host(user='postgres',database=self.kwargs['database'],unix_sock=self.kwargs['unix_sock'])
     def tearDown(self):
         self.host.close()
     def test_absent_namespace_and_transaction_preservation(self):

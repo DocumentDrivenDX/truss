@@ -18,7 +18,7 @@ class EngineImportTests(base.ImportRuntimeTests):
         c,h,a,t=self.ready();context=a.import_context_in_transaction(t).value
         records=tuple(self.record(a,t,label=label) for label in labels)
         input=context.input(records,load_id='engine-load',asserted_origin=MapValue(entries=(MapEntry(key='x-initiated-by',value=TextValue(kind='string',text='adapter')),)))
-        params=psycopg.conninfo.conninfo_to_dict(self.runtime.info.connection_uri);params['user']='consumer';info=psycopg.conninfo.make_conninfo(**params)
+        params=psycopg.conninfo.conninfo_to_dict(self.info.connection_uri);params['user']='consumer';info=psycopg.conninfo.make_conninfo(**params)
         h.detach();c.rollback()
         return input,context,info
     def run_batches(self,input,info):

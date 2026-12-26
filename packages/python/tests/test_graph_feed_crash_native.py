@@ -15,6 +15,7 @@ import test_receipt_visibility_native as receipt_tests
 
 @unittest.skipUnless(hasattr(signal, 'SIGKILL'), 'needs SIGKILL')
 class GraphFeedCrashTests(graph_tests.GraphInterfaceTests):
+    isolated_server = True
     for _name in tuple(n for n in dir(graph_tests.GraphInterfaceTests) if n.startswith('test_')):
         locals()[_name] = None
     readonly = receipt_tests.ReceiptVisibilityTests.readonly

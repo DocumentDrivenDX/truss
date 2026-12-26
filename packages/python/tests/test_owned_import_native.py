@@ -98,7 +98,7 @@ class OwnedImportTests(base.OwnedObjectTests):
         cap=self.capability(assembly);context=cap.owned_import_context_in_transaction(tx).value
         records=self.aggregate(cap,tx,'engine')
         input=context.input(records,load_id='engine-owned',asserted_origin=MapValue(entries=()))
-        params=psycopg.conninfo.conninfo_to_dict(self.runtime.info.connection_uri);params['user']='consumer'
+        params=psycopg.conninfo.conninfo_to_dict(self.info.connection_uri);params['user']='consumer'
         host.detach();connection.rollback()
         result=run_import_batches(input,connection_info=psycopg.conninfo.make_conninfo(**params),documents=self.documents,
             bun_executable=os.environ.get('TRUSS_BUN_EXECUTABLE','bun'),statement_timeout_ms=10000,operation_timeout_ms=30000)

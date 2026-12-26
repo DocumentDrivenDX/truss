@@ -1,55 +1,18 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-import os
-import subprocess
-import tempfile
 import unittest
-from pathlib import Path
 import psycopg
 from psycopg import pq
+from native_fixture import class_database
 from truss.execution import Ok, Error, TransactionHandle
 from truss.psycopg_host import adopt_psycopg_host, PsycopgProfile
-from truss._server_profile import server_version_admitted
-
-
-def postgres_bin_for_profile(profile):
-    if not server_version_admitted(profile.server):
-        raise ValueError('Native tests require PostgreSQL18.6+')
-    variable = 'TRUSS_CENSUS_POSTGRES_BIN'
-    return Path(os.environ[variable])
 
 
 class PsycopgHostNativeTests(unittest.TestCase):
     selected_profile = PsycopgProfile()
     @classmethod
     def setUpClass(cls):
-        cls.worker_fixture = None
-        cls.database = 'postgres'
-        if os.environ.get('TRUSS_NATIVE_WORKER') and not getattr(cls, 'isolated_lifecycle', False):
-            from native_fixture import configure_shared_psycopg_fixture
-            configure_shared_psycopg_fixture(cls)
-            return
-        cls.directory = tempfile.TemporaryDirectory(prefix='truss-psy-', dir='/tmp')
-        cls.root = Path(cls.directory.name)
-        cls.data = cls.root/'data'
-        cls.socket = cls.root/'socket'; cls.socket.mkdir()
-        cls.pgbin = postgres_bin_for_profile(getattr(cls, 'selected_profile', PsycopgProfile()))
-        cls.run_pg('initdb', '-D', str(cls.data), '-U', 'postgres', '--auth=trust', '--encoding=UTF8')
-        cls.run_pg('pg_ctl', '-D', str(cls.data), '-l', str(cls.root/'server.log'), '-w',
-                   '-o', f"-h '' -k {cls.socket}", 'start')
-
-    @classmethod
-    def run_pg(cls, name, *args):
-        result = subprocess.run([str(cls.pgbin/name), *args], capture_output=True, text=True, timeout=60)
-        if result.returncode: raise RuntimeError(result.stderr[-1000:])
-
-    @classmethod
-    def tearDownClass(cls):
-        if cls.worker_fixture is not None:
-            cls.worker_fixture.cleanup()
-            cls.worker_fixture = None
-            return
-        try: cls.run_pg('pg_ctl', '-D', str(cls.data), '-w', '-m', 'immediate', 'stop')
-        finally: cls.directory.cleanup()
+        fixture = class_database(cls)
+        cls.socket, cls.database = fixture.socket_directory, fixture.name
 
     def setUp(self):
         self.connection = psycopg.connect(host=str(self.socket), user='postgres', dbname=self.database,

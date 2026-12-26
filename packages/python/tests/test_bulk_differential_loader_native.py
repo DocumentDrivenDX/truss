@@ -3,16 +3,16 @@ import base64
 import json
 import os
 import re
-import shutil
 import subprocess
-import tempfile
 import uuid
+from contextlib import closing
 from pathlib import Path
 
 import psycopg
 import pytest
 from psycopg import sql
-from truss import LocalPostgres, ModuleAccessGrant, Ok
+from native_fixture import DatabaseFixture
+from truss import ModuleAccessGrant, Ok
 
 from truss._bulk_load_catalog import BulkLoadRefused
 from truss._bulk_load_driver import load_single_transaction
@@ -45,14 +45,8 @@ BOTH_ACCEPTED = ('rec_num_alpha', 'rec_num_boundary', 'rec_bool_true', 'rec_bool
 
 @pytest.fixture(scope='module')
 def cluster():
-    root = Path(tempfile.mkdtemp(prefix='truss-s1b-loader-'))
-    runtime = LocalPostgres(root / 'data')
-    runtime.__enter__()
-    try:
-        yield runtime.info.connection_uri
-    finally:
-        runtime.__exit__(None, None, None)
-        shutil.rmtree(root, ignore_errors=True)
+    with closing(DatabaseFixture()) as fixture:
+        yield fixture.connection_uri
 
 
 @pytest.fixture(scope='module')

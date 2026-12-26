@@ -5,7 +5,8 @@ import tempfile
 import unittest
 from uuid import uuid4
 import psycopg
-from truss import LocalPostgres, Ok
+from native_fixture import class_database
+from truss import Ok
 from truss._migration_verify import structure
 from truss.migrations import RuntimeMigrations
 from truss.recovery_registry import HostRecoveryRegistry
@@ -16,18 +17,8 @@ class CurrentBaselineNativeTests(unittest.TestCase):
     source_label = 'fresh-baseline-20261102'
 
     @classmethod
-    def close_runtime(cls):
-        import shutil
-        cls.runtime.__exit__(None, None, None)
-        shutil.rmtree(cls.root, ignore_errors=True)
-
-    @classmethod
     def setUpClass(cls):
-        cls.root = Path(tempfile.mkdtemp(prefix='truss-current-baseline-'))
-        cls.runtime = LocalPostgres(cls.root / 'data')
-        cls.runtime.__enter__()
-        cls.addClassCleanup(cls.close_runtime)
-        cls.uri = cls.runtime.info.connection_uri
+        cls.uri = class_database(cls).connection_uri
 
     def setUp(self):
         self.database = 'baseline_' + uuid4().hex[:12]
@@ -46,8 +37,10 @@ class CurrentBaselineNativeTests(unittest.TestCase):
         finally:
             host.detach()
         self.admin.commit()
+        registry = tempfile.TemporaryDirectory(prefix='truss-current-baseline-')
+        self.addCleanup(registry.cleanup)
         self.tool = RuntimeMigrations(lambda: psycopg.connect(**self.params, autocommit=True),
-            HostRecoveryRegistry(self.root / (self.database + '.sqlite')))
+            HostRecoveryRegistry(Path(registry.name) / 'registry.sqlite'))
 
     def drop_database(self):
         with psycopg.connect(self.uri, autocommit=True) as admin:

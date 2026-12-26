@@ -2,15 +2,11 @@
 from datetime import datetime, timedelta, timezone
 import json
 from hashlib import sha256
-import os
 from pathlib import Path
-import shutil
-import subprocess
-import tempfile
 import unittest
 
 import psycopg
-from truss import LocalPostgres
+from native_fixture import class_database
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -18,54 +14,10 @@ ROOT = Path(__file__).resolve().parents[3]
 class TemporalCanonicalTextNativeTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.worker_fixture = None
-        cls.runtime = None
-        cls.root = None
-        worker = os.environ.get('TRUSS_NATIVE_WORKER')
-        if worker:
-            from native_fixture import DatabaseFixture
-            cls.worker_fixture = DatabaseFixture(Path(worker))
-            cls.addClassCleanup(cls.worker_fixture.cleanup)
-            uri = cls.worker_fixture.get_uri()
-        else:
-            cls.root = Path(tempfile.mkdtemp(prefix='truss-temporal-canonical-'))
-            cls.runtime = LocalPostgres(cls.root / 'data')
-            cls.addClassCleanup(cls.cleanup_owned_runtime)
-            cls.runtime.__enter__()
-            cls.original_pid = int((cls.runtime.directory / 'postmaster.pid').read_text().splitlines()[0])
-            if cls.original_pid <= 0:
-                raise RuntimeError('Original running postmaster PID required')
-            uri = cls.runtime.info.connection_uri
-        cls.connection = psycopg.connect(uri, autocommit=True, options='-c statement_timeout=10000')
+        cls.connection = psycopg.connect(class_database(cls).connection_uri, autocommit=True, options='-c statement_timeout=10000')
         cls.addClassCleanup(cls.connection.close)
         cls.connection.execute('CREATE SCHEMA truss')
         cls.connection.execute((ROOT / 'packages/python/src/truss/_catalog_runtime/query-temporal.sql').read_text(), prepare=False)
-
-    @classmethod
-    def cleanup_owned_runtime(cls):
-        proof = {'confirmed': False, 'dataDeleted': False, 'directory': str(cls.root)}
-        try:
-            cls.runtime.close()
-            pid = getattr(cls, 'original_pid', None)
-            if type(pid) is not int or pid <= 0:
-                raise RuntimeError('Original native PID unavailable; retain owned data')
-            status = subprocess.run([str(cls.runtime.psql_path.with_name('pg_ctl')), '-D',
-                                     str(cls.runtime.directory), 'status'],
-                                    capture_output=True, text=True, timeout=15, check=False)
-            absent = False
-            try:
-                os.kill(pid, 0)
-            except ProcessLookupError:
-                absent = True
-            proof.update(originalPostmasterPid=pid, originalPostmasterPidAbsent=absent,
-                         pgCtlStatus=status.returncode, pgCtlStdout=status.stdout, pgCtlStderr=status.stderr)
-            if status.returncode != 3 or not absent:
-                raise RuntimeError('Native cleanup uncertain; retain owned data')
-            proof['confirmed'] = True
-            shutil.rmtree(cls.root)
-            proof['dataDeleted'] = not cls.root.exists()
-        finally:
-            print('temporal-canonical-cleanup ' + json.dumps(proof, sort_keys=True))
 
     def canonical(self, kind, token):
         return self.connection.execute('SELECT truss.query_temporal_canonical_text(%s,%s)', (kind, token)).fetchone()[0]

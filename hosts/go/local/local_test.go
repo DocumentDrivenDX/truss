@@ -25,6 +25,18 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+func TestMain(m *testing.M) {
+	if os.Getenv("TRUSS_TEST_SERVER_ROOT") == "" {
+		python, err := exec.LookPath("python3")
+		if err == nil {
+			err = syscall.Exec(python, append([]string{python, "../../../packages/python/tests/server_root.py"}, os.Args...), os.Environ())
+		}
+		fmt.Fprintln(os.Stderr, "run the tests under server_root.py:", err)
+		os.Exit(1)
+	}
+	os.Exit(m.Run())
+}
+
 func must(t *testing.T, err error) {
 	t.Helper()
 	if err != nil {
@@ -69,31 +81,26 @@ func openTestStore(ctx context.Context, o Options) (*Store, error) {
 	return Open(ctx, o)
 }
 
+func testRoot(t *testing.T, prefix string) string {
+	t.Helper()
+	root, err := os.MkdirTemp(os.Getenv("TRUSS_TEST_SERVER_ROOT"), prefix)
+	must(t, err)
+	t.Cleanup(func() { must(t, os.RemoveAll(root)) })
+	return root
+}
+
 func TestLocal(t *testing.T) {
 	if os.Geteuid() == 0 {
 		_, err := Open(t.Context(), Options{Dir: "unused"})
 		wantRefusal(t, "root", err)
 		t.Skip("starting PostgreSQL requires an unprivileged user")
 	}
-	cacheRoot, err := filepath.Abs("../../../.cache")
-	must(t, err)
-	must(t, os.MkdirAll(cacheRoot, 0700))
-	cacheRoot, err = filepath.EvalSymlinks(cacheRoot)
-	must(t, err)
-	root, err := os.MkdirTemp(cacheRoot, "local-test-")
-	must(t, err)
-	t.Cleanup(func() {
-		if !t.Failed() {
-			must(t, os.RemoveAll(root))
-		} else {
-			t.Logf("test logs in %s", root)
-		}
-	})
+	root := testRoot(t, "local-test-")
 	ctx := t.Context()
-	o := Options{Cache: filepath.Join(root, "cache")}
 	bundle := prepareBundle(t, ctx, root)
-	o.Catalog, err = loadTestCatalog(bundle)
+	catalog, err := loadTestCatalog(bundle)
 	must(t, err)
+	o := Options{Cache: filepath.Join(root, "cache"), Catalog: catalog}
 	boot, err := prerequisites(root)
 	must(t, err)
 	for key, value := range map[string]string{

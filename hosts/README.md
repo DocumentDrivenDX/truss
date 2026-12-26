@@ -105,8 +105,8 @@ the caller's transaction. It is internal to the module.
 
 Run the experimental private-server lifecycle tests as a normal user on a
 Linux build target with `(cd hosts/go && go test -count=1 -v ./local)`. The
-tests use the same Python preparer and keep their database directories under
-`.cache`. PostgreSQL listens on private Unix sockets.
+tests use the same Python preparer and keep their database directories in one
+`/tmp/truss-tests-*` folder, removed when the run ends. PostgreSQL listens on private Unix sockets.
 
 If the only client is killed with `SIGKILL`, PostgreSQL keeps running. A later
 `Open` and `Close` for the same directory stops it, as does `local.Stop`.

@@ -21,7 +21,7 @@ class NativeBootstrapTests(custody.NativeBoundaryFixture,unittest.TestCase):
                 record.connection.close()
             elif not record.closed:record.close_owned(recovery=True)
     def connect(self,**kwargs):
-        options=dict(user='postgres',database='postgres',unix_sock=self.kwargs['unix_sock']);options.update(kwargs)
+        options=dict(user='postgres',database=self.kwargs['database'],unix_sock=self.kwargs['unix_sock']);options.update(kwargs)
         return self.factory.connect(**options)
     def test_original_show_precedes_tracker_and_complete_host_workflow(self):
         boundary=self.connect();record=self.factory._records[-1]
@@ -192,7 +192,7 @@ class NativeBootstrapTests(custody.NativeBoundaryFixture,unittest.TestCase):
         from truss._native_deadline import NativeOperationDeadline, NativeDeadlineExpired
         deadline=NativeOperationDeadline(1,1);deadline.ordinary_cutoff_ns=0
         with self.assertRaises(NativeDeadlineExpired):
-            self.factory._producer.create(user='postgres',database='postgres',unix_sock=self.kwargs['unix_sock'],timeout=2,deadline=deadline)
+            self.factory._producer.create(user='postgres',database=self.kwargs['database'],unix_sock=self.kwargs['unix_sock'],timeout=2,deadline=deadline)
         self.assertEqual(self.factory._records,())
     def test_explicit_cleanup_recovery_has_finite_attempt_allowance(self):
         import truss._startup_custody as startup
