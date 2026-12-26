@@ -3,7 +3,7 @@ ddx:
   id: ADR-001
   type: adr
   activity: design
-  status: accepted
+  status: superseded
   authoring:
     home: repo
   links:
@@ -32,7 +32,7 @@ and fixture rules. The earlier supersession by
 
 | Field | Value |
 |-------|-------|
-| Status | **Accepted** with the drafted recommendations. Node support (D1) is provisional until check L1 (see §Owner decisions) |
+| Status | **Superseded by ADR-015** (accepted 2026-10-03; superseded 2026-12-25) |
 | Date | Proposed 2026-10-03; accepted 2026-10-03 |
 | Decider | Project owner |
 | Drafted by | Claude Code agent |
