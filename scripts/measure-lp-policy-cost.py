@@ -12,7 +12,12 @@ document with `--modules` modules, and enrols a person as writer in a quarter of
    Unix socket, unprepared and prepared, with row-level security on and off for the same role,
    alternating the order each round, plus the first statement of a new connection.
 
+With `--groups` it times only grouped writes of 10 and 100 documents, today's path and the
+host-shaped group statement, and judges the policies' share per document against ADR-015 D18's
+0.08 ms budget.
+
     python scripts/measure-lp-policy-cost.py --modules 100 --json out.json
+    python scripts/measure-lp-policy-cost.py --modules 100 --groups --json groups.json
 
 Needs `umf-truss[local,native]` (it brings `pgserver-pg18` and `psycopg`). Prints one JSON object.
 """
@@ -315,11 +320,13 @@ def populate(store, per_module, chunk=50):
     return time.perf_counter() - started
 
 
-def todays_path(store, rounds):
+def todays_path(store, rounds, groups_only=False):
     out = {}
     pin = store.pins['m0']
+    sizes = (('create_10', 10), ('create_100', 100)) if groups_only else (
+        ('create_1', 1), ('create_10', 10), ('create_100', 100))
     with store.connect('lp_person') as person:
-        for label, size in (('create_1', 1), ('create_10', 10), ('create_100', 100)):
+        for label, size in sizes:
             iterations = {1: 60, 10: 20, 100: 6}[size]
             samples = []
             for r in range(rounds):
@@ -329,6 +336,8 @@ def todays_path(store, rounds):
                           f'today-{label}-{r}-{i}')
                 samples.append((time.perf_counter() - started) * 1000 / iterations / size)
             out[label] = summary(samples)
+        if groups_only:
+            return out
         targets = []
         result = apply(person, store, [create(pin, f'today-update-{i}') for i in range(rounds * 60)], 'today-upd')
         for item in result.response.semantic.results:
@@ -503,6 +512,8 @@ ITERATIONS = {'read_point': 400, 'read_key': 400, 'read_type_page': 200, 'read_p
               'read_neighbourhood': 400, 'read_history': 400, 'create_1': 150, 'update_1': 150,
               'create_1_statement': 150, 'update_1_statement': 150,
               'create_10': 60, 'create_100': 12}
+GROUPS = ('create_10', 'create_100')
+BUDGET_MS = 0.08
 
 
 EXPRESSION_FUNCTIONS = """
@@ -542,8 +553,10 @@ def measure(store, admin, statements, templates, targets, hubs, rounds):
     for prepare in (False, True):
         mode = 'prepared' if prepare else 'unprepared'
         samples = {name: {'on': [], 'off': []} for name in ITERATIONS}
+        loads = []
         with store.connect('lp_person', prepare_threshold=None) as person:
             for r in range(rounds):
+                loads.append(round(os.getloadavg()[0], 1))
                 order = (True, False) if r % 2 == 0 else (False, True)
                 for enabled in order:
                     set_rls(admin, enabled)
@@ -552,8 +565,30 @@ def measure(store, admin, statements, templates, targets, hubs, rounds):
                         samples[name]['on' if enabled else 'off'].append(run_operation(
                             person, name, statements, templates, targets, hubs, iterations, prepare))
         results[mode] = {name: compare(pair) for name, pair in samples.items()}
+        results[mode]['load_average_1m_per_round'] = loads
     set_rls(admin, True)
     return results
+
+
+def judge(overhead):
+    if overhead['overhead_ms'] + overhead['spread_ms'] < BUDGET_MS:
+        return 'meets'
+    if overhead['overhead_ms'] - overhead['spread_ms'] >= BUDGET_MS:
+        return 'misses'
+    return 'undetermined'
+
+
+def group_verdicts(host, today):
+    out = {}
+    for mode in ('unprepared', 'prepared'):
+        for name in GROUPS:
+            o = host[mode][name]
+            out[f'{name}_{mode}'] = {
+                'overhead_ms_per_document': o['overhead_ms'], 'spread_ms': o['spread_ms'],
+                'todays_path_ms_per_document': today[name]['median_ms'],
+                'overhead_share_of_todays_path': round(o['overhead_ms'] / today[name]['median_ms'], 4),
+                'budget_ms_per_document': BUDGET_MS, 'verdict': judge(o)}
+    return out
 
 
 def compare(pair):
@@ -647,11 +682,18 @@ def main():
     parser.add_argument('--predicate', choices=('membership', 'loop'), default='membership',
                         help='membership walks the session\'s roles; loop tests every module (rejected)')
     parser.add_argument('--scale', type=float, default=1.0, help='multiply the iteration counts')
+    parser.add_argument('--groups', action='store_true',
+                        help='time only grouped writes of 10 and 100 documents and judge them against D18')
     parser.add_argument('--json', type=Path)
     args = parser.parse_args()
+    if args.groups:
+        for name in list(ITERATIONS):
+            if name not in GROUPS:
+                del ITERATIONS[name]
     for name in ITERATIONS:
         ITERATIONS[name] = max(2, int(ITERATIONS[name] * args.scale))
     result = {'predicate': args.predicate, 'modules': args.modules, 'objects_per_module': args.objects_per_module, 'rounds': args.rounds,
+              'scale': args.scale, 'groups': args.groups,
               'unit': 'ms per document for writes, ms per statement for reads'}
     result['load_average_start'] = [round(x, 1) for x in os.getloadavg()]
     with tempfile.TemporaryDirectory(prefix='truss-lp-') as directory:
@@ -665,7 +707,7 @@ def main():
                 result['populate_seconds'] = round(populate(store, args.objects_per_module), 1)
                 result['populate_retries_on_55P03'] = RETRIES['count']
                 RETRIES['count'] = 0
-                result['todays_path'] = todays_path(store, args.rounds)
+                result['todays_path'] = todays_path(store, args.rounds, args.groups)
                 result['todays_path']['retries_on_55P03'] = RETRIES['count']
                 templates = capture_templates(admin)
                 statements = host_statements(admin, templates, None)
@@ -687,9 +729,12 @@ def main():
                                   for t in ('object', 'edge', 'journal', 'object_key_bucket')}
                 result['load_average_measure'] = [round(x, 1) for x in os.getloadavg()]
                 result['host_statements'] = measure(store, admin, statements, templates, targets, hubs, args.rounds)
-                result['first_statement_per_connection'] = first_statement(
-                    store, admin, statements, templates, targets, args.connections)
-                result['plans'] = plans(store, admin, targets)
+                if args.groups:
+                    result['d18'] = group_verdicts(result['host_statements'], result['todays_path'])
+                else:
+                    result['first_statement_per_connection'] = first_statement(
+                        store, admin, statements, templates, targets, args.connections)
+                    result['plans'] = plans(store, admin, targets)
                 result['denials'] = denials(store, admin)
     result['load_average_end'] = [round(x, 1) for x in os.getloadavg()]
     text = json.dumps(result, indent=2, sort_keys=True, default=str)

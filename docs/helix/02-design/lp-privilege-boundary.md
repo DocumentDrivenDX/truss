@@ -523,6 +523,64 @@ Rules for the shared logic that follow from these runs, whichever predicate is c
 3. Update by key with the version precondition in the `WHERE` clause. Section 4 says how the host
    tells a denial from a conflict.
 
+### Group run (LP.2)
+
+D18's bar is read per document in grouped writes, against today's path (ADR-015 D18). This run
+times only those writes: `scripts/measure-lp-policy-cost.py --groups --rounds 10 --scale 3`, at
+100 and 300 modules, on the wheel built from main at `db53f17b`. Main has changed the installed SQL
+since only in the owned-object values comparison and a resource digest, neither on this path. The
+method is the one above: one host-shaped
+statement per group on the real layout with its triggers, row-level security on and off for the
+same grants, the order alternating each round, and rolled back. The overhead is the median of the
+ten paired differences and the spread is their standard deviation. The script records the load
+average every round, the per-round samples, and a verdict per cell:
+
+- **meets** when overhead plus spread is below 0.08 ms per document;
+- **misses** when overhead minus spread is at or above 0.08 ms;
+- **undetermined** otherwise.
+
+**These figures are provisional.** The one-minute load average was 7 when the run started and 26
+to 35 in every timed round, from other agents' test suites and PostgreSQL servers on the same
+machine.
+
+Policies' share per document (ms, median of paired differences ± spread) and verdict:
+
+| Group | 100 modules, unprepared | 100 modules, prepared | 300 modules, unprepared | 300 modules, prepared |
+|---|---|---|---|---|
+| 10 documents | +0.028 ± 0.032, meets | +0.069 ± 0.066, undetermined | +0.100 ± 0.052, undetermined | +0.121 ± 0.071, undetermined |
+| 100 documents | +0.007 ± 0.048, meets | +0.020 ± 0.031, meets | +0.003 ± 0.015, meets | +0.008 ± 0.069, meets |
+
+Today's path, client wall time per document (ms, median ± spread), and the policies' share against
+it:
+
+| Group | 100 modules | 300 modules | Policies' share |
+|---|---|---|---|
+| 10 documents | 3.01 ± 3.90 | 2.97 ± 9.90 | 0.9% to 4.1% |
+| 100 documents | 1.29 ± 0.33 | 1.11 ± 0.36 | 0.2% to 1.6% |
+
+What it shows:
+
+- **100-document groups meet the bar** in all four cells: the policies add at most
+  0.020 ms per document, and every upper bound is under 0.08 ms.
+- **10-document groups are not settled.** At 100 modules one cell meets and one is undetermined.
+  At 300 modules both medians are above the budget (+0.10 and +0.12 ms) but their spreads reach
+  below it, so neither is a resolved miss. The figures fit a fixed policy cost of about 1 ms per
+  group statement at 75 enrolled modules (section 8, "Where the cost comes from"), which a
+  10-document group shares ten ways and a 100-document group a hundred ways. If that holds on a
+  quiet machine, groups of about 15 documents or more meet the bar at 300 modules, and smaller
+  groups at that size do not.
+- The denial fixtures of section 10 gave the same results in both runs.
+
+A quiet run, to replace these figures, needs:
+
+- no other agents' test suites or PostgreSQL servers on the machine, with the one-minute load
+  average under 2 in every round (the script records it);
+- the same command at 100 and 300 modules;
+- a spread under about 0.02 ms for the 10-document groups at 300 modules, the distance between
+  their medians and the budget. If 10 rounds do not reach it, raise `--rounds` or `--scale`.
+
+The proposed per-row write predicate is not part of this run. Groups use the measured array form.
+
 ## 9. Routine closure check (prerequisite 5, 8)
 
 ADR-011 D8's check is renamed the **routine closure check**, to keep it apart from the package
