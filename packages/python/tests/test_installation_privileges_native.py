@@ -11,9 +11,7 @@ import test_psycopg_host_native
 ROOT=Path(__file__).resolve().parents[3]
 
 class InstallationPrivilegeTests(unittest.TestCase):
-    run_pg=classmethod(test_psycopg_host_native.PsycopgHostNativeTests.run_pg.__func__)
     setUpClass=classmethod(test_psycopg_host_native.PsycopgHostNativeTests.setUpClass.__func__)
-    tearDownClass=classmethod(test_psycopg_host_native.PsycopgHostNativeTests.tearDownClass.__func__)
     tearDown=test_psycopg_host_native.PsycopgHostNativeTests.tearDown
     begin=test_psycopg_host_native.PsycopgHostNativeTests.begin
     selected_profile=PsycopgProfile(server=180006)

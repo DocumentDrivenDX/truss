@@ -1,4 +1,6 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
+from pathlib import Path
+import tempfile
 from uuid import uuid4
 import unittest
 
@@ -8,7 +10,7 @@ from truss import (CatalogRuntimeConfiguration, InstallRefused, Ok,
                    adopt_psycopg_host, create_reference_assembly)
 from truss.migrations import RuntimeMigrations
 from truss.recovery_registry import HostRecoveryRegistry
-from native_fixture import DatabaseFixture, WorkerCluster, connect as connect_native
+from native_fixture import DatabaseFixture, connect as connect_native
 
 
 class ManagedGrantsMigrationNativeTests(unittest.TestCase):
@@ -17,14 +19,14 @@ class ManagedGrantsMigrationNativeTests(unittest.TestCase):
         allowed = 'mgm_platform_' + suffix
         rogue = 'mgm_rogue_' + suffix
 
-        with WorkerCluster() as worker:
-            fixture = DatabaseFixture(worker.root)
+        with tempfile.TemporaryDirectory(prefix='truss-managed-grants-') as registry:
+            fixture = DatabaseFixture()
             connection = host = None
             try:
-                uri = fixture.get_uri()
-                fixture.admin.run(f'ALTER ROLE "{fixture.role}" LOGIN CREATEROLE')
-                fixture.admin.run(f'CREATE ROLE "{allowed}" NOLOGIN')
-                fixture.admin.run(f'CREATE ROLE "{rogue}" NOLOGIN')
+                uri = fixture.connection_uri
+                fixture.admin.execute(f'ALTER ROLE "{fixture.role}" LOGIN CREATEROLE')
+                fixture.admin.execute(f'CREATE ROLE "{allowed}" NOLOGIN')
+                fixture.admin.execute(f'CREATE ROLE "{rogue}" NOLOGIN')
                 observer = connect_native(uri, timeout=20)
                 try:
                     observer.run('''CREATE FUNCTION public.managed_grants_column_fixture()
@@ -77,7 +79,7 @@ class ManagedGrantsMigrationNativeTests(unittest.TestCase):
                 migrations = RuntimeMigrations(
                     lambda: psycopg.connect(**parsed, autocommit=True,
                                             options='-c statement_timeout=10000'),
-                    HostRecoveryRegistry(fixture.root / ('managed-grants-' + suffix + '.sqlite')))
+                    HostRecoveryRegistry(Path(registry) / 'managed-grants.sqlite'))
                 current = migrations.status()
                 self.assertEqual(current['state'], 'current')
                 self.assertEqual(migrations.verify(), current)
@@ -187,5 +189,4 @@ class ManagedGrantsMigrationNativeTests(unittest.TestCase):
                 if connection is not None and not connection.closed:
                     connection.rollback()
                     connection.close()
-                fixture.cleanup()
-                worker.verify_clean()
+                fixture.close()

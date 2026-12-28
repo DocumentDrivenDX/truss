@@ -36,7 +36,7 @@ class TemporalCatalogAcceptanceTests(fixture.TemporalNativeFixture):
             def __enter__(self): self.inner.__enter__();return self
             def __exit__(self,*args): return self.inner.__exit__(*args)
             def execute(self,query,parameters=None,**kwargs):
-                if isinstance(query,str) and query.startswith('SELECT * FROM truss.person_catalog_accept_with_keys('):
+                if isinstance(query,str) and 'truss.person_catalog_accept_with_keys(' in query:
                     original = tuple(parameters)
                     values = list(original)
                     documents,declarations,summary = (json.loads(values[index]) for index in (1,2,3))

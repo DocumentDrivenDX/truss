@@ -3,7 +3,7 @@ ddx:
   id: shared-rust-logic-plan
   type: design
   activity: design
-  status: proposed
+  status: accepted
   authoring:
     home: repo
   links:
@@ -17,7 +17,7 @@ ddx:
 
 # Plan: shared Rust logic and native I/O hosts
 
-**Status** Draft, with [ADR-015](adr/ADR-015-shared-rust-logic-native-io-hosts.md), whose questions the owner decided on 2026-12-23.
+**Status** Accepted on 2026-12-25, with [ADR-015](adr/ADR-015-shared-rust-logic-native-io-hosts.md), whose questions the owner decided on 2026-12-23.
 Sizes are in engineer-weeks and include the work in UMF's repository that
 Truss depends on. Line counts are from main at `ed22e8dc8`. The plan follows
 those rulings (ADR-015 D15 to D20).
@@ -72,8 +72,8 @@ release and drops `mini-racer`.
 ## Stage 0: acceptance and inventory
 
 - [x] The owner answers ADR-015's questions (2026-12-23; ADR-015 decisions D1 to D20).
-- [ ] ADR-015 accepted: waits for UMF PR 405 (marks UMF ADR-010 and SD-039 accepted) and the D12 edits.
-- [ ] The remaining D12 edits (AGENTS.md, ADR-010 superseded, ADR-001, ADR-003, ADR-011, ADR-013 blocks, CONTRACT-015, CONTRACT-016, FEAT-009, architecture, PRD, hosts README).
+- [x] ADR-015 accepted (2026-12-25, PR 167), after UMF PR 405 marked UMF ADR-010 and SD-039 accepted.
+- [x] The D12 edits (AGENTS.md, ADR-010 superseded, ADR-001, ADR-003, ADR-013 blocks, architecture, PRD, hosts README in PR 167; CONTRACT-015 in PR 168; ADR-011 D8, CONTRACT-016 and FEAT-009 in PR 176, the prerequisite-8 edits).
 - **Counting rule.** The counts come from catalog queries on an installed
   database, not text patterns (text patterns give 57, 62 or 63 triggers).
 - **Function-by-function inventory** of the 530 installed routines (release baseline) and 228
@@ -269,7 +269,7 @@ Truss compile/check pairs leave Weft in L0.
 |---|---|
 | UMF capacity bounds the whole migration | L0 first, because it moves existing code. Then L1 and L2, so that Python and Rust are verified early. The coupling of L3 and L5 is stated above |
 | The Truss Python host and UMF's host-side table engine drift into two host runners | ADR-015 D14 makes them one host runner per language. Its home repository is settled in stage 0 |
-| Fixed functions with statements between them cost more round trips than PL/pgSQL loops | Set-based statements per function; measure each family before switching against ADR-014's 0.08 ms-per-document bar (ADR-015 D18) |
+| Fixed functions with statements between them cost more round trips than PL/pgSQL loops | Set-based statements per function; measure each family before switching against ADR-014's 0.08 ms-per-document bar, read per document in grouped writes (ADR-015 D18) |
 | An error in the shared logic reaches every host | Fixtures written from the contracts by someone other than the logic's author; UMF's fixtures through every interface; the audit |
 | The Python host mixes old and new paths on one database | One family switches per release, with a migration where the stored form changes (D8) |
 | cgo distribution for Go | ADR-015 D11's table |

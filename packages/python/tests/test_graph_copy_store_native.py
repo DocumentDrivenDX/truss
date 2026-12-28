@@ -1,13 +1,14 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 import json
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 
 import psycopg
 import pytest
 from psycopg import sql
 
+from native_fixture import DatabaseFixture
 from truss import (
-    CatalogRuntimeConfiguration, LocalPostgres, Ok, adopt_psycopg_host,
+    CatalogRuntimeConfiguration, Ok, adopt_psycopg_host,
     create_reference_assembly,
 )
 
@@ -25,9 +26,9 @@ def adopted(connection):
 
 
 @pytest.fixture(scope='module')
-def postgres(tmp_path_factory):
-    with LocalPostgres(tmp_path_factory.mktemp('copy-pg') / 'data') as server:
-        yield server.info.connection_uri
+def postgres():
+    with closing(DatabaseFixture()) as fixture:
+        yield fixture.connection_uri
 
 
 @pytest.fixture

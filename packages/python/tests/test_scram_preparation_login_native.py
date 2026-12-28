@@ -13,6 +13,7 @@ from truss._scram_preparation_login import ScramPreparationLogin
 
 
 class ScramPreparationLoginNativeTests(base.PublicCatalogRuntimeTests):
+    isolated_server = True
     for name in tuple(n for n in dir(base.PublicCatalogRuntimeTests) if n.startswith('test_')):
         locals()[name] = None
 

@@ -1,13 +1,11 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 import json
-import shutil
-import tempfile
 import unittest
-from pathlib import Path
 
 import psycopg
 
-from truss import Error, LocalPostgres, Ok, adopt_psycopg_host
+from native_fixture import class_database
+from truss import Error, Ok, adopt_psycopg_host
 from truss import host_operations as ops
 
 
@@ -33,14 +31,10 @@ def statement(sql, *values, columns=1):
 class HostOperationsNativeTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.root = Path(tempfile.mkdtemp(prefix='truss-host-operations-'))
-        cls.runtime = LocalPostgres(cls.root / 'data')
-        cls.addClassCleanup(shutil.rmtree, cls.root)
-        cls.addClassCleanup(cls.runtime.__exit__, None, None, None)
-        cls.runtime.__enter__()
+        cls.info = class_database(cls)
 
     def setUp(self):
-        self.connection = psycopg.connect(**psycopg.conninfo.conninfo_to_dict(self.runtime.info.connection_uri), autocommit=False,
+        self.connection = psycopg.connect(**psycopg.conninfo.conninfo_to_dict(self.info.connection_uri), autocommit=False,
                                           options='-c statement_timeout=10000')
         self.addCleanup(self.connection.close)
         self.connection.execute('CREATE TEMP TABLE host_work(value text)')

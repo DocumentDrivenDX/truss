@@ -1,10 +1,19 @@
 # Truss hosts
 
-Thin per-platform hosts over Weft (ADR-010, CONTRACT-015). A host passes a
-request to Weft's compile, runs the returned statements on its platform's
-native PostgreSQL driver inside an operation savepoint with text results, and
-passes the rows to Weft's check. Hosts hold no SQL, planning or decoding;
-`scripts/check-host-thinness.py` enforces that.
+Hosts are thin per-platform programs over Weft (CONTRACT-015). A host passes a request to Weft's
+compile, runs the returned statements on its platform's native PostgreSQL driver inside an operation
+savepoint with text results, and passes the rows to Weft's check.
+
+`scripts/check-host-thinness.py` enforces today only that host sources hold no data or catalog SQL
+and no catalog decoding, and that the Python graph surface does not plan or call installed routines.
+It does not check validation, and it exempts `hosts/go/bulk_load.go`; `hosts/go/umf.go` still holds
+logic.
+
+ADR-015 sets the direction: hosts become minimal native I/O with all logic in shared Rust from UMF,
+reached through one interface per language (Python native wheel, TypeScript WebAssembly, Go cgo over
+a C ABI). Go is held until UMF has a Go interface (D16). CONTRACT-015 already reflects ADR-015
+(re-scoped in Truss PR 168) and marks its target thinness scope not yet checked; only
+`scripts/check-host-thinness.py` awaits re-scoping.
 
 | Host | Directory | Driver | Weft binding | CLI |
 |---|---|---|---|---|
@@ -96,8 +105,8 @@ the caller's transaction. It is internal to the module.
 
 Run the experimental private-server lifecycle tests as a normal user on a
 Linux build target with `(cd hosts/go && go test -count=1 -v ./local)`. The
-tests use the same Python preparer and keep their database directories under
-`.cache`. PostgreSQL listens on private Unix sockets.
+tests use the same Python preparer and keep their database directories in one
+`/tmp/truss-tests-*` folder, removed when the run ends. PostgreSQL listens on private Unix sockets.
 
 If the only client is killed with `SIGKILL`, PostgreSQL keeps running. A later
 `Open` and `Close` for the same directory stops it, as does `local.Stop`.

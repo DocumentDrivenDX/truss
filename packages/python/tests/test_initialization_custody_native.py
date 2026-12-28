@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 import copy
 import json
-import os
 import tempfile
 from pathlib import Path
 import unittest
@@ -24,10 +23,8 @@ from truss.recovery_registry import HostRecoveryRegistry
 
 class InitializationCustodyNativeTests(unittest.TestCase):
     def setUp(self):
-        worker=os.environ.get('TRUSS_NATIVE_WORKER')
-        if not worker:raise RuntimeError('JH installed controls require the campaign-owned worker')
-        self.fixture=DatabaseFixture(Path(worker));self.addCleanup(self.fixture.cleanup)
-        self.uri=self.fixture.get_uri();self.c=psycopg.connect(self.uri,autocommit=True,options='-c statement_timeout=15000')
+        self.fixture=DatabaseFixture();self.addCleanup(self.fixture.close)
+        self.uri=self.fixture.connection_uri;self.c=psycopg.connect(self.uri,autocommit=True,options='-c statement_timeout=15000')
         self.addCleanup(self.c.close);self.addCleanup(self.c.rollback)
         self.manifest,self.digest,_=_release();self.profile={'manifest':self.manifest,'sha256':self.digest}
 

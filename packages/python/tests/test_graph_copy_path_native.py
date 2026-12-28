@@ -8,6 +8,7 @@ import psycopg
 import pytest
 from psycopg import sql
 
+from native_fixture import own_server
 from truss import CatalogDocument, LocalPostgres, Ok
 from truss.graph import EdgeType, GraphEdge, GraphInterface, GraphNotFound, NodeType, _cells, _release
 from truss.graph_closure import GRAPH_ENTRY_ROUTINES, inspect_graph_closure
@@ -111,11 +112,10 @@ def test_one_moment_and_inclusive_resume_with_replace(database, store):
         assert read_changes(reader, f'{prefix}:{xid}')[1] == deleted
 
 
-def test_link_replace_survives_server_crash(tmp_path, copy_weft):
-    directory = tmp_path / 'link-crash'
+def test_link_replace_survives_server_crash(copy_weft):
     a, b = ('alpha', 'a'), ('alpha', 'b')
     data = scope('alpha', [node(*a), node(*b)], [link('one', ref(*a), ref(*b), kind=string('cites'))])
-    with LocalPostgres(directory) as server:
+    with own_server() as server:
         with psycopg.connect(server.info.connection_uri, autocommit=True, options='-c statement_timeout=10000') as admin:
             copy_store.install_copy_store(admin)
             reader, writer = copy_store.module_roles(admin)
@@ -130,8 +130,8 @@ def test_link_replace_survives_server_crash(tmp_path, copy_weft):
                     assert replace(connection, data)['created'] == '3'
                     assert connection.execute('SHOW synchronous_commit').fetchone() == ('on',)
                     xid = int(connection.execute('SELECT pg_current_xact_id()::text').fetchone()[0])
-                server._run('pg_ctl', '-D', str(directory), '-m', 'immediate', '-w', '-t', '60', 'stop')
-    with LocalPostgres(directory) as server, psycopg.connect(
+                server._run('pg_ctl', '-D', str(server.directory), '-m', 'immediate', '-w', '-t', '60', 'stop')
+    with LocalPostgres(server.directory) as server, psycopg.connect(
             server.info.connection_uri, autocommit=True, options='-c statement_timeout=10000') as admin:
         with copy_store.login(admin, reader) as connection:
             pos, items = read_changes(connection)

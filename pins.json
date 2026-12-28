@@ -5,17 +5,23 @@
   },
   "umf_core": {
     "version": "0.10.24",
-    "note": "umf-core in packages/python/pyproject.toml"
+    "note": "umf-core in packages/python/pyproject.toml and the temporal inspector enrolled in packages/python/src/truss/_temporal_owner/manifest.json"
   },
   "umf_prepared_wasm": {
     "ref": "8d71759f3148075f436ba7f70ac97e2c019ea4f1",
     "tag": "umf-v0.10.24",
-    "note": "UMF revision CI builds umf-prepared-wasm from; the tag must name the umf_core version"
+    "note": "UMF revision CI builds umf-prepared-wasm from and the source of the temporal inspector resources; the tag must name the umf_core version"
   },
   "umf_engine": {
     "rev": "554679eb508367c4449ff989718ee335322b27f4",
     "tag": "umf-v0.10.22",
     "note": "umf-core git rev in loader/Cargo.toml and scripts/bulk-diff-evaluator/Cargo.toml; the UMF that Weft's record-audit bridge qualifies against"
+  },
+  "umf_harness": {
+    "ref": "e4b97e69cab8a8d2415a1b2cf85864a08bec07e7",
+    "note": "UMF revision CI checks out for scripts/db-harness and builds umf-core from, because no released umf-core carries the fixture comparison yet; check-pins.py fails once umf_core.version reaches exit_release, the first release built from a main that carries fixtures/compare, and the job then uses the released wheel",
+    "exit_release": "0.10.25",
+    "rust_toolchain": "1.90.0"
   },
   "pgserver_go": {
     "version": "v0.1.1",

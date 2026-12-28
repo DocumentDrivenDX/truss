@@ -7,7 +7,7 @@ from truss import Ok,Error,TransactionHandle
 
 class PublicHostTests(NativeBoundaryFixture,unittest.TestCase):
     def setUp(self):
-        self.host=connect_pg8000_host(user='postgres',database='postgres',unix_sock=self.kwargs['unix_sock'])
+        self.host=connect_pg8000_host(user='postgres',database=self.kwargs['database'],unix_sock=self.kwargs['unix_sock'])
     def tearDown(self):
         self.host.close()
     def test_real_host_work_and_adoption(self):
@@ -41,7 +41,7 @@ class PublicHostTests(NativeBoundaryFixture,unittest.TestCase):
             boundary=original(factory,**kwargs);captured.append(boundary);return boundary
         with patch.object(NativeConnectionFactory,'connect',connect), patch('truss._host_session.NativeHostSession',side_effect=ValueError('composition')):
             with self.assertRaisesRegex(ValueError,'composition'):
-                connect_pg8000_host(user='postgres',database='postgres',unix_sock=self.kwargs['unix_sock'])
+                connect_pg8000_host(user='postgres',database=self.kwargs['database'],unix_sock=self.kwargs['unix_sock'])
         self.assertEqual(len(captured),1)
         self.assertTrue(captured[0]._quarantined)
         self.assertTrue(captured[0]._original_stream.closed)
@@ -52,7 +52,7 @@ class PublicHostTests(NativeBoundaryFixture,unittest.TestCase):
         from truss._native_pg8000 import NativeBoundary
         with patch('truss._host_session.NativeHostSession',side_effect=ValueError('composition')), patch('truss._native_bootstrap.NativeConnectionFactory.close_host',side_effect=OSError('cleanup')):
             with self.assertRaises(HostCompositionFailure) as raised:
-                connect_pg8000_host(user='postgres',database='postgres',unix_sock=self.kwargs['unix_sock'])
+                connect_pg8000_host(user='postgres',database=self.kwargs['database'],unix_sock=self.kwargs['unix_sock'])
         failure=raised.exception
         self.assertIsInstance(failure.primary_failure,ValueError)
         self.assertIsInstance(failure.cleanup_failure,OSError)
@@ -120,7 +120,7 @@ class PublicHostTests(NativeBoundaryFixture,unittest.TestCase):
             raise OSError('lost publication reply')
         with patch.object(NativeConnectionFactory,'_publish',lost):
             with self.assertRaises(BootstrapFailure):
-                connect_pg8000_host(user='postgres',database='postgres',unix_sock=self.kwargs['unix_sock'])
+                connect_pg8000_host(user='postgres',database=self.kwargs['database'],unix_sock=self.kwargs['unix_sock'])
         self.assertTrue(records[0].exposed)
         self.assertTrue(records[0].closed)
         self.assertTrue(records[0].stream.closed)
@@ -175,7 +175,7 @@ class PublicHostTests(NativeBoundaryFixture,unittest.TestCase):
                 raise exception
             with patch.object(NativeConnectionFactory,'_publish',lost):
                 with self.assertRaises(type(exception)) as raised:
-                    connect_pg8000_host(user='postgres',database='postgres',unix_sock=self.kwargs['unix_sock'])
+                    connect_pg8000_host(user='postgres',database=self.kwargs['database'],unix_sock=self.kwargs['unix_sock'])
             self.assertIs(raised.exception,exception)
             self.assertTrue(records[0].exposed)
             self.assertTrue(records[0].closed)

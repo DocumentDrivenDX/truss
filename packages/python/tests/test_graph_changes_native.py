@@ -11,6 +11,7 @@ import psycopg
 import pytest
 from psycopg import sql
 
+from native_fixture import own_server
 from truss import LocalPostgres
 
 from test_graph_copy_store_native import (
@@ -114,8 +115,8 @@ def connect(pg):
     return psycopg.connect(pg.info.connection_uri, autocommit=True, options='-c statement_timeout=10000')
 
 
-def test_crash_does_not_skip_reused_xid(tmp_path):
-    with LocalPostgres(tmp_path / 'crash') as pg:
+def test_crash_does_not_skip_reused_xid():
+    with own_server() as pg:
         with connect(pg) as db:
             install_copy_store(db)
             role, _ = module_roles(db)
@@ -143,14 +144,15 @@ def test_crash_does_not_skip_reused_xid(tmp_path):
             assert position.endswith(':' + str(int(last) + 1))
 
 
-def test_copied_store(tmp_path):
-    original, copy = tmp_path / 'original', tmp_path / 'copy'
-    with LocalPostgres(original) as pg, connect(pg) as db:
+def test_copied_store():
+    with own_server() as pg, connect(pg) as db:
         installed = install_copy_store(db)
         role, _ = module_roles(db)
         write(db)
         with login(db, role) as person:
             position = changes(person)[-1]['position']
+    original = pg.directory
+    copy = original.with_name('copy')
     shutil.copytree(original, copy)
     with LocalPostgres(copy) as pg, connect(pg) as db:
         reset(db, installed)

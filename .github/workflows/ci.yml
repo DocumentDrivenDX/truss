@@ -4,13 +4,14 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -68,6 +69,7 @@ jobs:
   # The first run clones the UMF repository; the cargo cache keeps later runs cheap.
   bulk-loader:
     needs: build-lint
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -252,6 +254,7 @@ jobs:
   # fail closed when their prerequisites are missing.
   bulk-differential:
     needs: build-lint
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -335,6 +338,7 @@ jobs:
 
   python:
     needs: build-lint
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -373,6 +377,10 @@ jobs:
           TRUSS_ALLOW_SKIP_DIFFERENTIAL: '1'
         run: |
           "$RUNNER_TEMP/v/bin/python" -m pytest -q -n 4 -m "not slow" -p no:cacheprovider --durations=25 .
+      - name: Routine inventory matches the installed catalog
+        run: |
+          "$RUNNER_TEMP/v/bin/python" packages/python/tests/server_root.py sh -c '
+            TMPDIR="$TRUSS_TEST_SERVER_ROOT" "$RUNNER_TEMP/v/bin/python" scripts/inventory-routines.py --check'
 
   quickstart:
     needs: build-lint
@@ -384,6 +392,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             packages/python/examples
+            packages/python/tests
             fixtures/truss-db/dump
             README.md
       - uses: actions/setup-python@v5
@@ -401,9 +410,58 @@ jobs:
           "$RUNNER_TEMP/q/bin/python" -c 'import importlib.metadata as m,re,sys;names={re.sub(r"[-_.]+","-",d.metadata["Name"]).lower() for d in m.distributions()};bad=names&{"mini-racer","py-mini-racer","quickjs","py-quickjs","dukpy","js2py","pythonmonkey","pyv8","stpyv8","pyexecjs","javascript","pyduktape","pyduktape2","nodejs-bin","nodejs-wheel","nodejs-wheel-binaries","node-bin","deno","bun","wasmtime","wasmer","wasmer-compiler-cranelift","wasmer-compiler-llvm","wasmer-compiler-singlepass","pywasm","pywasm3","wasm3","extism","wasmedge","wasmedge-sdk","pyodide","pyodide-py"};sys.exit("JavaScript or Wasm engine in the installed closure: "+", ".join(sorted(bad)) if bad else 0)'
           cp -r packages/python/examples "$RUNNER_TEMP/examples"
           cd "$RUNNER_TEMP"
-          "$RUNNER_TEMP/q/bin/python" examples/quickstart.py "$RUNNER_TEMP/truss-demo" | tee out.json
+          "$RUNNER_TEMP/q/bin/python" "$GITHUB_WORKSPACE/packages/python/tests/server_root.py" sh -c '
+            "$RUNNER_TEMP/q/bin/python" examples/quickstart.py "$TRUSS_TEST_SERVER_ROOT/demo"' > out.json
+          cat out.json
           "$RUNNER_TEMP/q/bin/python" -c 'import json;d=json.load(open("out.json"));assert d=={"catalog":"accepted","mutation":"committed","lookup":"found","query":"relationship","feed_transactions":d["feed_transactions"],"ack":"committed"} and d["feed_transactions"]>=1,d'
       - name: Canonical dump of two independent quickstart installs (CONTRACT-017)
         run: |
-          "$RUNNER_TEMP/q/bin/python" fixtures/truss-db/dump/prove.py "$RUNNER_TEMP/examples/quickstart.py" \
-            "$RUNNER_TEMP/dump-a" "$RUNNER_TEMP/dump-b" "$RUNNER_TEMP/dump-c"
+          "$RUNNER_TEMP/q/bin/python" packages/python/tests/server_root.py sh -c '
+            "$RUNNER_TEMP/q/bin/python" fixtures/truss-db/dump/prove.py "$RUNNER_TEMP/examples/quickstart.py" \
+              "$TRUSS_TEST_SERVER_ROOT/dump-a" "$TRUSS_TEST_SERVER_ROOT/dump-b" "$TRUSS_TEST_SERVER_ROOT/dump-c"'
+
+  db-fixtures:
+    needs: build-lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Resolve the UMF harness revision
+        run: echo "UMF_HARNESS_REF=$(python scripts/check-pins.py get umf_harness.ref)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v6
+        with:
+          repository: DocumentDrivenDX/umf
+          ref: ${{ env.UMF_HARNESS_REF }}
+          path: umf
+          persist-credentials: false
+      - name: Resolve the Rust toolchain the harness revision sets
+        run: echo "RUST_TOOLCHAIN=$(python scripts/check-pins.py get umf_harness.rust_toolchain)" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            umf/target
+          key: db-fixtures-cargo-${{ env.UMF_HARNESS_REF }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+      - name: Install the wheel, then umf-core built from the harness revision
+        run: |
+          python -m venv "$RUNNER_TEMP/v"
+          "$RUNNER_TEMP/v/bin/pip" install "$(ls "$PWD"/dist/*.whl)[local,native,query]"
+          "$RUNNER_TEMP/v/bin/pip" wheel --no-deps --wheel-dir "$RUNNER_TEMP/umf-wheel" ./umf/python
+          "$RUNNER_TEMP/v/bin/pip" install --force-reinstall --no-deps "$RUNNER_TEMP"/umf-wheel/umf_core-*.whl
+      - name: Truss database fixtures on LocalPostgres
+        run: |
+          "$RUNNER_TEMP/v/bin/python" packages/python/tests/server_root.py sh -c '
+            TMPDIR="$TRUSS_TEST_SERVER_ROOT" "$RUNNER_TEMP/v/bin/python" scripts/run-db-fixtures.py umf fixtures/truss-db/smoke'

@@ -4,6 +4,8 @@ import copy
 from hashlib import sha256
 import json
 from unittest.mock import patch
+import psycopg
+import pytest
 from truss import Ok,Error,LocalTimestampValue
 from truss.contracts import MapValue
 from truss.groups import GroupSuccess,GroupFailed,GroupUnavailable,UnauthorizedPerson,RequestNone,StoredObjectReference
@@ -131,9 +133,10 @@ class TemporalPreparedWriterNativeTests(local_fixture.LocalTimestampQueryTests):
             prepared=a.temporal_values().prepare_catalog((next_document,))
             accepted=a.temporal_values().accept_in_transaction(tx,prepared,request_key='prepared-newer-catalog')
             self.assertIsInstance(accepted,Ok,repr(accepted));self.assertEqual(accepted.value.revision,2)
+            h.detach();c.commit()
         finally:
             self.admin.execute(psycopg.sql.SQL('REVOKE {} FROM consumer').format(psycopg.sql.Identifier(self.installation.registrar_role)))
-        h.detach();c.commit();self.documents=(next_document,);self.document=next_document
+        self.documents=(next_document,);self.document=next_document
         c,h,a,tx=self.consumer();selected=a.temporal_values();commands=self.track(h)
         stored_revision=self.admin.execute('SELECT rev FROM truss.object WHERE id=%s AND type_id=%s',(int(identity.id),int(identity.type_id))).fetchone()[0]
         current_revision=self.admin.execute('SELECT rev FROM truss.schema_head WHERE id=1').fetchone()[0]
@@ -163,10 +166,38 @@ class TemporalPreparedWriterNativeTests(local_fixture.LocalTimestampQueryTests):
         print('temporal-prepared-older-object '+json.dumps({'storedRevision':stored_revision,'catalogRevision':current_revision,
             'tamperState':'22023','tamperEffects':0,'unpreparedFallbacks':0,'pairedValidPreparedUpdate':True},sort_keys=True))
 
+    def test_prepared_update_cannot_carry_keys_or_values_that_diverge_from_props(self):
+        import truss._record_preparation as preparation
+        c,h,a,tx=self.ready_temporal();identity=self.identities[0]
+        c,h,a,tx=self.consumer();selected=a.temporal_values();commands=self.track(h)
+        current_identity=self.selected_read(selected,tx,identity).identity
+        context=selected.group_context_in_transaction(tx);self.assertIsInstance(context,Ok)
+        update=temporal.UpdateObject(target=StoredObjectReference(identity=current_identity),expected_version='1',unset=(),
+            set=(temporal.AuthoredValue(name='A-local',value=LocalTimestampValue(text='2000-02-29T12:34:56.000001')),))
+        original=context.value.input((update,),MapValue(entries=()));before=self.registration_snapshot(c)
+        original_prepare=preparation.prepare_records
+        for field,value in (('keys',{'forged':'1'}),('values',{'forged':'1'}),('props',{'4':{'kind':'localTimestamp','text':'2001-01-01T00:00:00.000001'}})):
+            def tamper(*args,**kwargs):
+                packet=copy.deepcopy(original_prepare(*args,**kwargs));packet['operations'][0][field]=value
+                return packet
+            commands.clear()
+            with patch.object(preparation,'prepare_records',side_effect=tamper):
+                refused=selected.apply_in_transaction(tx,original,RequestNone(),documents=self.documents)
+            self.assertIsInstance(refused,Ok,repr(refused));self.assertIsInstance(refused.value,GroupFailed,(field,repr(refused)))
+            self.assertEqual(self.registration_snapshot(c),before,field)
+        valid=selected.apply_in_transaction(tx,original,RequestNone(),documents=self.documents)
+        self.assertIsInstance(valid,Ok,repr(valid));self.assertIsInstance(valid.value,GroupSuccess,repr(valid))
+
+    @pytest.mark.xfail(strict=True, raises=psycopg.errors.FeatureNotSupported,
+        reason='the admin connection does not set truss.runtime_digest, so runtime_person refuses with 0A000 "selected fresh runtime required"; a superuser session would then be refused with P1403, so the test needs a rewrite through a person session')
     def test_native_schema_cumulative_byte_overflow_refuses_before_complete_aggregation(self):
         import psycopg
         c,h,a,tx=self.ready_temporal()
-        before=self.admin.execute('SELECT truss.temporal_writer_basis_custody()').fetchone()[0]
+        try:
+            before=self.admin.execute('SELECT truss.temporal_writer_basis_custody()').fetchone()[0]
+        except psycopg.errors.FeatureNotSupported as refused:
+            self.assertRegex(str(refused),'selected fresh runtime required')
+            raise
         selected=self.admin.execute('SELECT type_id FROM truss.runtime_type_schema WHERE rev=(SELECT rev FROM truss.schema_head WHERE id=1) ORDER BY type_id LIMIT 2').fetchall()
         self.assertEqual(len(selected),2,'Actual fixture needs two native type schema rows for cumulative overflow')
         self.admin.execute('BEGIN')

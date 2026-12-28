@@ -58,20 +58,7 @@ func TestJoinAndStopLegacySettings(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("starting PostgreSQL requires an unprivileged user")
 	}
-	cacheRoot, err := filepath.Abs("../../../.cache")
-	must(t, err)
-	must(t, os.MkdirAll(cacheRoot, 0700))
-	cacheRoot, err = filepath.EvalSymlinks(cacheRoot)
-	must(t, err)
-	root, err := os.MkdirTemp(cacheRoot, "local-legacy-")
-	must(t, err)
-	t.Cleanup(func() {
-		if !t.Failed() {
-			must(t, os.RemoveAll(root))
-		} else {
-			t.Logf("test logs in %s", root)
-		}
-	})
+	root := testRoot(t, "local-legacy-")
 	ctx := t.Context()
 	catalog, err := loadTestCatalog("../../../examples/go-graph/docs.catalog")
 	must(t, err)

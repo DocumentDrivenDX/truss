@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import psycopg
 import pytest
 from psycopg import sql
-from truss import LocalPostgres
+from native_fixture import own_server
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 BENCH_SCRIPT = REPO_ROOT / 'scripts' / 'measure-bulk-load' / 'bench-shipped.py'
@@ -165,7 +165,7 @@ def test_bench_shipped_smoke(bench, loader_binary, tmp_path):
     bench.generate_corpus(corpus_dir, documents, folders)
     records = list(bench.read_corpus(corpus_dir))
 
-    with LocalPostgres(tmp_path / 'pg-data') as server:
+    with own_server() as server:
         uri = server.info.connection_uri
         postmaster_pid = int((Path(server.info.data_directory) / 'postmaster.pid')
                              .read_text().splitlines()[0])

@@ -9,7 +9,7 @@ import unittest
 
 from truss import (CatalogRuntimeConfiguration, InstallRefused, Ok,
                    Error, adopt_psycopg_host, create_reference_assembly)
-from native_fixture import configure_shared_psycopg_fixture, connect as connect_native
+from native_fixture import class_database, connect as connect_native
 import graph_qualification
 
 
@@ -17,10 +17,9 @@ class ManagedPlatformGrantsNativeTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.worker_fixture = None
-        if not __import__('os').environ.get('TRUSS_NATIVE_WORKER'):
-            raise RuntimeError('Managed grant tests require the owned PostgreSQL worker runner')
-        configure_shared_psycopg_fixture(cls)
+        cls.server_uri = class_database(cls).server_uri
+        cls.worker_admin = connect_native(cls.server_uri)
+        cls.addClassCleanup(cls.worker_admin.close)
 
     def setUp(self):
         self.suffix = uuid4().hex[:10]
@@ -30,7 +29,6 @@ class ManagedPlatformGrantsNativeTests(unittest.TestCase):
         self.rogue_role = 'mg_rogue_' + self.suffix
         self.consumer_role = 'mg_consumer_' + self.suffix
 
-        self.worker_admin = self.worker_fixture.admin
         self.roles_before = {row[0] for row in
                              self.worker_admin.run('SELECT rolname FROM pg_catalog.pg_roles')}
         self.addCleanup(self._cleanup_fixture)
@@ -39,8 +37,7 @@ class ManagedPlatformGrantsNativeTests(unittest.TestCase):
         self.worker_admin.run(f'CREATE ROLE "{self.rogue_role}" NOLOGIN')
         self.worker_admin.run(f'CREATE DATABASE "{self.database}" OWNER "{self.installer_role}"')
 
-        base_uri = self.worker_fixture.owner['uri']
-        parsed = urlparse(base_uri)
+        parsed = urlparse(self.server_uri)
         target_uri = urlunparse(parsed._replace(path='/' + self.database))
         self.admin = connect_native(target_uri, timeout=20)
         observer_params = psycopg.conninfo.conninfo_to_dict(target_uri)

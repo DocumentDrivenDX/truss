@@ -11,6 +11,7 @@ from truss._engine_action_session import _EngineActionSession
 from truss.groups import GroupSuccess
 
 class EngineActionSessionNativeTests(base.PublicCreateGroupTests):
+    isolated_server = True
     for name in tuple(n for n in dir(base.PublicCreateGroupTests) if n.startswith('test_')):
         locals()[name]=None
 

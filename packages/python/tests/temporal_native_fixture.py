@@ -3,21 +3,18 @@ from hashlib import sha256
 import json
 import os
 from pathlib import Path
-import tempfile
-from types import SimpleNamespace
 import psycopg
-from truss import CatalogDocument, LocalPostgres, ModuleAccessGrant, Ok, adopt_psycopg_host, create_reference_assembly, CatalogRuntimeConfiguration
+from native_fixture import class_database
+from truss import CatalogDocument, ModuleAccessGrant, Ok, adopt_psycopg_host, create_reference_assembly, CatalogRuntimeConfiguration
 from truss.contracts import TextValue,MapValue
 from truss.groups import AuthoredValue, CreateObject, RootlessOwnership, GroupSuccess,RequestNone
 from truss.catalog_runtime import _release,_pin_cursor
 import test_object_mutations_native as ordinary_fixture
-import test_temporal_canonical_text_native as scalar_fixture
 
 
 class TemporalNativeFixture(ordinary_fixture.ObjectMutationTests):
     for _name in tuple(n for n in dir(ordinary_fixture.ObjectMutationTests) if n.startswith('test_')):
         locals()[_name] = None
-    cleanup_owned_runtime = classmethod(scalar_fixture.TemporalCanonicalTextNativeTests.cleanup_owned_runtime.__func__)
 
     def run_group(self,assembly,tx,operations,request_id=None):
         context=assembly.group_context_in_transaction(tx)
@@ -34,19 +31,7 @@ class TemporalNativeFixture(ordinary_fixture.ObjectMutationTests):
 
     @classmethod
     def setUpClass(cls):
-        worker = os.environ.get('TRUSS_NATIVE_WORKER')
-        if worker:
-            from native_fixture import DatabaseFixture
-            cls.worker_fixture = DatabaseFixture(Path(worker))
-            cls.addClassCleanup(cls.worker_fixture.cleanup)
-            cls.info = SimpleNamespace(connection_uri=cls.worker_fixture.get_uri())
-        else:
-            cls.root = Path(tempfile.mkdtemp(prefix='truss-temporal-guard-'))
-            cls.runtime = LocalPostgres(cls.root / 'data')
-            cls.addClassCleanup(cls.cleanup_owned_runtime)
-            cls.runtime.__enter__()
-            cls.original_pid = int((cls.runtime.directory / 'postmaster.pid').read_text().splitlines()[0])
-            cls.info = cls.runtime.info
+        cls.info = class_database(cls)
 
     def ready_temporal(self, mutate_source=None, *, additional_module_grants=()):
         self.install()

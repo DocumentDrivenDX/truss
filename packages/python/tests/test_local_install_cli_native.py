@@ -9,10 +9,12 @@ import sys
 import tempfile
 import unittest
 
+from server_root import server_root
+
 
 class LocalInstallCliTests(unittest.TestCase):
     def test_fresh_invalid_tolerated_role_returns_structured_refusal(self):
-        parent = Path(tempfile.mkdtemp(prefix='truss-install-cli-refusal-', dir='/tmp'))
+        parent = Path(tempfile.mkdtemp(prefix='truss-install-cli-refusal-', dir=server_root()))
         directory = parent / 'postgres'
         command = [sys.executable, '-m', 'truss.cli', '--data-dir', str(directory),
                    '--install', '--probe', '--tolerated-grantee', 'truss_cli_missing_role']
@@ -26,7 +28,7 @@ class LocalInstallCliTests(unittest.TestCase):
         shutil.rmtree(parent)
 
     def test_install_commit_and_restart_status(self):
-        parent = Path(tempfile.mkdtemp(prefix='truss-install-cli-', dir='/tmp'))
+        parent = Path(tempfile.mkdtemp(prefix='truss-install-cli-', dir=server_root()))
         directory = parent / 'postgres'
         command = [sys.executable, '-m', 'truss.cli', '--data-dir', str(directory),
                    '--install', '--probe']

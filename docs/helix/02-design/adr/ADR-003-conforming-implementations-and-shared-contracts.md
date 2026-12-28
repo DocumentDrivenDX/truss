@@ -49,10 +49,10 @@ In the Python package:
   define UMF semantics in Truss, so both routes report
   `QueryUnavailable('compiler')` until UMF ships one.
 - The experimental temporal catalog route inspects documents with the
-  `umf-core` 0.10.8 binary enrolled in `_temporal_owner/manifest.json`, which
-  the required 0.10.24 replaces. The route refuses with `producer_unavailable`;
-  its tests are strict expected failures. Enrolling the 0.10.24 inspector is a
-  catalog runtime release, because the installed catalog refuses its output.
+  `umf-core` 0.10.24 binary enrolled in `_temporal_owner/manifest.json`, and
+  its tests run in CI like the rest. The manifest names the installed files of
+  that wheel; where the wheel's binary differs from the enrolled one, the route
+  refuses with `producer_unavailable`.
 - `umf-core` publishes wheels only for Linux x86_64/aarch64 (glibc 2.34+) and
   macOS arm64, fewer platforms than `mini-racer`; elsewhere it builds from
   source with a Rust toolchain, untested.
@@ -63,7 +63,12 @@ engine import, `ctypes`/`cffi` load or dynamic lookup of process APIs in the
 code; and no process start outside three listed sites (`pg_ctl`, the bulk
 loader, compiler replay), resolved through import aliases.
 
-## Amended by ADR-010 — 2026-12-03
+## Amended by ADR-010 — 2026-12-03, then by ADR-015 — 2026-12-25
+
+[ADR-015](ADR-015-shared-rust-logic-native-io-hosts.md) sets the direction for where
+shared computation lives: pure Rust in UMF, not Weft, reached stage by stage
+as the plan lands. The paragraph below is the ADR-010 text; it stays in force
+until each stage moves its part.
 
 [ADR-010](ADR-010-thin-hosts-over-weft.md) keeps this ADR's conformance
 model and extends it to four hosts: Rust CLI, Python, TypeScript and Go. Hosts
@@ -74,6 +79,8 @@ UMF's Rust core reached via Weft, which removes the embedded V8 dependency as
 operations migrate.
 
 ## Accepted owner amendment — Bun-free deployment, 2026-10-17
+
+Amended by ADR-015 (2026-12-25): the Bun-free outcome is kept; it will be reached through UMF's Rust core in its Python wheel as the stages land.
 
 Superseded on 2026-12-23 by the no-JavaScript-engine amendment above.
 
@@ -204,6 +211,8 @@ Experimental imports alone still do not qualify complete runtime support.
 ## References
 
 ## Owner-directed database key derivation — 2026-10-15
+
+Amended by ADR-015 D15 (2026-12-25): key derivation moves to the shared logic in UMF; until that stage this section stays in force.
 
 The owner selects database-owned derivation after Astra review. PostgreSQL
 MUST derive `umf-key-tuple-v1` bytes from accepted key definitions and the

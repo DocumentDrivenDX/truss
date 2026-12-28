@@ -18,6 +18,7 @@ from test_bulk_fast_driver_native import (catalog_counts_empty, counts_by_table,
                                           fast_corpus)
 from test_bulk_load_audit_native import CATALOG, LOADED, prepare_node_corpus
 from test_bulk_load_process_native import loader_binary  # noqa: F401 -- builds the crate; skips without it
+from native_fixture import own_server
 from truss import LocalPostgres
 from truss._bulk_load_audit import (audit_bulk_load, release_input_from_installed_catalog,
                                     require_idle_connection)
@@ -485,9 +486,8 @@ def test_fast_lost_commit_reply_preserves_relationships(database, loader_binary)
                                       'object_key_bucket': 1, 'graph_copy_item': 1})
 
 
-def test_fast_restart_recovers_loading(tmp_path_factory, loader_binary):
-    data_dir = tmp_path_factory.mktemp('f4c-restart') / 'data'
-    with LocalPostgres(data_dir) as server:
+def test_fast_restart_recovers_loading(loader_binary):
+    with own_server() as server:
         uri = server.info.connection_uri
         with psycopg.connect(uri, autocommit=True,
                              options='-c statement_timeout=10000') as admin:
@@ -514,7 +514,7 @@ def test_fast_restart_recovers_loading(tmp_path_factory, loader_binary):
         assert loading[0] == 'loading' and loading[1] == 1
         assert loading[2] == owner_pid and loading[3] is not None
 
-    with LocalPostgres(data_dir) as restarted:
+    with LocalPostgres(server.directory) as restarted:
         uri = restarted.info.connection_uri
         with psycopg.connect(uri, dbname='f4c_restart', autocommit=True,
                              options='-c statement_timeout=10000') as conn:

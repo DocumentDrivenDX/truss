@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 import psutil
 
+from server_root import server_root
 from truss import LocalPostgres
 from truss._server_profile import server_version_admitted
 
@@ -28,7 +29,7 @@ def tcp_listeners(pid):
 class LocalRuntimeNativeIsolationTests(unittest.TestCase):
     @unittest.skipUnless(os.name == 'posix', 'the isolated local runtime requires Unix-domain sockets')
     def test_parallel_private_clusters_are_unix_only_and_retain_separate_data(self):
-        with tempfile.TemporaryDirectory(prefix='truss-native-isolation-', dir='/tmp') as root:
+        with tempfile.TemporaryDirectory(prefix='truss-native-isolation-', dir=server_root()) as root:
             root_path = Path(root)
             first_dir = root_path / 'first'
             long_dir = root_path / ('segment-' + 'a' * 43) / ('segment-' + 'b' * 43) / 'second'
