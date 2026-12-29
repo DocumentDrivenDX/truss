@@ -18,7 +18,7 @@ class LoadAuditNativeTests(batch_tests.BatchedImportTests):
         connection,host,assembly,tx=self.ready()
         built=self.build(assembly,tx,3,prefix='audit-')
         rolled_input=built.context.input(built.records[:1],load_id='audit-rolled-back',
-            asserted_origin=MapValue(entries=()),chunk_size=1)
+            asserted_origin=MapValue(entries=()),chunk_size=15)
         rolled=assembly.import_batched_in_transaction(tx,rolled_input,documents=self.documents)
         self.assertIsInstance(rolled.result,ImportReported,repr(rolled))
         host.detach();connection.rollback()
@@ -32,7 +32,7 @@ class LoadAuditNativeTests(batch_tests.BatchedImportTests):
         asserted=MapValue(entries=(MapEntry(key='x-private-origin',
             value=TextValue(kind='string',text='origin-secret')),))
         create_input=built.context.input((built.records[0],built.records[1],bad),
-            load_id='audit-created-and-rejected',asserted_origin=asserted,chunk_size=2)
+            load_id='audit-created-and-rejected',asserted_origin=asserted,chunk_size=15)
         create_result=assembly.import_batched_in_transaction(tx,create_input,documents=self.documents)
         self.assertIsInstance(create_result.result,ImportReported,repr(create_result))
         self.assertEqual((create_result.result.report.counts.created_pending,
@@ -47,7 +47,7 @@ class LoadAuditNativeTests(batch_tests.BatchedImportTests):
 
         connection,host,assembly,tx=self.consumer()
         skipped_input=built.context.input(built.records[:2],load_id='audit-fully-skipped',
-            asserted_origin=MapValue(entries=()),chunk_size=2)
+            asserted_origin=MapValue(entries=()),chunk_size=15)
         skipped=assembly.import_batched_in_transaction(tx,skipped_input,documents=self.documents)
         self.assertIsInstance(skipped.result,ImportReported,repr(skipped))
         self.assertEqual((skipped.result.report.counts.created_pending,
@@ -86,7 +86,7 @@ class LoadAuditNativeTests(batch_tests.BatchedImportTests):
                 values=self.create(document='zdoc',label='other-module',value='other-module').values),))
         self.assertIsInstance(zdoc,Ok,repr(zdoc)+' '+str(host._custody.last_attempt.error))
         zinput=zdoc.value.context.input(zdoc.value.records,load_id='audit-other-module',
-            asserted_origin=MapValue(entries=()),chunk_size=1)
+            asserted_origin=MapValue(entries=()),chunk_size=15)
         zresult=assembly.import_batched_in_transaction(tx,zinput,documents=self.documents)
         self.assertIsInstance(zresult.result,ImportReported,repr(zresult))
         host.detach();connection.commit()
@@ -114,7 +114,7 @@ class LoadAuditNativeTests(batch_tests.BatchedImportTests):
         created_page=next(page for page in pages if page.load_id=='audit-created-and-rejected')
         self.assertEqual((created_page.created_count,created_page.skipped_count,created_page.rejected_count),('2','0','1'))
         self.assertEqual(created_page.asserted_origin_sha256,origin_digest)
-        self.assertEqual(len(created_page.chunks),2)
+        self.assertEqual(len(created_page.chunks),1)
         skipped_page=next(page for page in pages if page.load_id=='audit-fully-skipped')
         self.assertEqual((skipped_page.created_count,skipped_page.skipped_count,skipped_page.rejected_count),('0','2','0'))
         self.assertFalse(hasattr(created_page,'asserted_origin'))

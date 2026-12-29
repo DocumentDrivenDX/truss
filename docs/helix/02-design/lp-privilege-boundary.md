@@ -590,6 +590,63 @@ A quiet run needs:
 
 The proposed per-row write predicate is not part of this run. Groups use the measured array form.
 
+**Small groups are batched.** A group statement pays a fixed policy cost, so groups under about 15
+documents are not shown to meet the bar at 300 modules (owner ruling on item 109: batch small groups
+to 15 or more documents; measure the other fix before changing the budget). The rule in force:
+
+- the batched import's chunk is the group statement. Its chunk size is 15 to 128 records, default
+  128. `BatchedImportRuntimeContext.input` and `run_batched_import` refuse a smaller size
+  (`MINIMUM_CHUNK_SIZE` in `batched_import.py`). The installed routine takes the size from the
+  input and is unchanged.
+- a load of fewer than 15 records, or the last chunk of a load, is still one smaller statement. The
+  host does not pad it.
+- a group the caller assembles with `apply_group` is applied as given. It is one atomic request, so the
+  host does not merge or split it; callers should assemble 15 or more documents per group when they can.
+
+### Per-row write predicate run (LP.2)
+
+The other fix from "Proposed change": `scripts/measure-lp-policy-cost.py --groups --rounds 10
+--scale 3 --predicate per-row` installs `lp_type_scope` and `lp_relationship_scope` (owner-only, one
+row per type or relationship with its module's writer role oid), the class I definers
+`lp_may_write_type(type_id)` and `lp_may_write_relationship(rel_type_id)`, and uses them in every
+write policy (`INSERT`, `DELETE`, and the `UPDATE` `USING` and `WITH CHECK`, the key rows, the
+journal and the transitions). Read policies keep the array form. The denial fixtures gave the same
+results as the array form. The budget is unchanged at 0.08 ms per document.
+
+The array form (before) and the per-row form (after), each run once at 100 and 300 modules in this
+order (before, then after, at 100 modules, then at 300), on the machine's state below. Policies'
+share per document, ms, median ± spread; unprepared and prepared are shown as `u` and `p`:
+
+| Group | Modules | Before (array), u / p | After (per-row), u / p |
+|---|---|---|---|
+| 10 documents | 100 | +0.036 ± 0.022, meets / +0.036 ± 0.006, meets | +0.031 ± 0.021, meets / +0.033 ± 0.017, meets |
+| 10 documents | 300 | +0.075 ± 0.020, undetermined / +0.076 ± 0.023, undetermined | +0.054 ± 0.020, meets / +0.050 ± 0.021, meets |
+| 100 documents | 100 | +0.005 ± 0.006, meets / +0.002 ± 0.010, meets | +0.018 ± 0.008, meets / +0.018 ± 0.008, meets |
+| 100 documents | 300 | +0.008 ± 0.004, meets / +0.008 ± 0.008, meets | +0.034 ± 0.002, meets / +0.028 ± 0.007, meets |
+
+Today's path per document (ms): 10 documents 1.45 to 1.86, 100 documents 0.55 to 0.66, as in each
+run's JSON.
+
+**Machine state.** The one-minute load average per round was 1.9 to 2.2 (array, 100 modules), 2.6 to
+2.9 (per-row, 100), 3.4 to 4.3 (array, 300) and 2.0 to 2.3 (per-row, 300). That is above the under-2
+bar of the quiet run above in most rounds, with other sessions' work on the same machine, so the
+runs differ in load and each cell is one run.
+
+What it shows:
+
+- **The per-row form points to meeting the bar for 10-document groups at 300 modules.** The cell goes
+  from undetermined (+0.075) to meets (+0.050 to +0.054, upper bound 0.074), which is the cell the
+  array form left open. The two runs had different load and the change is about one spread, so this
+  is a direction, not a resolved result.
+- **It costs more on large groups.** The check runs once per row, so 100-document groups rise from
+  +0.002 to +0.008 up to +0.018 to +0.034 ms per document. They still meet the bar, with upper bounds
+  of 0.026 to 0.036 ms.
+- The per-row form meets the bar in all eight cells. The array form meets in six and leaves the two
+  300-module 10-document cells undetermined.
+- The load differs between the two runs at the same module count, so a difference under about
+  0.02 ms is not a finding. The 10-document 300-module change (-0.02 to -0.025) is about one
+  spread; treat "per-row resolves it" as the direction, to be confirmed on a machine under load 2.
+
 ## 9. Routine closure check (prerequisite 5, 8)
 
 ADR-011 D8's check is renamed the **routine closure check**, to keep it apart from the package

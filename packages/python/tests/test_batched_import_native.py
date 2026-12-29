@@ -110,14 +110,14 @@ class BatchedImportTests(legacy.ImportRuntimeTests):
         self.assertEqual(self.admin.execute('SELECT count(*) FROM truss.runtime_import_load_chunk').fetchone(),(0,))
 
     def test_create_skip_reject_original_indices_and_caller_rollback(self):
-        connection,host,assembly,tx=self.ready(document_ids=('adoc',));built=self.build(assembly,tx,3)
-        invalid=replace(built.records[2],payload=built.context.object_payload(()))
-        result=self.run_batch(assembly,tx,built,records=(built.records[0],built.records[0],invalid),chunk_size=2)
+        connection,host,assembly,tx=self.ready(document_ids=('adoc',));built=self.build(assembly,tx,16)
+        invalid=replace(built.records[15],payload=built.context.object_payload(()))
+        result=self.run_batch(assembly,tx,built,records=(built.records[0],built.records[0])+built.records[1:14]+(invalid,),chunk_size=15)
         report=result.result.report
-        self.assertEqual([type(o) for o in report.outcomes],[ImportCreated,ImportSkipped,ImportRejected])
-        self.assertEqual((report.counts.created_pending,report.counts.skipped,report.counts.rejected),('1','1','1'))
+        self.assertEqual([type(o) for o in report.outcomes],[ImportCreated,ImportSkipped]+[ImportCreated]*13+[ImportRejected])
+        self.assertEqual((report.counts.created_pending,report.counts.skipped,report.counts.rejected),('14','1','1'))
         self.assertEqual(len(report.batches),2)
-        self.assertEqual(check_import_report_consistency(report,expected_input_count='3',limits=ImportConsistencyLimits(maximum_records=1024,maximum_decimal_digits=20,maximum_text_units=1048576)).result,'consistent')
+        self.assertEqual(check_import_report_consistency(report,expected_input_count='16',limits=ImportConsistencyLimits(maximum_records=1024,maximum_decimal_digits=20,maximum_text_units=1048576)).result,'consistent')
         host.detach();connection.rollback()
         self.assertEqual(self.admin.execute('SELECT count(*) FROM truss.object').fetchone(),(0,))
         self.assertEqual(self.admin.execute('SELECT count(*) FROM truss.runtime_import_load_chunk').fetchone(),(0,))
@@ -135,7 +135,7 @@ class BatchedImportTests(legacy.ImportRuntimeTests):
         self.assertEqual(result.result.report.batches,())
         host.detach();connection.rollback()
 
-    def engine_input(self,count,chunk_size=2):
+    def engine_input(self,count,chunk_size=15):
         import psycopg
         c,h,a,t=self.ready(document_ids=('adoc',));built=self.build(a,t,count)
         input=built.context.input(built.records,load_id='engine',asserted_origin=MapValue(entries=()),chunk_size=chunk_size)
@@ -148,10 +148,10 @@ class BatchedImportTests(legacy.ImportRuntimeTests):
         return run_import_batches(input,connection_info=info,documents=self.documents,statement_timeout_ms=10000,operation_timeout_ms=30000)
 
     def test_engine_chunks_and_empty_load_settlement_are_durable(self):
-        input,info=self.engine_input(3)
+        input,info=self.engine_input(17)
         result=self.engine(input,info)
         self.assertIsInstance(result.result,ImportReported,repr(result))
-        self.assertEqual(result.result.report.counts.created_committed,'3')
+        self.assertEqual(result.result.report.counts.created_committed,'17')
         self.assertEqual([b.disposition for b in result.result.report.batches],['committed','committed'])
         self.assertIsNone(result.empty_load_settlement)
         empty=self.engine(replace(input,records=()),info)
@@ -199,17 +199,31 @@ class BatchedImportTests(legacy.ImportRuntimeTests):
             Path(os.environ['TRUSS_BATCH_MEASUREMENT']).write_text(json.dumps(measurements,indent=2)+'\n')
         host.detach();connection.rollback()
 
-    def test_many_small_chunks_and_1025_envelope_refusal(self):
+    def test_small_chunks_and_1025_envelope_refusal(self):
         from truss.imports import ImportInvalid
         connection,host,assembly,tx=self.ready(document_ids=('adoc',));built=self.build(assembly,tx,33)
-        result=self.run_batch(assembly,tx,built,chunk_size=1)
+        result=self.run_batch(assembly,tx,built,chunk_size=15)
         self.assertEqual(result.result.report.counts.created_pending,'33')
-        self.assertEqual(len(result.result.report.batches),33)
+        self.assertEqual(len(result.result.report.batches),3)
         oversized=built.context.input((built.records[0],)*1025,load_id='too-many',asserted_origin=MapValue(entries=()))
         refused=assembly.import_batched_in_transaction(tx,oversized,documents=self.documents)
         self.assertIsInstance(refused.result,ImportInvalid)
         host.detach();connection.commit()
         self.assertEqual(self.admin.execute('SELECT count(*) FROM truss.object').fetchone(),(33,))
+
+    def test_chunk_sizes_outside_15_to_128_are_refused_before_effects(self):
+        from truss.imports import ImportInvalid
+        connection,host,assembly,tx=self.ready(document_ids=('adoc',));built=self.build(assembly,tx,2)
+        for size in (14,1,129):
+            with self.subTest(size=size):
+                with self.assertRaises(ValueError):
+                    built.context.input(built.records,load_id='refused',asserted_origin=MapValue(entries=()),chunk_size=size)
+                direct=replace(built.context.input(built.records,load_id='refused',asserted_origin=MapValue(entries=())),chunk_size=str(size))
+                refused=assembly.import_batched_in_transaction(tx,direct,documents=self.documents)
+                self.assertIsInstance(refused.result,ImportInvalid)
+        host.detach();connection.commit()
+        self.assertEqual(self.admin.execute('SELECT count(*) FROM truss.object').fetchone(),(0,))
+        self.assertEqual(self.admin.execute('SELECT count(*) FROM truss.runtime_import_load_chunk').fetchone(),(0,))
 
     def test_empty_engine_unknown_ack_retains_explicit_unknown_load(self):
         from unittest.mock import patch
@@ -233,7 +247,7 @@ class BatchedImportTests(legacy.ImportRuntimeTests):
         from unittest.mock import patch
         from truss.imports import ImportExecutionFailed
         from truss import _batched_import_runtime as runtime
-        connection,host,assembly,tx=self.ready(document_ids=('adoc',));built=self.build(assembly,tx,3)
+        connection,host,assembly,tx=self.ready(document_ids=('adoc',));built=self.build(assembly,tx,17)
         original=json.loads;chunks=[]
         def decode(*args,**kwargs):
             value=original(*args,**kwargs)
@@ -241,21 +255,21 @@ class BatchedImportTests(legacy.ImportRuntimeTests):
                 chunks.append(1)
                 if len(chunks)==2:value.pop('hostTransactionId')
             return value
-        input=built.context.input(built.records,load_id='response-fault',asserted_origin=MapValue(entries=()),chunk_size=2)
+        input=built.context.input(built.records,load_id='response-fault',asserted_origin=MapValue(entries=()),chunk_size=15)
         with patch.object(runtime.json,'loads',decode):result=assembly.import_batched_in_transaction(tx,input,documents=self.documents)
         self.assertIsInstance(result.result,ImportExecutionFailed,repr(result))
         self.assertIsNotNone(result.result.report,repr(result))
-        self.assertEqual(result.result.report.counts.created_pending,'2')
-        self.assertEqual(result.result.report.unprocessed_indices,('2',))
+        self.assertEqual(result.result.report.counts.created_pending,'15')
+        self.assertEqual(result.result.report.unprocessed_indices,('15','16'))
         host.detach();connection.commit()
-        self.assertEqual(self.admin.execute('SELECT count(*) FROM truss.object').fetchone(),(2,))
+        self.assertEqual(self.admin.execute('SELECT count(*) FROM truss.object').fetchone(),(15,))
 
     def test_malformed_later_engine_response_keeps_prior_confirmed_chunk(self):
         import json
         from unittest.mock import patch
         from truss.imports import ImportExecutionFailed
         from truss import _batched_import_runtime as runtime
-        input,info=self.engine_input(3);original=json.loads;chunks=[]
+        input,info=self.engine_input(17);original=json.loads;chunks=[]
         def decode(*args,**kwargs):
             value=original(*args,**kwargs)
             if type(value) is dict and set(value)=={'context','outcomes','hostTransactionId'}:
@@ -265,9 +279,9 @@ class BatchedImportTests(legacy.ImportRuntimeTests):
         with patch.object(runtime.json,'loads',decode):result=self.engine(input,info)
         self.assertIsInstance(result.result,ImportExecutionFailed,repr(result))
         self.assertIsNotNone(result.result.report,repr(result))
-        self.assertEqual(result.result.report.counts.created_committed,'2')
-        self.assertEqual(result.result.report.unprocessed_indices,('2',))
-        self.assertEqual(self.admin.execute('SELECT count(*) FROM truss.object').fetchone(),(2,))
+        self.assertEqual(result.result.report.counts.created_committed,'15')
+        self.assertEqual(result.result.report.unprocessed_indices,('15','16'))
+        self.assertEqual(self.admin.execute('SELECT count(*) FROM truss.object').fetchone(),(15,))
 
     def test_empty_engine_confirmed_commit_rejection_is_rolled_back(self):
         from unittest.mock import patch
@@ -293,7 +307,7 @@ class BatchedImportTests(legacy.ImportRuntimeTests):
         from truss.engine_import import _EngineImportSession
         from truss.imports import ImportExecutionFailed
         from truss.execution import ExecutionFailure
-        input,info=self.engine_input(3)
+        input,info=self.engine_input(17)
         original_control=_EngineImportSession.control
         original_close=_EngineImportSession.close
         commits=[]
@@ -313,8 +327,8 @@ class BatchedImportTests(legacy.ImportRuntimeTests):
         self.assertEqual(result.result.error.code,'commit_unknown')
         report=result.result.report
         self.assertEqual([b.disposition for b in report.batches],['committed','commit_unknown'])
-        self.assertEqual((report.counts.created_committed,report.counts.created_commit_unknown),('2','1'))
+        self.assertEqual((report.counts.created_committed,report.counts.created_commit_unknown),('15','2'))
         self.assertEqual(report.unprocessed_indices,())
         self.assertIsNone(result.empty_load_settlement)
-        self.assertEqual(self.admin.execute('SELECT count(*) FROM truss.object').fetchone(),(3,))
+        self.assertEqual(self.admin.execute('SELECT count(*) FROM truss.object').fetchone(),(17,))
         self.assertEqual(self.admin.execute('SELECT count(*) FROM truss.runtime_import_load_chunk').fetchone(),(2,))

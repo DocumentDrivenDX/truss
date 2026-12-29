@@ -7,6 +7,7 @@ from .imports import ImportCatalogPin, ImportRecordInput
 from .groups import AuthoredValue, OrderKey
 from .import_runtime import ImportRuntimeContext
 
+MINIMUM_CHUNK_SIZE = 15
 BATCH_IMPORT_DEFINITION = ('Batched scalar imports v1: 1024 original records; 128 records per chunk; '
     'whole-input object-before-edge order; per-record containment and original indices; '
     'skip before payload decoding; caller pending or explicit engine chunk settlement; '
@@ -39,8 +40,8 @@ class BatchedImportRuntimeContext:
 
     def input(self, records: tuple[ImportRecordInput, ...], *, load_id: str,
               asserted_origin: MapValue, chunk_size: int = 128) -> BatchedImportInput:
-        if type(chunk_size) is not int or not 1 <= chunk_size <= 128:
-            raise ValueError('Chunk size must be an integer from 1 to 128')
+        if type(chunk_size) is not int or not MINIMUM_CHUNK_SIZE <= chunk_size <= 128:
+            raise ValueError(f'Chunk size must be an integer from {MINIMUM_CHUNK_SIZE} to 128')
         return BatchedImportInput(layout_profile=self.layout_profile, import_profile=self.import_profile,
             value_profile=self.value_profile, catalog=self.catalog, load_id=load_id,
             asserted_origin=asserted_origin, records=records, chunk_size=str(chunk_size))
