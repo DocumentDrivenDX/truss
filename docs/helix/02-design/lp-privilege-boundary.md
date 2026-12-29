@@ -481,8 +481,8 @@ evidence.
   (about 0.7 µs each). A write statement runs several expressions: an `UPDATE` runs three, and an
   `INSERT ... RETURNING` also applies the `SELECT` policy. The client-side overhead is larger
   than the server-side sum of these parts. Under this machine's load that gap is not explained.
-- **Today's path** costs 20 to 24 ms per one-document write from the Python client, and 1.0 to
-  1.1 ms per document in a 100-document group. Against that, the policies add a few percent.
+- **Today's path** costs 20 to 24 ms per one-document write from the Python client, and
+  0.58 to 0.68 ms per document in a 100-document group (the group run below). Against that, the policies add a few percent.
 - **The first statement on a new connection is unresolved**: spreads of 20 to 226 ms against
   medians of +2.3 to +3.1 ms.
 - **The loop predicate is rejected.** It costs about the same at 25% enrolment and grows with the
@@ -556,7 +556,7 @@ it:
 | Group | 100 modules | 300 modules | Policies' share |
 |---|---|---|---|
 | 10 documents | 1.55 ± 0.15 | 1.98 ± 0.16 | 2.4% to 4.1% |
-| 100 documents | 0.58 ± 0.01 | 0.68 ± 0.01 | 0.6% to 1.3% |
+| 100 documents | 0.58 ± 0.01 | 0.68 ± 0.01 | 0.6% to 1.3%, from unrounded values |
 
 What it shows:
 
@@ -565,14 +565,16 @@ What it shows:
 - **10-document groups meet the bar at 100 modules** in both forms.
 - **10-document groups at 300 modules do not meet the bar, and are not a resolved miss either.**
   Both medians are +0.081 ms per document, on the 0.08 ms budget, with spreads of 0.013 and 0.019.
-  The upper bound is about 0.095 ms, so the run cannot say they meet it. The medians were above the
+  The upper bounds are 0.095 and 0.100 ms, so the run cannot say they meet it. The medians were above the
   budget in the first run too (+0.10 and +0.12 ms). Read plainly: groups of 10 documents at 300
   modules sit at the budget and are not shown to be under it, so they are treated as missing it.
 - **Groups under about 15 documents at 300 modules** are therefore not shown to meet the bar. The
-  figures fit a fixed policy cost of about 0.8 ms per group statement at 75 enrolled modules
-  (section 8, "Where the cost comes from"), which a 10-document group shares ten ways and a
-  100-document group a hundred ways. That puts groups of about 10 documents or more at the budget
-  and groups of about 15 or more under it. Only the 10- and 100-document sizes were run.
+  figures fit a fixed policy cost of about 0.8 ms per group statement at 300 modules. That figure
+  is inferred from these two cells (0.081 ms times 10 documents), not measured, and it is far above
+  the roughly 57 µs the server-side parts add up to ("Where the cost comes from"), whose client-side
+  gap is still unexplained. A fixed cost is shared ten ways by a 10-document group and a hundred
+  ways by a 100-document group. If it held, groups of about 15 or more would be under the budget.
+  That extrapolation is untested: only the 10- and 100-document sizes were run.
 - This run does not meet the quiet-machine conditions below (load under 2), so a clean run could
   move the 300-module 10-document cells either way.
 - The denial fixtures of section 10 gave the same results in all runs.
