@@ -527,9 +527,7 @@ Rules for the shared logic that follow from these runs, whichever predicate is c
 
 D18's bar is read per document in grouped writes, against today's path (ADR-015 D18). This run
 times only those writes: `scripts/measure-lp-policy-cost.py --groups --rounds 10 --scale 3`, at
-100 and 300 modules, on the wheel built from main at `db53f17b`. Main has changed the installed SQL
-since only in the owned-object values comparison and a resource digest, neither on this path. The
-method is the one above: one host-shaped
+100 and 300 modules. The method is the one above: one host-shaped
 statement per group on the real layout with its triggers, row-level security on and off for the
 same grants, the order alternating each round, and rolled back. The overhead is the median of the
 ten paired differences and the spread is their standard deviation. The script records the load
@@ -539,45 +537,54 @@ average every round, the per-round samples, and a verdict per cell:
 - **misses** when overhead minus spread is at or above 0.08 ms;
 - **undetermined** otherwise.
 
-**These figures are provisional.** The one-minute load average was 7 when the run started and 26
-to 35 in every timed round, from other agents' test suites and PostgreSQL servers on the same
-machine.
+**Machine state.** The first run was provisional: the load average was 26 to 35 in every timed
+round. This one ran on the same laptop with other sessions open, not a machine free of them. The
+one-minute load average per round was 2.6 to 3.2 at 100 modules and 5.0 to 6.0 at 300 modules, above
+the under-2 bar below. The wheel was built from main at `0156cc1f6`, whose installed SQL is
+unchanged on this path. Rounds, scale, method and verdict rules are as above.
 
 Policies' share per document (ms, median of paired differences ± spread) and verdict:
 
 | Group | 100 modules, unprepared | 100 modules, prepared | 300 modules, unprepared | 300 modules, prepared |
 |---|---|---|---|---|
-| 10 documents | +0.028 ± 0.032, meets | +0.069 ± 0.066, undetermined | +0.100 ± 0.052, undetermined | +0.121 ± 0.071, undetermined |
-| 100 documents | +0.007 ± 0.048, meets | +0.020 ± 0.031, meets | +0.003 ± 0.015, meets | +0.008 ± 0.069, meets |
+| 10 documents | +0.050 ± 0.019, meets | +0.037 ± 0.018, meets | +0.081 ± 0.013, undetermined | +0.081 ± 0.019, undetermined |
+| 100 documents | +0.005 ± 0.002, meets | +0.004 ± 0.007, meets | +0.008 ± 0.009, meets | +0.009 ± 0.004, meets |
 
 Today's path, client wall time per document (ms, median ± spread), and the policies' share against
 it:
 
 | Group | 100 modules | 300 modules | Policies' share |
 |---|---|---|---|
-| 10 documents | 3.01 ± 3.90 | 2.97 ± 9.90 | 0.9% to 4.1% |
-| 100 documents | 1.29 ± 0.33 | 1.11 ± 0.36 | 0.2% to 1.6% |
+| 10 documents | 1.55 ± 0.15 | 1.98 ± 0.16 | 2.4% to 4.1% |
+| 100 documents | 0.58 ± 0.01 | 0.68 ± 0.01 | 0.6% to 1.3% |
 
 What it shows:
 
-- **100-document groups meet the bar** in all four cells: the policies add at most
-  0.020 ms per document, and every upper bound is under 0.08 ms.
-- **10-document groups are not settled.** At 100 modules one cell meets and one is undetermined.
-  At 300 modules both medians are above the budget (+0.10 and +0.12 ms) but their spreads reach
-  below it, so neither is a resolved miss. The figures fit a fixed policy cost of about 1 ms per
-  group statement at 75 enrolled modules (section 8, "Where the cost comes from"), which a
-  10-document group shares ten ways and a 100-document group a hundred ways. If that holds on a
-  quiet machine, groups of about 15 documents or more meet the bar at 300 modules, and smaller
-  groups at that size do not.
-- The denial fixtures of section 10 gave the same results in both runs.
+- **100-document groups meet the bar** in all four cells, with every upper bound under 0.02 ms per
+  document.
+- **10-document groups meet the bar at 100 modules** in both forms.
+- **10-document groups at 300 modules do not meet the bar, and are not a resolved miss either.**
+  Both medians are +0.081 ms per document, on the 0.08 ms budget, with spreads of 0.013 and 0.019.
+  The upper bound is about 0.095 ms, so the run cannot say they meet it. The medians were above the
+  budget in the first run too (+0.10 and +0.12 ms). Read plainly: groups of 10 documents at 300
+  modules sit at the budget and are not shown to be under it, so they are treated as missing it.
+- **Groups under about 15 documents at 300 modules** are therefore not shown to meet the bar. The
+  figures fit a fixed policy cost of about 0.8 ms per group statement at 75 enrolled modules
+  (section 8, "Where the cost comes from"), which a 10-document group shares ten ways and a
+  100-document group a hundred ways. That puts groups of about 10 documents or more at the budget
+  and groups of about 15 or more under it. Only the 10- and 100-document sizes were run.
+- This run does not meet the quiet-machine conditions below (load under 2), so a clean run could
+  move the 300-module 10-document cells either way.
+- The denial fixtures of section 10 gave the same results in all runs.
 
-A quiet run, to replace these figures, needs:
+A quiet run needs:
 
 - no other agents' test suites or PostgreSQL servers on the machine, with the one-minute load
   average under 2 in every round (the script records it);
 - the same command at 100 and 300 modules;
-- a spread under about 0.02 ms for the 10-document groups at 300 modules, the distance between
-  their medians and the budget. If 10 rounds do not reach it, raise `--rounds` or `--scale`.
+- a spread under about 0.02 ms for the 10-document groups at 300 modules. This run's spreads were
+  0.013 and 0.019. The median now sits on the budget, so a run that resolves it needs a spread well
+  under that, or `--rounds` and `--scale` raised.
 
 The proposed per-row write predicate is not part of this run. Groups use the measured array form.
 
