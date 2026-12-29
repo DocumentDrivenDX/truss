@@ -625,9 +625,10 @@ runs differ in load and each cell is one run.
 
 What it shows:
 
-- **The per-row form resolves the 10-document groups at 300 modules.** The cell goes from
-  undetermined (+0.075) to meets (+0.050 to +0.054, upper bound 0.074), which is the cell the array
-  form left open.
+- **The per-row form points to meeting the bar for 10-document groups at 300 modules.** The cell goes
+  from undetermined (+0.075) to meets (+0.050 to +0.054, upper bound 0.074), which is the cell the
+  array form left open. The two runs had different load and the change is about one spread, so this
+  is a direction, not a resolved result.
 - **It costs more on large groups.** The check runs once per row, so 100-document groups rise from
   +0.002 to +0.008 up to +0.018 to +0.034 ms per document. They still meet the bar, with upper bounds
   of 0.026 to 0.036 ms.

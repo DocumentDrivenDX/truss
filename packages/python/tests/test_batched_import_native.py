@@ -211,6 +211,20 @@ class BatchedImportTests(legacy.ImportRuntimeTests):
         host.detach();connection.commit()
         self.assertEqual(self.admin.execute('SELECT count(*) FROM truss.object').fetchone(),(33,))
 
+    def test_chunk_sizes_outside_15_to_128_are_refused_before_effects(self):
+        from truss.imports import ImportInvalid
+        connection,host,assembly,tx=self.ready(document_ids=('adoc',));built=self.build(assembly,tx,2)
+        for size in (14,1,129):
+            with self.subTest(size=size):
+                with self.assertRaises(ValueError):
+                    built.context.input(built.records,load_id='refused',asserted_origin=MapValue(entries=()),chunk_size=size)
+                direct=replace(built.context.input(built.records,load_id='refused',asserted_origin=MapValue(entries=())),chunk_size=str(size))
+                refused=assembly.import_batched_in_transaction(tx,direct,documents=self.documents)
+                self.assertIsInstance(refused.result,ImportInvalid)
+        host.detach();connection.commit()
+        self.assertEqual(self.admin.execute('SELECT count(*) FROM truss.object').fetchone(),(0,))
+        self.assertEqual(self.admin.execute('SELECT count(*) FROM truss.runtime_import_load_chunk').fetchone(),(0,))
+
     def test_empty_engine_unknown_ack_retains_explicit_unknown_load(self):
         from unittest.mock import patch
         from truss.engine_import import _EngineImportSession
