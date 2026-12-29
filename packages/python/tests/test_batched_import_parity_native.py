@@ -173,7 +173,7 @@ class BatchedImportParityNativeTests(batched_tests.BatchedImportTests):
         batch_records[3] = replace(batch_records[3], payload=built.value.context.object_payload(
             self.values('A', 'zdoc-payload', 'zdoc-different-primary-key')))
         batch_input = built.value.context.input(tuple(batch_records), load_id='parity-batch',
-            asserted_origin=origin, chunk_size=3)
+            asserted_origin=origin, chunk_size=15)
         batch_result = assembly.import_batched_in_transaction(tx, batch_input, documents=self.documents)
         self.assertIsInstance(batch_result, BatchedImportExecutionResult, repr(batch_result))
         self.assertIsInstance(batch_result.result, ImportReported, repr(batch_result))

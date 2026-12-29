@@ -6,7 +6,7 @@ import json
 from contextlib import nullcontext
 from hashlib import sha256
 from uuid import uuid4
-from .batched_import import (BatchedImportInput, BatchedImportRuntimeContext, BuiltImportRecords,
+from .batched_import import (MINIMUM_CHUNK_SIZE,BatchedImportInput, BatchedImportRuntimeContext, BuiltImportRecords,
     ObjectImportDraft, EdgeImportDraft, BatchedImportExecutionResult, EmptyLoadDisposition)
 from .contracts import (ABSENT, ProfilePin, ObjectKeySelection, ObjectKeyComponent, ReadTypeReference,
     QualifiedOwner, ExactArtifact, SelectedMutationConfiguration)
@@ -105,7 +105,7 @@ def run_batched_import(host,transaction,input,documents,manifest,digest,pin_curs
     try:
         if type(input) is not BatchedImportInput or type(documents) is not tuple or any(type(d) is not CatalogDocument for d in documents):raise ValueError()
         original=_bytes(_wire(input)); sources=_bytes([{'documentId':d.document_id,'sourceText':d.content.decode('utf8')} for d in documents])
-        if len(original)>8388608 or len(sources)>4194304 or len(input.records)>1024 or not input.chunk_size.isdecimal() or not 1<=int(input.chunk_size)<=128:raise ValueError()
+        if len(original)>8388608 or len(sources)>4194304 or len(input.records)>1024 or not input.chunk_size.isdecimal() or not MINIMUM_CHUNK_SIZE<=int(input.chunk_size)<=128:raise ValueError()
         for record in input.records:
             payload=base64.b64decode(record.payload.bytes_base64,validate=True)
             if not 1<=len(payload)<=1048576 or sha256(payload).hexdigest()!=record.payload.sha256:raise ValueError()

@@ -24,6 +24,7 @@ Needs `umf-truss[local,native]` (it brings `pgserver-pg18` and `psycopg`). Print
 import argparse
 import json
 import os
+import re
 import statistics
 import tempfile
 import time
@@ -84,8 +85,12 @@ def lp_sql(owner, reader, writer, predicate):
         ('rel_def', 'SELECT', f'rel_type_id = ANY {r}', None),
         ('rel_endpoint', 'SELECT', f'rel_type_id = ANY {r}', None),
     ]
+    if predicate == 'per-row':
+        policies = [(table, command, per_row(using), per_row(check)) for table, command, using, check in policies]
     scope = SCOPE_LOOP if predicate == 'loop' else SCOPE_MEMBERSHIP
     statements = [f'SET ROLE {owner}', PREDICATES.replace('@@SCOPE@@', scope)]
+    if predicate == 'per-row':
+        statements.append(PER_ROW_PREDICATES)
     for table in POLICED:
         statements.append(f'ALTER TABLE truss.{table} ENABLE ROW LEVEL SECURITY')
     for table, command, using, check in policies:
@@ -106,10 +111,52 @@ def lp_sql(owner, reader, writer, predicate):
         f'GRANT USAGE ON SEQUENCE truss.id_seq, truss.journal_seq, truss.key_storage_row_seq, '
         f'truss.runtime_object_transition_seq, truss.runtime_edge_transition_seq TO {writer}',
         'SELECT truss.lp_refresh_module_scope()',
+    ]
+    if predicate == 'per-row':
+        statements.append('SELECT truss.lp_refresh_type_scope()')
+    statements += [
         'RESET ROLE',
     ]
     return statements, len(policies)
 
+
+def per_row(text):
+    if text is None:
+        return None
+    for call, function in ((WRITE_TYPES, 'lp_may_write_type'), (WRITE_RELS, 'lp_may_write_relationship')):
+        text = re.sub(rf'\b(\w+) = ANY {re.escape(call)}', rf'truss.{function}(\1)', text)
+    return text
+
+
+PER_ROW_PREDICATES = """
+CREATE TABLE truss.lp_type_scope (type_id int PRIMARY KEY, writer_oid oid NOT NULL);
+CREATE TABLE truss.lp_relationship_scope (rel_type_id int PRIMARY KEY, writer_oid oid NOT NULL);
+CREATE FUNCTION truss.lp_refresh_type_scope() RETURNS void
+LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp SET row_security = off AS $$
+  SELECT 1 FROM truss.lp_module_scope_lock WHERE singleton_id = 1 FOR NO KEY UPDATE;
+  DELETE FROM truss.lp_type_scope;
+  DELETE FROM truss.lp_relationship_scope;
+  INSERT INTO truss.lp_type_scope SELECT t.type_id, s.writer_oid FROM truss.lp_module_scope s,
+    LATERAL unnest(s.type_ids) AS t(type_id);
+  INSERT INTO truss.lp_relationship_scope SELECT t.rel_type_id, s.writer_oid FROM truss.lp_module_scope s,
+    LATERAL unnest(s.rel_type_ids) AS t(rel_type_id);
+$$;
+CREATE FUNCTION truss.lp_may_write_type(tid int) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER PARALLEL SAFE
+SET search_path = pg_catalog, pg_temp SET row_security = off AS $$
+  SELECT coalesce((SELECT pg_has_role(session_user, s.writer_oid, 'MEMBER')
+                   FROM truss.lp_type_scope s WHERE s.type_id = tid), false)
+$$;
+CREATE FUNCTION truss.lp_may_write_relationship(rid int) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER PARALLEL SAFE
+SET search_path = pg_catalog, pg_temp SET row_security = off AS $$
+  SELECT coalesce((SELECT pg_has_role(session_user, s.writer_oid, 'MEMBER')
+                   FROM truss.lp_relationship_scope s WHERE s.rel_type_id = rid), false)
+$$;
+REVOKE ALL ON FUNCTION truss.lp_refresh_type_scope(), truss.lp_may_write_type(int),
+  truss.lp_may_write_relationship(int) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION truss.lp_may_write_type(int), truss.lp_may_write_relationship(int) TO PUBLIC;
+"""
 
 SCOPE_LOOP = """
 CREATE FUNCTION truss.lp_scope(writing boolean, relationships boolean) RETURNS int[]
@@ -679,8 +726,9 @@ def main():
     parser.add_argument('--objects-per-module', type=int, default=200)
     parser.add_argument('--rounds', type=int, default=10)
     parser.add_argument('--connections', type=int, default=20)
-    parser.add_argument('--predicate', choices=('membership', 'loop'), default='membership',
-                        help='membership walks the session\'s roles; loop tests every module (rejected)')
+    parser.add_argument('--predicate', choices=('membership', 'loop', 'per-row'), default='membership',
+                        help='membership walks the session\'s roles; loop tests every module (rejected); '
+                             'per-row checks each written row against an owner-only type table')
     parser.add_argument('--scale', type=float, default=1.0, help='multiply the iteration counts')
     parser.add_argument('--groups', action='store_true',
                         help='time only grouped writes of 10 and 100 documents and judge them against D18')
