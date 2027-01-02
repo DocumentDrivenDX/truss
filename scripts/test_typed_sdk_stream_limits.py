@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
+import importlib
 import unittest
 try:
-    import umf_access  # noqa: F401
+    importlib.import_module('umf_access')
 except ImportError:
     raise unittest.SkipTest('needs umf-access 0.10.11, which is not published yet (typed-sdk extra)')
 """Focused adapter lifecycle controls; real FETCH controls live in stream checks."""

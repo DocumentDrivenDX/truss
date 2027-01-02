@@ -22,13 +22,6 @@ SRC = ROOT / 'packages/python/src'
 sys.path.insert(0, str(SRC))
 sys.path.insert(0, str(ROOT / 'packages/python/tests'))
 
-import psycopg  # noqa: E402
-from truss import LocalPostgres, Ok  # noqa: E402
-from truss._initialization_custody import source_policy  # noqa: E402
-from truss._migration_verify import acl, context, roles, structure  # noqa: E402
-from runtime_migration_fixture import seed  # noqa: E402
-from test_catalog_relational_support import relational_document  # noqa: E402
-
 MIGRATIONS = SRC / 'truss/_migrations'
 
 
@@ -37,6 +30,13 @@ def canonical(value):
 
 
 def main():
+    import psycopg
+    from truss import LocalPostgres, Ok
+    from truss._initialization_custody import source_policy
+    from truss._migration_verify import acl, context, roles, structure
+    from runtime_migration_fixture import seed
+    from test_catalog_relational_support import relational_document
+
     raw = (SRC / 'truss/_catalog_runtime/manifest.json').read_bytes()
     digest = sha256(raw).hexdigest()
     manifest = json.loads(raw)

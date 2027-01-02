@@ -258,7 +258,7 @@ def check_import_report_consistency(report: ImportReport[ImportExecution, Import
             budget -= len(item)
             if budget < 0: return ImportConsistency(result='resource')
         elif isinstance(item, _Carrier):
-            stack.extend(getattr(item, member.name) for member in fields(item))  # type: ignore[arg-type]
+            stack.extend(getattr(item, member.name) for member in fields(item))  # type: ignore[arg-type]  # item narrows to undecorated _Carrier; runtime instances are dataclass subclasses
         elif type(item) is tuple:
             stack.extend(item)
     class DecimalLimit(Exception):
